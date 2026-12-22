@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, Cpu, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2, Bot } from 'lucide-react';
 import type { CallRecord, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, VerificationDecisionView, VerificationStats, WorkspaceStats } from '../api/types';
 import { SUPPORTED_MODELS_FALLBACK } from '../api/types';
 import { api } from '../api/client';
-import { Gemini, Google, ModelIcon } from '@lobehub/icons';
-import { AgentAvatar } from '@lobehub/ui';
 import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
 import { VoiceNotesSettings } from './VoiceNotesSettings';
@@ -51,6 +49,11 @@ const sectionFromPath = (): SettingsSection => {
   if (window.location.pathname === '/settings/data') return 'data';
   return 'assistant';
 };
+
+/** First letter of the persona name for the identity badge, or a neutral mark when unnamed. */
+function personaInitial(name: string | undefined): string {
+  return name?.trim().match(/^\p{L}/u)?.[0]?.toLocaleUpperCase() ?? 'AI';
+}
 
 function formatBytes(bytes?: number): string {
   if (bytes === undefined) return '...';
@@ -568,7 +571,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <div className="wa-ps-card-head"><div><h2>{tr('الهوية والشخصية', 'Identity & persona')}</h2><p>{tr('الاسم واللغة والأسلوب الذي يتحدث به المساعد', 'Define the agent’s identity, language and tone')}</p></div><button type="button" className="wa-ps-text-action" onClick={() => setShowPresets((show) => !show)} aria-expanded={showPresets}><SlidersHorizontal size={16} />{tr('قوالب جاهزة', 'Quick presets')}<ChevronDown size={14} /></button></div>
                     <div className="wa-ps-section-body">
                     <div className="wa-ps-identity-preview">
-                      <AgentAvatar seed={persona.name || 'Assistant'} size={48} shape="capsule" color="geekblue" />
+                      <span className="wa-ps-identity-avatar" aria-hidden="true">{personaInitial(persona.name)}</span>
                       <div>
                         <strong className="wa-ps-identity-name">{persona.name || tr('مساعد واتساب', 'WhatsApp Assistant')}</strong>
                         <span className="wa-ps-identity-tone">{persona.tone || tr('نبرة متوازنة وطبيعية', 'Balanced, natural tone')}</span>
@@ -635,7 +638,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
               ) : active === 'models' ? (
                 <>
                   <section className="wa-ps-card">
-                    <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات. قد يختار التوجيه الذكي نموذجًا آخر.', 'Default for conversations. Smart routing may select another model.')}</p></div></div>
+                    <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Bot size={20} className="wa-ai-mark" aria-hidden="true" /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات. قد يختار التوجيه الذكي نموذجًا آخر.', 'Default for conversations. Smart routing may select another model.')}</p></div></div>
                     <div className="wa-ps-section-body">
                     <label className="wa-ps-field">
                       <span>{tr('النموذج', 'Model')}</span>
@@ -646,7 +649,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                         )}
                       </select>
                     </label>
-                    <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5">{llmProviderId === 'gemini' ? <Google.Color size={16} /> : null}<span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> {llmProviderLabel}</strong></div>
+                    <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5"><Cpu size={15} aria-hidden="true" /> {llmProviderLabel}</strong></div>
                     {llmProviderInfo?.webSearch && (<div className="wa-ps-detail-row"><span>{tr('البحث على الويب', 'Web search')}</span><strong>{llmProviderInfo.webSearch.available ? tr('متاح', 'Available') : tr('غير متاح مع المزود الحالي', 'Unavailable with the current provider')}</strong></div>)}
                     {llmProviderInfo?.transcription && (<div className="wa-ps-detail-row"><span>{tr('تفريغ الرسائل الصوتية', 'Voice-note transcription')}</span><strong>{llmProviderInfo.transcription.available ? tr('متاح', 'Available') : tr('غير متاح مع المزود الحالي', 'Unavailable with the current provider')}</strong></div>)}
                     {llmProviderInfo?.tts && (<div className="wa-ps-detail-row"><span>{tr('الردود الصوتية', 'Voice replies')}</span><strong>{llmProviderInfo.tts.available ? tr(`متاح عبر ${llmProviderInfo.tts.provider === 'openai-compatible-tts' ? 'OpenAI-compatible TTS' : 'Google TTS'}`, `Available via ${llmProviderInfo.tts.provider === 'openai-compatible-tts' ? 'OpenAI-compatible TTS' : 'Google TTS'}`) : tr('غير متاح — راجع إعدادات الصوت', 'Unavailable — check voice credentials')}</strong></div>)}

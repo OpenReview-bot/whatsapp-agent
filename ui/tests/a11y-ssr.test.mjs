@@ -87,7 +87,8 @@ await test('decorative model icons are hidden from assistive technology', () => 
   for (const [name, html] of [['ModeratorDrawer', moderator], ['PersonaSettingsPage', settings]]) {
     assert.match(
       html,
-      /<span[^>]*aria-hidden="true"[^>]*>[\s\S]*?(?:role="img"|<svg|<img)[\s\S]*?<\/span>/,
+      // #263: a lucide icon carries aria-hidden on its own <svg>; a wrapped icon sits in an aria-hidden span.
+      /<svg[^>]*aria-hidden="true"|<span[^>]*aria-hidden="true"[^>]*>[\s\S]*?(?:role="img"|<svg|<img)[\s\S]*?<\/span>/,
       `${name}: decorative model icon must be enclosed in aria-hidden="true"`
     );
   }

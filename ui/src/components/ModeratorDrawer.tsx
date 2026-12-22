@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BarChart3, BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
-import { ModelIcon } from '@lobehub/icons';
+import { BarChart3, BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Cpu, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, DossierFactRecord, ModeratorPersona, PollResults } from '../api/types';
 import { api } from '../api/client';
@@ -668,7 +667,7 @@ export function ModeratorDrawer({
         ) : view === 'drafts' ? queueContent : memoryContent}
         {persona && (
           <footer className="wa-agent-footer">
-            <span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={17} /></span>
+            <Cpu size={16} aria-hidden="true" />
             <span dir="ltr">{persona.model}</span>
             {persona.voiceName && <><span>·</span><span dir="ltr">{persona.voiceName}</span></>}
           </footer>

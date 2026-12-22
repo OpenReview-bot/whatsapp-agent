@@ -16,14 +16,11 @@ Audit #46, Phase 2. Measured with `cd ui && bun install && bun run build` (Vite 
 
 | Package | Import sites | Notes |
 | --- | --- | --- |
-| `@lobehub/ui` | 7 files: `App.tsx`, `i18n.tsx`, `ChatList.tsx`, `ChatThread.tsx`, `ModeratorDrawer.tsx`, `PersonaSettingsPage.tsx`, `StickerStudioModal.tsx` (`Avatar`, `Badge`, `Tag`, `AgentAvatar`, `ConfigProvider`, `/icons`) | Largest likely contributor. A handful of small components. |
-| `@lobehub/icons` | 4 imports | Brand icons. |
 | `@astryxdesign/core`, `theme-neutral` | `Badge`, `Button`, `StatusDot`, `theme`, `built` | Small surface. |
 | `lucide-react` | 11 files | Tree-shakes well. |
-| `motion` | 1 import | |
 | `tailwindcss` + `@tailwindcss/vite` | used | Source of the CSS. |
-| `@stylexjs/stylex` | 0 direct imports | Per `ui/bun.lock`: peer dependency of `@astryxdesign/core` and a hard dependency of `@lobehub/ui`. Keep while either is used. |
-| `@lobehub/fluent-emoji` | 0 direct imports | Per `ui/bun.lock`: a peer dependency of `@lobehub/ui` only, not of `@lobehub/icons`. Needed while `@lobehub/ui` is installed; nothing here imports it directly. |
+| `@lobehub/ui`, `@lobehub/icons`, `@lobehub/fluent-emoji`, `motion` | removed (#263) | `Avatar` became a plain `<img>`, `AgentAvatar` an initials badge, `ConfigProvider` (and its `motion` import) went away, and the four brand icons became `lucide-react` icons. A guard test (`ui/tests/design-system-single-source.test.mjs`) keeps them out. |
+| `@stylexjs/stylex` | 0 direct imports | Peer dependency of `@astryxdesign/core`. Goes with the Astryx slice of #263. |
 | `@supabase/supabase-js` | removed (#263) | Nothing in `ui/src` imported it. |
 | `radix-ui` | 3 files: the `ui/src/components/ui` wrappers | One Radix spelling since #263; the `@radix-ui/react-*` duplicates and `@radix-ui/react-icons` were dropped (icons come from `lucide-react`). |
 
@@ -32,7 +29,8 @@ Audit #46, Phase 2. Measured with `cd ui && bun install && bun run build` (Vite 
 1. The JS bundle is 573 kB gzip for a small operator console. Most weight probably comes from `@lobehub/ui` pulling its component graph for 5 components. Not yet measured per package: run `bunx vite-bundle-visualizer` or rolldown's analyzer to confirm before swapping libraries.
 2. Cheap win: lazy-load the heavy, rarely opened views with `React.lazy`. `App.tsx` renders `ModeratorDrawer` and `StickerStudioModal` unconditionally, so swapping the imports is not enough: also mount them only when open (for the modal, `isStickerStudioOpen`), or they still load on first render. Needs a visual check in a real browser, which was not done here.
 3. Done in #263: `@supabase/supabase-js` removed and Radix collapsed to the `radix-ui` package.
-4. Replacing `@lobehub/ui` for 5 simple components is a larger change with visual risk. Do not do it without screenshots.
+4. Done in #263: `@lobehub/ui`, `@lobehub/icons`, `@lobehub/fluent-emoji` and `motion` removed. Measured on the same build before and after (all `dist/assets/*.js`): 46 chunks, 2,894,704 bytes (877,506 gzip) before; 38 chunks, 1,560,955 bytes (449,584 gzip) after, about half. CSS is unchanged (687 kB). The visible changes are the AI mark in the chat header and model settings (the `lucide-react` bot icon in place of the Gemini logo), the provider row (a neutral chip icon in place of brand logos) and the persona badge (the name's first letter). No browser screenshot was taken in the build sandbox; check those three spots in a browser.
+5. Left in #263: move the three Astryx call sites (`main.tsx` theme, `app-styles.css` imports, `StatusDot` in `DashboardCockpit.tsx`) to Tailwind/Radix, then drop `@astryxdesign/*` and `@stylexjs/stylex`.
 
 ## Not measured
 

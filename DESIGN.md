@@ -6,7 +6,7 @@
 An intentional, distraction-free messaging operations cockpit designed for rapid human-in-the-loop triage, multi-modal review, and high-trust conversational oversight. It blends WhatsApp's familiar chat layout with enterprise observability tools, prioritizing quiet utility, typography contrast, and mathematical accessibility over ornamental fluff.
 
 ### Design Read
-Reading this as: enterprise AI messaging operations cockpit for high-volume WhatsApp business communications with bilingual Arabic/English support, built on @lobehub/ui and Tailwind.
+Reading this as: enterprise AI messaging operations cockpit for high-volume WhatsApp business communications with bilingual Arabic/English support, built on Tailwind tokens and Radix primitives.
 
 ### Taste Controls
 - DESIGN_VARIANCE: 4
@@ -14,7 +14,7 @@ Reading this as: enterprise AI messaging operations cockpit for high-volume What
 - VISUAL_DENSITY: 5
 
 ### Design System Baseline
-Design System Baseline: custom-hybrid combining @lobehub/ui components, @lobehub/icons, and Tailwind CSS.
+Design System Baseline: Tailwind CSS tokens with Radix primitives (`radix-ui`) and `lucide-react` icons. `@lobehub/*` was removed in #263; the remaining Astryx theme and `StatusDot` move next.
 - Why this baseline fits: Provides battle-tested accessible primitives (Avatar, Tag, Badge, ActionIcon, Segmented, AgentAvatar) while preserving bespoke WhatsApp chat patterns.
 - What to borrow: Grounded component token contracts from Atlassian Design System, Shopify Polaris, Material Design, and Apple Human Interface Guidelines for data density and state feedback.
 - What not to copy: Generic AI gradient cards, purple mesh backgrounds, decorative blur blobs, or slow framer transitions that impede real-time operator throughput.
@@ -77,7 +77,7 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 - Toast vs Modal: Toasts (Layer 60) render at top-center/top-end above all active modal shells.
 
 ### Overlay Portal Policy & Context Audit
-- All floating popovers, drawers, and modal dialogs render through the portal root (#lobe-ui-theme-app / document.body) using native HTML dialog or React portals.
+- All floating popovers, drawers, and modal dialogs render through the portal root (document.body) using native HTML dialog or React portals.
 - Stacking context audit: Ancestor elements on parent wrappers avoid rogue transform, opacity < 1, filter, isolation, or contain values that would trap child overlays inside clipped stacking contexts.
 
 ### Modal Viewport Contract
@@ -120,7 +120,7 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 
 ### Icon System Rules
 - DO NOT use decorative magic wands, starbursts, or arbitrary floating glyphs as lazy signifiers for AI functionality. Use precise domain icons (Bot, Settings, Zap, Sliders, Layers, MessageSquare).
-- DO NOT use casual pictograms as structural UI controls. Always use official vector SVGs from @lobehub/icons, @lobehub/ui/icons, or lucide-react.
+- DO NOT use casual pictograms as structural UI controls. Always use vector SVGs from lucide-react.
 - DO use official brand provider icons (Gemini.Color, Google.Color, WhatsApp.Color, ModelIcon) for model badges and verified integrations.
 
 ### Anti-Patterns
@@ -138,7 +138,7 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 ### Pre-flight Check
 - Creative North Star and brief-inferred Design Read validated.
 - Taste dials (VARIANCE: 4, MOTION: 4, DENSITY: 5) calibrated.
-- Custom-hybrid baseline established with official @lobehub/ui and @lobehub/icons packages.
+- #263: @lobehub/ui, @lobehub/icons, @lobehub/fluent-emoji and motion removed; the dashboard uses Tailwind tokens, Radix primitives and lucide-react.
 - Stacking plan and 7-tier layer scale committed.
 - Viewport contract and internal scroll defined for all overlays.
 - Mathematical contrast rules (4.5:1 body, 3:1 headings) enforced.

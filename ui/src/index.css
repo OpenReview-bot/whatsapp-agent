@@ -792,3 +792,4 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 :where(time, .wa-count, .saas-nav-badge, .wa-message-meta, .wa-draft-confidence, .wa-context-trigger, .wa-thought-footer, .wa-thought-routing) { font-variant-numeric: tabular-nums; }
 :where(code, pre, kbd, samp, .wa-draft-confidence bdi, .wa-confidence b, .wa-thought-routing, .wa-thought-footer b, .wa-context-trigger, .wa-reason-details p, .wa-thought-section > p) { font-family: 'JetBrains Mono', 'Noto Sans Arabic', monospace; }
 [dir="rtl"] .wa-bubble, [dir="rtl"] .wa-bubble :is(.wa-message-text,.wa-audio-note div > span) { line-height: 1.7; letter-spacing: 0; }
+.wa-ai-mark { color: var(--fy-primary-fill); }
