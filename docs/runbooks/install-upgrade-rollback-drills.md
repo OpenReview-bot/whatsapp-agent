@@ -9,8 +9,8 @@ directories and never touch the live `DATA_DIR`.
 ## Run them
 
 ```bash
-bun run cli drills            # all four drills
-bun run cli drills rollback   # one drill: clean-install | upgrade | rollback | crash
+bun run cli drills            # all five drills
+bun run cli drills rollback   # one drill: clean-install | upgrade | rollback | crash | mode-rollback
 bun run cli drills --keep     # keep the throwaway directories for inspection
 ```
 
@@ -46,8 +46,17 @@ Exit code is 1 when any drill fails, so the drills can gate a release.
   The drill then kills it with SIGKILL: the kernel must release the session
   lock with no cleanup, restart recovery must mark the interrupted send
   `uncertain`, nothing may schedule it for an automatic resend, and the main
-  database must pass `PRAGMA integrity_check`. No socket is opened and no
+  database must pass `PRAGMA integrity_check`. A second owner is then killed
+  while it rewrites the session credentials through the Baileys auth store,
+  and the credentials must still load whole. No socket is opened and no
   provider is contacted.
+- **mode-rollback** (#202) — a seeded directory walks `WA_RUNTIME_MODE`
+  owner, legacy and owner again. At each stop the mode must resolve as named,
+  the standalone MCP runner must get the channel that mode allows (read-only
+  in owner mode, its own socket in legacy mode), the doctor preflight must be
+  green and name the mode, and the schema, content and session credentials
+  must match the starting digest. Rolling a mode back is the same flip and a
+  restart.
 
 Every drill plants dynamically built canary secrets in the session
 credentials and scans its own outputs — the report, the doctor text, the

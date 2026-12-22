@@ -48,7 +48,7 @@ import {
 import { readSchemaVersions, runMigrations, type SqliteMigration } from './sqlite/migrations';
 import { bootRuntimeProbe } from './supported-versions';
 
-export type DrillName = 'clean-install' | 'upgrade' | 'rollback' | 'crash';
+export type DrillName = 'clean-install' | 'upgrade' | 'rollback' | 'crash' | 'mode-rollback';
 
 export interface DrillStep {
   name: string;
@@ -231,7 +231,7 @@ export function dataDirDigest(dataDir: string): DataDirDigest {
   };
 }
 
-function combinedDigest(digest: DataDirDigest): string {
+export function combinedDigest(digest: DataDirDigest): string {
   return `${digest.schema}:${digest.content}`;
 }
 
@@ -268,10 +268,10 @@ function defaultBoot(dataDir: string): { chats: number; writeOk: boolean } {
   }
 }
 
-async function defaultDoctorPreflight(dataDir: string): Promise<{ failures: number; text: string }> {
+export async function defaultDoctorPreflight(dataDir: string, env: Record<string, string | undefined> = {}): Promise<{ failures: number; text: string }> {
   const report = await runDoctor({
     bunVersion: Bun.version,
-    env: {},
+    env,
     openStorage: () => {
       const store = new MemoryStore({ dataDir });
       try {
@@ -318,6 +318,15 @@ export class DrillRun {
   step(name: string, ok: boolean, detail?: string): boolean {
     this.steps.push(detail === undefined ? { name, ok } : { name, ok, detail });
     return ok;
+  }
+
+  async attemptAsync(name: string, run: () => Promise<string | void>): Promise<boolean> {
+    try {
+      const detail = await run();
+      return this.step(name, true, detail ?? undefined);
+    } catch (error) {
+      return this.step(name, false, error instanceof Error ? error.message : String(error));
+    }
   }
 
   attempt(name: string, run: () => string | void): boolean {

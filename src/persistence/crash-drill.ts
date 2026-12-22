@@ -6,10 +6,12 @@
  * owner is refused while it runs, kills it with SIGKILL mid-send, and then
  * proves the restart story: the kernel released the lock, recovery marks the
  * interrupted send uncertain, nothing resends it automatically, and every
- * database still passes its integrity check. Synthetic only: no socket, no
- * provider traffic.
+ * database still passes its integrity check. A second leg kills the owner
+ * while it rewrites the session credentials and proves they still load
+ * whole. Synthetic only: no socket, no provider traffic.
  */
 import type { Subprocess } from 'bun';
+import { useMultiFileAuthState } from '@whiskeysockets/baileys';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryStore } from '../domain/memory-store';
@@ -19,6 +21,9 @@ import { openReadOnlyDatabase } from './sqlite/datastore';
 import { cleanup, DrillRun, integrityOk, plantCanaries, resolveOptions, type DrillOptions, type DrillReport } from './install-drills';
 
 const CHILD_READY_TIMEOUT_MS = 30_000;
+// Long enough for the writer to complete many rewrites, so the kill lands mid-write.
+const CREDENTIAL_WRITE_MS = 300;
+const CHILD_PATH = new URL('./crash-drill-child.ts', import.meta.url).pathname;
 
 async function readFirstLine(stream: ReadableStream<Uint8Array>, timeoutMs: number): Promise<string> {
   const reader = stream.getReader();
@@ -50,7 +55,7 @@ export async function runCrashDrill(options: DrillOptions = {}): Promise<DrillRe
     new MemoryStore({ dataDir: dir }).close();
     plantCanaries(dir, resolved.canaries);
 
-    const child = Bun.spawn([process.execPath, new URL('./crash-drill-child.ts', import.meta.url).pathname, dir], {
+    const child = Bun.spawn([process.execPath, CHILD_PATH, dir, 'send'], {
       stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
     });
     owner = child;
@@ -116,6 +121,30 @@ export async function runCrashDrill(options: DrillOptions = {}): Promise<DrillRe
       }
     });
     run.surfaces.ownerStderr = await new Response(child.stderr).text();
+
+    // Second leg: kill the owner while it rewrites the session credentials.
+    const writer = Bun.spawn([process.execPath, CHILD_PATH, dir, 'creds'], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    owner = writer;
+    try {
+      await readFirstLine(writer.stdout, CHILD_READY_TIMEOUT_MS);
+      await Bun.sleep(CREDENTIAL_WRITE_MS);
+      writer.kill('SIGKILL');
+      await writer.exited;
+      run.step('owner killed mid credential write with SIGKILL', writer.signalCode === 'SIGKILL', `signal ${writer.signalCode ?? 'none'}`);
+    } catch (error) {
+      run.step('owner killed mid credential write with SIGKILL', false, error instanceof Error ? error.message : String(error));
+    }
+    run.surfaces.writerStderr = await new Response(writer.stderr).text();
+    await run.attemptAsync('session credentials still load after the kill', async () => {
+      const ownership = SessionOwnership.acquire(sessionDir);
+      try {
+        const { state } = await useMultiFileAuthState(ownership.sessionDir);
+        if (typeof state.creds.registrationId !== 'number') throw new Error('credentials loaded without a registration id');
+        return 'the lock was free and the Baileys auth store read whole credentials';
+      } finally {
+        ownership.release();
+      }
+    });
     return run.finish();
   } finally {
     if (owner && owner.exitCode === null && owner.signalCode === null) owner.kill('SIGKILL');
