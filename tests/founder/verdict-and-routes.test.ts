@@ -2,6 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { computeOfferVerdict, scoreValueEquation } from '../../src/founder/verdict';
 import { registerFounderRoutes } from '../../src/server/founder-routes';
+import { GeminiClient } from '../../src/ai/gemini-client';
+import { ModeratorAgent } from '../../src/ai/moderator-agent';
+import { MemoryStore } from '../../src/domain/memory-store';
+import { createApiServer } from '../../src/server/api';
+import { SSEBroadcaster } from '../../src/server/sse';
+import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 describe('computeOfferVerdict & scoreValueEquation', () => {
   test('returns Profitable when all unit economics, capacity, and buy-rate checks pass', () => {
@@ -122,5 +129,39 @@ describe('registerFounderRoutes', () => {
     const json = await res.json();
     expect(json.tally.answered).toBe(15);
     expect(json.pricing).not.toBeNull();
+  });
+});
+
+const founderServer = (founderTools?: boolean) => {
+  const memoryStore = new MemoryStore({ dataDir: ':memory:' });
+  return {
+    memoryStore,
+    app: createApiServer({
+      memoryStore,
+      whatsappClient: new WhatsAppSocketClient(),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
+      sse: new SSEBroadcaster(),
+      ...(founderTools === undefined ? {} : { founderTools }),
+    }),
+  };
+};
+const founderPost = (app: ReturnType<typeof founderServer>['app']) => app.request('/api/founder/unit-economics', {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+});
+
+describe('#265 founder tools are off in the product API by default', () => {
+  test('answers 404 unless the install opts in', async () => {
+    const off = founderServer();
+    try {
+      expect((await founderPost(off.app)).status).toBe(404);
+    } finally {
+      off.memoryStore.close();
+    }
+    const on = founderServer(true);
+    try {
+      expect((await founderPost(on.app)).status).not.toBe(404);
+    } finally {
+      on.memoryStore.close();
+    }
   });
 });

@@ -20,6 +20,8 @@ after(async () => {
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { App } = await vite.ssrLoadModule('/src/App.tsx');
 const { LandingPage } = await vite.ssrLoadModule('/src/marketing/landing/LandingPage.tsx');
+const { MarketingPage } = await vite.ssrLoadModule('/src/marketing/MarketingPage.tsx');
+const { parsePublicRoute } = await vite.ssrLoadModule('/src/marketing/routing.ts');
 const { CLINICS_VERTICAL } = await vite.ssrLoadModule('/src/marketing/landing/data/verticals/clinics.ts');
 const { InteractiveLeadFunnel } = await vite.ssrLoadModule('/src/marketing/lead-funnel/InteractiveLeadFunnel.tsx');
 const { OwnerAccessGate } = await vite.ssrLoadModule('/src/components/OwnerAccessGate.tsx');
@@ -96,16 +98,16 @@ await test('InteractiveLeadFunnel renders cleanly in SSR with progressbar access
   assert.ok(!preseededHtml.includes('الرجوع للسؤال السابق'), 'canGoBack button must not be visible on step 1');
 });
 
-await test('public routes (/start and /lp/clinics) render without requiring OwnerAccessGate authentication', () => {
+await test('public routes (/start and /lp/clinics) render without requiring OwnerAccessGate authentication in a marketing build', () => {
   // Test /start route
-  const startHtml = renderWithLocale('ar', React.createElement(App, { initialPath: '/start' }));
+  const startHtml = renderWithLocale('ar', React.createElement(App, { initialPath: '/start', marketingPages: MarketingPage }));
   assert.ok(startHtml.includes('تقييم تفاعلي فوري'), 'must render standalone funnel header');
   assert.ok(/<progress\b[^>]*aria-label="Funnel progress"/.test(startHtml), 'must render funnel progressbar');
   assert.ok(!startHtml.includes('wa-owner-access-screen'), 'must NOT render owner access screen on /start');
   assert.ok(!startHtml.includes('wa-owner-token'), 'must NOT render password input on /start');
 
   // Test /lp/clinics route
-  const lpHtml = renderWithLocale('ar', React.createElement(App, { initialPath: '/lp/clinics' }));
+  const lpHtml = renderWithLocale('ar', React.createElement(App, { initialPath: '/lp/clinics', marketingPages: MarketingPage }));
   assert.ok(lpHtml.includes('وكيل واتساب ذكي لعيادتك'), 'must render clinics landing page headline');
   assert.ok(lpHtml.includes('assessment-funnel'), 'must include assessment section');
   assert.ok(!lpHtml.includes('wa-owner-access-screen'), 'must NOT render owner access screen on /lp/clinics');
@@ -116,9 +118,19 @@ await test('public routes (/start and /lp/clinics) render without requiring Owne
     React.createElement(
       LocaleProvider,
       { initial: 'ar' },
-      React.createElement(OwnerAccessGate, null, React.createElement(App, { initialPath: '/start' })),
+      React.createElement(OwnerAccessGate, null, React.createElement(App, { initialPath: '/start', marketingPages: MarketingPage })),
     ),
   );
   assert.ok(/<progress\b[^>]*aria-label="Funnel progress"/.test(gateWrappedStart), 'must render public funnel through gate');
   assert.ok(!gateWrappedStart.includes('wa-owner-access-screen'), 'gate must bypass on public route');
+});
+
+await test('#265: the default product build serves no marketing routes', () => {
+  assert.equal(parsePublicRoute('/start'), null);
+  assert.equal(parsePublicRoute('/lp/clinics'), null);
+  assert.deepEqual(parsePublicRoute('/start', { marketing: true }), { type: 'funnel' });
+  // Public booking stays public in every build.
+  assert.deepEqual(parsePublicRoute('/book/dr-sara'), { type: 'booking', slug: 'dr-sara' });
+  const html = renderWithLocale('ar', React.createElement(App, { initialPath: '/start' }));
+  assert.ok(!html.includes('تقييم تفاعلي فوري'), 'the funnel must not render without the marketing flag');
 });

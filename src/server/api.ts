@@ -293,6 +293,11 @@ export interface ApiDependencies {
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   funnelDisabled?: boolean;
+  /**
+   * #265: the founder pricing calculators (/api/founder/*) are seller tools,
+   * registered only when set here or with FOUNDER_TOOLS_ENABLED=1. Off by default.
+   */
+  founderTools?: boolean;
   moderatorAgent: ModeratorAgent;
   /** #625: dossier re-extraction service for the operator re-extract route. */
   dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
@@ -4734,7 +4739,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     secretProposals: deps.secretProposals ?? new SecretProposalStore(),
     isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
   });
-  registerFounderRoutes(app);
+  if (deps.founderTools ?? process.env.FOUNDER_TOOLS_ENABLED === '1') registerFounderRoutes(app);
   if (deps.flywheel) registerFlywheelRoutes(app, {
     ...deps.flywheel,
     // #458 slice 3: route-quality cost joins the usage ledger's per-model totals.
