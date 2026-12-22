@@ -43,11 +43,14 @@ function decodeCloneSample(value: unknown, label: string, maxBytes: number): Buf
 export const settingsTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_get_outbound_health',
-    description: 'Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.',
+    description: 'Get the number-health read model: on Baileys, outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. On Meta Cloud the number is governed by Meta messaging tiers, so the view adds metaTier: the tier Meta reports, distinct chats started in 24 hours, and what remains.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
-    handler: async (_args, ctx) => ({ outbound: outboundGateFor(ctx).health(BAILEYS_ACCOUNT_KEY) }),
+    handler: async (_args, ctx) => {
+      const account = ctx.outboundAccount?.() ?? { accountKey: BAILEYS_ACCOUNT_KEY };
+      return { outbound: outboundGateFor(ctx).health(account.accountKey, undefined, account.metaTier) };
+    },
   },
   {
     name: 'whatsapp_pause_outbound',

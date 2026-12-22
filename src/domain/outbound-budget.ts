@@ -95,6 +95,8 @@ export function outboundAccountKey(intent: Pick<SendIntentInput, 'transportAccou
 }
 
 export const isMetaAccount = (accountKey: string): boolean => accountKey.startsWith('meta:');
+/** #719: the account key Meta sends are recorded under, the same key `outboundAccountKey` derives from an intent. */
+export const metaAccountKey = (phoneNumberId: string): string => `meta:${phoneNumberId}`;
 
 /**
  * Reply vs initiated. An explicit `sendClass` from the caller wins; otherwise
@@ -166,6 +168,49 @@ export interface OutboundHealth {
   remainingDay: number;
   lastRefusal?: { reason: string; window?: OutboundWindow; at: number };
   heldCount: number;
+  /** #719: Meta's own messaging tier beside this account's recorded sends; Meta accounts only. */
+  metaTier?: OutboundMetaTierUsage;
+}
+
+/**
+ * #719: the messaging tier Meta reports for a Cloud API number. Meta limits how many distinct
+ * customers a number may start conversations with in a rolling 24 hours; the repo already reads
+ * that tier from the phone health lookup. A failed lookup stays `unavailable`, never a silent tier.
+ */
+export interface OutboundMetaTierInput {
+  state: 'reported' | 'not_reported' | 'unavailable';
+  limit: { kind: 'tier'; perDay: number } | { kind: 'unlimited' } | null;
+}
+
+export interface OutboundMetaTierUsage {
+  state: OutboundMetaTierInput['state'];
+  /** Distinct customers per rolling 24 hours, when Meta reports a numbered tier. */
+  limitPerDay: number | null;
+  unlimited: boolean;
+  /** Distinct chats this number started (initiated sends) in the last 24 hours, from the local ledger. */
+  initiatedChatsDay: number;
+  /** Limit minus initiated chats, when the limit is known and numbered. */
+  remainingDay: number | null;
+  /** True when local initiated chats reach 80% of the numbered tier. */
+  nearLimit: boolean;
+}
+
+/** Share of the Meta tier at which the health view warns the owner. */
+export const META_TIER_WARN_FRACTION = 0.8;
+
+export function metaTierUsage(input: OutboundMetaTierInput | undefined, initiatedChatsDay: number): OutboundMetaTierUsage {
+  const state = input?.state ?? 'unavailable';
+  const limit = state === 'reported' ? input?.limit ?? null : null;
+  const limitPerDay = limit?.kind === 'tier' ? limit.perDay : null;
+  const remainingDay = limitPerDay === null ? null : Math.max(0, limitPerDay - initiatedChatsDay);
+  return {
+    state,
+    limitPerDay,
+    unlimited: limit?.kind === 'unlimited',
+    initiatedChatsDay,
+    remainingDay,
+    nearLimit: limitPerDay !== null && limitPerDay > 0 && initiatedChatsDay >= limitPerDay * META_TIER_WARN_FRACTION,
+  };
 }
 
 interface EventRow {
@@ -322,6 +367,15 @@ export class OutboundBudgetStore {
   recordInboundReply(chatId: string, now: number): void {
     this.db.prepare('INSERT INTO outbound_inbound_replies (id, chat_id, recorded_at) VALUES (?, ?, ?)')
       .run(randomUUID(), chatId, now);
+  }
+
+  /** #719: distinct chats this account started in the window (Meta counts customers, not messages). */
+  initiatedChatCount(accountKey: string, since: number, now: number): number {
+    const row = this.db.query<{ n: number }, [string, number, number]>(`
+      SELECT COUNT(DISTINCT chat_id) AS n FROM outbound_events
+      WHERE account_key = ? AND send_class = 'initiated' AND recorded_at > ? AND recorded_at <= ?
+    `).get(accountKey, since, now);
+    return row?.n ?? 0;
   }
 
   /** Initiated chats in the window and how many of them replied inside it. */
@@ -554,7 +608,11 @@ export class OutboundGate {
     return cleared;
   }
 
-  health(accountKey: string, now?: number): OutboundHealth {
+  /**
+   * #719: `metaTier` is Meta's reported tier for this number. It is only read for a Meta account,
+   * whose sends this gate records but never budgets.
+   */
+  health(accountKey: string, now?: number, metaTier?: OutboundMetaTierInput): OutboundHealth {
     const policy = this.deps.policy();
     const at = this.now(now);
     const store = this.deps.store;
@@ -588,6 +646,9 @@ export class OutboundGate {
       remainingDay: Math.max(0, effectivePerDay - counts.initiatedDay),
       lastRefusal: store.lastRefusal(accountKey),
       heldCount: store.refusalCountSince(accountKey, at - DAY_MS),
+      ...(isMetaAccount(accountKey)
+        ? { metaTier: metaTierUsage(metaTier, store.initiatedChatCount(accountKey, at - DAY_MS, at)) }
+        : {}),
     };
   }
 }

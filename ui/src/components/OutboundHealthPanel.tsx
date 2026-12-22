@@ -14,6 +14,27 @@ const clampInt = (value: string, min: number, max: number, fallback: number): nu
 };
 
 /**
+ * #719: on Meta Cloud the number is limited by the messaging tier Meta reports (distinct customers
+ * a number may start conversations with in 24 hours), so the panel shows that tier beside the
+ * chats this number started, instead of the Baileys budget.
+ */
+export function MetaTierRows({ tier }: { tier: NonNullable<OutboundHealth['metaTier']> }) {
+  const { tr } = useLocale();
+  const limit = tier.unlimited ? tr('بدون حد', 'Unlimited')
+    : tier.limitPerDay !== null ? String(tier.limitPerDay)
+    : tier.state === 'unavailable' ? tr('مش متاح دلوقتي', 'Unavailable right now') : tr('ميتا ما بلّغتش عنه', 'Not reported by Meta');
+  return <>
+    <ul className="wa-ps-call-list">
+      <li className="wa-ps-call-row"><span>{tr('حد ميتا للعملاء في 24 ساعة', 'Meta tier: customers per 24 hours')}</span><strong dir="ltr">{limit}</strong></li>
+      <li className="wa-ps-call-row"><span>{tr('محادثات بدأها الرقم في آخر 24 ساعة', 'Chats this number started in 24 hours')}</span><strong dir="ltr">{tier.initiatedChatsDay}</strong></li>
+      {tier.remainingDay !== null && <li className="wa-ps-call-row"><span>{tr('المتبقي حسب السجل المحلي', 'Remaining by the local record')}</span><strong dir="ltr">{tier.remainingDay}</strong></li>}
+    </ul>
+    {tier.nearLimit && <output className="wa-ps-call-empty block">{tr('الرقم قرّب من حد ميتا اليومي. الحملات الجديدة ممكن ميتا ترفضها لحد ما الحد يتجدد.', 'This number is close to its Meta daily tier. Meta may refuse new campaign messages until the window rolls over.')}</output>}
+    <p className="wa-ps-call-empty">{tr('العدد المحلي بيحسب الرسائل اللي اتبعتت من هنا بس. ميتا هي اللي بتطبّق الحد.', 'The local count covers sends made from here only. Meta enforces the tier itself.')}</p>
+  </>;
+}
+
+/**
  * #257: number-health panel — outbound budget remaining, warm-up day and
  * pause state for the paired Baileys number, with the owner's budget,
  * warm-up, eligibility and auto-pause controls. Limits reduce ban risk;
@@ -102,7 +123,7 @@ export function OutboundHealthPanel({ persona, setField }: OutboundHealthPanelPr
             ) : (
               <p className="wa-ps-call-empty">{tr('الإرسال البادئ شغال', 'Proactive sends are active')}</p>
             )}
-            <ul className="wa-ps-call-list">
+            {health.metaTier ? <MetaTierRows tier={health.metaTier}/> : <ul className="wa-ps-call-list">
               <li className="wa-ps-call-row"><span>{tr('المتبقي اليوم', 'Remaining today')}</span><strong dir="ltr">{health.remainingDay} / {health.effectivePerDay}</strong></li>
               <li className="wa-ps-call-row"><span>{tr('المتبقي في الساعة', 'Remaining this hour')}</span><strong dir="ltr">{health.remainingHour} / {health.effectivePerHour}</strong></li>
               <li className="wa-ps-call-row"><span>{tr('المتبقي في الدقيقة', 'Remaining this minute')}</span><strong dir="ltr">{health.remainingMinute} / {health.effectivePerMinute}</strong></li>
@@ -111,10 +132,10 @@ export function OutboundHealthPanel({ persona, setField }: OutboundHealthPanelPr
               {health.lastRefusal && (
                 <li className="wa-ps-call-row"><span>{tr('آخر حجز', 'Last hold')}</span><strong dir="ltr">{health.lastRefusal.reason}{health.lastRefusal.window ? ` (${health.lastRefusal.window})` : ''}</strong></li>
               )}
-            </ul>
-            <button type="button" className="wa-ps-text-action" disabled={busy} onClick={() => void togglePause()}>
+            </ul>}
+            {!health.metaTier && <button type="button" className="wa-ps-text-action" disabled={busy} onClick={() => void togglePause()}>
               {health.paused ? tr('استئناف الإرسال البادئ', 'Resume proactive sends') : tr('إيقاف الإرسال البادئ', 'Pause proactive sends')}
-            </button>
+            </button>}
           </div>
         )}
         {loadError && !health && (

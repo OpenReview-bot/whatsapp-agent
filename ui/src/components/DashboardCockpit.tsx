@@ -13,7 +13,6 @@ import { ChatList } from './ChatList';
 import { ChatThread } from './ChatThread';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
-import { PersonaSettingsPage } from './PersonaSettingsPage';
 import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
@@ -44,6 +43,11 @@ const LazyStatusPage = lazy(() =>
 
 const LazyAgendaPage = lazy(() =>
   import('./AgendaPage').then(mod => ({ default: mod.AgendaPage })),
+);
+
+// Settings load on navigation too; their styles stay global in app-styles.css.
+const LazyPersonaSettingsPage = lazy(() =>
+  import('./PersonaSettingsPage').then(mod => ({ default: mod.PersonaSettingsPage })),
 );
 
 
@@ -1226,7 +1230,7 @@ export function DashboardCockpit() {
       topbarActions={topbarActions}
     >
       {page === 'settings' ? (
-        <PersonaSettingsPage initialPersona={persona} personaConfigured={personaConfigured} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onPatchApplied={(updated) => { setPersona(updated); setPersonaConfigured(true); }} onSave={handleSavePersona} />
+        <Suspense fallback={null}><LazyPersonaSettingsPage initialPersona={persona} personaConfigured={personaConfigured} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onPatchApplied={(updated) => { setPersona(updated); setPersonaConfigured(true); }} onSave={handleSavePersona} /></Suspense>
       ) : page === 'brain' ? (
         <Suspense fallback={null}><LazyBrandBrainPage onClose={closeBrain} /></Suspense>
       ) : page === 'broadcast' ? (

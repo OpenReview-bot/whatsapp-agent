@@ -1,3 +1,4 @@
+import type { OutboundMetaTierInput } from '../domain/outbound-budget';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { AiUsageLedger } from '../ai/usage-ledger';
@@ -84,6 +85,8 @@ export interface McpToolContext {
   /** #580: composed older-history fetch service; absent in read-only runtimes. */
   historyBackfill?: HistoryBackfillService;
   transportMode?: 'baileys' | 'meta-cloud';
+  /** #719: the number whose outbound health the tools report; Baileys when absent. */
+  outboundAccount?: () => { accountKey: string; metaTier?: OutboundMetaTierInput };
   /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
   contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
   brandId?: string;

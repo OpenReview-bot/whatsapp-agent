@@ -855,6 +855,15 @@ export interface OutboundHealth {
   remainingDay: number;
   lastRefusal?: { reason: string; window?: 'minute' | 'hour' | 'day'; at: number };
   heldCount: number;
+  /** #719: Meta's reported messaging tier beside the chats this Meta number started in 24 hours. */
+  metaTier?: {
+    state: 'reported' | 'not_reported' | 'unavailable';
+    limitPerDay: number | null;
+    unlimited: boolean;
+    initiatedChatsDay: number;
+    remainingDay: number | null;
+    nearLimit: boolean;
+  };
 }
 
 export interface VerificationRecordView {
