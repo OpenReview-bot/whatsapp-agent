@@ -1479,7 +1479,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_add_brand_source",
@@ -1549,7 +1550,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
     },
     {
       "name": "whatsapp_add_learning_rule",
@@ -1590,7 +1592,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_apply_catalog_feed",
@@ -1637,7 +1640,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_apply_flywheel_proposal",
@@ -1698,7 +1702,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_approve_draft",
@@ -1744,7 +1749,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_assign_conversation",
@@ -1787,7 +1793,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_audit_key_transparency",
@@ -1822,7 +1829,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_backfill_claim_traces",
@@ -1870,7 +1878,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_book_appointment",
@@ -1926,7 +1935,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_call_external_mcp_tool",
@@ -1975,7 +1985,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_cancel_appointment",
@@ -2015,7 +2026,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_cancel_operation",
@@ -2060,7 +2072,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_catalog_sync_health",
@@ -2097,7 +2110,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_chat_initiate",
@@ -2168,7 +2182,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_chatwoot_redrive_dead",
@@ -2198,7 +2213,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_chatwoot_status",
@@ -2229,7 +2245,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_check_reply_window",
@@ -2269,7 +2286,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_check_temporal_freshness",
@@ -2319,7 +2337,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_claim_backfill_status",
@@ -2350,7 +2369,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_clean_workspace",
@@ -2381,7 +2401,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_clear_chat_messages",
@@ -2421,7 +2442,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_clone_voice",
@@ -2503,7 +2525,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_close_poll",
@@ -2549,7 +2572,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_compact_learning",
@@ -2581,7 +2605,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_compress_context_now",
@@ -2620,7 +2645,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_configure_public_booking_page",
@@ -2684,7 +2710,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_connect_google_sheets",
@@ -2731,7 +2758,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_connect_whatsapp",
@@ -2771,7 +2799,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_consolidate_memory",
@@ -2834,7 +2863,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_context_find",
@@ -2900,7 +2930,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_context_inspect",
@@ -2943,7 +2974,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_control_broadcast",
@@ -2993,7 +3025,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_create_api_key",
@@ -3039,7 +3072,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_create_automation",
@@ -3105,7 +3139,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_create_broadcast",
@@ -3171,7 +3206,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_create_designed_voice",
@@ -3225,7 +3261,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_create_quick_reply",
@@ -3277,7 +3314,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_create_tag",
@@ -3319,7 +3357,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_create_webhook",
@@ -3441,7 +3480,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_decompress_fold",
@@ -3510,7 +3550,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_delete_api_key",
@@ -3549,7 +3590,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_delete_automation",
@@ -3588,7 +3630,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_delete_brand_source",
@@ -3632,7 +3675,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
     },
     {
       "name": "whatsapp_delete_chat",
@@ -3672,7 +3716,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_delete_designed_voice",
@@ -3717,7 +3762,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_delete_quick_reply",
@@ -3756,7 +3802,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_delete_sales_product",
@@ -3800,7 +3847,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_delete_tag",
@@ -3839,7 +3887,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_delete_webhook",
@@ -3878,7 +3927,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_design_voice_ai",
@@ -3919,7 +3969,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_disconnect_whatsapp",
@@ -3956,7 +4007,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_download_media",
@@ -4006,7 +4058,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_erase_voice_samples",
@@ -4046,7 +4099,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_experience_recall",
@@ -4097,7 +4151,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_experience_stats",
@@ -4144,7 +4199,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_fetch_older_history",
@@ -4188,7 +4244,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_find_free_slots",
@@ -4244,7 +4301,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_funnel_scatter_gather",
@@ -4295,7 +4353,8 @@
         "full-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_get_agenda_message_settings",
@@ -4328,7 +4387,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_get_ai_traffic",
@@ -4366,7 +4426,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_get_booking_payments",
@@ -4404,7 +4465,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_get_brand_quality",
@@ -4441,7 +4503,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
     },
     {
       "name": "whatsapp_get_broadcast",
@@ -4480,7 +4543,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_get_ceo_settings",
@@ -4513,7 +4577,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "team"
     },
     {
       "name": "whatsapp_get_chat_folds",
@@ -4565,7 +4630,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_get_chat_history_coverage",
@@ -4606,7 +4672,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_get_contact_chats",
@@ -4651,7 +4718,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_get_contact_dossier",
@@ -4690,7 +4758,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_get_contact_verification",
@@ -4730,7 +4799,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_get_context_status",
@@ -4770,7 +4840,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_get_conversation_lifecycle",
@@ -4814,7 +4885,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_get_conversation_metrics",
@@ -4846,7 +4918,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_get_crm_overview",
@@ -4878,7 +4951,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_get_current_time",
@@ -4913,7 +4987,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_get_draft_calibration",
@@ -4961,7 +5036,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_fast_decision_tasks",
@@ -4992,7 +5068,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_flywheel_gaps",
@@ -5028,7 +5105,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_flywheel_routes",
@@ -5062,7 +5140,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_grounding_trace",
@@ -5104,7 +5183,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_last_interaction",
@@ -5141,7 +5221,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_get_learning_state",
@@ -5176,7 +5257,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_memory_graph",
@@ -5233,7 +5315,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_get_message_context",
@@ -5298,7 +5381,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_get_messages",
@@ -5368,7 +5452,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_get_operation",
@@ -5407,7 +5492,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_get_outbound_health",
@@ -5436,7 +5522,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_get_pairing",
@@ -5467,7 +5554,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_get_persona_settings",
@@ -5498,7 +5586,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_get_pipeline_intelligence",
@@ -5535,7 +5624,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_get_poll_results",
@@ -5581,7 +5671,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_get_predictive_scores",
@@ -5617,7 +5708,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_get_radar_alerts",
@@ -5654,7 +5746,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_get_reminder_channels",
@@ -5687,7 +5780,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_get_rsi_status",
@@ -5727,7 +5821,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_runtime_capabilities",
@@ -5762,7 +5857,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_get_sales_config",
@@ -5800,7 +5896,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_get_sales_pipeline",
@@ -5837,7 +5934,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_get_shadow_calibration",
@@ -5889,7 +5987,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_get_status",
@@ -5925,7 +6024,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_get_usage_summary",
@@ -5962,7 +6062,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_get_verification_stats",
@@ -5993,7 +6094,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_get_webhook_deliveries",
@@ -6036,7 +6138,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_get_workspace_stats",
@@ -6069,7 +6172,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_group_audit",
@@ -6110,7 +6214,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_create",
@@ -6156,7 +6261,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_invite_get",
@@ -6193,7 +6299,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_invite_revoke",
@@ -6230,7 +6337,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_invite_send",
@@ -6285,7 +6393,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_join_policy_get",
@@ -6322,7 +6431,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_join_policy_update",
@@ -6411,7 +6521,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_join_request_decide",
@@ -6465,7 +6576,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_join_requests",
@@ -6510,7 +6622,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_leave",
@@ -6551,7 +6664,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_metadata",
@@ -6592,7 +6706,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_participants_update",
@@ -6651,7 +6766,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_update_description",
@@ -6697,7 +6813,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_update_picture",
@@ -6740,7 +6857,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_update_settings",
@@ -6799,7 +6917,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_group_update_subject",
@@ -6842,7 +6961,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "groups"
     },
     {
       "name": "whatsapp_inbound_archive_requeue",
@@ -6881,7 +7001,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_inbound_archive_status",
@@ -6917,7 +7038,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_inbound_job_requeue",
@@ -6956,7 +7078,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_join_waitlist",
@@ -7025,7 +7148,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_label_sync_status",
@@ -7058,7 +7182,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_list_agenda_consent_aliases",
@@ -7091,7 +7216,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_agent_tools",
@@ -7128,7 +7254,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "planner"
     },
     {
       "name": "whatsapp_list_api_keys",
@@ -7159,7 +7286,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_list_appointments",
@@ -7205,7 +7333,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_automations",
@@ -7237,7 +7366,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_list_booking_offers",
@@ -7270,7 +7400,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_brand_conflicts",
@@ -7307,7 +7438,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
     },
     {
       "name": "whatsapp_list_brand_sources",
@@ -7344,7 +7476,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
     },
     {
       "name": "whatsapp_list_broadcasts",
@@ -7380,7 +7513,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_list_calls",
@@ -7435,7 +7569,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_list_catalog_feed_sources",
@@ -7472,7 +7607,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_list_chats",
@@ -7576,7 +7712,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_list_crm_contacts",
@@ -7620,7 +7757,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_list_designed_voices",
@@ -7651,7 +7789,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_list_drafts",
@@ -7682,7 +7821,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_list_external_mcp",
@@ -7713,7 +7853,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_list_funnel_methods",
@@ -7746,7 +7887,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_list_meta_templates",
@@ -7778,7 +7920,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_list_public_booking_pages",
@@ -7811,7 +7954,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_public_waitlist",
@@ -7844,7 +7988,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_quick_replies",
@@ -7876,7 +8021,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_list_reminder_deliveries",
@@ -7914,7 +8060,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_reminder_optouts",
@@ -7952,7 +8099,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_list_sales_catalog",
@@ -7993,7 +8141,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_list_sales_orders",
@@ -8038,7 +8187,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_list_shareable_sources",
@@ -8070,7 +8220,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_list_tags",
@@ -8102,7 +8253,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_list_verification_records",
@@ -8154,7 +8306,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_list_webhook_alerts",
@@ -8185,7 +8338,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_list_webhooks",
@@ -8216,7 +8370,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_live_location_start",
@@ -8290,7 +8445,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_live_location_stop",
@@ -8329,7 +8485,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_live_location_update",
@@ -8391,7 +8548,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_manage_booking_payment",
@@ -8440,7 +8598,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_manage_contact_tags",
@@ -8495,7 +8654,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_manage_memory",
@@ -8553,7 +8713,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_manage_reminder_suppression",
@@ -8621,7 +8782,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_memory_consolidate",
@@ -8664,7 +8826,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_memory_history",
@@ -8719,7 +8882,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_memory_search_federated",
@@ -8774,7 +8938,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_memory_smart_search",
@@ -8840,7 +9005,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_offer_booking_slots",
@@ -8895,7 +9061,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_order_timeline",
@@ -8939,7 +9106,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_pause_outbound",
@@ -8968,7 +9136,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_plan_catalog_feed",
@@ -9015,7 +9184,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_plan_retrieval",
@@ -9056,7 +9226,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_preview_broadcast_audience",
@@ -9098,7 +9269,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_query_sql_readonly",
@@ -9142,7 +9314,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_recheck_whatsapp_number",
@@ -9182,7 +9355,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_reclone_voice",
@@ -9230,7 +9404,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_recompute_predictive_scores",
@@ -9265,7 +9440,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_reconcile_labels",
@@ -9307,7 +9483,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_redrive_webhook_delivery",
@@ -9345,7 +9522,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_reject_draft",
@@ -9386,7 +9564,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_remove_public_booking_page",
@@ -9426,7 +9605,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_remove_public_waitlist_entry",
@@ -9466,7 +9646,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_rename_designed_voice",
@@ -9510,7 +9691,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_rename_tag",
@@ -9554,7 +9736,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_render_quick_reply",
@@ -9601,7 +9784,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_reschedule_appointment",
@@ -9646,7 +9830,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_reset_funnel_circuit_breaker",
@@ -9686,7 +9871,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_reset_workspace",
@@ -9743,7 +9929,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
     },
     {
       "name": "whatsapp_resolve_contact",
@@ -9784,7 +9971,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_resume_outbound",
@@ -9815,7 +10003,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_resume_webhook",
@@ -9853,7 +10042,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_retrieve_brand_knowledge",
@@ -9901,7 +10091,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
     },
     {
       "name": "whatsapp_retry_send_intent",
@@ -9939,7 +10130,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_revert_flywheel_lesson",
@@ -9984,7 +10176,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_revoke_agenda_consent_alias",
@@ -10024,7 +10217,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_revoke_designed_voice_consent",
@@ -10063,7 +10257,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_rollback_rsi_generation",
@@ -10108,7 +10303,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_run_agent_plan",
@@ -10160,7 +10356,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "planner"
     },
     {
       "name": "whatsapp_search_chat_memory",
@@ -10222,7 +10419,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_search_enterprise_memory",
@@ -10281,7 +10479,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "memory"
     },
     {
       "name": "whatsapp_search_learning_harness",
@@ -10324,7 +10523,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_search_messages",
@@ -10457,7 +10657,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_send_contact",
@@ -10558,7 +10759,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_file",
@@ -10616,7 +10818,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_interactive",
@@ -10746,7 +10949,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_location",
@@ -10811,7 +11015,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_message",
@@ -10864,7 +11069,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_poll",
@@ -10937,7 +11143,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_reaction",
@@ -10990,7 +11197,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_shareable_contact",
@@ -11043,7 +11251,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_shareable_location",
@@ -11096,7 +11305,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_send_voice_note",
@@ -11153,7 +11363,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_set_agenda_message_settings",
@@ -11215,7 +11426,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_set_booking_payments",
@@ -11264,7 +11476,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_set_chat_mode",
@@ -11314,7 +11527,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_set_chat_style",
@@ -11365,7 +11579,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_set_conversation_status",
@@ -11414,7 +11629,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "chats"
     },
     {
       "name": "whatsapp_set_fast_decision_state",
@@ -11472,7 +11688,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_set_public_waitlist_urgency",
@@ -11517,7 +11734,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_set_reminder_channels",
@@ -11566,7 +11784,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_simulate_reply",
@@ -11609,7 +11828,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_simulate_sales",
@@ -11657,7 +11877,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_status_cancel",
@@ -11697,7 +11918,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_create",
@@ -11767,7 +11989,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_delete",
@@ -11808,7 +12031,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_get",
@@ -11849,7 +12073,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_list",
@@ -11887,7 +12112,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_preview_audience",
@@ -11925,7 +12151,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_repost",
@@ -11969,7 +12196,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_status_reschedule",
@@ -12014,7 +12242,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "status_posts"
     },
     {
       "name": "whatsapp_store_event_log",
@@ -12055,7 +12284,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_sync_meta_templates",
@@ -12087,7 +12317,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_task_switch",
@@ -12179,7 +12410,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "team"
     },
     {
       "name": "whatsapp_team_consensus",
@@ -12264,7 +12496,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "team"
     },
     {
       "name": "whatsapp_test_reminder_channel",
@@ -12309,7 +12542,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "agenda"
     },
     {
       "name": "whatsapp_test_webhook",
@@ -12427,7 +12661,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_tick_broadcast_followups",
@@ -12459,7 +12694,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "broadcasts"
     },
     {
       "name": "whatsapp_toggle_automation",
@@ -12503,7 +12739,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_trigger_reflection",
@@ -12540,7 +12777,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "learning"
     },
     {
       "name": "whatsapp_update_ceo_settings",
@@ -12581,7 +12819,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "team"
     },
     {
       "name": "whatsapp_update_contact_dossier",
@@ -12642,7 +12881,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "contacts"
     },
     {
       "name": "whatsapp_update_contact_stage",
@@ -12686,7 +12926,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
     },
     {
       "name": "whatsapp_update_persona_settings",
@@ -12726,7 +12967,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "settings"
     },
     {
       "name": "whatsapp_update_quick_reply",
@@ -12780,7 +13022,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "messaging"
     },
     {
       "name": "whatsapp_update_radar_alert_settings",
@@ -12828,7 +13071,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_update_sales_config",
@@ -12894,7 +13138,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_update_sales_deal",
@@ -12978,7 +13223,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     },
     {
       "name": "whatsapp_update_webhook_events",
@@ -13100,7 +13346,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_upsert_sales_product",
@@ -13185,7 +13432,8 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
-      "resultContract": "undeclared-tool-specific-output"
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "sales"
     }
   ],
   "gaps": {
@@ -17034,6 +17282,7 @@
           "capabilities"
         ]
       }
-    ]
+    ],
+    "advertisedWithoutCategory": []
   }
 }
