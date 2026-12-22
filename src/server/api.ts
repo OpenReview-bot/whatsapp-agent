@@ -1,3 +1,5 @@
+import { buildDiagnosticBundle, diagnosticBundleFileName, readAppVersion } from '../observability/diagnostic-bundle';
+import { capabilityMatrix, resolveRuntimeProfile } from '../runtime-profile';
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
 import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
 import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
@@ -838,6 +840,47 @@ export function createApiServer(deps: ApiDependencies): Hono {
         snapshot
       }
     });
+  });
+
+  // #212: the same counts as /api/diagnostics, redacted into a bundle the
+  // owner can attach to a support request. Behind the dashboard owner
+  // session like every /api route; nothing here uploads anywhere.
+  app.get('/api/diagnostics/export', (c) => {
+    const generatedAt = Date.now();
+    const sections: Record<string, unknown> = {
+      deliveryLedger: deps.memoryStore.getSendLedger().getDiagnosticsSummary(),
+      inboundArchive: deps.memoryStore.getWebhookArchive().summary(generatedAt),
+      inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
+    };
+    try {
+      sections.processDiagnostics = deps.diagnostics?.snapshot() ?? { status: 'unavailable' };
+    } catch {
+      sections.processDiagnostics = { status: 'unavailable' };
+    }
+    const transport = (process.env.WHATSAPP_TRANSPORT ?? 'baileys').trim().toLowerCase() === 'meta-cloud' ? 'meta-cloud' : 'baileys';
+    let runtimeProfile: string | undefined;
+    let capabilities: ReturnType<typeof capabilityMatrix> | undefined;
+    try {
+      const profile = resolveRuntimeProfile();
+      runtimeProfile = profile.name;
+      capabilities = capabilityMatrix(profile, transport);
+    } catch {
+      sections.runtimeProfile = { status: 'invalid' };
+    }
+    const bundle = buildDiagnosticBundle({
+      appVersion: readAppVersion(),
+      bunVersion: Bun.version,
+      platform: `${process.platform}-${process.arch}`,
+      runtimeProfile,
+      transport,
+      generatedAt,
+      env: process.env,
+      capabilities,
+      sections,
+    });
+    c.header('Cache-Control', 'no-store');
+    c.header('Content-Disposition', `attachment; filename="${diagnosticBundleFileName(generatedAt)}"`);
+    return c.json(bundle);
   });
 
   // Liveness & Readiness Probes (#451: truthful health — every check is a

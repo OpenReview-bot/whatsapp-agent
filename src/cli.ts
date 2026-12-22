@@ -8,6 +8,8 @@ import { isPairedCreds } from './transport/paired-creds';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch, verifyOfflineDrain } from './doctor';
+import { buildDiagnosticBundle, diagnosticBundleFileName, readAppVersion } from './observability/diagnostic-bundle';
+import { capabilityMatrix, resolveRuntimeProfile } from './runtime-profile';
 import { syncMetaTemplateLifecycle, templateSendBlockReason } from './domain/meta-template-lifecycle';
 import { MetaCloudApi } from './transport/meta-cloud-api';
 import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
@@ -56,7 +58,9 @@ function doctorModelProvider(): string | undefined {
 }
 
 async function doctor(flags: string[]) {
-  console.log('🔍 [Fable Agentic WhatsApp Doctor] Diagnosing environment...\n');
+  const exportTarget = exportFlagTarget(flags);
+  // `--export -` keeps stdout to the bundle alone so it can be piped.
+  if (exportTarget !== '-') console.log('🔍 [Fable Agentic WhatsApp Doctor] Diagnosing environment...\n');
   const preflightOnly = flags.includes('--preflight');
   const dataDir = resolveDataDir();
   const report = await runDoctor({
@@ -291,9 +295,68 @@ async function doctor(flags: string[]) {
       }
     }
   }, { preflightOnly, strict: flags.includes('--strict') });
-  console.log(formatDoctorReport(report, { preflightOnly }));
+  if (exportTarget !== '-') console.log(formatDoctorReport(report, { preflightOnly }));
+  if (exportTarget !== undefined) writeDiagnosticExport(exportTarget, report, dataDir);
   process.exitCode = report.exitCode;
 }
+
+/** #212: `--export [path|-]`; absent means no export, a bare flag means a timestamped file here. */
+function exportFlagTarget(flags: string[]): string | undefined {
+  const inline = flags.find((flag) => flag.startsWith('--export='));
+  if (inline) return inline.slice('--export='.length) || diagnosticBundleFileName(Date.now());
+  const index = flags.indexOf('--export');
+  if (index === -1) return undefined;
+  const next = flags[index + 1];
+  return next && !next.startsWith('--') ? next : diagnosticBundleFileName(Date.now());
+}
+
+function writeDiagnosticExport(target: string, report: Awaited<ReturnType<typeof runDoctor>>, dataDir: string): void {
+  const sections: Record<string, unknown> = {};
+  try {
+    const store = new MemoryStore({ dataDir });
+    try {
+      const now = Date.now();
+      sections.deliveryLedger = store.getSendLedger().getDiagnosticsSummary();
+      sections.inboundArchive = store.getWebhookArchive().summary(now);
+      sections.inboundJobs = { failed: store.getInboundJobLedger().failedCount() };
+      sections.storageTables = store.getTableSizeBreakdown();
+    } finally {
+      store.close();
+    }
+  } catch (error) {
+    sections.storage = { status: 'unavailable', reason: error instanceof Error ? error.message : 'unknown' };
+  }
+  const transport = (process.env.WHATSAPP_TRANSPORT ?? 'baileys').trim().toLowerCase() === 'meta-cloud' ? 'meta-cloud' : 'baileys';
+  let runtimeProfile: string | undefined;
+  let capabilities: ReturnType<typeof capabilityMatrix> | undefined;
+  try {
+    const profile = resolveRuntimeProfile();
+    runtimeProfile = profile.name;
+    capabilities = capabilityMatrix(profile, transport);
+  } catch (error) {
+    sections.runtimeProfile = { status: 'invalid', reason: error instanceof Error ? error.message : 'unknown' };
+  }
+  const bundle = buildDiagnosticBundle({
+    appVersion: readAppVersion(),
+    bunVersion: Bun.version,
+    platform: `${process.platform}-${process.arch}`,
+    runtimeProfile,
+    transport,
+    generatedAt: Date.now(),
+    env: process.env,
+    doctor: report,
+    capabilities,
+    sections,
+  });
+  const text = `${JSON.stringify(bundle, null, 2)}\n`;
+  if (target === '-') {
+    process.stdout.write(text);
+    return;
+  }
+  writeFileSync(target, text, { mode: 0o600 });
+  console.log(`\n📦 Redacted diagnostic bundle written to ${target}. Nothing was uploaded.`);
+}
+
 
 function parseAsOfFlag(raw: string): number {
   const numeric = Number(raw);
@@ -908,7 +971,7 @@ switch (command) {
     console.log(`
 Fable Agentic WhatsApp CLI
 Usage:
-  bun run cli doctor [--preflight] [--strict]
+  bun run cli doctor [--preflight] [--strict] [--export [file|-]]
                                      Install preflight plus live readiness; exits 1 on any failure
   bun run cli templates [list|sync]  Show or refresh synced Meta template approval statuses
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI

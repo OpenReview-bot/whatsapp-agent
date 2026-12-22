@@ -863,6 +863,11 @@ export interface StickerResult {
 }
 
 export const api = {
+  /** #212: owner-only redacted diagnostic bundle; the browser downloads it with the session cookie. */
+  diagnosticsExportUrl(): string {
+    return `${BASE_URL}/diagnostics/export`;
+  },
+
   async getDashboardStatus(): Promise<{ required: boolean; authenticated: boolean }> {
     const res = await fetch(`${BASE_URL}/auth/status`, { cache: 'no-store' });
     return handleResponse(res, 'Owner access status unavailable', responseContracts.dashboardStatus);

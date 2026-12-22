@@ -471,6 +471,11 @@ Template body variables bind positionally (`templateVariables`, entry *i* binds 
 # Exits 1 when any check fails. `--preflight` checks only the install; `--strict` also fails on warnings.
 bun run cli doctor
 
+# Same checks, plus a redacted diagnostic bundle for a support request (#212).
+# Secrets, chat ids, phone numbers and emails are stripped; nothing is uploaded.
+# Pass a path, or `-` for stdout. The dashboard's Agent status card offers the same file.
+bun run cli doctor --export diagnostics.json
+
 # Simulate inbound message processing and print reasoning traces
 bun run cli simulate "Can I get pricing for the enterprise tier?"
 
