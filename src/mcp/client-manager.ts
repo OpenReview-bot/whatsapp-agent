@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -58,6 +60,33 @@ function toReadableStream(body: AsyncIterable<Uint8Array> | null): ReadableStrea
     }
   });
 }
+
+/**
+ * The pinned sender hands back the raw wire bytes, so a compressed body must be decoded here
+ * before the SDK parses JSON or SSE from it (fetch used to do this). Only the single codings
+ * fetch itself decodes are accepted; anything else fails closed instead of reaching the parser
+ * as opaque bytes. Cancelling the decoded stream also tears down the source body.
+ */
+function decodeContentEncoding(
+  body: AsyncIterable<Uint8Array> | null,
+  contentEncoding: string | null | undefined,
+): AsyncIterable<Uint8Array> | null {
+  const coding = (contentEncoding ?? '').trim().toLowerCase();
+  if (!body || coding === '' || coding === 'identity') return body;
+  const factory = coding === 'gzip' || coding === 'x-gzip' ? createGunzip
+    : coding === 'deflate' ? createInflate
+    : coding === 'br' ? createBrotliDecompress
+    : null;
+  if (!factory) throw new TypeError(`MCP endpoint used an unsupported Content-Encoding: ${coding.slice(0, 40)}`);
+  const source = Readable.from(body, { objectMode: false });
+  const decoder = factory();
+  source.on('error', (err) => decoder.destroy(err));
+  decoder.on('close', () => source.destroy());
+  source.pipe(decoder);
+  return decoder;
+}
+
+const DECODED_HEADERS_DROPPED = new Set(['content-encoding', 'content-length']);
 
 function hostOfUrl(rawUrl: string): string {
   try {
@@ -121,10 +150,25 @@ export function createMcpGuardedFetch(options: McpGuardedFetchOptions = {}): typ
 
     const nullBody = NULL_BODY_STATUSES.has(response.status);
     if (nullBody) await discardBody(response.body);
-    return new Response(nullBody ? null : toReadableStream(response.body), {
+    const contentEncoding = response.headers.get('content-encoding');
+    let decoded: AsyncIterable<Uint8Array> | null = null;
+    if (!nullBody) {
+      try {
+        decoded = decodeContentEncoding(response.body, contentEncoding);
+      } catch (err) {
+        await discardBody(response.body);
+        throw err;
+      }
+    }
+    const encoded = !nullBody && decoded !== response.body;
+    return new Response(nullBody ? null : toReadableStream(decoded), {
       status: response.status,
       statusText: response.statusText ?? '',
-      headers: response.headerEntries ? response.headerEntries.map(([name, value]): [string, string] => [name, value]) : undefined
+      headers: response.headerEntries
+        ? response.headerEntries
+          .filter(([name]) => !encoded || !DECODED_HEADERS_DROPPED.has(name.toLowerCase()))
+          .map(([name, value]): [string, string] => [name, value])
+        : undefined
     });
   };
   return guarded;
@@ -262,6 +306,8 @@ export interface McpClientManagerOptions {
 const DEFAULT_CONFIG_PATH = './config/mcp-clients.json';
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_TOOL_TIMEOUT_MS = 15_000;
+/** Smallest cap that still fits the truncation marker plus some content. */
+const MIN_TOOL_OUTPUT_MAX_BYTES = 1_024;
 const DEFAULT_TOOL_OUTPUT_MAX_BYTES = 65_536;
 const SENSITIVE_KEY_RE = /(token|secret|key|auth|password|bearer|cookie|credential)/i;
 
@@ -440,14 +486,19 @@ function capToolContent(content: unknown, maxBytes: number): CappedContent {
   return { content: capped, truncated: true, outputBytes };
 }
 
+/** Result keys the agent reads; everything else (`_meta`, extension fields) is optional. */
+const RESULT_CORE_KEYS = new Set(['content', 'structuredContent', 'isError']);
+
 function capToolResult(rawResult: unknown, maxBytes: number): { content: unknown; rawResult: unknown; truncated: boolean; outputBytes: number } {
   const rawContent = isRecord(rawResult) ? (rawResult.content ?? rawResult) : rawResult;
   const capped = capToolContent(rawContent, maxBytes);
   if (!isRecord(rawResult)) {
     return { content: capped.content, rawResult: capped.truncated ? capped.content : rawResult, truncated: capped.truncated, outputBytes: capped.outputBytes };
   }
+  const outputBytes = serializedBytes(rawResult);
   let truncated = capped.truncated;
-  const nextRaw: Record<string, unknown> = { ...rawResult, content: capped.content };
+  let content = capped.content;
+  let nextRaw: Record<string, unknown> = { ...rawResult, content };
   if (rawResult.structuredContent !== undefined && serializedBytes(rawResult.structuredContent) > maxBytes) {
     nextRaw.structuredContent = {
       truncated: true,
@@ -456,7 +507,28 @@ function capToolResult(rawResult: unknown, maxBytes: number): { content: unknown
     };
     truncated = true;
   }
-  return { content: capped.content, rawResult: nextRaw, truncated, outputBytes: capped.outputBytes };
+  // The bound covers the whole returned result, not only `content`: oversized `_meta` or
+  // extension fields would otherwise ride along uncapped.
+  if (serializedBytes(nextRaw) > maxBytes) {
+    const dropped = Object.keys(nextRaw).filter((key) => !RESULT_CORE_KEYS.has(key));
+    const kept: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(nextRaw)) if (RESULT_CORE_KEYS.has(key)) kept[key] = value;
+    if (dropped.length > 0) {
+      kept['_meta'] = { truncated: true, note: 'result metadata exceeded the MCP tool output cap and was omitted' };
+    }
+    const alreadyNoted = isRecord(kept.structuredContent) && kept.structuredContent.truncated === true;
+    if (serializedBytes(kept) > maxBytes && kept.structuredContent !== undefined && !alreadyNoted) {
+      kept.structuredContent = { truncated: true, note: 'structuredContent was omitted to fit the MCP tool output cap' };
+    }
+    const envelopeBytes = serializedBytes({ ...kept, content: [] });
+    if (serializedBytes(kept) > maxBytes) {
+      content = capToolContent(rawContent, Math.max(MIN_TOOL_OUTPUT_MAX_BYTES / 2, maxBytes - envelopeBytes)).content;
+      kept.content = content;
+    }
+    nextRaw = kept;
+    truncated = true;
+  }
+  return { content, rawResult: nextRaw, truncated, outputBytes: truncated ? Math.max(outputBytes, capped.outputBytes) : capped.outputBytes };
 }
 
 export class McpClientManager {
@@ -500,7 +572,9 @@ export class McpClientManager {
     this.dnsLookupImpl = options.dnsLookupImpl;
     this.guardedFetch = createMcpGuardedFetch({ dnsLookupImpl: options.dnsLookupImpl, senderImpl: options.senderImpl });
     const envCap = Number(this.env.MCP_TOOL_OUTPUT_MAX_BYTES);
-    this.toolOutputMaxBytes = options.toolOutputMaxBytes ?? (Number.isInteger(envCap) && envCap > 0 ? envCap : DEFAULT_TOOL_OUTPUT_MAX_BYTES);
+    const requestedCap = options.toolOutputMaxBytes ?? (Number.isInteger(envCap) && envCap > 0 ? envCap : DEFAULT_TOOL_OUTPUT_MAX_BYTES);
+    // Below the floor the truncation marker alone would not fit, so the cap could not hold.
+    this.toolOutputMaxBytes = Math.max(MIN_TOOL_OUTPUT_MAX_BYTES, requestedCap);
     this.log =
       options.log ??
       ((level, msg) => {

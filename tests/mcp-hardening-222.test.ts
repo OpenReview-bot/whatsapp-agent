@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CircuitBreaker } from '../src/funnel/circuit-breaker';
 import {
@@ -73,8 +74,8 @@ async function managerWithTools() {
   return { manager, client };
 }
 
-async function managerReturning(content: unknown, options: { toolOutputMaxBytes?: number } = {}) {
-  const client = fakeClient([{ name: 'big_read', annotations: { readOnlyHint: true } }], async () => ({ content }));
+async function managerReturning(content: unknown, options: { toolOutputMaxBytes?: number } = {}, extra: Record<string, unknown> = {}) {
+  const client = fakeClient([{ name: 'big_read', annotations: { readOnlyHint: true } }], async () => ({ content, ...extra }));
   const manager = new McpClientManager({
     config: { servers: [{ name: 'srv', transport: 'stdio', command: 'unused' }] },
     clientFactory: () => client,
@@ -328,5 +329,94 @@ describe('#222 guarded MCP fetch', () => {
     expect(pinnedAddresses).toEqual(['93.184.216.34', '93.184.216.35']);
     expect(res.headers.get('content-type')).toBe('text/event-stream');
     expect(await res.text()).toBe('event: message\ndata: {}\n\n');
+  });
+
+  for (const [coding, compress] of [['gzip', gzipSync], ['deflate', deflateSync], ['br', brotliCompressSync]] as const) {
+    test(`a ${coding}-encoded JSON body is decoded before the SDK parses it`, async () => {
+      const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } });
+      const guardedFetch = createMcpGuardedFetch({
+        dnsLookupImpl: async () => ['93.184.216.34'],
+        senderImpl: async () => senderResponse({
+          headers: { get: (name) => (name.toLowerCase() === 'content-encoding' ? coding : null) },
+          body: (async function* () { yield new Uint8Array(compress(Buffer.from(payload))); })(),
+          headerEntries: [['content-type', 'application/json'], ['content-encoding', coding], ['content-length', '999']],
+        })
+      });
+      const res = await guardedFetch('https://mcp.example.test/mcp', { method: 'POST', body: '{}' });
+      expect(await res.json()).toEqual({ jsonrpc: '2.0', id: 1, result: { ok: true } });
+      expect(res.headers.get('content-encoding')).toBeNull();
+      expect(res.headers.get('content-length')).toBeNull();
+    });
+  }
+
+  test('a gzip-encoded SSE stream decodes chunk by chunk', async () => {
+    const compressed = gzipSync(Buffer.from('event: message\ndata: {}\n\n'));
+    const guardedFetch = createMcpGuardedFetch({
+      dnsLookupImpl: async () => ['93.184.216.34'],
+      senderImpl: async () => senderResponse({
+        headers: { get: (name) => (name.toLowerCase() === 'content-encoding' ? 'gzip' : null) },
+        body: (async function* () {
+          yield new Uint8Array(compressed.subarray(0, 7));
+          yield new Uint8Array(compressed.subarray(7));
+        })(),
+        headerEntries: [['content-type', 'text/event-stream'], ['content-encoding', 'gzip']],
+      })
+    });
+    const res = await guardedFetch('https://mcp.example.test/sse');
+    expect(await res.text()).toBe('event: message\ndata: {}\n\n');
+  });
+
+  test('an unsupported Content-Encoding fails closed instead of reaching the parser', async () => {
+    const guardedFetch = createMcpGuardedFetch({
+      dnsLookupImpl: async () => ['93.184.216.34'],
+      senderImpl: async () => senderResponse({
+        headers: { get: (name) => (name.toLowerCase() === 'content-encoding' ? 'zstd' : null) },
+        body: (async function* () { yield new Uint8Array([1, 2, 3]); })(),
+      })
+    });
+    expect((await rejection(guardedFetch('https://mcp.example.test/mcp', { method: 'POST', body: '{}' }))).message).toMatch(/Content-Encoding/);
+  });
+});
+
+describe('#222 MCP output cap covers the whole result', () => {
+  test('oversized _meta is omitted so the returned result stays within the cap', async () => {
+    const manager = await managerReturning([{ type: 'text', text: 'small' }], { toolOutputMaxBytes: 4_096 }, {
+      _meta: { padding: 'x'.repeat(200_000) },
+    });
+    const result = await manager.callTool('srv__big_read', {});
+    expect(result.truncated).toBe(true);
+    expect(JSON.stringify(result.rawResult).length).toBeLessThanOrEqual(4_096);
+    expect(JSON.stringify(result.rawResult)).toContain('small');
+  });
+
+  test('a cap below the marker floor is raised to the floor so the bound still holds', async () => {
+    const manager = await managerReturning([{ type: 'text', text: 'z'.repeat(50_000) }], { toolOutputMaxBytes: 64 });
+    const result = await manager.callTool('srv__big_read', {});
+    expect(result.truncated).toBe(true);
+    expect(result.outputCapBytes).toBe(1_024);
+    expect(JSON.stringify(result.content).length).toBeLessThanOrEqual(1_024);
+  });
+});
+
+describe('#222 breaker probe lease belongs to the call that claimed it', () => {
+  test('a CLOSED-path call settling during a HALF_OPEN probe does not free the probe slot', async () => {
+    const breaker = new CircuitBreaker({ targetId: 'lease', failureThreshold: 1, cooldownMs: 30 });
+    let releaseSlow: (() => void) | undefined;
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
+    // Admitted while CLOSED; it settles later with a hedge cancellation (no failure recorded).
+    const { HedgedRequestCancelled } = await import('../src/funnel/circuit-breaker');
+    const slow = breaker.execute(async () => { await slowGate; throw new HedgedRequestCancelled(); }).catch(() => undefined);
+    expect((await rejection(breaker.execute(async () => { throw new Error('down'); }))).message).toBe('down');
+    await sleep(40);
+    expect(breaker.getState()).toBe('HALF_OPEN');
+    let releaseProbe: (() => void) | undefined;
+    const probeGate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+    const probe = breaker.execute(async () => { await probeGate; return 'recovered'; });
+    releaseSlow?.();
+    await slow;
+    // The probe is still pending, so a second caller must still be refused.
+    expect((await rejection(breaker.execute(async () => 'second'))).message).toMatch(/probe|HALF_OPEN/i);
+    releaseProbe?.();
+    expect(await probe).toBe('recovered');
   });
 });

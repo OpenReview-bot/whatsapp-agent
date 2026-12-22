@@ -53,6 +53,9 @@ export class CircuitBreaker {
       const remaining = this.lastFailureTime ? Math.max(0, this.cooldownMs - (Date.now() - this.lastFailureTime)) : this.cooldownMs;
       throw new Error(`Circuit breaker OPEN for target '${this.targetId}'. Cooldown remaining: ${remaining}ms`);
     }
+    // Only the invocation that claimed the probe lease may release it: a CLOSED-path call or a
+    // cancelled hedge sibling settling later must not free a probe that is still pending.
+    let ownsProbeLease = false;
     if (state === 'HALF_OPEN') {
       // Single-probe lease: check-and-set is synchronous before any await,
       // so concurrent callers cannot both claim the probe slot.
@@ -60,6 +63,7 @@ export class CircuitBreaker {
         throw new Error(`Circuit breaker HALF_OPEN for target '${this.targetId}': probe already in flight`);
       }
       this.probeInFlight = true;
+      ownsProbeLease = true;
     }
 
     this.totalCalls++;
@@ -71,7 +75,7 @@ export class CircuitBreaker {
       if (!(err instanceof HedgedRequestCancelled)) this.recordFailure();
       throw err;
     } finally {
-      this.probeInFlight = false;
+      if (ownsProbeLease) this.probeInFlight = false;
     }
   }
 
