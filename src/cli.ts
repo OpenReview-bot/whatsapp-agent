@@ -36,6 +36,7 @@ import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
 import { pairRefusal, probeOwner } from './observability/owner-probe';
+import { runCrashDrill } from './persistence/crash-drill';
 import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
 import { FastDecisionRunner } from './ai/fast-decision/runner';
@@ -878,13 +879,13 @@ async function archiveCommand(argv: string[]) {
   }
 }
 
-/** #226: install, upgrade and rollback drills on throwaway directories. */
+/** #226: install, upgrade and rollback drills on throwaway directories; #202: the crash drill. */
 async function drillsCommand(flags: string[]) {
-  const names: DrillName[] = ['clean-install', 'upgrade', 'rollback'];
+  const names: DrillName[] = ['clean-install', 'upgrade', 'rollback', 'crash'];
   const requested = flags.find((flag) => !flag.startsWith('--')) ?? 'all';
   const selected = requested === 'all' ? names : names.filter((name) => name === requested);
   if (selected.length === 0) {
-    console.log('Usage: bun run cli drills [clean-install|upgrade|rollback|all] [--keep]');
+    console.log('Usage: bun run cli drills [clean-install|upgrade|rollback|crash|all] [--keep]');
     process.exitCode = 1;
     return;
   }
@@ -893,6 +894,7 @@ async function drillsCommand(flags: string[]) {
     'clean-install': runCleanInstallDrill,
     upgrade: runUpgradeDrill,
     rollback: runRollbackDrill,
+    crash: runCrashDrill,
   } as const;
   let failed = false;
   for (const name of selected) {
@@ -1020,8 +1022,8 @@ Usage:
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory
-  bun run cli drills [clean-install|upgrade|rollback|all] [--keep]
-                                     Prove clean install, upgrade and rollback on throwaway data
+  bun run cli drills [clean-install|upgrade|rollback|crash|all] [--keep]
+                                     Prove clean install, upgrade, rollback and crash recovery on throwaway data
   bun run cli contact export <phone> [--out <file>]
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes

@@ -48,7 +48,7 @@ import {
 import { readSchemaVersions, runMigrations, type SqliteMigration } from './sqlite/migrations';
 import { bootRuntimeProbe } from './supported-versions';
 
-export type DrillName = 'clean-install' | 'upgrade' | 'rollback';
+export type DrillName = 'clean-install' | 'upgrade' | 'rollback' | 'crash';
 
 export interface DrillStep {
   name: string;
@@ -235,7 +235,7 @@ function combinedDigest(digest: DataDirDigest): string {
   return `${digest.schema}:${digest.content}`;
 }
 
-function integrityOk(db: Database): boolean {
+export function integrityOk(db: Database): boolean {
   const rows = db.query<Record<string, unknown>, []>('PRAGMA integrity_check').all();
   return rows.length > 0 && rows.every((row) => Object.values(row)[0] === 'ok');
 }
@@ -296,7 +296,7 @@ async function defaultDoctorPreflight(dataDir: string): Promise<{ failures: numb
 }
 
 /** Plants the canaries where real secrets live: the WhatsApp session credentials. */
-function plantCanaries(dataDir: string, canaries: readonly string[]): void {
+export function plantCanaries(dataDir: string, canaries: readonly string[]): void {
   const sessionDir = join(dataDir, DATA_DIRECTORIES.session.dir);
   mkdirSync(sessionDir, { recursive: true });
   const credsPath = join(sessionDir, 'creds.json');
@@ -304,7 +304,7 @@ function plantCanaries(dataDir: string, canaries: readonly string[]): void {
   chmodSync(credsPath, 0o600);
 }
 
-class DrillRun {
+export class DrillRun {
   readonly steps: DrillStep[] = [];
   readonly digests: Record<string, string> = {};
   readonly surfaces: Record<string, string> = {};
@@ -365,7 +365,7 @@ export function formatDrillReport(report: DrillReport): string {
   return lines.join('\n');
 }
 
-interface ResolvedOptions {
+export interface ResolvedOptions {
   workDir: string;
   autoWorkDir: boolean;
   keep: boolean;
@@ -376,7 +376,7 @@ interface ResolvedOptions {
   runtimeBoot: NonNullable<DrillOptions['runtimeBoot']>;
 }
 
-function resolveOptions(options: DrillOptions): ResolvedOptions {
+export function resolveOptions(options: DrillOptions): ResolvedOptions {
   return {
     workDir: options.workDir ?? mkdtempSync(join(tmpdir(), 'wa-drill-')),
     autoWorkDir: options.workDir === undefined,
@@ -389,7 +389,7 @@ function resolveOptions(options: DrillOptions): ResolvedOptions {
   };
 }
 
-function cleanup(resolved: ResolvedOptions): void {
+export function cleanup(resolved: ResolvedOptions): void {
   if (resolved.autoWorkDir && !resolved.keep) rmSync(resolved.workDir, { recursive: true, force: true });
 }
 
