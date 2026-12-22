@@ -273,7 +273,10 @@ describe('meta accept-before-ack with archive', () => {
     ] }));
     expect((await client.handleWebhookPost(signedRequest(body))).status).toBe(200);
     const row = must(store.list(10)[0], 'archived row');
-    expect(row.status).not.toBe('error');
+    // Scheduled for its first retry: not processed, not dead, not parked as error.
+    expect(row.status).toBe('accepted');
+    expect(row.attempts).toBe(1);
+    expect(row.nextAttemptAt).toBe(fixedNow + must(nextRetryDelayMs(ARCHIVE_RETRY_LADDER_MS, 1), 'first retry delay'));
   });
 
   test('distinguishes a live delivery from an archive retry for transport liveness', async () => {
