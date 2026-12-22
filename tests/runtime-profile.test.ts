@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { resolveRuntimeProfile } from '../src/runtime-profile';
+import { capabilityMatrix, resolveRuntimeProfile } from '../src/runtime-profile';
+import { dataFilePath } from '../src/persistence/sqlite/data-files';
 import { createFableWhatsAppAgent } from '../src/index';
 
 const dirs: string[] = [];
@@ -99,5 +100,22 @@ describe('WA-023 profiled bootstrap', () => {
     expect(reflection?.enabled).toBe(false);
     const transport = matrix.find((r) => r.capability === 'transport:baileys');
     expect(transport?.enabled).toBe(true);
+  }, 15_000);
+});
+
+describe('#261 lab modules follow the profile', () => {
+  it('reports lab modules on in FULL and off in CORE_MINIMAL', () => {
+    expect(resolveRuntimeProfile('FULL')).toMatchObject({ labJepaWorldModel: true, labRsiLoop: true });
+    expect(resolveRuntimeProfile('CORE_MINIMAL')).toMatchObject({ labJepaWorldModel: false, labRsiLoop: false });
+    const minimal = capabilityMatrix(resolveRuntimeProfile('CORE_MINIMAL'), 'baileys');
+    expect(minimal.find((row) => row.capability === 'lab:jepa-world-model')?.enabled).toBe(false);
+    expect(minimal.find((row) => row.capability === 'lab:rsi-loop')?.enabled).toBe(false);
+  });
+
+  it('CORE_MINIMAL never opens the RSI ledger file', async () => {
+    const dataDir = tmp();
+    const agent = await createFableWhatsAppAgent({ dataDir, autoConnect: false, transport: 'baileys', runtimeProfile: 'CORE_MINIMAL' });
+    expect(existsSync(dataFilePath('rsiLedger', dataDir))).toBe(false);
+    expect(agent.capabilityMatrix.find((row) => row.capability === 'lab:rsi-loop')?.enabled).toBe(false);
   }, 15_000);
 });

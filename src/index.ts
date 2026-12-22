@@ -439,20 +439,21 @@ export async function createFableWhatsAppAgent(options: {
   });
   await dualMemoryManager.hydrateFromPersistence();
 
-  const rsiLedger = new RsiLedger({
-    dbPath: dataFilePath('rsiLedger', dataDir)
-  });
+  // #261: JEPA and the RSI loop are lab modules, built only when the profile
+  // enables them; the moderator, proactive coordinator and reflection engine
+  // already run without them.
+  const rsiLedger = runtimeProfile.labJepaWorldModel || runtimeProfile.labRsiLoop
+    ? new RsiLedger({ dbPath: dataFilePath('rsiLedger', dataDir) })
+    : undefined;
   const proactiveIntelligenceStore = new ProactiveIntelligenceStore({
     dbPath: dataFilePath('proactiveIntelligence', dataDir)
   });
-  const jepaWorldModel = new JepaWorldModel({
-    initialWeights: rsiLedger.loadWorldWeights(learningBrandId)
-  });
-  const rsiOrchestrator = new RsiCycleOrchestrator({
-    worldModel: jepaWorldModel,
-    memoryManager: dualMemoryManager,
-    ledger: rsiLedger
-  });
+  const jepaWorldModel = runtimeProfile.labJepaWorldModel && rsiLedger
+    ? new JepaWorldModel({ initialWeights: rsiLedger.loadWorldWeights(learningBrandId) })
+    : undefined;
+  const rsiOrchestrator = runtimeProfile.labRsiLoop && jepaWorldModel && rsiLedger
+    ? new RsiCycleOrchestrator({ worldModel: jepaWorldModel, memoryManager: dualMemoryManager, ledger: rsiLedger })
+    : undefined;
 
   // WA-023: reflection owns a periodic sweep timer; construct it only when the profile
   // enables the capability so CORE_MINIMAL boots with no reflection timers or workers.
@@ -4013,7 +4014,7 @@ export async function createFableWhatsAppAgent(options: {
     attributionStore?.close();
     memoryStore.close();
     proactiveIntelligenceStore.close();
-    rsiLedger.close();
+    rsiLedger?.close();
     shadowIngress?.close();
     participantAuthorization?.close();
     host?.close();
@@ -4059,7 +4060,7 @@ export async function createFableWhatsAppAgent(options: {
     attributionStore?.close();
     memoryStore.close();
     proactiveIntelligenceStore.close();
-    rsiLedger.close();
+    rsiLedger?.close();
     shadowIngress?.close();
     participantAuthorization?.close();
     host?.close();

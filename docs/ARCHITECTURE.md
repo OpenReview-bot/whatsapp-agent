@@ -236,6 +236,23 @@ stateDiagram-v2
 
 ---
 
+## 7a. Module Classification: Core vs Lab (#261)
+
+Every module that once looked experimental has a class. **Core** modules are product: they run in every profile the feature belongs to and are documented as such. **Lab** modules are built only when their runtime-profile flag is on (`src/runtime-profile.ts`), are reported in the capability matrix as `lab:*` rows, and switch off by default once a behaviour-parity measurement shows the product does not depend on them.
+
+| Module | Class | Why | Runtime switch |
+|---|---|---|---|
+| `enterprise-memory` | Core | `memory-store.ts` reads through it; the agent's memory depends on it. | always on |
+| `task-switch-engine` | Core | Backs team consensus, the capabilities API and the MCP team tools. | always on |
+| `ruflo-harness-tools` | Core | The `team.consensus_*` harness tools are the consensus engine's entry points (#296). | always on |
+| `key-transparency` | Core (security) | Audit surface; security tooling is never off by default. | always on |
+| `jepa-world-model` | Lab | Wired into the moderator, proactive coordinator and RSI loop; all three already run without it. | `labJepaWorldModel` (FULL on, CORE_MINIMAL off) |
+| `rsi-loop` + `rsi-ledger` | Lab | Self-improvement cycle with its own SQLite file; consumed only by the reflection engine. | `labRsiLoop` (needs JEPA; FULL on, CORE_MINIMAL off) |
+| `mcl-pipeline` | Lab | Runs inside the reflection worker, which is already profile-gated (`reflectionEnabled`). | via `reflectionEnabled` |
+| `ai-traffic-radar` | Lab | Inspects `/start*` and `/lp/*`, which are opt-in since #265; the in-memory radar stays for the ops security routes. | follows #265 |
+
+FULL keeps JEPA and RSI on until each module's parity tests land; flipping their FULL default is a separate change per module. Lab modules are excluded from the Commercial Edition build.
+
 ## 8. Architectural Gaps & Enterprise SaaS Consolidation Blueprint
 
 While the underlying engines are production-grade, organic feature growth introduced **disconnected islands, duplicate auth walls, and unwired triggers**. The table below maps the verified current state to the target Enterprise SaaS consolidation:

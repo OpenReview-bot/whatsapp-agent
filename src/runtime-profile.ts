@@ -17,12 +17,26 @@ export interface RuntimeProfileConfig {
   readonly funnelEnabled: boolean;
   readonly voiceEnabled: boolean;
   readonly proactiveEnabled: boolean;
+  /**
+   * #261: lab modules (classified in docs/ARCHITECTURE.md). Each is
+   * constructed only when its flag is on. FULL keeps them on until the
+   * behaviour-parity measurement for that module lands; CORE_MINIMAL never
+   * builds them.
+   */
+  readonly labJepaWorldModel: boolean;
+  readonly labRsiLoop: boolean;
   baileysWrapperEnabled(transport: TransportMode): boolean;
 }
 
 const DEFS: Record<RuntimeProfileName, Omit<RuntimeProfileConfig, 'name' | 'baileysWrapperEnabled'>> = {
-  FULL: { reflectionEnabled: true, funnelEnabled: true, voiceEnabled: true, proactiveEnabled: true },
-  CORE_MINIMAL: { reflectionEnabled: false, funnelEnabled: false, voiceEnabled: false, proactiveEnabled: false }
+  FULL: {
+    reflectionEnabled: true, funnelEnabled: true, voiceEnabled: true, proactiveEnabled: true,
+    labJepaWorldModel: true, labRsiLoop: true,
+  },
+  CORE_MINIMAL: {
+    reflectionEnabled: false, funnelEnabled: false, voiceEnabled: false, proactiveEnabled: false,
+    labJepaWorldModel: false, labRsiLoop: false,
+  }
 };
 
 export function resolveRuntimeProfile(input?: string): RuntimeProfileConfig {
@@ -79,6 +93,18 @@ export function capabilityMatrix(profile: RuntimeProfileConfig, transport: Trans
       capability: 'proactive',
       enabled: profile.proactiveEnabled,
       reason: profile.proactiveEnabled ? 'enabled by profile' : `disabled in ${profile.name} profile`
+    },
+    // #261: lab modules are reported so operators see exactly what runs.
+    {
+      capability: 'lab:jepa-world-model',
+      enabled: profile.labJepaWorldModel,
+      reason: profile.labJepaWorldModel ? 'lab module enabled by profile' : `lab module off in ${profile.name} profile`
+    },
+    {
+      capability: 'lab:rsi-loop',
+      enabled: profile.labRsiLoop && profile.labJepaWorldModel,
+      reason: !profile.labRsiLoop ? `lab module off in ${profile.name} profile`
+        : profile.labJepaWorldModel ? 'lab module enabled by profile' : 'needs lab:jepa-world-model'
     },
     // WA-024: per-transport feature rows so the UI and operators never assume
     // feature parity the active transport does not have.
