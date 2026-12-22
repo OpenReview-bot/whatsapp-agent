@@ -37,6 +37,8 @@ function metaExplanationOf(error: unknown): MetaErrorExplanation | undefined {
 
 const draftSplitter = new MessageSplitter();
 const SENT_RESULT_STATES = new Set(['accepted', 'delivered', 'read']);
+/** #211: how long a send waits when an opt-out record could not answer. */
+const CONSENT_UNKNOWN_RETRY_MS = 60_000;
 /** Later bubbles of a split draft carry `<draftId>:part-N-of-M`; the draft itself is the prefix. */
 const draftIdOf = (sourceId: string) => sourceId.replace(/:part-\d+-of-\d+$/, '');
 
@@ -330,6 +332,12 @@ export class SendIntentService {
     outboundGate?: OutboundGate;
     /** #493: onWhatsApp verification gate; absent keeps dispatch unchanged. */
     verification?: WhatsAppVerificationService;
+    /**
+     * #211: one consent seam over the existing opt-out records, rechecked at
+     * dispatch for automated proactive sends. `unknown` (a record that could
+     * not answer) defers; absent keeps dispatch unchanged.
+     */
+    consent?: (chatId: string) => 'clear' | 'suppressed' | 'unknown';
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
     /** #496: live customer-typing probe (Baileys presence); absent on transports without presence. */
     customerTyping?: (chatId: string) => boolean;
@@ -1126,6 +1134,21 @@ export class SendIntentService {
         });
       }
     }
+    // #211: consent is rechecked at dispatch, after the verification gate.
+    // A customer who opted out after this send was queued is never messaged
+    // by an automated proactive send; the intent fails with a typed reason.
+    // An opt-out record that cannot answer defers instead of clearing.
+    const consentDecision = this.consentDecision(current);
+    if (consentDecision === 'suppressed') {
+      const stopped = ledger.failQueued(id, 'consent_revoked', now);
+      if (stopped) this.notify(stopped);
+      return this.result(stopped ?? this.requireIntent(id));
+    }
+    if (consentDecision === 'unknown') {
+      const held = ledger.holdQueued(id, 'consent_unknown', now + CONSENT_UNKNOWN_RETRY_MS, now);
+      if (held) this.notify(held);
+      return this.result(held ?? this.requireIntent(id));
+    }
     // #496: hold composition while the customer is typing. The deferral may
     // spend the sampled budget first and extend past the deadline by at most
     // the persisted cap, so a stuck presence can never stall the reply; the
@@ -1876,6 +1899,24 @@ export class SendIntentService {
     if (!result) return { created: false };
     if (SENT_RESULT_STATES.has(result.intent.state)) this.options.memoryStore.updateDraftStatus(draftId, 'sent');
     return { created: true, result };
+  }
+
+  /**
+   * #211: which sends the consent gate covers. Exempt by name: replies to the
+   * customer's own message, owner-composed sends (UI, drafts), team sends,
+   * and transactional reminders (governed by their own STOP handling).
+   */
+  private consentDecision(intent: SendIntent): 'clear' | 'suppressed' | 'unknown' | 'exempt' {
+    const consent = this.options.consent;
+    if (!consent) return 'exempt';
+    if (intent.sourceKind === 'team' || intent.sourceKind === 'ui' || intent.sourceKind === 'draft') return 'exempt';
+    if (intent.transactional || intent.actionKind === 'status') return 'exempt';
+    if (classifySendClass(intent) !== 'initiated') return 'exempt';
+    try {
+      return consent(intent.chatId);
+    } catch {
+      return 'unknown';
+    }
   }
 
   /**

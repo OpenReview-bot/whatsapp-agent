@@ -17,6 +17,11 @@ export interface CapabilityDeclaration {
   version: number;
   /** Keys the runtime must hold for the capability to be available. */
   requires: readonly CapabilityDependency[];
+  /**
+   * #204: former or alternate names that resolve to this declaration at
+   * lookup. An alias may never equal another declaration's id or alias.
+   */
+  aliases?: readonly string[];
 }
 
 export const CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
@@ -34,6 +39,44 @@ export const CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   // when the draft slot can honor its pinned single-shot contract.
   { id: 'objective_draft', version: 1, requires: ['draftGeneration'] },
 ];
+
+const CAPABILITY_ID = /^[a-z][a-z0-9_:-]{0,63}$/;
+
+/**
+ * #204: every way a registry can be ambiguous. Ids and aliases share one
+ * namespace, so a name always resolves to exactly one declaration.
+ */
+export function validateCapabilityRegistry(declarations: readonly Pick<CapabilityDeclaration, 'id' | 'version' | 'aliases'>[]): string[] {
+  const errors: string[] = [];
+  const owner = new Map<string, string>();
+  const claim = (name: string, by: string, kind: 'id' | 'alias') => {
+    if (!CAPABILITY_ID.test(name)) errors.push(`invalid ${kind} "${name}" on ${by}`);
+    const existing = owner.get(name);
+    if (existing !== undefined) errors.push(`duplicate capability name "${name}" (${kind} of ${by}, already used by ${existing})`);
+    else owner.set(name, by);
+  };
+  for (const declaration of declarations) {
+    if (!Number.isInteger(declaration.version) || declaration.version < 1) errors.push(`invalid version on ${declaration.id}`);
+    claim(declaration.id, declaration.id, 'id');
+  }
+  for (const declaration of declarations) {
+    for (const alias of declaration.aliases ?? []) claim(alias, declaration.id, 'alias');
+  }
+  return errors;
+}
+
+// Module-load check: building the resolver below throws on an ambiguous
+// registry, so a duplicate is a startup failure, never a runtime choice.
+/** #204: a lookup over a validated registry; refuses to build over an ambiguous one. */
+export function createCapabilityResolver<T extends Pick<CapabilityDeclaration, 'id' | 'version' | 'aliases'>>(declarations: readonly T[]): (name: string) => T | undefined {
+  const errors = validateCapabilityRegistry(declarations);
+  if (errors.length > 0) throw new Error(`Invalid capability registry: ${errors.join('; ')}`);
+  const byName = new Map(declarations.flatMap((declaration) => [declaration.id, ...(declaration.aliases ?? [])].map((name) => [name, declaration] as const)));
+  return (name) => byName.get(name.trim().toLowerCase());
+}
+
+/** #204: the declaration a name (id or alias) refers to, or undefined. */
+export const resolveCapability = createCapabilityResolver(CAPABILITY_DECLARATIONS);
 
 export interface CapabilityAvailability {
   id: string;

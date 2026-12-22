@@ -6,6 +6,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { capabilityMatrix, resolveRuntimeProfile, type RuntimeProfileName, type TransportMode } from '../src/runtime-profile';
 import { GeminiProvider } from '../src/ai/providers/gemini-provider';
+import { applyInventoryObservations } from './mcp-inventory-doc';
 
 type ListedTool = Awaited<ReturnType<Client['listTools']>>['tools'][number];
 type SourceInfo = {
@@ -16,6 +17,7 @@ type SourceInfo = {
 
 const repositoryRoot = new URL('../', import.meta.url);
 const artifact = new URL('docs/architecture/mcp-contract-inventory.json', repositoryRoot);
+const inventoryDoc = new URL('docs/architecture/mcp-contract-inventory.md', repositoryRoot);
 const readSource = (path: string): string => readFileSync(new URL(path, repositoryRoot), 'utf8');
 const sortedUnique = (values: Iterable<string>): string[] => [...new Set(values)].toSorted();
 const failOnInvocation = async (): Promise<never> => {
@@ -201,8 +203,15 @@ if (import.meta.main) {
   if (mode !== '--write' && mode !== '--check') throw new Error('Use --write or --check');
   const inventory = await captureMcpContractInventory();
   const content = serializeMcpContractInventory(inventory);
-  if (mode === '--write') await Bun.write(artifact, content);
-  else if (readFileSync(artifact, 'utf8') !== content) throw new Error('MCP contract inventory differs; review the change and regenerate');
+  const docText = applyInventoryObservations(readFileSync(inventoryDoc, 'utf8'), inventory);
+  if (mode === '--write') {
+    await Bun.write(artifact, content);
+    await Bun.write(inventoryDoc, docText);
+  } else if (readFileSync(artifact, 'utf8') !== content) {
+    throw new Error('MCP contract inventory differs; review the change and regenerate');
+  } else if (readFileSync(inventoryDoc, 'utf8') !== docText) {
+    throw new Error('MCP contract inventory doc is stale; run with --write');
+  }
   for (const entry of inventory.modes) console.log(entry.id + ': ' + entry.count + ' tools, ' + entry.toolListJsonBytes + ' JSON bytes');
   console.log('Unclassified effect hints: ' + inventory.gaps.unclassifiedEffectSemantics.length);
   console.log('Missing output schemas: ' + inventory.gaps.missingDeclaredOutputSchemas.length);
