@@ -71,6 +71,10 @@ Three scopes exist, and one attached session holds one of them:
   `RUNTIME_ATTACH_PAIR=1` (not together with `RUNTIME_ATTACH_WRITE`) to ask for it. `bun run cli pair` uses it
   to pair through a running agent and draws the QR in the terminal; the QR text and the code are never logged.
 
+Revoking access: every grant proof is signed with a key the gateway creates when it starts, so a restart revokes
+every write and pairing proof already handed out. To revoke the attach credential itself, change or remove
+`RUNTIME_ATTACH_TOKEN` and restart; clients holding the old token are refused with `UNAUTHENTICATED`.
+
 A write-granted client sends through the owner's own delivery path, so the send ledger still applies: the
 caller's `mutationId` is the stable key, the same key with the same payload replays the same intent, and the
 same key with a changed payload is refused. No tool outside the two lists above is reachable through the

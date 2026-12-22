@@ -398,3 +398,46 @@ it('grants pairing only through its own scope, and pairs through the owner (#201
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const okHandler = async () => new Response('{}', { headers: { 'content-type': 'application/json' } });
+
+it('a restart revokes every negotiated grant proof (#206)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-attach-revoke-'));
+  const tls = certificate(dir, 'owner');
+  const token = randomBytes(32).toString('base64url');
+  const runtimeId = randomUUID();
+  const negotiate = async (port: number) => {
+    const options = {
+      method: 'POST', tls: { ca: tls.cert },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ runtimeId, protocolVersion: 1, scope: 'runtime:attach:write' }),
+    };
+    const body: unknown = await (await fetch(`https://127.0.0.1:${port}/internal/runtime/v1/attach`, options)).json();
+    const proof = body && typeof body === 'object' ? Reflect.get(body, 'writeGrant') : undefined;
+    if (typeof proof !== 'string') throw new Error('no write grant');
+    return proof;
+  };
+  const mcpStatus = async (port: number, proof: string) => {
+    const options = {
+      method: 'POST', tls: { ca: tls.cert },
+      headers: { authorization: `Bearer ${token}`, 'x-runtime-id': runtimeId, 'x-runtime-protocol-version': '1', 'x-runtime-write-grant': proof, 'content-type': 'application/json' },
+      body: '{}',
+    };
+    return (await fetch(`https://127.0.0.1:${port}/internal/runtime/v1/mcp`, options)).status;
+  };
+  const first = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls, write: true }, () => true, okHandler);
+  let proof = '';
+  try {
+    proof = await negotiate(first.port);
+    expect(await mcpStatus(first.port, proof)).toBe(200);
+  } finally {
+    await first.stop(true);
+  }
+  const restarted = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls, write: true }, () => true, okHandler);
+  try {
+    expect(await mcpStatus(restarted.port, proof)).toBe(403);
+  } finally {
+    await restarted.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
