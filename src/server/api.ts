@@ -31,7 +31,7 @@ import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { parsedRulePreview, ruleTextContinuousIssue, ruleTextValuesIssue, rulesFromEnforcedRules } from '../domain/conditional-rules';
-import { attachRuleTraces } from '../domain/rule-trace-pairing';
+import { attachClaimGateTraces, attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONTACT_STAGES, CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
@@ -84,6 +84,7 @@ import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import { registerClaimBackfillRoutes } from './claim-backfill-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
@@ -1891,7 +1892,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);
     // #321: each sent reply carries the rule trace of the turn that produced it.
-    const withTraces = attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2));
+    const withTraces = attachClaimGateTraces(
+      attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2)),
+      deps.memoryStore.getClaimGateTraces(chatId, limit * 2)
+    );
     messages.splice(0, messages.length, ...withTraces);
     deps.memoryStore.markChatRead(chatId);
     deps.sse.broadcast('chat_updated', { chatId, unreadCount: 0 });
@@ -3537,6 +3541,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       publish: (event, data) => deps.sse.broadcast(event, data),
     });
     registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
+  }
+
+  // #320 backfill: owner-triggered historical claim-trace pairing (dry-run default).
+  if (deps.memoryStore) {
+    registerClaimBackfillRoutes(app, { memoryStore: deps.memoryStore });
   }
 
   const crmStore = typeof deps.memoryStore?.getCrmStore === 'function'

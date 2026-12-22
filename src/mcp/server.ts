@@ -1,4 +1,5 @@
 import { normalizePhoneToChatId } from '../crm/phone';
+import { attachClaimGateTraces } from '../domain/rule-trace-pairing';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
@@ -1073,7 +1074,10 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         const chatId = requiredString(args?.chatId, 'chatId');
         const limit = Number(args?.limit ?? 20);
         const asOf = parseAsOfArg(args);
-        const messages = deps.memoryStore.getMessages(chatId, limit, asOf);
+        const fetched = deps.memoryStore.getMessages(chatId, limit, asOf);
+        // #320: a sent reply carries its turn's claim-gate verdict (summary + per-claim
+        // records), so an operator reading history sees what backed each price it states.
+        const messages = attachClaimGateTraces(fetched, deps.memoryStore.getClaimGateTraces(chatId, limit * 2));
         // A historical read must not mark the chat read: the caller is
         // inspecting the past, not catching up with the present.
         if (asOf === undefined && !deps.readOnly && !deps.runtimeAttached) deps.memoryStore.markChatRead(chatId);

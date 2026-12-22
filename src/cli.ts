@@ -26,6 +26,7 @@ import {
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
 import { applyPhoneBackfill } from './crm/contact-backfill';
+import { claimBackfillStatus, runClaimGateBackfill } from './domain/claim-gate-backfill';
 import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './crm/contact-merge';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
@@ -488,6 +489,54 @@ async function contact(options: string[]) {
   }
 }
 
+/** #320 backfill: pair historical draft-held claim-gate verdicts to sent replies. */
+function claimsCommand(options: string[]) {
+  const [action] = options;
+  if (action !== 'backfill' && action !== 'backfill-status') {
+    console.log('Usage: bun run cli claims backfill [--apply --yes] [--batch N] | claims backfill-status');
+    process.exitCode = 1;
+    return;
+  }
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  try {
+    if (action === 'backfill-status') {
+      const status = claimBackfillStatus(memory);
+      console.log(JSON.stringify(status, null, 2));
+      const pending = status.pending.counts;
+      console.log(`Pending: ${pending.paired} pairable, ${pending.ambiguous} ambiguous (refused), ${pending.unpaired} unpaired, ${pending.alreadyPresent} already present.`);
+      return;
+    }
+    const apply = options.includes('--apply');
+    if (apply && !options.includes('--yes')) {
+      console.log('Backfill apply writes provable claim-gate pairings beside sent messages. Run it again with --apply --yes, or without --apply for a dry-run report.');
+      process.exitCode = 1;
+      return;
+    }
+    const batchFlag = options.indexOf('--batch');
+    const batchSize = batchFlag >= 0 ? Number(options[batchFlag + 1]) : undefined;
+    let cursor: string | undefined;
+    const totals = { paired: 0, written: 0, alreadyPresent: 0, ambiguous: 0, unpaired: 0, ineligible: 0 };
+    let report = runClaimGateBackfill(memory, { dryRun: !apply, batchSize, cursor, actor: 'cli' });
+    for (let guard = 0; guard < 10000; guard += 1) {
+      totals.paired += report.counts.paired;
+      totals.written += report.counts.written;
+      totals.alreadyPresent += report.counts.alreadyPresent;
+      totals.ambiguous += report.counts.ambiguous;
+      totals.unpaired += report.counts.unpaired;
+      totals.ineligible += report.counts.ineligible;
+      if (!apply || report.done) break;
+      cursor = report.nextCursor;
+      report = runClaimGateBackfill(memory, { dryRun: false, batchSize, cursor, actor: 'cli' });
+    }
+    console.log(JSON.stringify({ ...report, totals }, null, 2));
+    console.log(apply
+      ? `Backfill applied: ${totals.written} verdict(s) written beside sent messages, ${totals.ambiguous} ambiguous pair(s) refused, ${totals.unpaired} unpaired.`
+      : `Dry run: ${totals.paired} provable pairing(s) pending, ${totals.ambiguous} ambiguous (refused), ${totals.unpaired} unpaired, ${totals.alreadyPresent} already present.`);
+  } finally {
+    memory.close();
+  }
+}
+
 /** #417: inspect or refresh the synced Meta template lifecycle. */
 async function metaTemplatesCommand(cliArgs: string[]) {
   const dataDir = resolveDataDir();
@@ -674,6 +723,14 @@ switch (command) {
       process.exitCode = 1;
     }
     break;
+  case 'claims':
+    try {
+      claimsCommand(args);
+    } catch (error) {
+      console.error(`claims ${args[0] ?? ''} failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'backup':
   case 'restore':
     try {
@@ -750,6 +807,9 @@ Usage:
                                      Preview a contact merge; --yes applies it (audited)
   bun run cli contact backfill [--apply --yes] [--batch N]
                                      Report legacy chat ids; --apply --yes canonicalizes them
+  bun run cli claims backfill [--apply --yes] [--batch N]
+                                     Pair historical claim-gate verdicts to sent replies
+  bun run cli claims backfill-status Backfill audit ledger plus pending pairing counts
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);

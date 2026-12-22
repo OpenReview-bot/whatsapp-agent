@@ -22,6 +22,8 @@ function sourceLabel(record: ClaimEvidenceRecord, tr: Translate): string {
  */
 export function ClaimGateNote({ trace, tr }: { trace: ClaimGateTrace; tr: Translate }) {
   const records = trace.records ?? [];
+  const verified = records.filter((record) => record.verdict === 'verified').length;
+  const blocked = records.length - verified;
   if (records.length === 0) {
     if (trace.unverified.length === 0) return null;
     return (
@@ -36,6 +38,9 @@ export function ClaimGateNote({ trace, tr }: { trace: ClaimGateTrace; tr: Transl
       <strong className="wa-rule-trace-head">
         <ReceiptText size={14} aria-hidden="true" />
         {tr('ادعاءات تجارية اتفحصت في الرد ده', 'Commercial claims checked in this reply')}
+        <span className="wa-rule-trace-via">
+          {tr(`${verified} مؤكد · ${blocked} محجوب`, `${verified} verified · ${blocked} blocked`)}
+        </span>
       </strong>
       {records.map((record) => (
         <div key={`${record.kind}:${record.claim}:${record.value ?? ''}:${record.currency ?? ''}:${record.source ?? ''}`} className={`wa-rule-trace-row${record.verdict === 'unverified' ? ' is-miss' : ''}`}>

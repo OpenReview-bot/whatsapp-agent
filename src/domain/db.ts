@@ -1,7 +1,7 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
 import { isNativeChoiceReceipt } from './interactive-message';
-import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
+import { EXECUTIVE_DRAFT_PURPOSES, type ClaimBackfillRunRecord, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -433,7 +433,7 @@ function stringList(field: unknown): string[] | undefined {
   return Array.isArray(field) && field.every((entry) => typeof entry === 'string') ? field : undefined;
 }
 
-function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
+export function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
   if (!isRecord(value)) return undefined;
   const claims = stringList(value.claims);
   const unverified = stringList(value.unverified);
@@ -458,6 +458,43 @@ function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
     }
   }
   return { claims, unverified, evidence, ...(records.length > 0 ? { records } : {}) };
+}
+
+/** #320 backfill: a stored run record, read back strictly; anything malformed reads as absent. */
+export function decodeClaimBackfillRun(value: unknown): ClaimBackfillRunRecord | undefined {
+  const row = sqliteRow(value);
+  const counts = parseJson(optionalText(row, 'counts_json'));
+  if (!isRecord(counts)) return undefined;
+  const count = (key: string): number | undefined => {
+    const entry = counts[key];
+    return typeof entry === 'number' && Number.isInteger(entry) && entry >= 0 ? entry : undefined;
+  };
+  const chatsScanned = count('chatsScanned');
+  const candidates = count('candidates');
+  const paired = count('paired');
+  const written = count('written');
+  const alreadyPresent = count('alreadyPresent');
+  const ambiguous = count('ambiguous');
+  const unpaired = count('unpaired');
+  const ineligible = count('ineligible');
+  if (chatsScanned === undefined || candidates === undefined || paired === undefined || written === undefined
+    || alreadyPresent === undefined || ambiguous === undefined || unpaired === undefined || ineligible === undefined) {
+    return undefined;
+  }
+  const cursor = optionalText(row, 'cursor');
+  const nextCursor = optionalText(row, 'next_cursor');
+  return {
+    id: textColumn(row, 'id'),
+    actor: textColumn(row, 'actor'),
+    dryRun: numberColumn(row, 'dry_run') === 1,
+    startedAt: numberColumn(row, 'started_at'),
+    finishedAt: numberColumn(row, 'finished_at'),
+    batchSize: numberColumn(row, 'batch_size'),
+    ...(cursor ? { cursor } : {}),
+    ...(nextCursor ? { nextCursor } : {}),
+    done: numberColumn(row, 'done') === 1,
+    counts: { chatsScanned, candidates, paired, written, alreadyPresent, ambiguous, unpaired, ineligible },
+  };
 }
 
 /** #321: a stored rule trace, read back strictly; anything malformed reads as no trace. */
@@ -805,6 +842,41 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_windows_chat ON rule_windows(chat_id);`);
       } },
+      // #320: the claim-gate verdict of each turn, keyed like rule traces by the inbound
+      // message, so a sent reply renders its gate evidence beside the message itself and a
+      // held draft the owner later sends still shows why it held.
+      // Renumbered 14 behind v11-v13 (#584, #297, #321) at integration.
+      { version: 14, name: 'claim_gate_traces', up: (db) => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS claim_gate_traces (
+            inbound_message_id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            trace_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_claim_gate_traces_chat ON claim_gate_traces(chat_id, created_at DESC);`);
+      } },
+      // #320 backfill: the audit ledger of historical claim-trace backfill runs (counts only).
+      // Renumbered 15 at integration.
+      { version: 15, name: 'claim_backfill_runs', up: (db) => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS claim_backfill_runs (
+            id TEXT PRIMARY KEY,
+            actor TEXT NOT NULL,
+            dry_run INTEGER NOT NULL,
+            started_at INTEGER NOT NULL,
+            finished_at INTEGER NOT NULL,
+            batch_size INTEGER NOT NULL,
+            cursor TEXT,
+            next_cursor TEXT,
+            done INTEGER NOT NULL,
+            counts_json TEXT NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_claim_backfill_runs_started ON claim_backfill_runs(started_at DESC);`);
+
+      } },
     ]);
   }
 
@@ -890,6 +962,30 @@ export class SqliteStore {
       );
     `);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS claim_gate_traces (
+        inbound_message_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        trace_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_claim_gate_traces_chat ON claim_gate_traces(chat_id, created_at DESC);`);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS claim_backfill_runs (
+        id TEXT PRIMARY KEY,
+        actor TEXT NOT NULL,
+        dry_run INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER NOT NULL,
+        batch_size INTEGER NOT NULL,
+        cursor TEXT,
+        next_cursor TEXT,
+        done INTEGER NOT NULL,
+        counts_json TEXT NOT NULL
+      );
+    `);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_claim_backfill_runs_started ON claim_backfill_runs(started_at DESC);`);
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_windows (
         chat_id TEXT NOT NULL,
@@ -2117,6 +2213,97 @@ export class SqliteStore {
     return traces;
   }
 
+  // --- Claim-gate traces (#320) ---
+
+  /** Stores one turn's claim-gate verdict, keyed by the inbound message that produced it.
+   * Blocked verdicts persist too: the held draft carries its own copy, and this record is what
+   * the sent message renders if the owner approves that draft later. */
+  saveClaimGateTrace(record: { chatId: string; inboundMessageId: string; trace: ClaimGateTrace; createdAt: number }) {
+    this.db.prepare(`
+      INSERT INTO claim_gate_traces (inbound_message_id, chat_id, trace_json, created_at)
+      VALUES ($inbound_message_id, $chat_id, $trace_json, $created_at)
+      ON CONFLICT(inbound_message_id) DO UPDATE SET
+        chat_id = excluded.chat_id,
+        trace_json = excluded.trace_json,
+        created_at = excluded.created_at;
+    `).run({
+      $inbound_message_id: record.inboundMessageId,
+      $chat_id: record.chatId,
+      $trace_json: JSON.stringify(record.trace),
+      $created_at: record.createdAt
+    });
+    // Bounded per chat, like rule traces: the dashboard only ever reads recent turns.
+    this.db.prepare(`
+      DELETE FROM claim_gate_traces WHERE chat_id = $chat_id AND inbound_message_id NOT IN (
+        SELECT inbound_message_id FROM claim_gate_traces WHERE chat_id = $chat_id ORDER BY created_at DESC LIMIT 1000
+      );
+    `).run({ $chat_id: record.chatId });
+  }
+
+  /** The claim-gate verdicts for a chat's recent turns, keyed by inbound message id. */
+  getClaimGateTraces(chatId: string, limit: number = 200): Map<string, ClaimGateTrace> {
+    const rows = this.db.query('SELECT inbound_message_id, trace_json FROM claim_gate_traces WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?;')
+      .all(chatId, Math.max(1, Math.min(Math.floor(limit) || 200, 1000)));
+    const traces = new Map<string, ClaimGateTrace>();
+    for (const row of rows) {
+      const record = sqliteRow(row);
+      const trace = decodeClaimGate(parseJson(optionalText(record, 'trace_json')));
+      if (trace) traces.set(textColumn(record, 'inbound_message_id'), trace);
+    }
+    return traces;
+  }
+
+  /** #320 backfill source: every draft still carrying a claim-gate record, oldest first.
+   * Drafts whose stored gate record no longer decodes are skipped, never guessed at. */
+  listClaimGateDrafts(chatId?: string): AgentDraft[] {
+    const rows = chatId
+      ? this.db.query('SELECT * FROM drafts WHERE claim_gate IS NOT NULL AND chat_id = ? ORDER BY created_at ASC, id ASC;').all(chatId)
+      : this.db.query('SELECT * FROM drafts WHERE claim_gate IS NOT NULL ORDER BY chat_id ASC, created_at ASC, id ASC;').all();
+    return rows.map(decodeDraft).filter((draft) => draft.claimGate !== undefined);
+  }
+
+  /** #320 backfill audit: appends one run record (counts only) and bounds the ledger. */
+  recordClaimBackfillRun(record: ClaimBackfillRunRecord) {
+    this.db.prepare(`
+      INSERT INTO claim_backfill_runs (id, actor, dry_run, started_at, finished_at, batch_size, cursor, next_cursor, done, counts_json)
+      VALUES ($id, $actor, $dry_run, $started_at, $finished_at, $batch_size, $cursor, $next_cursor, $done, $counts_json)
+      ON CONFLICT(id) DO NOTHING;
+    `).run({
+      $id: record.id,
+      $actor: record.actor,
+      $dry_run: record.dryRun ? 1 : 0,
+      $started_at: record.startedAt,
+      $finished_at: record.finishedAt,
+      $batch_size: record.batchSize,
+      $cursor: record.cursor ?? null,
+      $next_cursor: record.nextCursor ?? null,
+      $done: record.done ? 1 : 0,
+      $counts_json: JSON.stringify(record.counts),
+    });
+    this.db.prepare(`
+      DELETE FROM claim_backfill_runs WHERE id NOT IN (
+        SELECT id FROM claim_backfill_runs ORDER BY started_at DESC LIMIT 200
+      );
+    `).run();
+  }
+
+  /** The most recent backfill run, when one has ever run. */
+  getLatestClaimBackfillRun(): ClaimBackfillRunRecord | undefined {
+    return this.listClaimBackfillRuns(1)[0];
+  }
+
+  /** Recent backfill runs, newest first. Malformed rows read as absent. */
+  listClaimBackfillRuns(limit: number = 20): ClaimBackfillRunRecord[] {
+    const rows = this.db.query('SELECT * FROM claim_backfill_runs ORDER BY started_at DESC LIMIT ?;')
+      .all(Math.max(1, Math.min(Math.floor(limit) || 20, 200)));
+    const runs: ClaimBackfillRunRecord[] = [];
+    for (const row of rows) {
+      const run = decodeClaimBackfillRun(row);
+      if (run) runs.push(run);
+    }
+    return runs;
+  }
+
   // --- Continuous rule windows (#321) ---
 
   /** This chat's open continuous-rule windows, keyed by rule id. */
@@ -2566,6 +2753,8 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
@@ -2594,6 +2783,7 @@ export class SqliteStore {
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
         ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
+        ['rule_traces', 'chat_id'], ['claim_gate_traces', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -2848,6 +3038,8 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare(
         `UPDATE chats SET last_message = '', last_timestamp = ?, unread_count = 0,
            conversation_status = 'open', status_changed_at = NULL, resolved_at = NULL, reopened_at = NULL,

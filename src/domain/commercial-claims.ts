@@ -505,3 +505,38 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
   for (const commitment of commitmentBacking.keys()) evidenceLabels.push(`${commitment} allowed`);
   return { claims, unverified, records, evidence: evidenceLabels };
 }
+
+/** #320: the one-line verdict a surface shows beside a sent reply: how many claims the evidence
+ * held, how many it blocked, which kinds of evidence backed the held ones, and whether a bundle
+ * total composed atomically (a `bundle:` record exists only when every named line documented). */
+export interface ClaimGateSummary {
+  verified: number;
+  blocked: number;
+  evidenceKinds: string[];
+  bundleAtomic: boolean;
+}
+
+export function summarizeClaimGate(trace: ClaimGateTrace): ClaimGateSummary {
+  const records = trace.records ?? [];
+  if (records.length === 0) {
+    return {
+      verified: trace.claims.length - trace.unverified.length,
+      blocked: trace.unverified.length,
+      evidenceKinds: [],
+      bundleAtomic: false,
+    };
+  }
+  const kinds = new Set<string>();
+  let verified = 0;
+  let blocked = 0;
+  for (const record of records) {
+    if (record.verdict === 'verified') {
+      verified += 1;
+      const kind = (record.source ?? '').split(':')[0];
+      if (kind) kinds.add(kind);
+    } else {
+      blocked += 1;
+    }
+  }
+  return { verified, blocked, evidenceKinds: [...kinds].toSorted(), bundleAtomic: kinds.has('bundle') };
+}

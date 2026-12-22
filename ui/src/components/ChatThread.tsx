@@ -3,6 +3,7 @@ import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, F
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { RuleTraceNote } from './RuleTraceNote';
+import { ClaimGateNote } from './ClaimGateNote';
 import { InteractiveComposer } from './InteractiveComposer';
 import { GroupMetadataCard } from './GroupMetadataCard';
 import { canComposeInteractive } from '../lib/interactive-composer';
@@ -597,6 +598,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                     </div>
                   )}
                   {isOutbound && message.ruleTrace && <RuleTraceNote trace={message.ruleTrace} tr={tr} />}
+                  {isOutbound && message.claimGate && <ClaimGateNote trace={message.claimGate} tr={tr} />}
                   <div className="wa-message-meta">
                     {message.editedAt !== undefined && message.deletedAt === undefined && (
                       <span className="wa-edited-marker">{tr('معدّلة', 'edited')}</span>

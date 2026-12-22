@@ -1859,6 +1859,22 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       }
     }
 
+    // #320: the claim-gate verdict is stored beside the turn the same way, so the sent reply
+    // renders its gate evidence next to the message; a blocked verdict persists too, because
+    // the draft it held may be approved and sent later. A failed write never blocks the reply.
+    if (!options.dryRun && parsedDecision.claimGate && parsedDecision.claimGate.claims.length > 0) {
+      try {
+        this.memoryStore.saveClaimGateTrace({
+          chatId: message.chatId,
+          inboundMessageId: message.id,
+          trace: parsedDecision.claimGate,
+          createdAt: Date.now()
+        });
+      } catch (err: unknown) {
+        logEvent('warn', 'claim_gate_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+      }
+    }
+
     // #321: the windows the next turn inherits, resolved through the late match. Only a real
     // turn advances a window: a dry run must leave the chat exactly as it found it, and a failed
     // write costs continuity, never the reply.

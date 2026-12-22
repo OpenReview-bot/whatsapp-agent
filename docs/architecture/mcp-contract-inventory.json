@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 169,
-      "toolListJsonBytes": 92899,
+      "count": 171,
+      "toolListJsonBytes": 94048,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -18,11 +18,13 @@
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
+        "whatsapp_backfill_claim_traces",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
+        "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
         "whatsapp_compact_learning",
@@ -187,13 +189,14 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 82,
-      "toolListJsonBytes": 38282,
+      "count": 83,
+      "toolListJsonBytes": 38576,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
+        "whatsapp_claim_backfill_status",
         "whatsapp_context_find",
         "whatsapp_context_inspect",
         "whatsapp_decompress_fold",
@@ -297,8 +300,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 170,
-      "toolListJsonBytes": 93703,
+      "count": 172,
+      "toolListJsonBytes": 94852,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -308,11 +311,13 @@
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
+        "whatsapp_backfill_claim_traces",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
+        "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
         "whatsapp_compact_learning",
@@ -480,8 +485,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 170,
-      "toolListJsonBytes": 93703,
+      "count": 172,
+      "toolListJsonBytes": 94852,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -491,11 +496,13 @@
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
+        "whatsapp_backfill_claim_traces",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
+        "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
         "whatsapp_compact_learning",
@@ -661,8 +668,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 169,
-      "toolListJsonBytes": 92899,
+      "count": 171,
+      "toolListJsonBytes": 94048,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -672,11 +679,13 @@
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
+        "whatsapp_backfill_claim_traces",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
+        "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
         "whatsapp_compact_learning",
@@ -841,8 +850,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 169,
-      "toolListJsonBytes": 92899,
+      "count": 171,
+      "toolListJsonBytes": 94048,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -852,11 +861,13 @@
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
+        "whatsapp_backfill_claim_traces",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
+        "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
         "whatsapp_compact_learning",
@@ -1399,6 +1410,54 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_backfill_claim_traces",
+      "source": {
+        "path": "src/mcp/tools/claims.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_backfill_claim_traces",
+        "description": "Run one bounded batch of the historical claim-gate backfill: joins draft-held gate verdicts to sent replies only where pairing is provable (exact replyToId, exact sent-text match, or single-pending order); ambiguous pairs are refused and counted. Dry-run by default; set dryRun false with confirm true to write. Resume with the returned nextCursor.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "dryRun": {
+              "type": "boolean",
+              "description": "Default true; false applies the pairings"
+            },
+            "confirm": {
+              "type": "boolean",
+              "description": "Required true when dryRun is false"
+            },
+            "batchSize": {
+              "type": "number",
+              "description": "Chats per batch (1-500, default 50)"
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Resume after this chat id (the previous nextCursor)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_call_external_mcp_tool",
       "source": {
         "path": "src/mcp/tools/workspace-and-ops.ts",
@@ -1632,6 +1691,37 @@
         "annotations": {
           "readOnlyHint": true,
           "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_claim_backfill_status",
+      "source": {
+        "path": "src/mcp/tools/claims.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_claim_backfill_status",
+        "description": "Historical claim-gate backfill audit: the run ledger plus a live pending scan (paired / ambiguous / unpaired / already-present counts). Writes nothing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       "observedModes": [
@@ -9045,11 +9135,13 @@
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_audit_key_transparency",
+      "whatsapp_backfill_claim_traces",
       "whatsapp_call_external_mcp_tool",
       "whatsapp_catalog_sync_health",
       "whatsapp_chat_initiate",
       "whatsapp_check_reply_window",
       "whatsapp_check_temporal_freshness",
+      "whatsapp_claim_backfill_status",
       "whatsapp_clean_workspace",
       "whatsapp_clear_chat_messages",
       "whatsapp_compact_learning",
@@ -9215,6 +9307,7 @@
       "whatsapp_apply_catalog_feed",
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
+      "whatsapp_backfill_claim_traces",
       "whatsapp_clean_workspace",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",

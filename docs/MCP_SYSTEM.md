@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 170 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 172 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -105,7 +105,7 @@ Chat history queries, message search, media sending, sticker creation, and messa
 | `whatsapp_send_file` | Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId). | **chatId***, **mediaRef***, caption, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_voice_note` | Send a WhatsApp voice note (PTT) with real duration and waveform. Provide mediaRef (allowlisted audio, converted to Opus PTT when needed) or text (synthesized in the configured voice). Exactly one of mediaRef/text. Rides the send ledger with pacing and idempotency (mutationId). | **chatId***, mediaRef, text, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Sales, Offers & Deal Pipeline (18 tools)
+### Sales, Offers & Deal Pipeline (20 tools)
 
 Lead qualification, offer calculation, discount validation, and deal stage transitions.
 
@@ -129,6 +129,8 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description, externalId, imageUrls, presentationText | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_store_event_log` | Store webhook delivery log for a brand: metadata-only event summaries, status counts, and id-only deliveries awaiting store API credentials. Payloads are never returned. | brandId, provider | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_order_timeline` | Chronological timeline for one store order: the deliveries that built it plus its payment milestone. Customer details are never returned. | brandId, **orderId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_backfill_claim_traces` | Run one bounded batch of the historical claim-gate backfill: joins draft-held gate verdicts to sent replies only where pairing is provable (exact replyToId, exact sent-text match, or single-pending order); ambiguous pairs are refused and counted. Dry-run by default; set dryRun false with confirm true to write. Resume with the returned nextCursor. | dryRun, confirm, batchSize, cursor | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_claim_backfill_status` | Historical claim-gate backfill audit: the run ledger plus a live pending scan (paired / ambiguous / unpaired / already-present counts). Writes nothing. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### CRM Contacts, Tags, Notes & Webhooks (22 tools)
 
@@ -280,9 +282,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (82 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (83 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (15 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_group_invite_send`.
-- **mutate** (73 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **mutate** (74 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

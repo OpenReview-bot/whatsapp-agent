@@ -36,7 +36,7 @@ import type {
   ChatSummary,
   ContactDossier,
   ContactStage
-, DecisionRuleTrace } from './types';
+, ClaimGateTrace, DecisionRuleTrace } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 
@@ -226,6 +226,31 @@ export class MemoryStore {
 
   getRuleTraces(chatId: string, limit?: number): Map<string, DecisionRuleTrace> {
     return this.sqlite.getRuleTraces(chatId, limit);
+  }
+
+  saveClaimGateTrace(record: { chatId: string; inboundMessageId: string; trace: ClaimGateTrace; createdAt: number }) {
+    this.sqlite.saveClaimGateTrace(record);
+  }
+
+  getClaimGateTraces(chatId: string, limit?: number): Map<string, ClaimGateTrace> {
+    return this.sqlite.getClaimGateTraces(chatId, limit);
+  }
+
+  /** #320 backfill source: drafts still carrying a claim-gate record. */
+  listClaimGateDrafts(chatId?: string) {
+    return this.sqlite.listClaimGateDrafts(chatId);
+  }
+
+  recordClaimBackfillRun(record: Parameters<SqliteStore['recordClaimBackfillRun']>[0]) {
+    this.sqlite.recordClaimBackfillRun(record);
+  }
+
+  getLatestClaimBackfillRun() {
+    return this.sqlite.getLatestClaimBackfillRun();
+  }
+
+  listClaimBackfillRuns(limit?: number) {
+    return this.sqlite.listClaimBackfillRuns(limit);
   }
 
   getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {

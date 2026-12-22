@@ -112,6 +112,8 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
+  /** #320: on an outbound reply, the claim-gate verdict of the turn that produced it. */
+  claimGate?: ClaimGateTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
@@ -546,6 +548,30 @@ export interface ClaimGateTrace {
   evidence: string[];
   /** Per-claim fact/value/verdict records; absent on traces written before they existed. */
   records?: ClaimEvidenceRecord[];
+}
+
+/** #320 backfill: one audited run of the historical claim-trace backfill. Counts only —
+ * the per-turn detail is returned live by the run and never stored. */
+export interface ClaimBackfillRunRecord {
+  id: string;
+  actor: string;
+  dryRun: boolean;
+  startedAt: number;
+  finishedAt: number;
+  batchSize: number;
+  cursor?: string;
+  nextCursor?: string;
+  done: boolean;
+  counts: {
+    chatsScanned: number;
+    candidates: number;
+    paired: number;
+    written: number;
+    alreadyPresent: number;
+    ambiguous: number;
+    unpaired: number;
+    ineligible: number;
+  };
 }
 
 /** #333: what kind of closing message the customer sent. */

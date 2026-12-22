@@ -118,7 +118,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: open continuous-rule windows migrate too, so a rule matched before
   // the cutover still governs the turns after it.
   table('main', 'rule_windows',
-    ['chat_id','rule_id','turns_remaining','continuous_turns','last_fired_at','updated_at'], ['chat_id','rule_id'], true)
+    ['chat_id','rule_id','turns_remaining','continuous_turns','last_fired_at','updated_at'], ['chat_id','rule_id'], true),
+  // #320: per-turn claim-gate verdicts migrate too, so sent replies keep their gate evidence.
+  table('main', 'claim_gate_traces',
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #320 backfill: the run ledger migrates too, so the audit of what was paired survives.
+  table('main', 'claim_backfill_runs',
+    ['id','actor','dry_run','started_at','finished_at','batch_size','cursor','next_cursor','done','counts_json'], ['id'], true)
 ];
 
 export interface ImportManifest {
@@ -175,6 +181,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   rule_traces: ['created_at'],
   draft_outcomes: ['model_confidence','min_confidence','edit_ratio','reply_latency_ms','decided_at','created_at'],
   rule_windows: ['turns_remaining','continuous_turns','last_fired_at','updated_at'],
+  claim_backfill_runs: ['dry_run','started_at','finished_at','batch_size','done'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -241,6 +248,8 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'group_join_policies' && existing.size === 0 && isPreGroupJoinPoliciesSource(db)) return;
   if (spec.table === 'draft_outcomes' && existing.size === 0 && isPreDraftOutcomeSource(db)) return;
   if (spec.table === 'rule_windows' && existing.size === 0 && isPreRuleWindowsSource(db)) return;
+  if (spec.table === 'claim_gate_traces' && existing.size === 0 && isPreClaimGateTraceSource(db)) return;
+  if (spec.table === 'claim_backfill_runs' && existing.size === 0 && isPreClaimBackfillSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -354,6 +363,26 @@ function isPreRuleWindowsSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 13;
 }
+function isPreClaimGateTraceSource(db: Database): boolean {
+  // Same ledger logic as the rule traces: memory.core below version 14 never had
+  // the claim-gate table; version 14 without it is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 14;
+}
+function isPreClaimBackfillSource(db: Database): boolean {
+  // Same ledger logic as the claim-gate traces: memory.core below version 15 never
+  // had the backfill run ledger; version 15 without it is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 15;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -381,6 +410,8 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'group_join_policies' && !found.has(expected) && isPreGroupJoinPoliciesSource(db)) continue;
     if (expected === 'draft_outcomes' && !found.has(expected) && isPreDraftOutcomeSource(db)) continue;
     if (expected === 'rule_windows' && !found.has(expected) && isPreRuleWindowsSource(db)) continue;
+    if (expected === 'claim_gate_traces' && !found.has(expected) && isPreClaimGateTraceSource(db)) continue;
+    if (expected === 'claim_backfill_runs' && !found.has(expected) && isPreClaimBackfillSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

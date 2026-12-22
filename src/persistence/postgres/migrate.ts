@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 16;
+const VERSION = 18;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -30,6 +30,8 @@ const GROUP_ADMIN_ACTIONS_SQL = readFileSync(new URL('./migrations/012_group_adm
 const GROUP_JOIN_REQUESTS_SQL = readFileSync(new URL('./migrations/013_group_join_requests.sql', import.meta.url), 'utf8');
 const GROUP_JOIN_POLICIES_SQL = readFileSync(new URL('./migrations/014_group_join_policies.sql', import.meta.url), 'utf8');
 const RULE_WINDOWS_SQL = readFileSync(new URL('./migrations/016_rule_windows.sql', import.meta.url), 'utf8');
+const CLAIM_GATE_TRACES_SQL = readFileSync(new URL('./migrations/017_claim_gate_traces.sql', import.meta.url), 'utf8');
+const CLAIM_BACKFILL_RUNS_SQL = readFileSync(new URL('./migrations/018_claim_backfill_runs.sql', import.meta.url), 'utf8');
 
 const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
@@ -59,6 +61,8 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(GROUP_JOIN_POLICIES_SQL),
     ...getMigrationStatements(DRAFT_OUTCOMES_SQL),
     ...getMigrationStatements(RULE_WINDOWS_SQL),
+    ...getMigrationStatements(CLAIM_GATE_TRACES_SQL),
+    ...getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL),
   ];
 }
 
@@ -180,6 +184,18 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
       applied = true;
     }
 
+    // Version 17 adds the per-turn claim-gate traces (issue #320).
+    if (!versions.includes(17)) {
+      for (const stmt of getMigrationStatements(CLAIM_GATE_TRACES_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [17, Date.now()]);
+      applied = true;
+    }
+    // Version 18 adds the claim-gate backfill run ledger (issue #320).
+    if (!versions.includes(18)) {
+      for (const stmt of getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [18, Date.now()]);
+      applied = true;
+    }
     return { applied, version: VERSION };
   });
 }
