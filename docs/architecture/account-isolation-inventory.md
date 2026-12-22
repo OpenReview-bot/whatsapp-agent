@@ -30,6 +30,7 @@ whose denial is exercised by a test.
 | baileys-session | transport-session | proven | high | ready |
 | meta-cloud-transport | transport-session | proven | medium | ready |
 | sqlite-main-store | store | partial | high | blocked |
+| draft-outcomes | store | partial | medium | blocked |
 | postgres-store | store | partial | high | blocked |
 | send-ledger | queue | proven | medium | ready |
 | inbound-jobs | queue | partial | medium | blocked |
@@ -80,6 +81,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
 - Scope key today: One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.
 - Migration risk: high — Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### draft-outcomes
+
+- Owner: `src/domain/draft-outcomes.ts`
+- Scope key today: Append-only outcome rows carry brand_id and chat_id; calibration and summary reads filter by brand_id.
+- Migration risk: medium — Brand is not account: two accounts under one brand would pool calibration data. Needs an account key on outcome rows or a schema-per-account decision (#205).
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### postgres-store

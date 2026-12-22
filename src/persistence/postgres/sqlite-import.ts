@@ -32,7 +32,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
   table('main', 'drafts',
-    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
+    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at','intent','gate_json'], ['id'], true),
   table('main', 'contact_memories',
     ['id','brand_id','jid','content','created_at'], ['id']),
   table('main', 'webhook_archive',
@@ -107,7 +107,14 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'group_join_policies',
     ['group_id','enabled','auto_approve','auto_reject_denylist','approve_allowlist_json',
       'reject_denylist_json','approve_methods_json','max_auto_decisions_per_hour',
-      'auto_approve_delay_ms','revision','updated_at','updated_by'], ['group_id'], true)
+      'auto_approve_delay_ms','revision','updated_at','updated_by'], ['group_id'], true),
+  // #297: draft outcome labels migrate with the main store so gate calibration
+  // history survives the cutover. The SQLite rows already carry brand_id.
+  table('main', 'draft_outcomes',
+    ['id','dedupe_key','decision_key','draft_id','brand_id','chat_id','inbound_message_id','kind','intent',
+      'model_confidence','gate_action','gate_reason','matched_rule_id','min_confidence','agent_mode',
+      'features_json','outcome','edit_ratio','send_intent_id','native_message_id','reply_latency_ms',
+      'source','decided_at','created_at'], ['id'])
 ];
 
 export interface ImportManifest {
@@ -162,6 +169,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
+  draft_outcomes: ['model_confidence','min_confidence','edit_ratio','reply_latency_ms','decided_at','created_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -226,6 +234,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if ((spec.table === 'group_admin_audit' || spec.table === 'group_action_approvals') && existing.size === 0 && isPreGroupAdminActionsSource(db)) return;
   if (spec.table === 'group_join_requests' && existing.size === 0 && isPreGroupJoinRequestsSource(db)) return;
   if (spec.table === 'group_join_policies' && existing.size === 0 && isPreGroupJoinPoliciesSource(db)) return;
+  if (spec.table === 'draft_outcomes' && existing.size === 0 && isPreDraftOutcomeSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -319,6 +328,16 @@ function isPreGroupJoinPoliciesSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin' AND version >= 4").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreDraftOutcomeSource(db: Database): boolean {
+  // A source the #297 app never opened records memory.core below version 12
+  // (or has no version record at all); version 12 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 12;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -344,6 +363,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if ((expected === 'group_admin_audit' || expected === 'group_action_approvals') && !found.has(expected) && isPreGroupAdminActionsSource(db)) continue;
     if (expected === 'group_join_requests' && !found.has(expected) && isPreGroupJoinRequestsSource(db)) continue;
     if (expected === 'group_join_policies' && !found.has(expected) && isPreGroupJoinPoliciesSource(db)) continue;
+    if (expected === 'draft_outcomes' && !found.has(expected) && isPreDraftOutcomeSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

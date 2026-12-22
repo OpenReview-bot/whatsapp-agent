@@ -418,6 +418,51 @@ const promptVersionSummary = fields({
   pointed: boolean,
 });
 
+const calibrationBucket = fields({
+  min: number, max: number, decided: number, acceptedAsIs: number,
+  acceptedEdited: number, rejected: number,
+  acceptanceRate: nullable(number), wilsonLowerBound: number,
+});
+const calibrationThresholdError = fields({
+  decided: number, errors: number, rate: nullable(number),
+});
+const calibrationIntent = fields({
+  intent: string, decisions: number, drafted: number, autoSent: number,
+  coverage: nullable(number), decided: number, acceptedAsIs: number,
+  acceptedEdited: number, rejected: number, expired: number, pending: number,
+  acceptanceRate: nullable(number), wilsonLowerBound: number,
+  estimatedErrorAtThreshold: calibrationThresholdError,
+  calibrationReady: boolean, customerReplyRate: nullable(number),
+  buckets: array(calibrationBucket),
+});
+
+// #297 slice 1c: the shadow report is evidence only — the contract pins
+// `applied` to false so a response claiming otherwise fails closed.
+const falseLiteral: ResponseContract<false> = (value): value is false => value === false;
+const shadowProjection = fields({
+  threshold: number, decidedAtOrAbove: number, errorsAtOrAbove: number,
+  errorRate: nullable(number), errorUpperBound: number, coverage: nullable(number),
+});
+const shadowCandidate = fields({
+  threshold: number, sample: number, errors: number,
+  errorRate: nullable(number), errorUpperBound: number,
+  meetsSample: boolean, meetsTarget: boolean, qualifies: boolean,
+});
+const shadowScope = fields({
+  intent: nullable(string),
+  status: oneOf('candidate_found', 'insufficient_data', 'no_qualifying_threshold'),
+  decided: number, acceptedAsIs: number, errors: number, minSample: number,
+  candidateThreshold: nullable(number),
+  direction: nullable(oneOf('raise', 'lower', 'same')),
+  clampedByRaiseOnlyFloor: boolean,
+  current: shadowProjection,
+  candidate: nullable(shadowProjection),
+  deltas: nullable(fields({
+    coverageDelta: nullable(number), errorRateDelta: nullable(number), errorUpperBoundDelta: number,
+  })),
+  frontier: array(shadowCandidate),
+});
+
 export const responseContracts = {
   promptVersions: fields({
     scopeId: string,
@@ -439,6 +484,29 @@ export const responseContracts = {
   }),
   promptPublish: fields({ published: boolean, version: nullable(promptVersionSummary) }),
   promptRollback: fields({ rolledBack: boolean, version: promptVersionSummary }),
+  draftCalibration: fields({
+    generatedAt: number, brandId: string, since: number, until: number,
+    threshold: number, minSample: number,
+    totals: fields({
+      decisions: number, drafted: number, autoSent: number, decided: number,
+      pending: number, superseded: number, acceptedAsIs: number,
+      acceptedEdited: number, rejected: number, expired: number,
+      toolDrafts: number, deterministic: number,
+      customerOutcomesRecorded: number, customerReplied: number,
+    }),
+    coverage: nullable(number), acceptanceRate: nullable(number),
+    estimatedErrorAtThreshold: calibrationThresholdError,
+    buckets: array(calibrationBucket),
+    intents: array(calibrationIntent),
+  }),
+  shadowCalibration: fields({
+    generatedAt: number, brandId: string, since: number, until: number,
+    mode: oneOf('shadow'), applied: falseLiteral,
+    targetErrorRate: number, currentThreshold: number, minSample: number,
+    global: shadowScope,
+    intents: array(shadowScope),
+    candidateIntents: number,
+  }),
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),

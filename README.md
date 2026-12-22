@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 168 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 170 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 168 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -211,6 +211,8 @@ The MCP server exposes 168 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_set_fast_decision_state` | `taskId: string`, `state: string`, `confirm: boolean`, `acknowledgeBlockers?: boolean`, `reason?: string` | Promote/demote a Jev fast-decision task (off/observing/deciding); promotion requires explicit confirmation (#456). |
 | `whatsapp_simulate_reply` | `text: string`, `senderName?: string` | Simulate how the AI moderator would respond to a test message in dry-run mode without sending or saving to live chats. |
 | `whatsapp_list_drafts` | *(none)* | List all pending AI reply drafts waiting for approval or rejection. |
+| `whatsapp_get_draft_calibration` | `intent?: string`, `threshold?: number`, `since?: number`, `until?: number` | Draft-outcome calibration report (#297): per-intent accuracy by model-confidence bucket, auto-send coverage, estimated error at a threshold, and which intents have enough decided drafts to calibrate. Read-only shadow data; the gate itself is unchanged. |
+| `whatsapp_get_shadow_calibration` | `intent?: string`, `targetErrorRate?: number`, `currentThreshold?: number`, `since?: number`, `until?: number` | Shadow calibrator evaluation (#297): the would-be calibrated autopilot threshold per intent and pooled — lowest candidate whose Wilson error upper bound meets the target error rate with at least 50 decided drafts above it — with projected coverage/error deltas against the current threshold. Shadow only (`applied: false`); activation awaits the #297 decision brief. |
 | `whatsapp_reject_draft` | `draftId: string` | Reject a pending AI draft and record moderation feedback for continuous learning. |
 | `whatsapp_retry_send_intent` | `intentId: string` | Retry a failed or uncertain outbound WhatsApp send intent. |
 | `whatsapp_delete_chat` | `chatId: string` | Delete a chat and its stored records. |

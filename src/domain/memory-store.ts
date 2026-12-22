@@ -3,6 +3,7 @@ import { AssistantSettingsStore } from './assistant-settings-store';
 import { SqliteStore } from './db';
 import type { InboundMessageOptions } from './inbound-job-ledger';
 import type { DraftOutcome } from './send-ledger';
+import type { DraftDecisionRecord } from './draft-outcomes';
 import { resolveDataDir } from './data-dir';
 import type { EntityGraphStore, Bounded1HopContext, Bounded1HopOptions, PreResolvedContext } from './entity-graph';
 import { computePredictiveScore, type PredictiveChatScore, type PredictiveScoreStore } from '../sales/predictive-scorer';
@@ -264,6 +265,34 @@ export class MemoryStore {
     return this.sqlite.expireHeldDraftsForChat(chatId, exceptId, createdThrough);
   }
 
+  // --- Draft outcomes (#297) ---
+
+  getDraftOutcomeStore() {
+    return this.sqlite.getDraftOutcomeStore();
+  }
+
+  /** Records an autopilot auto-send decision (no draft is created for it). */
+  recordDraftDecisionOutcome(record: DraftDecisionRecord): boolean {
+    return this.sqlite.getDraftOutcomeStore().recordDecision(record);
+  }
+
+  getDraftCalibration(options: { brandId?: string; intent?: string; since?: number; until?: number; threshold?: number; now?: number } = {}) {
+    return this.sqlite.getDraftOutcomeStore().calibration(options);
+  }
+
+  /** #297 slice 1c: shadow-calibrated threshold evaluation. Read-only evidence; never applied to the gate. */
+  getDraftShadowCalibration(options: { brandId?: string; intent?: string; since?: number; until?: number; targetErrorRate?: number; currentThreshold?: number; now?: number } = {}) {
+    return this.sqlite.getDraftOutcomeStore().shadowCalibration(options);
+  }
+
+  getDraftOutcomeSummary(brandId?: string) {
+    return this.sqlite.getDraftOutcomeStore().summary(brandId);
+  }
+
+  sweepDraftCustomerOutcomes(now: number = Date.now()) {
+    return this.sqlite.getDraftOutcomeStore().sweepCustomerOutcomes(now);
+  }
+
   // --- Entity Cognition & Dossier API ---
   getDossier(chatId: string, asOfTimestamp?: number): ContactDossier | undefined {
     return this.sqlite.getDossier(chatId, asOfTimestamp);
@@ -360,7 +389,9 @@ export class MemoryStore {
           confidence: score.classification === 'hot_lead' ? score.buyProbability : score.churnRisk,
           reasoning: `Kumo Predictive Score (${score.factors.join(', ') || score.classification})`,
           createdAt: now,
-          status: 'pending'
+          status: 'pending',
+          intent: 'predictive_followup',
+          gate: { action: 'draft', reason: 'predictive_score', features: { deterministic: true } }
         });
         pendingDraftChatIds.add(chat.id);
       }
