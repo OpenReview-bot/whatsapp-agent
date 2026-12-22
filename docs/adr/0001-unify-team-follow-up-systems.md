@@ -138,6 +138,13 @@ project mode) would be a maintainer design decision, not an implementation detai
    database's `tc_*` tables, and the executive follow-up records the project, objective and
    task ids only. Nothing is copied or migrated, so there is one owner for each fact and no
    sync to keep correct; slice 4 can revisit this if the UI consolidation needs joins.
+   Third step: `ExecutiveTeamBridge` (`executive/team-bridge.ts`) turns one executive message
+   for a linked follow-up into an exact-text team proposal built from stored state only (task,
+   active enrollment on the follow-up's chat, a live grant covering `ask`, host runtime facts),
+   holds it until the owner approves that exact text, then queues it with `queueTeamText` and
+   dispatches it through the fence. Proposals are keyed by the executive logical message id
+   (`tc_executive_team_proposals`). Wiring the bridge into the executive sender and the
+   production approval routes is the next step.
 4. **Slice 4:** UI consolidation to one panel; retire project-mode outbound code and the
    experimental modules the keep/drop review rejects; end-to-end scenario test (CEO command →
    three employees contacted → replies reconciled → conflict surfaced → digest sent).
