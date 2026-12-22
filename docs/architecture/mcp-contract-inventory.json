@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 244,
-      "toolListJsonBytes": 153080,
+      "toolListJsonBytes": 153161,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -408,7 +408,7 @@
         "funnelEngine"
       ],
       "count": 245,
-      "toolListJsonBytes": 153884,
+      "toolListJsonBytes": 153965,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -666,7 +666,7 @@
         "funnelEngine"
       ],
       "count": 245,
-      "toolListJsonBytes": 153884,
+      "toolListJsonBytes": 153965,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -922,7 +922,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 244,
-      "toolListJsonBytes": 153080,
+      "toolListJsonBytes": 153161,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1177,7 +1177,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 244,
-      "toolListJsonBytes": 153080,
+      "toolListJsonBytes": 153161,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -3303,6 +3303,7 @@
                   "message.status_changed",
                   "message.edited",
                   "message.deleted",
+                  "reply.correction_flagged",
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "location.sent",
@@ -12220,6 +12221,7 @@
                 "message.status_changed",
                 "message.edited",
                 "message.deleted",
+                "reply.correction_flagged",
                 "template.status_changed",
                 "interactive.prompt_sent",
                 "location.sent",
@@ -12890,6 +12892,7 @@
                   "message.status_changed",
                   "message.edited",
                   "message.deleted",
+                  "reply.correction_flagged",
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "location.sent",

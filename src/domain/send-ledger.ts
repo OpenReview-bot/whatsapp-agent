@@ -1147,6 +1147,24 @@ export class SendLedger {
     return superseded;
   }
 
+  /**
+   * #624: every intent recorded against an answered message (any state,
+   * any source), newest 200 in the chat. The correction policy filters to
+   * agent-written replies the customer has received.
+   */
+  intentsForAnsweredMessage(chatId: string, messageId: string): SendIntent[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM send_intents WHERE chat_id=? ORDER BY created_at DESC LIMIT 200'
+    ).all(chatId);
+    const matched: SendIntent[] = [];
+    for (const row of rows) {
+      const intent = this.rowToIntent(row);
+      const answeredId = intent.replyToMessageId ?? this.batchFirst(intent.id)?.replyToMessageId;
+      if (answeredId === messageId) matched.push(intent);
+    }
+    return matched;
+  }
+
   /** WA-015: the batch part that must finish before this one may dispatch. */
   batchPredecessor(id: string): SendIntent | undefined {
     const intent = this.getIntent(id);
