@@ -66,6 +66,8 @@ import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import { quietHoursFromEnv } from './domain/quiet-hours';
+import { meterProvider } from './ai/metered-provider';
+import type { BudgetAgentId } from './ai/budget-policy-store';
 import { LiveShareService } from './domain/live-share-service';
 import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
@@ -279,6 +281,15 @@ export async function createFableWhatsAppAgent(options: {
   resolveGeminiProviderConfig(process.env);
   const llmProvider = createLlmProvider(process.env);
   logEvent('info', 'llm_provider_selected', { provider: llmProvider.id });
+  // #215: durable usage ledger and budget store, shared by every agent. Each agent below calls
+  // models through a metered provider, so its calls are admitted against the workspace, account
+  // and its own agent budget, and its usage is recorded under its own id.
+  const promptUsageLedger = memoryStore.getUsageLedger();
+  const budgetPolicies = memoryStore.getBudgetPolicyStore();
+  const budgetWorkspaceId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
+  const meteredProvider = (agentId: BudgetAgentId) => meterProvider(llmProvider, {
+    agentId, workspaceId: budgetWorkspaceId, ledger: promptUsageLedger, budgets: budgetPolicies,
+  });
   // #258 slice 3: voice replies run through the TTS capability slot — the
   // Google synthesizer on its credential route, or an honest unavailable
   // slot the API surfaces as 503 with the reason. Slice 7: TTS_PROVIDER
@@ -346,7 +357,7 @@ export async function createFableWhatsAppAgent(options: {
   pruneAttribution();
   const attributionTimer = attributionStore ? setInterval(pruneAttribution, 6 * 60 * 60_000) : undefined;
   attributionTimer?.unref();
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? llmProvider, {
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? meteredProvider('capabilities'), {
     resolveFollowUpContact,
     directoryContactId,
     // #294: off unless the owner turns it on; the reading is recomputed from stored messages.
@@ -473,7 +484,7 @@ export async function createFableWhatsAppAgent(options: {
   let flywheelPromptVersions: PromptVersionStore | undefined;
   const moderatorAgentRef: { current?: ModeratorAgent } = {};
   if (runtimeProfile.reflectionEnabled) {
-    reflectionEngine = new ReflectionEngine(llmProvider, dualMemoryManager, {
+    reflectionEngine = new ReflectionEngine(meteredProvider('reflection'), dualMemoryManager, {
       rsiOrchestrator,
       brandId: learningBrandId
     });
@@ -500,7 +511,7 @@ export async function createFableWhatsAppAgent(options: {
       store: flywheelStore,
       brandId: learningBrandId,
       settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
-      model: createGeminiJudgeModel(llmProvider),
+      model: createGeminiJudgeModel(meteredProvider('flywheel_judge')),
       emitCatalog: (emission) => emitCatalog(emission, 'crm'),
       evaluateLessons: () => flywheelApply?.evaluateLessons(),
       // #458 slice 3: handoff outcomes resolve from later chat activity.
@@ -535,11 +546,6 @@ export async function createFableWhatsAppAgent(options: {
   const mcpClientManager = new McpClientManager({ brandId: learningBrandId });
   await mcpClientManager.initialize();
 
-  // #459: one usage ledger shared by moderator turns (prompt-stamped) and the ops surface.
-  // #215: durable, so spend survives restarts; budget policies share the same database and
-  // the same store backs both moderator admission and the owner budget routes.
-  const promptUsageLedger = memoryStore.getUsageLedger();
-  const budgetPolicies = memoryStore.getBudgetPolicyStore();
 
   const moderatorAgent = new ModeratorAgent(llmProvider, memoryStore, {
     requirePersonaSetup: true,
@@ -640,7 +646,7 @@ export async function createFableWhatsAppAgent(options: {
   const conflictMediator = new ConflictMediator({
     store: ceoSettings,
     memoryStore,
-    provider: llmProvider,
+    provider: meteredProvider('team'),
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
   });
@@ -690,7 +696,7 @@ export async function createFableWhatsAppAgent(options: {
   const ceoCommand = new CeoCommandHandler({
     store: ceoSettings,
     memoryStore,
-    provider: llmProvider,
+    provider: meteredProvider('team'),
     sendDirectMessage: sendExecutiveText,
     sendDirectVoiceMessage: executiveSenders.sendVoice,
     publishSse: (event, data) => sse.broadcast(event, data),
@@ -3234,7 +3240,7 @@ export async function createFableWhatsAppAgent(options: {
     store: broadcastStore,
     memoryStore,
     composer: new BroadcastComposer({
-      provider: llmProvider,
+      provider: meteredProvider('broadcast'),
       brandName: moderatorAgent.getPersona().name,
       brandContext: async (goal) => {
         const result = await capabilities.knowledge.retrieve({brandId: brandId || 'default', question: goal, limit: 5});
@@ -3884,7 +3890,7 @@ export async function createFableWhatsAppAgent(options: {
     funnelEngine,
     usageLedger: promptUsageLedger,
     budgetPolicies,
-    budgetWorkspaceId: learningBrandId,
+    budgetWorkspaceId,
     // #459: operator surface for prompt versions, sharing the one store.
     ownerPromptReport: {
       store: capabilities.promptVersions,
