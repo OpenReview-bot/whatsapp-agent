@@ -1570,6 +1570,29 @@ export class SendLedger {
     return seen.size;
   }
 
+  /**
+   * #211: one sweep's bounded, fair share of due work. Looks at the oldest
+   * `window` due intents and takes them round-robin across chats (each chat
+   * keeps its own order), so one chat's backlog cannot starve the others.
+   * What does not fit stays queued for the next sweep and is counted.
+   */
+  dueFair(now = Date.now(), limit = 20, window = 500): { intents: SendIntent[]; deferred: number; windowFull: boolean } {
+    // Select on ids and chats only; full payloads (which can carry media) load for the picked few.
+    const span = Math.max(limit, window);
+    const candidates = this.db.prepare(`
+      SELECT id, chat_id FROM send_intents WHERE state='queued' AND next_attempt_at <= ?
+      ORDER BY created_at ASC LIMIT ?
+    `).all(now, span).flatMap((row) => {
+      if (!isRecord(row) || typeof row.id !== 'string' || typeof row.chat_id !== 'string') return [];
+      return [{ id: row.id, chatId: row.chat_id }];
+    });
+    const intents = fairSelect(candidates, limit).flatMap((picked) => {
+      const intent = this.getIntent(picked.id);
+      return intent ? [intent] : [];
+    });
+    return { intents, deferred: candidates.length - intents.length, windowFull: candidates.length >= span };
+  }
+
   due(now = Date.now(), limit = 20): SendIntent[] {
     const rows = this.db.prepare(`
       SELECT * FROM send_intents WHERE state='queued' AND next_attempt_at <= ?
@@ -1945,4 +1968,32 @@ export class SendLedger {
   closeForTesting(): void {
     this.db.close();
   }
+}
+
+/**
+ * #211: round-robin over chats in order of each chat's oldest intent, one
+ * intent per chat per round, keeping each chat's own order. Input must be
+ * oldest first.
+ */
+export function fairSelect<T extends { chatId: string }>(intents: readonly T[], limit: number): T[] {
+  const byChat = new Map<string, T[]>();
+  for (const intent of intents) {
+    const queue = byChat.get(intent.chatId);
+    if (queue) queue.push(intent);
+    else byChat.set(intent.chatId, [intent]);
+  }
+  const queues = [...byChat.values()];
+  const picked: T[] = [];
+  for (let round = 0; picked.length < limit; round++) {
+    let progressed = false;
+    for (const queue of queues) {
+      const next = queue[round];
+      if (next === undefined) continue;
+      progressed = true;
+      picked.push(next);
+      if (picked.length >= limit) break;
+    }
+    if (!progressed) break;
+  }
+  return picked;
 }

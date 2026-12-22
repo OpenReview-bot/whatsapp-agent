@@ -1770,7 +1770,10 @@ export class SendIntentService {
     // #257: each retry sweep re-evaluates ban-risk signals (low reply rate
     // has no event of its own) before held sends are reconsidered.
     this.options.outboundGate?.evaluateSignals('baileys:default', now);
-    const pending = ledger.due(now, limit);
+    // #211: bounded fair work. A sweep takes at most `limit` intents,
+    // round-robin across chats; the rest wait for the next sweep.
+    const { intents: pending, deferred, windowFull } = ledger.dueFair(now, limit);
+    if (deferred > 0) logEvent('info', 'send_dispatch_saturated', { taken: pending.length, deferred, windowFull });
     const results: SendResult[] = [];
     for (const intent of pending) {
       if (this.liveBatchIntents.has(intent.id)) continue;

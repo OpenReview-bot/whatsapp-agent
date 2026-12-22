@@ -15,8 +15,8 @@
       "id": "full",
       "permits": "readOnly off, no allowlist (standalone-managed)",
       "count": 247,
-      "toolListJsonBytes": 154601,
-      "estimatedTokens": 38620,
+      "toolListJsonBytes": 154673,
+      "estimatedTokens": 38638,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
@@ -271,8 +271,8 @@
       "id": "read-only",
       "permits": "readOnly on, no allowlist (standalone-none)",
       "count": 114,
-      "toolListJsonBytes": 59213,
-      "estimatedTokens": 14797,
+      "toolListJsonBytes": 59285,
+      "estimatedTokens": 14815,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
@@ -537,8 +537,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -571,8 +571,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -606,8 +606,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -641,8 +641,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -675,8 +675,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -710,8 +710,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -745,8 +745,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -780,8 +780,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -815,8 +815,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -850,8 +850,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -887,8 +887,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -922,8 +922,8 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 154601,
-        "estimatedTokens": 38620
+        "bytesTransferred": 154673,
+        "estimatedTokens": 38638
       },
       "paging": {
         "5": {
@@ -952,8 +952,8 @@
   "cursorBenchmark": {
     "contract": "#206 decision 4A: opaque HMAC cursors bound to the session scope, MCP_TOOLS_PAGE_SIZE, off by default",
     "fullModeParity": {
-      "unpagedBytes": 154601,
-      "recordedBaselineBytes": 154601,
+      "unpagedBytes": 154673,
+      "recordedBaselineBytes": 154673,
       "identical": true
     },
     "arms": [
@@ -963,7 +963,7 @@
         "visibleTools": 247,
         "pages": 50,
         "firstPageBytes": 6365,
-        "fullWalkBytes": 161930,
+        "fullWalkBytes": 162002,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -977,18 +977,18 @@
           "perPage": {
             "samples": 1000,
             "minMs": 0.058,
-            "p50Ms": 0.086,
-            "p95Ms": 0.204,
-            "maxMs": 8.175,
-            "meanMs": 0.132
+            "p50Ms": 0.089,
+            "p95Ms": 0.23,
+            "maxMs": 8.892,
+            "meanMs": 0.14
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 3.733,
-            "p50Ms": 5.733,
-            "p95Ms": 13.217,
-            "maxMs": 13.217,
-            "meanMs": 6.604
+            "minMs": 3.754,
+            "p50Ms": 6.187,
+            "p95Ms": 13.667,
+            "maxMs": 13.667,
+            "meanMs": 7.028
           }
         }
       },
@@ -998,7 +998,7 @@
         "visibleTools": 247,
         "pages": 25,
         "firstPageBytes": 9650,
-        "fullWalkBytes": 158192,
+        "fullWalkBytes": 158264,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1011,19 +1011,19 @@
         "latency": {
           "perPage": {
             "samples": 500,
-            "minMs": 0.057,
-            "p50Ms": 0.073,
-            "p95Ms": 0.151,
-            "maxMs": 1.722,
+            "minMs": 0.055,
+            "p50Ms": 0.072,
+            "p95Ms": 0.149,
+            "maxMs": 1.784,
             "meanMs": 0.099
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 1.825,
-            "p50Ms": 2.049,
-            "p95Ms": 4.079,
-            "maxMs": 4.079,
-            "meanMs": 2.471
+            "minMs": 1.813,
+            "p50Ms": 2.073,
+            "p95Ms": 4.196,
+            "maxMs": 4.196,
+            "meanMs": 2.483
           }
         }
       },
@@ -1033,7 +1033,7 @@
         "visibleTools": 247,
         "pages": 13,
         "firstPageBytes": 19344,
-        "fullWalkBytes": 156397,
+        "fullWalkBytes": 156469,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1046,19 +1046,19 @@
         "latency": {
           "perPage": {
             "samples": 260,
-            "minMs": 0.057,
-            "p50Ms": 0.083,
-            "p95Ms": 0.177,
-            "maxMs": 1.82,
-            "meanMs": 0.115
+            "minMs": 0.055,
+            "p50Ms": 0.081,
+            "p95Ms": 0.165,
+            "maxMs": 1.901,
+            "meanMs": 0.114
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 1.088,
-            "p50Ms": 1.208,
-            "p95Ms": 3.235,
-            "maxMs": 3.235,
-            "meanMs": 1.496
+            "minMs": 1.049,
+            "p50Ms": 1.166,
+            "p95Ms": 3.305,
+            "maxMs": 3.305,
+            "meanMs": 1.48
           }
         }
       },
@@ -1068,7 +1068,7 @@
         "visibleTools": 247,
         "pages": 5,
         "firstPageBytes": 32485,
-        "fullWalkBytes": 155200,
+        "fullWalkBytes": 155272,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1081,19 +1081,19 @@
         "latency": {
           "perPage": {
             "samples": 100,
-            "minMs": 0.099,
-            "p50Ms": 0.127,
-            "p95Ms": 0.296,
-            "maxMs": 1.776,
-            "meanMs": 0.169
+            "minMs": 0.091,
+            "p50Ms": 0.113,
+            "p95Ms": 0.234,
+            "maxMs": 2.362,
+            "meanMs": 0.161
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.528,
-            "p50Ms": 0.691,
-            "p95Ms": 2.747,
-            "maxMs": 2.747,
-            "meanMs": 0.846
+            "minMs": 0.509,
+            "p50Ms": 0.603,
+            "p95Ms": 3.019,
+            "maxMs": 3.019,
+            "meanMs": 0.808
           }
         }
       },
@@ -1103,7 +1103,7 @@
         "visibleTools": 114,
         "pages": 23,
         "firstPageBytes": 6449,
-        "fullWalkBytes": 62492,
+        "fullWalkBytes": 62564,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1116,19 +1116,19 @@
         "latency": {
           "perPage": {
             "samples": 460,
-            "minMs": 0.038,
-            "p50Ms": 0.046,
-            "p95Ms": 0.101,
-            "maxMs": 2.156,
-            "meanMs": 0.065
+            "minMs": 0.035,
+            "p50Ms": 0.043,
+            "p95Ms": 0.09,
+            "maxMs": 2.108,
+            "meanMs": 0.061
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 1.058,
-            "p50Ms": 1.194,
-            "p95Ms": 3.458,
-            "maxMs": 3.458,
-            "meanMs": 1.493
+            "minMs": 0.996,
+            "p50Ms": 1.183,
+            "p95Ms": 3.291,
+            "maxMs": 3.291,
+            "meanMs": 1.401
           }
         }
       },
@@ -1138,7 +1138,7 @@
         "visibleTools": 114,
         "pages": 12,
         "firstPageBytes": 9545,
-        "fullWalkBytes": 60854,
+        "fullWalkBytes": 60926,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1152,18 +1152,18 @@
           "perPage": {
             "samples": 240,
             "minMs": 0.036,
-            "p50Ms": 0.049,
-            "p95Ms": 0.103,
-            "maxMs": 1.924,
-            "meanMs": 0.073
+            "p50Ms": 0.047,
+            "p95Ms": 0.1,
+            "maxMs": 1.804,
+            "meanMs": 0.07
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.556,
-            "p50Ms": 0.656,
-            "p95Ms": 2.749,
-            "maxMs": 2.749,
-            "meanMs": 0.875
+            "minMs": 0.529,
+            "p50Ms": 0.633,
+            "p95Ms": 2.666,
+            "maxMs": 2.666,
+            "meanMs": 0.843
           }
         }
       },
@@ -1173,7 +1173,7 @@
         "visibleTools": 114,
         "pages": 6,
         "firstPageBytes": 12932,
-        "fullWalkBytes": 59959,
+        "fullWalkBytes": 60031,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1186,19 +1186,19 @@
         "latency": {
           "perPage": {
             "samples": 120,
-            "minMs": 0.044,
-            "p50Ms": 0.057,
-            "p95Ms": 0.153,
-            "maxMs": 1.716,
-            "meanMs": 0.089
+            "minMs": 0.04,
+            "p50Ms": 0.053,
+            "p95Ms": 0.106,
+            "maxMs": 1.956,
+            "meanMs": 0.086
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.311,
-            "p50Ms": 0.382,
-            "p95Ms": 2.36,
-            "maxMs": 2.36,
-            "meanMs": 0.537
+            "minMs": 0.305,
+            "p50Ms": 0.369,
+            "p95Ms": 2.214,
+            "maxMs": 2.214,
+            "meanMs": 0.517
           }
         }
       },
@@ -1208,7 +1208,7 @@
         "visibleTools": 114,
         "pages": 3,
         "firstPageBytes": 24855,
-        "fullWalkBytes": 59512,
+        "fullWalkBytes": 59584,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1221,19 +1221,19 @@
         "latency": {
           "perPage": {
             "samples": 60,
-            "minMs": 0.043,
-            "p50Ms": 0.08,
-            "p95Ms": 0.197,
-            "maxMs": 1.673,
-            "meanMs": 0.114
+            "minMs": 0.042,
+            "p50Ms": 0.074,
+            "p95Ms": 0.172,
+            "maxMs": 1.939,
+            "meanMs": 0.112
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.195,
-            "p50Ms": 0.248,
-            "p95Ms": 1.954,
-            "maxMs": 1.954,
-            "meanMs": 0.342
+            "minMs": 0.182,
+            "p50Ms": 0.237,
+            "p95Ms": 2.204,
+            "maxMs": 2.204,
+            "meanMs": 0.336
           }
         }
       },
@@ -1256,19 +1256,19 @@
         "latency": {
           "perPage": {
             "samples": 40,
-            "minMs": 0.028,
-            "p50Ms": 0.035,
-            "p95Ms": 0.087,
-            "maxMs": 0.193,
-            "meanMs": 0.045
+            "minMs": 0.024,
+            "p50Ms": 0.033,
+            "p95Ms": 0.209,
+            "maxMs": 2.077,
+            "meanMs": 0.096
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.061,
-            "p50Ms": 0.075,
-            "p95Ms": 0.227,
-            "maxMs": 0.227,
-            "meanMs": 0.091
+            "minMs": 0.055,
+            "p50Ms": 0.078,
+            "p95Ms": 2.192,
+            "maxMs": 2.192,
+            "meanMs": 0.193
           }
         }
       },
@@ -1291,19 +1291,19 @@
         "latency": {
           "perPage": {
             "samples": 20,
-            "minMs": 0.028,
-            "p50Ms": 0.033,
-            "p95Ms": 0.058,
-            "maxMs": 0.058,
-            "meanMs": 0.034
+            "minMs": 0.026,
+            "p50Ms": 0.031,
+            "p95Ms": 0.082,
+            "maxMs": 0.082,
+            "meanMs": 0.036
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.028,
-            "p50Ms": 0.033,
-            "p95Ms": 0.058,
-            "maxMs": 0.058,
-            "meanMs": 0.034
+            "minMs": 0.026,
+            "p50Ms": 0.031,
+            "p95Ms": 0.082,
+            "maxMs": 0.082,
+            "meanMs": 0.036
           }
         }
       },
@@ -1326,18 +1326,18 @@
         "latency": {
           "perPage": {
             "samples": 20,
-            "minMs": 0.029,
+            "minMs": 0.027,
             "p50Ms": 0.032,
-            "p95Ms": 0.095,
-            "maxMs": 0.095,
+            "p95Ms": 0.092,
+            "maxMs": 0.092,
             "meanMs": 0.04
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.029,
+            "minMs": 0.027,
             "p50Ms": 0.033,
-            "p95Ms": 0.095,
-            "maxMs": 0.095,
+            "p95Ms": 0.092,
+            "maxMs": 0.092,
             "meanMs": 0.04
           }
         }
@@ -1361,19 +1361,19 @@
         "latency": {
           "perPage": {
             "samples": 20,
-            "minMs": 0.031,
+            "minMs": 0.028,
             "p50Ms": 0.038,
-            "p95Ms": 0.094,
-            "maxMs": 0.094,
-            "meanMs": 0.043
+            "p95Ms": 0.081,
+            "maxMs": 0.081,
+            "meanMs": 0.042
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.031,
+            "minMs": 0.028,
             "p50Ms": 0.038,
-            "p95Ms": 0.094,
-            "maxMs": 0.094,
-            "meanMs": 0.043
+            "p95Ms": 0.081,
+            "maxMs": 0.081,
+            "meanMs": 0.042
           }
         }
       }
@@ -1387,7 +1387,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1420,7 +1420,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1454,7 +1454,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1488,7 +1488,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1521,7 +1521,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1555,7 +1555,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1589,7 +1589,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1623,7 +1623,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1657,7 +1657,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1691,7 +1691,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1727,7 +1727,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1761,7 +1761,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 154601,
+          "bytesTransferred": 154673,
           "reachable": true
         },
         "paged": {
@@ -1802,19 +1802,19 @@
     "decision": "Keep MCP_TOOLS_PAGE_SIZE unset by default. The protocol-side clauses pass, but the bar requires live-model task success at least equal to full mode, and that is unproven, so the bar is not met."
   },
   "inventory": {
-    "fileBytes": 538602,
+    "fileBytes": 538674,
     "contractCount": 248,
-    "contractSchemaBytesTotal": 155146,
+    "contractSchemaBytesTotal": 155218,
     "modes": [
       {
         "id": "standalone-managed",
         "count": 247,
-        "toolListJsonBytes": 154601
+        "toolListJsonBytes": 154673
       },
       {
         "id": "standalone-none",
         "count": 114,
-        "toolListJsonBytes": 59213
+        "toolListJsonBytes": 59285
       },
       {
         "id": "g04-scoped-reader",
@@ -1824,22 +1824,22 @@
       {
         "id": "full-baileys",
         "count": 248,
-        "toolListJsonBytes": 155405
+        "toolListJsonBytes": 155477
       },
       {
         "id": "full-meta-cloud",
         "count": 248,
-        "toolListJsonBytes": 155405
+        "toolListJsonBytes": 155477
       },
       {
         "id": "core-minimal-baileys",
         "count": 247,
-        "toolListJsonBytes": 154601
+        "toolListJsonBytes": 154673
       },
       {
         "id": "core-minimal-meta-cloud",
         "count": 247,
-        "toolListJsonBytes": 154601
+        "toolListJsonBytes": 154673
       }
     ]
   },
@@ -1851,18 +1851,18 @@
   "latency": {
     "toolsList": {
       "samples": 100,
-      "minMs": 0.319,
-      "p50Ms": 0.4,
-      "p95Ms": 1.656,
-      "maxMs": 2.135,
-      "meanMs": 0.525
+      "minMs": 0.297,
+      "p50Ms": 0.393,
+      "p95Ms": 1.621,
+      "maxMs": 2.316,
+      "meanMs": 0.509
     },
     "describeCapabilitiesAllPresent": {
       "samples": 20,
       "minMs": 0,
       "p50Ms": 0.001,
-      "p95Ms": 0.002,
-      "maxMs": 0.002,
+      "p95Ms": 0.003,
+      "maxMs": 0.003,
       "meanMs": 0.001
     },
     "describeCapabilitiesNonePresent": {

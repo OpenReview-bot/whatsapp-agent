@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
-import type { SendIntentInput } from '../src/domain/send-ledger';
+import { sendOperationView } from '../src/domain/send-operation';
+import { fairSelect, type SendIntentInput } from '../src/domain/send-ledger';
 import { isQuietHour, quietHoursEnd, quietHoursFromEnv, type QuietHours } from '../src/domain/quiet-hours';
 
 // #211 (ledger-internal leg): consent is rechecked at dispatch for
@@ -169,5 +170,79 @@ describe('#211 quiet hours at dispatch', () => {
     }
     expect(() => quietHoursFromEnv({ AGENT_PROACTIVE_QUIET_HOURS: '21-9', AGENT_PROACTIVE_QUIET_TZ: 'Mars/Olympus' }))
       .toThrow('AGENT_PROACTIVE_QUIET_TZ');
+  });
+});
+
+const queued = (chatId: string, n: number) => ({ chatId, id: `${chatId}-${n}` });
+
+describe('#211 fair batch selection', () => {
+
+  test('round-robin across chats, each chat keeps its own order, bounded by the limit', () => {
+    const backlog = [queued('a', 1), queued('a', 2), queued('a', 3), queued('a', 4), queued('b', 1), queued('a', 5), queued('c', 1), queued('b', 2)];
+    expect(fairSelect(backlog, 5).map((item) => item.id)).toEqual(['a-1', 'b-1', 'c-1', 'a-2', 'b-2']);
+    expect(fairSelect(backlog, 100).map((item) => item.id)).toEqual(['a-1', 'b-1', 'c-1', 'a-2', 'b-2', 'a-3', 'a-4', 'a-5']);
+    expect(fairSelect(backlog, 0)).toEqual([]);
+    expect(fairSelect([], 5)).toEqual([]);
+  });
+
+  test('one chat\'s backlog cannot starve another chat in a saturated sweep', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:' });
+    stores.push(memoryStore);
+    const OTHER = '202222222222@s.whatsapp.net';
+    for (const id of [CHAT, OTHER]) memoryStore.saveChat({ id, name: id, unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const sentTo: string[] = [];
+    const service = new SendIntentService({
+      memoryStore,
+      sendText: async (chatId) => { sentTo.push(chatId); return { messageId: `native-${sentTo.length}` }; },
+    });
+    const ledger = memoryStore.getSendLedger();
+    // Thirty queued sends for one chat, then one for another chat: oldest-first would take only the first chat.
+    for (let index = 0; index < 30; index++) ledger.createIntent(input({ sourceId: `burst-${index}`, text: `part ${index}` }));
+    ledger.createIntent(input({ chatId: OTHER, sourceId: 'other-1' }));
+    const now = Date.now() + 1000;
+    // Only the picked intents load their full payload; deferred ones are read as ids and chats.
+    const realGetIntent = ledger.getIntent.bind(ledger);
+    let payloadLoads = 0;
+    ledger.getIntent = (id: string) => { payloadLoads += 1; return realGetIntent(id); };
+    const fair = ledger.dueFair(now, 5);
+    ledger.getIntent = realGetIntent;
+    expect(payloadLoads).toBe(5);
+    expect(fair.intents.map((intent) => intent.chatId)).toContain(OTHER);
+    expect(fair.intents.length).toBe(5);
+    expect(fair.deferred).toBe(26);
+    const results = await service.dispatchDue(now, 5);
+    expect(results.length).toBe(5);
+    expect(sentTo).toContain(OTHER);
+    // The first chat's sends still go in their own order across sweeps.
+    const firstChatTexts = ledger.due(now + 1, 100).filter((intent) => intent.chatId === CHAT).map((intent) => intent.text);
+    expect(firstChatTexts[0]).toBe('part 4');
+    expect(firstChatTexts.length).toBe(26);
+  });
+});
+
+describe('#211 verdict on the operation view', () => {
+  test('a quiet-hours hold reads as held until the window end; a revoked opt-out reads as stopped', async () => {
+    const now = Date.now() + 1000;
+    const quiet = windowAround(now);
+    const held = setup(() => 'clear', quiet);
+    const parked = held.ledger.createIntent(input());
+    await held.service.dispatch(parked.id, now);
+    const end = quietHoursEnd(now, 'UTC', quiet.to);
+    expect(sendOperationView(held.ledger, parked.id, now)?.verdict).toEqual({ kind: 'held', reason: 'quiet_hours', until: end });
+    // Once the window has passed the hold no longer applies.
+    expect(sendOperationView(held.ledger, parked.id, end + 1)?.verdict).toBeUndefined();
+
+    const revoked = setup(() => 'suppressed');
+    const stopped = revoked.ledger.createIntent(input());
+    await revoked.service.dispatch(stopped.id, now);
+    expect(sendOperationView(revoked.ledger, stopped.id, now)?.verdict).toEqual({ kind: 'stopped', reason: 'consent_revoked' });
+  });
+
+  test('a fresh queued operation and a sent one carry no verdict', async () => {
+    const { service, ledger } = setup(() => 'clear');
+    const fresh = ledger.createIntent(input());
+    expect(sendOperationView(ledger, fresh.id)?.verdict).toBeUndefined();
+    await service.dispatch(fresh.id, Date.now() + 1000);
+    expect(sendOperationView(ledger, fresh.id)?.verdict).toBeUndefined();
   });
 });
