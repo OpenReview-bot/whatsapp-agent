@@ -51,7 +51,10 @@ for (const mode of ['search', 'direct_read'] as const) {
 it('does not query an unconfigured customer profile and reports a scope-safe store failure', () => {
   const source = { sourceId: 'f'.repeat(64), versionId: '10000000-0000-4000-8000-000000000001' };
   let calls = 0;
-  const store = { readCustomerKnowledge: () => { calls++; throw new Error('internal credentials path'); } };
+  const store = {
+    readCustomerKnowledge: () => { calls++; throw new Error('internal credentials path'); },
+    readCustomerFactEvidence: () => { calls++; throw new Error('internal credentials path'); },
+  };
   expect(consultCustomerGrounding(store, { customerKnowledgeSources: [source] }, 'brand-a', 'hours')).toEqual({ prompt: '' });
   expect(consultCustomerGrounding(store, { consultBeforeReply: true }, 'brand-a', 'hours')).toEqual({ prompt: '' });
   expect(calls).toBe(0);
@@ -61,14 +64,14 @@ it('does not query an unconfigured customer profile and reports a scope-safe sto
   expect(result.prompt).not.toContain('credentials');
 });
 
-it('keeps official prose advisory and does not authorize an otherwise unverified price', async () => {
+it('backs a price the pinned official fact states, with the fact as its record source (#320)', async () => {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   const store = new BrandKnowledgeStore({ dbPath: ':memory:' });
   const chatId = '201000000455@s.whatsapp.net';
   try {
     const { sourceId, versionId } = await store.ingest({
       brandId: 'test', type: 'text', authority: 'official', locator: 'approved',
-      content: 'opening hours from 9 to 5. The draft quote says 5000 EGP.',
+      content: 'opening hours from 9 to 5. The price is 5000 EGP.',
     });
     const prompts: string[] = [];
     const moderator = new ModeratorAgent({
@@ -88,7 +91,10 @@ it('keeps official prose advisory and does not authorize an otherwise unverified
     const result = await moderator.processInboundMessage(msg);
     expect(prompts.join('\n')).toContain('opening hours from 9 to 5');
     expect(result.decision.grounding?.state).toBe('evidence');
-    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.shouldSendImmediately).toBe(true);
+    expect(result.decision.claimGate?.records).toEqual([expect.objectContaining({
+      claim: '5000 EGP', verdict: 'verified', source: `brandbrain:${sourceId}@${versionId}`,
+    })]);
     expect(commercialClaimGate('The price is 5000 EGP').unverified).toEqual(['5000 EGP']);
   } finally {
     store.close();

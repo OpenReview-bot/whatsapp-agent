@@ -376,6 +376,34 @@ export class ContactIdentityDirectory {
     });
   }
 
+  /**
+   * #582: every direct JID (phone + LID) in the verified component containing
+   * `jid`, sorted. Unknown JIDs return an empty list; group aliases never join
+   * a direct component. Read-only: retrieval uses this to widen a contact's
+   * sender set, never to assert identity the evidence does not carry.
+   */
+  componentAliases(brandId: string, jid: string): string[] {
+    const brand = validatedBrand(brandId);
+    let parsed: { jid: string; kind: AliasKind };
+    try {
+      parsed = validatedJid(jid);
+    } catch {
+      return [];
+    }
+    if (parsed.kind === 'group') return [];
+    return sqliteTransaction(this.db, 'deferred', () => {
+      const row = this.alias(brand, parsed.jid);
+      if (!row) return [];
+      const members = this.membersUnder(brand, row.contact_id);
+      if (members.length === 0) return [];
+      const placeholders = members.map(() => '?').join(',');
+      const rows = this.db.prepare<unknown, string[]>(
+        `SELECT jid FROM identity_aliases WHERE brand_id=? AND kind != 'group' AND contact_id IN (${placeholders}) ORDER BY jid ASC`,
+      ).all(brand, ...members);
+      return rows.map((value) => readSqliteText(readSqliteRow(value), 'jid'));
+    });
+  }
+
   /** Explicit provider proof of control of a direct phone JID, without inventing an alias. */
   verifyDirectIdentity(input: {brandId:string; jid:string; evidenceRef:string}): ContactIdentity {
     const brandId=validatedBrand(input.brandId), parsed=validatedJid(input.jid);

@@ -1,13 +1,18 @@
 import type { ContactDossier, ContactStage } from '../domain/types';
 import type { InteractiveSelection } from '../domain/interactive-message';
+import type { PollResults, PollVoteSelection } from '../domain/poll-message';
 import type { AutomationAction, AutomationRule } from './types';
 
 export interface AutomationEvalInput {
-  event: 'inbound_message' | 'new_contact' | 'stage_changed';
+  event: 'inbound_message' | 'new_contact' | 'stage_changed' | 'poll_vote' | 'poll_closed';
   text?: string;
   toStage?: ContactStage;
   /** #418: tap resolution for this inbound turn, when the customer tapped a choice. */
   selection?: InteractiveSelection;
+  /** #497: vote resolution for this poll event, when a vote was applied. */
+  pollSelection?: PollVoteSelection;
+  /** #497: final results for a poll_closed event. */
+  pollResults?: PollResults;
 }
 
 export interface AutomationMatch {
@@ -61,6 +66,30 @@ export function matchesRule(rule: AutomationRule, input: AutomationEvalInput): b
   if (trigger.type === 'stage_changed') {
     if (input.event !== 'stage_changed') return false;
     return !trigger.toStage || trigger.toStage === input.toStage;
+  }
+
+  // #497: only an applied vote is deterministic intent; stale, unchanged,
+  // closed, expired and invalid votes never fire what a fresh vote would.
+  if (trigger.type === 'poll_vote') {
+    if (input.event !== 'poll_vote' || input.pollSelection?.status !== 'applied') return false;
+    const narrowed = trigger.optionIndexes?.length
+      ? input.pollSelection.selectedIndexes.some((index) => trigger.optionIndexes?.includes(index))
+      : true;
+    if (!narrowed) return false;
+    if (trigger.minVotes === undefined) return true;
+    // Threshold semantics: fire on the crossing vote only (tally rose from
+    // below minVotes to at least minVotes with this vote).
+    return input.pollSelection.crossedThresholds.some((crossed) =>
+      crossed.votes >= (trigger.minVotes ?? 0) && crossed.votes - 1 < (trigger.minVotes ?? 0) &&
+      (!trigger.optionIndexes?.length || trigger.optionIndexes.includes(crossed.optionIndex)));
+  }
+
+  if (trigger.type === 'poll_closed') {
+    if (input.event !== 'poll_closed' || !input.pollResults) return false;
+    if (!trigger.optionIndexes?.length) return true;
+    const winnerVotes = Math.max(0, ...input.pollResults.options.map((option) => option.votes));
+    return input.pollResults.options.some((option) =>
+      option.votes === winnerVotes && winnerVotes > 0 && trigger.optionIndexes?.includes(option.index));
   }
 
   if (input.event !== 'inbound_message') return false;

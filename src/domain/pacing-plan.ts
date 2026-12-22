@@ -38,6 +38,8 @@ export interface PacingPlan {
   bubbles: PacingBubble[];
   /** readAtMs (when set) plus think plus every bubble and gap. */
   totalMs: number;
+  /** #508: the sampled reply delay that budgeted this plan; 0 when the owner delay is off. */
+  replyDelayMs: number;
 }
 
 export interface PacingInput {
@@ -46,6 +48,34 @@ export interface PacingInput {
   /** Time already spent since the burst closed, which counts toward the think pause. */
   elapsedSinceBurstMs: number;
   settings?: Partial<PacingSettings>;
+  /**
+   * #508: the owner's sampled reply delay for this turn. When set, it replaces
+   * maxReplyLatencyMs as the plan's total budget: the receipt-to-reply time
+   * lands on the sample whenever the model was faster than it, and the think
+   * and typing phases are laid out inside it (typing shrinks first).
+   */
+  replyDelayMs?: number;
+}
+
+/**
+ * #496: customer typing may hold a reply's composition past its deadline by
+ * at most this much. The cap is persisted with the pacing timeline, so the
+ * bound holds across restarts and a stuck presence never stalls a reply.
+ */
+export const PRESENCE_DEFERRAL_CAP_MS = 10_000;
+
+/**
+ * #508: one uniform sample inside the owner's reply-delay range, in
+ * milliseconds. The rng is injected so tests can pin the distribution;
+ * production passes Math.random. A 0/0 range (the default) disables the
+ * delay, and min == max is a fixed wait.
+ */
+export function sampleReplyDelayMs(minSeconds: number, maxSeconds: number, rng: () => number): number {
+  const max = Math.max(0, Math.floor(maxSeconds));
+  if (max <= 0) return 0;
+  const min = Math.min(max, Math.max(0, Math.floor(minSeconds)));
+  const share = Math.max(0, Math.min(1, rng()));
+  return Math.round((min + share * (max - min)) * 1000);
 }
 
 const MIN_THINK_MS = 500;
@@ -77,19 +107,47 @@ export function planPacing(input: PacingInput): PacingPlan {
     simulateTypingDelay: input.settings?.simulateTypingDelay ?? DEFAULT_PACING.simulateTypingDelay
   };
   const readAtMs = settings.readReceipts ? 0 : -1;
+  const replyDelayMs = Math.max(0, Math.floor(input.replyDelayMs ?? 0));
   if (!settings.simulateTypingDelay) {
-    return { readAtMs, thinkMs: 0, bubbles: input.bubbles.map(() => ({ typingMs: 0, gapMs: 0 })), totalMs: 0 };
+    // #508: with typing simulation off there is no indicator to lay out, but
+    // the sampled delay still holds the reply: it becomes pure think time.
+    const elapsed = Math.max(0, input.elapsedSinceBurstMs);
+    const thinkMs = replyDelayMs > 0 ? Math.max(0, replyDelayMs - elapsed) : 0;
+    return { readAtMs, thinkMs, bubbles: input.bubbles.map(() => ({ typingMs: 0, gapMs: 0 })), totalMs: thinkMs, replyDelayMs };
   }
 
   const wanted = clamp(input.inboundChars * MS_PER_INBOUND_CHAR, MIN_THINK_MS, MAX_THINK_MS);
   const elapsed = Math.max(0, input.elapsedSinceBurstMs);
-  const remaining = Math.max(0, Math.floor(settings.maxReplyLatencyMs - elapsed));
-  const thinkMs = Math.min(remaining, Math.max(0, wanted - elapsed));
   const msPerChar = 1000 / Math.max(1, settings.charsPerSecond);
   const bubbles: PacingBubble[] = input.bubbles.map((bubble, index) => ({
     typingMs: clamp(Math.round(bubble.chars * msPerChar), MIN_TYPING_MS, MAX_TYPING_MS),
     gapMs: index === input.bubbles.length - 1 ? 0 : GAP_MS
   }));
+
+  if (replyDelayMs > 0) {
+    // #508: the sample is the whole budget. Silence before composing absorbs
+    // whatever the model and the typing indicators do not spend, so the first
+    // bubble lands on the sampled instant; typing shrinks first when the
+    // budget binds, exactly as under the latency ceiling.
+    const remaining = Math.max(0, replyDelayMs - elapsed);
+    const typingTotal = bubbles.reduce((total, bubble) => total + bubble.typingMs, 0);
+    const gapTotal = bubbles.reduce((total, bubble) => total + bubble.gapMs, 0);
+    const thinkMs = Math.max(0, remaining - typingTotal - gapTotal);
+    const available = Math.max(0, remaining - thinkMs);
+    const typingBudget = Math.max(0, available - gapTotal);
+    const scale = typingTotal > 0 ? Math.min(1, typingBudget / typingTotal) : 0;
+    let gapBudget = available;
+    for (const bubble of bubbles) {
+      bubble.typingMs = Math.floor(bubble.typingMs * scale);
+      bubble.gapMs = Math.min(bubble.gapMs, gapBudget);
+      gapBudget -= bubble.gapMs;
+    }
+    const totalMs = bubbles.reduce((total, bubble) => total + bubble.typingMs + bubble.gapMs, thinkMs);
+    return { readAtMs, thinkMs, bubbles, totalMs, replyDelayMs };
+  }
+
+  const remaining = Math.max(0, Math.floor(settings.maxReplyLatencyMs - elapsed));
+  const thinkMs = Math.min(remaining, Math.max(0, wanted - elapsed));
 
   const available = Math.max(0, remaining - thinkMs);
   const typingTotal = bubbles.reduce((total, bubble) => total + bubble.typingMs, 0);
@@ -105,5 +163,5 @@ export function planPacing(input: PacingInput): PacingPlan {
   }
 
   const totalMs = bubbles.reduce((total, bubble) => total + bubble.typingMs + bubble.gapMs, thinkMs);
-  return { readAtMs, thinkMs, bubbles, totalMs };
+  return { readAtMs, thinkMs, bubbles, totalMs, replyDelayMs };
 }

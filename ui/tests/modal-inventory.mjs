@@ -129,6 +129,19 @@ export const MODAL_INVENTORY = [
     notes: 'Two inline ConfirmAction instances; titles are localized at the call site, contract inherited from confirm-action.'
   },
   {
+    id: 'status-confirmations',
+    surface: 'Status',
+    component: 'ConfirmAction',
+    module: 'components/StatusPage.tsx',
+    kind: 'tool-dialog',
+    ssr: 'static-source',
+    heading: null,
+    closeLabel: { en: 'Close', ar: 'إغلاق' },
+    dismiss: 'tool-dialog',
+    trigger: 'Delete-status action on a posted Status',
+    notes: 'One inline ConfirmAction; the title is localized at the call site, contract inherited from confirm-action.'
+  },
+  {
     id: 'persona-confirmation',
     surface: 'Customization',
     component: 'ConfirmAction',

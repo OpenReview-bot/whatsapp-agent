@@ -4,7 +4,10 @@ import { summarizeAutomationDispatches } from '../agent/automation-standdown';
 import {
   validateInteractivePayload, type InteractivePayload, type InteractiveSelection
 } from '../domain/interactive-message';
-import { evaluateAutomations, interpolateTemplate } from './automation-engine';
+import {
+  validatePollPayload, type PollPayload, type PollResults, type PollVoteSelection
+} from '../domain/poll-message';
+import { evaluateAutomations, interpolateTemplate, type AutomationMatch } from './automation-engine';
 import type { CrmStore } from './crm-store';
 
 export interface RunInboundAutomationsParams {
@@ -25,6 +28,8 @@ export interface RunInboundAutomationsParams {
   sendInteractive?: (chatId: string, payload: InteractivePayload) => Promise<unknown>;
   /** #458 slice 3: stage-transition producer for the flywheel. Best-effort. */
   onStageTransition?: (input: { chatId: string; fromStage?: string; toStage: string; source: string; at: number }) => void;
+  /** #497: sends a validated native poll. */
+  sendPoll?: (chatId: string, payload: PollPayload) => Promise<unknown>;
 }
 
 export interface InboundAutomationExecutionResult {
@@ -35,6 +40,8 @@ export interface InboundAutomationExecutionResult {
   sentReplies: string[];
   /** #418: bodies of interactive prompts sent, in send order. */
   sentInteractiveBodies: string[];
+  /** #497: questions of native polls sent, in send order. */
+  sentPollQuestions: string[];
   dispatches: AutomationReplyDispatch[];
   /** #415: the turn-level signal the moderator stand-down consumes. */
   automation: AutomationTurnSignal;
@@ -74,21 +81,58 @@ function interpolateInteractive(
   return validated.ok ? validated.value : undefined;
 }
 
-export async function runInboundAutomations(
-  params: RunInboundAutomationsParams,
+interface ExecuteMatchesParams {
+  crmStore: CrmStore;
+  memoryStore: MemoryStore;
+  chatId: string;
+  text: string;
+  sendText?: RunInboundAutomationsParams['sendText'];
+  sendInteractive?: RunInboundAutomationsParams['sendInteractive'];
+  sendPoll?: RunInboundAutomationsParams['sendPoll'];
+  onStageTransition?: RunInboundAutomationsParams['onStageTransition'];
+  selection?: InteractiveSelection;
+  pollSelection?: PollVoteSelection;
+  pollResults?: PollResults;
+}
+
+/**
+ * #497: poll placeholders for automation text. Deterministic values only —
+ * the tally the store computed, never model text. Unknown placeholders are
+ * left untouched by interpolateTemplate's contact pass order (poll first).
+ */
+function interpolatePollPlaceholders(
+  template: string,
+  pollSelection: PollVoteSelection | undefined,
+  pollResults: PollResults | undefined,
+): string {
+  if (!pollSelection && !pollResults) return template;
+  const winner = pollResults
+    ? [...pollResults.options].toSorted((a, b) => b.votes - a.votes || a.index - b.index)[0]
+    : undefined;
+  const crossedVotes = pollSelection?.crossedThresholds[0]?.votes;
+  const selectedVotes = pollSelection?.selectedIndexes[0] !== undefined
+    ? pollSelection.tallies.find((tally) => tally.index === pollSelection.selectedIndexes[0])?.votes
+    : undefined;
+  return template
+    .replace(/\{\{\s*poll\.question\s*\}\}/gi, pollResults?.question ?? '')
+    .replace(/\{\{\s*poll\.winner\s*\}\}/gi, winner && winner.votes > 0 ? winner.name : '')
+    .replace(/\{\{\s*poll\.votes\s*\}\}/gi, String(crossedVotes ?? selectedVotes ?? winner?.votes ?? 0))
+    .replace(/\{\{\s*poll\.totalVoters\s*\}\}/gi, String(pollResults?.totalVoters ?? pollSelection?.totalVoters ?? 0))
+    .replace(/\{\{\s*poll\.selected\s*\}\}/gi, pollSelection?.selectedOptions.join(', ') ?? '');
+}
+
+async function executeAutomationMatches(
+  matches: AutomationMatch[],
+  params: ExecuteMatchesParams,
 ): Promise<InboundAutomationExecutionResult> {
-  const { crmStore, memoryStore, chatId, text, isNewContact, sendText, selection, sendInteractive } = params;
-  const rules = crmStore.listAutomations();
-  const matches = [
-    ...(isNewContact ? evaluateAutomations(rules, { event: 'new_contact' }) : []),
-    ...evaluateAutomations(rules, { event: 'inbound_message', text, selection }),
-  ];
+  const { crmStore, memoryStore, chatId, text, sendText, selection, sendInteractive, sendPoll, pollSelection, pollResults } = params;
 
   const result: InboundAutomationExecutionResult = {
     matchedRuleIds: [],
     appliedTags: [],
     sentReplies: [],
     sentInteractiveBodies: [],
+    sentPollQuestions: [],
     dispatches: [],
     automation: summarizeAutomationDispatches([]),
   };
@@ -144,7 +188,7 @@ export async function runInboundAutomations(
       } else if (action.type === 'set_agent_mode') {
         memoryStore.setChatMode(chatId, action.mode);
       } else if (action.type === 'send_text' && sendText) {
-        const rendered = interpolateTemplate(action.text, dossier);
+        const rendered = interpolatePollPlaceholders(interpolateTemplate(action.text, dossier), pollSelection, pollResults);
         const dispatch = await dispatchReply(match.ruleId, rendered);
         result.dispatches.push(dispatch);
         if (dispatch.disposition !== 'failed') result.sentReplies.push(rendered);
@@ -165,6 +209,12 @@ export async function runInboundAutomations(
           await sendInteractive(chatId, rendered);
           result.sentInteractiveBodies.push(rendered.body);
         }
+      } else if (action.type === 'send_poll' && sendPoll) {
+        const rendered = interpolatePoll(action.poll, dossier);
+        if (rendered) {
+          await sendPoll(chatId, rendered);
+          result.sentPollQuestions.push(rendered.question);
+        }
       } else if (action.type === 'fire_webhook') {
         void crmStore.dispatchWebhookEvent(action.event, { chatId, ruleId: match.ruleId, text });
       }
@@ -175,9 +225,81 @@ export async function runInboundAutomations(
       ruleName: match.ruleName,
       chatId,
       ...(selection?.status === 'matched' ? { selectionId: selection.selectedId } : {}),
+      ...(pollSelection?.status === 'applied'
+        ? { pollMessageId: pollSelection.pollMessageId, selectedIndexes: pollSelection.selectedIndexes }
+        : {}),
     });
   }
 
   result.automation = summarizeAutomationDispatches(result.dispatches);
   return result;
+}
+
+/** #497: contact fields interpolate into the poll question/options, then re-validate. */
+function interpolatePoll(
+  payload: PollPayload,
+  dossier: ContactDossier | undefined
+): PollPayload | undefined {
+  const fill = (value: string) => interpolateTemplate(value, dossier);
+  const validated = validatePollPayload({
+    question: fill(payload.question),
+    options: payload.options.map(fill),
+    selectableCount: payload.selectableCount,
+    ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
+  });
+  return validated.ok ? validated.value : undefined;
+}
+
+export async function runInboundAutomations(
+  params: RunInboundAutomationsParams,
+): Promise<InboundAutomationExecutionResult> {
+  const { crmStore, isNewContact, text, selection } = params;
+  const rules = crmStore.listAutomations();
+  const matches = [
+    ...(isNewContact ? evaluateAutomations(rules, { event: 'new_contact' }) : []),
+    ...evaluateAutomations(rules, { event: 'inbound_message', text, selection }),
+  ];
+  return executeAutomationMatches(matches, params);
+}
+
+export interface RunPollAutomationsParams {
+  crmStore: CrmStore;
+  memoryStore: MemoryStore;
+  chatId: string;
+  event: 'poll_vote' | 'poll_closed';
+  pollSelection?: PollVoteSelection;
+  pollResults?: PollResults;
+  sendText?: RunInboundAutomationsParams['sendText'];
+  sendInteractive?: RunInboundAutomationsParams['sendInteractive'];
+  sendPoll?: RunInboundAutomationsParams['sendPoll'];
+  onStageTransition?: RunInboundAutomationsParams['onStageTransition'];
+}
+
+/**
+ * #497: deterministic branching on poll outcomes. A vote is not a
+ * conversational turn, so poll automations run outside the moderator
+ * path: applied votes (and poll closes) evaluate poll triggers and run
+ * the same action executor inbound automations use.
+ */
+export async function runPollAutomations(
+  params: RunPollAutomationsParams,
+): Promise<InboundAutomationExecutionResult> {
+  const rules = params.crmStore.listAutomations();
+  const matches = evaluateAutomations(rules, {
+    event: params.event,
+    pollSelection: params.pollSelection,
+    pollResults: params.pollResults,
+  });
+  return executeAutomationMatches(matches, {
+    crmStore: params.crmStore,
+    memoryStore: params.memoryStore,
+    chatId: params.chatId,
+    text: params.pollSelection?.selectedOptions.join(', ') ?? '',
+    sendText: params.sendText,
+    sendInteractive: params.sendInteractive,
+    sendPoll: params.sendPoll,
+    onStageTransition: params.onStageTransition,
+    pollSelection: params.pollSelection,
+    pollResults: params.pollResults,
+  });
 }

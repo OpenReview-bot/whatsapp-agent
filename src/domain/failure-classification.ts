@@ -49,6 +49,8 @@ const PERMANENT_CODES = new Set([
   'validation_error',
   'schema_error',
   'identity_error',
+  // #493: a proven not-on-WhatsApp verdict; retrying cannot register the number.
+  'not_on_whatsapp',
 ]);
 
 const TRANSIENT_CODES = new Set([
@@ -67,6 +69,7 @@ const TRANSIENT_CODES = new Set([
 ]);
 
 const PERMANENT_PATTERNS: readonly RegExp[] = [
+  /not on whatsapp/i,
   /invalid webhook/i,
   /malformed json/i,
   /signature/i,

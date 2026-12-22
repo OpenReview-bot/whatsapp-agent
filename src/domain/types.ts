@@ -1,6 +1,8 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
+import type { PollPayload, PollSnapshot } from './poll-message';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
+import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
 
 export type { ChatListSort };
 import type { DraftDecisionFeatures } from './draft-outcomes';export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
@@ -68,6 +70,14 @@ export interface ContextBudgetStatus {
   nudgeDecision: 'idle' | 'soft' | 'strong';
 }
 
+/**
+ * #580: how a stored message reached the store. `live` arrived as it
+ * happened; `history` came from a WhatsApp history sync; `fetch` came from
+ * an on-demand older-history request. Merging keeps the strongest claim:
+ * a row seen live stays `live` even when history re-delivers it.
+ */
+export type MessageIngestProvenance = 'live' | 'history' | 'fetch';
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -76,7 +86,9 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  /** #580: ingest provenance; absent on rows stored before it was tracked. */
+  ingestProvenance?: MessageIngestProvenance;
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   /** #584: media metadata only — bytes never ride the message record. */
@@ -89,6 +101,13 @@ export interface ChatMessage {
   waveformPresent?: boolean;
   /** Inbound PTT waveform buckets (0..100) when the transport surfaced them. */
   waveform?: number[];
+  /**
+   * #579: durable media descriptor captured at ingest (transport → store).
+   * Persisted beside the message; bytes are fetched lazily by reference.
+   */
+  media?: MediaDescriptorInput;
+  /** #579: descriptor metadata attached on reads; never carries retrieval material. */
+  mediaAffordance?: MediaAffordance;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
@@ -112,10 +131,14 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
+  /** #320: on an outbound reply, the claim-gate verdict of the turn that produced it. */
+  claimGate?: ClaimGateTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
   nativeChoice?: NativeChoiceReceipt;
+  /** #497: live poll snapshot (question, options, tallies) for type 'poll' messages. */
+  poll?: PollSnapshot;
 }
 
 export interface ChatSummary {
@@ -162,6 +185,52 @@ export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
  * an unrecorded author may use 'unknown'; new measurements require confirmed delivery.
  */
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+
+/**
+ * #580: per-chat history coverage. `complete` means an older-history fetch
+ * reached the beginning of the chat; `partial` means some history is
+ * stored but older messages may exist; `unknown` means no sync has ever
+ * proven how far back local history reaches.
+ */
+export type HistoryCoverageState = 'complete' | 'partial' | 'unknown';
+
+export type HistoryBackfillStatus = 'idle' | 'running' | 'interrupted' | 'complete' | 'failed';
+
+export interface HistoryBackfillProgress {
+  status: HistoryBackfillStatus;
+  /** The oldest stored message a resumed fetch anchors at. */
+  anchorMessageId?: string;
+  anchorAt?: number;
+  batchesCompleted: number;
+  messagesFetched: number;
+  updatedAt?: number;
+  lastError?: string;
+}
+
+export interface HistoryCoverage {
+  chatId: string;
+  oldestMessageId?: string;
+  oldestMessageAt?: number;
+  newestMessageAt?: number;
+  messageCount: number;
+  state: HistoryCoverageState;
+  lastSyncAt?: number;
+  lastSource?: MessageIngestProvenance;
+  backfill: HistoryBackfillProgress;
+}
+
+export interface HistoryCoverageRollup {
+  totalChats: number;
+  chatsWithMessages: number;
+  complete: number;
+  partial: number;
+  unknown: number;
+  totalMessages: number;
+  oldestCoverageAt?: number;
+  /** Chats whose coverage is not proven complete (bounded by the caller's limit). */
+  gapChatIds: string[];
+  gapCount: number;
+}
 
 export interface ChatListFilter {
   status?: ConversationStatus;
@@ -360,6 +429,8 @@ export interface AgentDecision {
   interactive?: InteractivePayload;
   /** #459: the prompt versions pinned at turn start that produced this decision. */
   promptStamp?: PromptStamp;
+  /** #497: native poll to offer with this reply; the poll question is the prompt. */
+  poll?: PollPayload;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
@@ -386,7 +457,7 @@ export interface AgentDecision {
 /** #321: one rule that fired for a turn, with the condition that fired it. */
 export interface RuleTraceMatch {
   ruleId: string;
-  via: 'always' | 'intent' | 'keyword';
+  via: 'always' | 'intent' | 'keyword' | 'continuous';
   /** The keyword or intent that matched, when the rule fired on a condition. */
   detail?: string;
   /** Where the matched intent came from: carried from the previous turn, or classified this turn. */
@@ -397,15 +468,23 @@ export interface RuleTraceMatch {
   template?: boolean;
   /** Owner-approved values this rule carried into the claim gate's evidence set. */
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  /** Promise kinds this rule allowed the reply to make (#320 scoped commitment sources). */
+  commitments?: Array<'free' | 'guarantee' | 'refund' | 'same_day'>;
   /** True when the rule matched only after the reply was written, so the reply was held. */
   late?: boolean;
+  /** True when the rule rode its continuous window instead of matching this turn. */
+  carried?: true;
+  /** Turns the window covered including this one, when the rule was carried. */
+  turnsRemaining?: number;
+  /** The rule's full continuous window, when the rule is continuous. */
+  continuousTurns?: number;
 }
 
 /** #321: one rule that did not fire, with the reason the dashboard shows. */
 export interface RuleTraceMiss {
   ruleId: string;
-  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
-  /** The known intent, when the rule named a different one. */
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss' | 'cap_overflow';
+  /** The known intent, when the rule named a different one; the match kind, on a cap overflow. */
   detail?: string;
 }
 
@@ -418,6 +497,8 @@ export interface DecisionRuleTrace {
   /** The intent the final matching used, when one was known. */
   intent?: string;
   intentSource?: 'previous_turn' | 'classified';
+  /** Continuous windows still open after this turn: rule, turns left, full window. */
+  continuousWindows?: Array<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>;
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */
@@ -510,6 +591,22 @@ export interface AutomationStandDownTrace {
 }
 
 /**
+ * #320: one claim's verdict, so the dashboard shows not only what held a reply but what backed
+ * each claim that passed: the catalog row, the composed bundle, the official BrandBrain fact
+ * (source and version), or the owner rule that approved it.
+ */
+export interface ClaimEvidenceRecord {
+  claim: string;
+  kind: 'amount' | 'percent' | 'commitment' | 'words';
+  /** Amounts in major units; percents as 0 to 100. Absent for promises and prices in words. */
+  value?: number;
+  currency?: string;
+  verdict: 'verified' | 'unverified';
+  /** What backed the claim: `catalog:<SKU>`, `bundle:<SKU>+<SKU>`, `brandbrain:<source>@<version>`, `owner-rule:<id>`. */
+  source?: string;
+}
+
+/**
  * #320: what the code check read out of a reply before it was sent. `claims` is every price,
  * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
  * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
@@ -518,6 +615,32 @@ export interface ClaimGateTrace {
   claims: string[];
   unverified: string[];
   evidence: string[];
+  /** Per-claim fact/value/verdict records; absent on traces written before they existed. */
+  records?: ClaimEvidenceRecord[];
+}
+
+/** #320 backfill: one audited run of the historical claim-trace backfill. Counts only —
+ * the per-turn detail is returned live by the run and never stored. */
+export interface ClaimBackfillRunRecord {
+  id: string;
+  actor: string;
+  dryRun: boolean;
+  startedAt: number;
+  finishedAt: number;
+  batchSize: number;
+  cursor?: string;
+  nextCursor?: string;
+  done: boolean;
+  counts: {
+    chatsScanned: number;
+    candidates: number;
+    paired: number;
+    written: number;
+    alreadyPresent: number;
+    ambiguous: number;
+    unpaired: number;
+    ineligible: number;
+  };
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -629,8 +752,46 @@ export interface ModeratorPersona {
   flywheelMaxJudgeCallsPerRun?: number;
   /** #458: judge model-call budget per day across runs. */
   flywheelMaxJudgeCallsPerDay?: number;
+  /**
+   * #508: owner-set randomized reply delay. Each turn samples its wait
+   * uniformly inside [min, max] seconds, counted from the burst close with
+   * model time included. 0/0 (the default) keeps today's timing. This is
+   * the wait before replying, distinct from the per-bubble typing
+   * simulation (minTypingDelayMs/maxTypingDelayMs).
+   */
+  replyDelayMinSeconds?: number;
+  replyDelayMaxSeconds?: number;
+  /** #496: hold composition while the customer is typing, within hard caps; on by default. */
+  presenceAwareTurnTaking?: boolean;
+  /** #331: appear online always, or only while a reply is being sent (Baileys only). */
+  presenceMode?: PresenceMode;
+  /** #257: account-level outbound budget gate for Baileys numbers; off until the owner enables it. */
+  outboundGateEnabled?: boolean;
+  /** #257: initiated-send budgets per rolling minute/hour/day for the paired number. */
+  outboundPerMinute?: number;
+  outboundPerHour?: number;
+  outboundPerDay?: number;
+  /** #257: newly paired numbers ramp from the start percent of the budget over this many days. */
+  outboundWarmupEnabled?: boolean;
+  outboundWarmupDays?: number;
+  outboundWarmupStartPercent?: number;
+  /** #257: when false (default), initiated sends need prior inbound history or explicit opt-in. */
+  outboundAllowColdOutreach?: boolean;
+  /** #257: pause proactive sends automatically on opt-out spikes, disconnects and low reply rates. */
+  outboundAutoPauseEnabled?: boolean;
+  outboundOptOutSpikeThreshold?: number;
+  outboundDisconnectThreshold?: number;
+  outboundLowReplyMinSample?: number;
+  outboundLowReplyRatePercent?: number;
+  /** #493: verify numbers are on WhatsApp before first send / broadcast / import; on by default, fail-safe on check errors. */
+  whatsappVerificationEnabled?: boolean;
+  /** #493: days a positive verification verdict stays fresh (1-365). */
+  whatsappVerificationPositiveTtlDays?: number;
+  /** #493: days a negative verification verdict stays fresh (1-90); shorter, numbers register later. */
+  whatsappVerificationNegativeTtlDays?: number;
 }
 
+export type PresenceMode = 'always_online' | 'online_when_replying';
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
 /** #335: what a finished reply reads like, found by code and never by a model. */
 export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';
@@ -704,6 +865,8 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;
+  /** #497: native poll held with the draft; approval sends it as a poll, not plain text. */
+  poll?: PollPayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
@@ -736,14 +899,67 @@ export interface ExecutiveDraftOrigin {
 export const CONTACT_STAGES = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'] as const;
 export type ContactStage = (typeof CONTACT_STAGES)[number];
 
+/** #625: lifecycle of one dossier fact/commitment against message corrections (#495). */
+export type DossierFactStatus = 'active' | 'stale' | 'retracted' | 'superseded';
+
+/** #625: where a dossier record came from; `unknown` marks pre-provenance legacy rows. */
+export type DossierFactProvenance = 'extraction' | 'operator' | 'unknown';
+
+/** #625: why a dossier record stopped asserting its text. */
+export type DossierRetractReason = 'source_edited' | 'source_deleted' | 'support_vanished' | 'operator';
+
+/**
+ * #625: one dossier fact or commitment with its message provenance. Only
+ * `active` records project into `ContactDossier.facts`/`commitments` (and
+ * therefore into model context); `stale` records wait for re-extraction,
+ * `retracted`/`superseded` records are tombstones kept for audit.
+ */
+export interface DossierFactRecord {
+  id: string;
+  text: string;
+  /** Messages that support this record; empty for operator/unknown provenance. */
+  sourceMessageIds: string[];
+  provenance: DossierFactProvenance;
+  status: DossierFactStatus;
+  createdAt: number;
+  updatedAt: number;
+  staleSince?: number;
+  retractedAt?: number;
+  retractReason?: DossierRetractReason;
+  supersededById?: string;
+}
+
 export interface ContactDossier {
   chatId: string;
   name: string;
   phone?: string;
   stage: ContactStage;
+  /** Active fact texts only (#625): stale/retracted records never project here. */
   facts: string[];
+  /** Active commitment texts only (#625). */
   commitments: string[];
+  /** #625: full fact records incl. provenance and tombstones. */
+  factRecords?: DossierFactRecord[];
+  /** #625: full commitment records incl. provenance and tombstones. */
+  commitmentRecords?: DossierFactRecord[];
   preferredTone?: string;
   notes?: string;
   updatedAt: number;
+}
+
+/** #582: one chat's stored inbound activity for a set of sender JIDs. */
+export interface SenderChatActivity {
+  chatId: string;
+  messageCount: number;
+  lastMessageId: string;
+  lastMessageAt: number;
+  lastText: string;
+  lastSenderName?: string;
+}
+
+/** #582: push-name evidence for one sender JID, from stored messages only. */
+export interface SenderNameEvidence {
+  sender: string;
+  senderName: string;
+  lastMessageAt: number;
 }

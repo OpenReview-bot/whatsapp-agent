@@ -5,6 +5,10 @@ import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 let dataDirectoryUse: { release(): void } | undefined;
 
 async function createStandaloneRuntime() {
+  // Reject an unavailable datastore before loading provider/transport modules:
+  // the cutover guard must fail fast and write nothing.
+  const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
+  resolveRuntimeDatastore();
   // Keep datastore/provider modules out of the attached client's startup path.
   const { createGeminiClient } = await import('../ai/provider-config');
   const { ModeratorAgent } = await import('../ai/moderator-agent');
@@ -13,9 +17,7 @@ async function createStandaloneRuntime() {
   const { WhatsAppSocketClient } = await import('../transport/whatsapp-socket');
   const { resolveEgressProxyConfig } = await import('../transport/egress-proxy');
   const { createMcpRuntime } = await import('./runtime');
-  const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
-
-  resolveRuntimeDatastore();
+  const { MediaRetrievalService, resolveMediaReferenceSecret } = await import('../agent/media-retrieval');
   const dataDir = resolveDataDir();
   const { DataDirectoryUse } = await import('../persistence/data-directory-use');
   // #249: held for the process's life, so a restore or a contact erasure waits for it to stop.
@@ -31,12 +33,36 @@ async function createStandaloneRuntime() {
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.
   // The default starts a managed socket from the saved session: do not run it while
   // the main app holds the same session (DATA_DIR/session), WhatsApp allows one live socket per session.
+  // #579: the standalone MCP runner serves lazy media retrieval through the
+  // same socket it manages; the fetcher resolves the client once created.
+  let socketClient: InstanceType<typeof WhatsAppSocketClient> | undefined;
+  const mediaRetrieval = new MediaRetrievalService({
+    store: memoryStore.getMediaDescriptorStore(),
+    cacheDir: resolveDataPath(DATA_DIRECTORIES.mediaCache.dir, dataDir),
+    referenceSecret: resolveMediaReferenceSecret(dataDir),
+    fetchers: {
+      baileys: async (descriptor) => {
+        if (!socketClient) throw new Error('WhatsApp socket is not connected');
+        return socketClient.downloadMediaStream(descriptor);
+      },
+    },
+  });
+
   return createMcpRuntime({
     memoryStore,
     moderatorAgent,
+    mediaRetrieval,
     channelMode: process.env.MCP_WHATSAPP_CHANNEL === 'none' ? 'none' : 'managed',
-    createClient: (onStateChange) => new WhatsAppSocketClient({
+    createClient: (onStateChange) => {
+      socketClient = new WhatsAppSocketClient({
       sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir, dataDir),
+      // #580: history deliveries land through the side-effect-free ingest;
+      // live traffic keeps its previous standalone behavior (not ingested).
+      onMessage: (message, metadata) => {
+        if (metadata?.historical && metadata.historySource) {
+          memoryStore.ingestHistoricalMessage(message, metadata.historySource, { nameHint: metadata.nameHint });
+        }
+      },
       // #494: the MCP-managed socket obeys the same egress proxy policy.
       egressProxy: resolveEgressProxyConfig(process.env),
       onStateChange: ({ qrDataUrl, pairingCode, error, ...state }) => {
@@ -47,7 +73,9 @@ async function createStandaloneRuntime() {
           error: error ?? undefined
         });
       }
-    }),
+      });
+      return socketClient;
+    },
     connectTimeoutMs: Number(process.env.MCP_CONNECT_TIMEOUT_MS) || undefined
   });
 

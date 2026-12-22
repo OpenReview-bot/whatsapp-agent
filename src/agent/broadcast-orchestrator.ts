@@ -44,7 +44,8 @@ import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type
 import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { commercialClaimGate } from '../domain/commercial-claims';
-import type { BroadcastComposer } from './broadcast-composer';
+import { BAILEYS_ACCOUNT_KEY, type OutboundGate } from '../domain/outbound-budget';
+import type { VerificationDecision, WhatsAppVerificationService } from '../domain/whatsapp-verification';import type { BroadcastComposer } from './broadcast-composer';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -77,15 +78,26 @@ export interface BroadcastOrchestratorDeps {
   voiceSynthesizer?: Pick<VoiceSynthesizer, 'synthesizeVoice'>;
   voiceName?: (chatId: string) => Parameters<VoiceSynthesizer['synthesizeVoice']>[1];
   defaultTransport?: 'baileys' | 'meta-cloud';
+  /** #493: onWhatsApp verification preflight/recheck; absent keeps dispatch unchanged. */
+  verification?: WhatsAppVerificationService;
   publish?: (event: 'broadcast_updated' | 'broadcast_recipient_updated', data: unknown) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   /** #503: link-preview resolution for Meta broadcast text (Baileys broadcasts resolve in the socket). */
   resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
-  /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
+  /** #257: account-level outbound budget gate for Baileys campaigns; absent keeps dispatch unchanged. */
+  outboundGate?: OutboundGate;  /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
   mediaFetchImpl?: typeof fetch;
   mediaLookupImpl?: DnsLookup;
   mediaAllowPrivate?: boolean;
+}
+
+/** #493: the operator-facing skip reason for a proven not-on-WhatsApp verdict. */
+function notOnWhatsAppError(decision: VerificationDecision): string {
+  const verifiedAt = decision.checkedAt !== undefined
+    ? ` (verified ${new Date(decision.checkedAt).toISOString()})`
+    : '';
+  return `Not on WhatsApp: this number is not registered on WhatsApp${verifiedAt}. Recheck from verification settings if the number registers.`;
 }
 
 function isWithinQuietHours(pacing: BroadcastPacingConfig, now: number): boolean {
@@ -290,17 +302,38 @@ export class BroadcastOrchestrator {
     if (pacing.quietHours && !new Intl.DateTimeFormat('en',{timeZone:pacing.quietHours.timeZone}).resolvedOptions().timeZone) throw new Error('Invalid time zone');
     const brandContext = input.richContent.brief?.useBrandKnowledge ? await this.deps.composer.getBrandContext(input.goal) : [];
     const initialRecipientStatus = approvalMode === 'autonomous' ? 'approved' : 'draft';
+    // #493: registration preflight before any personalization spend. A
+    // proven not-on-WhatsApp contact becomes a skipped recipient with the
+    // reason surfaced; unknown verdicts proceed (fail-safe). Meta-bound
+    // campaigns skip this entirely — the Cloud API validates server-side.
+    const verificationDecisions = this.deps.verification && !this.campaignUsesMeta(input)
+      ? await this.deps.verification.verifyMany(contacts.map((contact) => contact.chatId), { source: 'onwhatsapp' })
+      : undefined;
     const composedRecipients: Array<{
       chatId: string;
       contactName: string;
       phoneNumber?: string;
       personalizedText: string;
       richContent: BroadcastRichContent;
-      status: 'draft' | 'approved';
+      status: 'draft' | 'approved' | 'skipped';
+      error?: string;
     }> = [];
 
     for (const contact of contacts) {
       if (input.signal?.aborted) throw new Error("Generation cancelled");
+      const verdict = verificationDecisions?.get(contact.chatId);
+      if (verdict?.status === 'not_on_whatsapp') {
+        composedRecipients.push({
+          chatId: contact.chatId,
+          contactName: contact.name,
+          phoneNumber: contact.phoneNumber,
+          personalizedText: input.richContent.messageGoal,
+          richContent: input.richContent,
+          status: 'skipped',
+          error: notOnWhatsAppError(verdict),
+        });
+        continue;
+      }
       const history = this.deps.store.getConversationContext(contact.chatId);
       const personalizedText = await this.deps.composer.personalizeForContact(
         contact,
@@ -473,6 +506,17 @@ export class BroadcastOrchestrator {
         continue;
       }
 
+      // #493: dispatch-time recheck beside the opt-out check. The verdict
+      // may have flipped since campaign creation (deregistration, stale
+      // cache refresh); only a proven not-on-WhatsApp skips, with the
+      // reason surfaced on the recipient.
+      const verificationSkip = await this.verificationSkipReason(recipient.chatId, latestCampaign.transport);
+      if (verificationSkip) {
+        const skipped = this.deps.store.updateRecipientDelivery(recipient.id, { status: 'skipped', error: verificationSkip, nextFollowUpAt: null });
+        if (skipped) this.deps.publish?.('broadcast_recipient_updated', skipped);
+        continue;
+      }
+
       if (latestCampaign.pacing.maxWindowMinutes !== undefined && latestCampaign.startedAt !== undefined && this.now() >= latestCampaign.startedAt + latestCampaign.pacing.maxWindowMinutes * 60000) {
         this.deps.store.updateCampaignStatus(campaignId, 'cancelled', {completedAt:this.now()});
         this.publishCampaign(campaignId);
@@ -504,6 +548,34 @@ export class BroadcastOrchestrator {
           this.deps.store.updateCampaignStatus(campaignId, 'paused');
           this.publishCampaign(campaignId);
           return;
+        }
+      }
+
+      // #257: Baileys campaign sends count against the number's outbound
+      // budget. A budget/pause hold pauses the campaign with recipients
+      // intact (resuming dispatch continues where it stopped); a cold
+      // eligibility refusal skips the recipient with the reason recorded.
+      if (this.deps.outboundGate && this.resolveTransport(latestCampaign.transport) === 'baileys') {
+        const admission = this.deps.outboundGate.admit({
+          accountKey: BAILEYS_ACCOUNT_KEY,
+          intentKey: `broadcast:${recipient.id}`,
+          chatId: recipient.chatId,
+          sendClass: 'initiated',
+          now: this.now(),
+        });
+        if (admission.decision === 'hold') {
+          logEvent('warn', 'broadcast_outbound_gate_paused', { campaignId, reason: admission.reason });
+          this.deps.store.updateCampaignStatus(campaignId, 'paused');
+          this.publishCampaign(campaignId);
+          return;
+        }
+        if (admission.decision === 'refuse') {
+          const skipped = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: 'skipped',
+            error: 'Outbound budget gate: contact has no prior inbound history or opt-in (cold outreach is off).',
+          });
+          if (skipped) this.deps.publish?.('broadcast_recipient_updated', skipped);
+          continue;
         }
       }
 
@@ -551,6 +623,16 @@ export class BroadcastOrchestrator {
       }
 
       if (sent) {
+        // #257: count the accepted campaign send against the number budget.
+        if (this.deps.outboundGate && sent.transportUsed === 'baileys') {
+          this.deps.outboundGate.recordDispatch({
+            accountKey: BAILEYS_ACCOUNT_KEY,
+            intentKey: `broadcast:${recipient.id}`,
+            chatId: recipient.chatId,
+            sendClass: 'initiated',
+            now: this.now(),
+          });
+        }
         // Transport accepted the message: delivery is confirmed from here on.
         // Persist the confirmed state first, then run local bookkeeping in its own
         // guard so a history/notification failure can never downgrade it.
@@ -606,6 +688,26 @@ export class BroadcastOrchestrator {
       this.deps.store.updateCampaignStatus(campaignId, uncertain ? 'paused' : 'completed', uncertain ? undefined : { completedAt: this.now() });
       this.publishCampaign(campaignId);
     }
+  }
+
+  /**
+   * #493: the surfaced skip reason when this recipient is proven
+   * not-on-WhatsApp for a Baileys-bound campaign, else undefined. Unknown
+   * verdicts and Meta-bound campaigns never skip (fail-safe / server-side
+   * validation).
+   */
+  private async verificationSkipReason(chatId: string, transport: BroadcastTransport): Promise<string | undefined> {
+    const verification = this.deps.verification;
+    if (!verification) return undefined;
+    let resolved: 'baileys' | 'meta-cloud';
+    try {
+      resolved = this.resolveTransport(transport);
+    } catch {
+      return undefined;
+    }
+    if (resolved !== 'baileys') return undefined;
+    const decision = await verification.check(chatId);
+    return decision.status === 'not_on_whatsapp' ? notOnWhatsAppError(decision) : undefined;
   }
 
   private resolveTransport(preferred: BroadcastTransport): 'baileys' | 'meta-cloud' {
@@ -919,9 +1021,13 @@ export class BroadcastOrchestrator {
     const now = this.now();
     if (OPT_OUT_PATTERN.test(text)) {
       this.deps.store.markOptOut(chatId, 'inbound_opt_out', now);
+      // #257: opt-outs feed the auto-pause spike rule.
+      this.deps.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'opt_out', chatId, now });
       return;
     }
 
+    // #257: replies feed the low-reply-rate auto-pause rule.
+    this.deps.outboundGate?.recordInboundReply(chatId, now);
     const active = this.deps.store.findActiveRecipientsForChat(chatId);
     for (const recipient of active) {
       const updated = this.deps.store.updateRecipientDelivery(recipient.id, {
@@ -957,6 +1063,18 @@ export class BroadcastOrchestrator {
       }
       if (this.deps.store.isOptedOut(recipient.chatId)) {
         this.deps.store.updateRecipientDelivery(recipient.id, { status: 'opted_out', nextFollowUpAt: null });
+        continue;
+      }
+
+      // #493: a number deregistered since the original send must not get
+      // the follow-up; the confirmed original delivery stays untouched.
+      const followUpSkip = await this.verificationSkipReason(recipient.chatId, campaign.transport);
+      if (followUpSkip) {
+        this.deps.store.updateRecipientDelivery(recipient.id, {
+          status: recipient.status,
+          nextFollowUpAt: null,
+          error: `Follow-up skipped: ${followUpSkip}`,
+        });
         continue;
       }
 

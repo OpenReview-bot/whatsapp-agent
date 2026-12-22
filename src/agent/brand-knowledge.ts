@@ -249,6 +249,51 @@ export class BrandKnowledgeStore {
     };
   }
 
+  /**
+   * #320: the pinned official facts the claim gate may treat as evidence, typed and versioned.
+   * The same owner pins as the customer prompt govern: only current, unretired, official
+   * versions the owner pinned are returned, so a superseded pin reads as no fact at all and
+   * the gate fails closed on it. Retrieval never calls embeddings on this path.
+   */
+  readCustomerFactEvidence(input: {
+    brandId: string;
+    sourceVersions: readonly CustomerKnowledgeSource[];
+    question: string;
+  }): { available: boolean; facts: Array<{ sourceId: string; versionId: string; authority: 'official'; current: true; lastChecked: number; text: string }> } {
+    if (!input.brandId.trim() || !isCustomerKnowledgeSources(input.sourceVersions) || !input.sourceVersions.length) {
+      return { available: false, facts: [] };
+    }
+    const pins = input.sourceVersions.flatMap((pin) => [pin.sourceId, pin.versionId]);
+    const selection = `
+      FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.current=1
+      WHERE s.brand_id=? AND s.retired=0 AND s.authority='official'
+        AND (s.source_id,v.version_id) IN (${input.sourceVersions.map(() => '(?,?)').join(',')})
+    `;
+    const args = [input.brandId, ...pins];
+    const active = this.db.query<{ enabled: number }, string[]>(`SELECT 1 AS enabled ${selection} LIMIT 1`).get(...args);
+    if (!active) return { available: false, facts: [] };
+    const lexical = terms(input.question.slice(0, 1600)).slice(0, 24).filter((term) => term.length >= 2)
+      .map((term) => '"' + term.replaceAll('"', '""') + '"').join(' OR ');
+    if (!lexical) return { available: true, facts: [] };
+    const rows = this.db.query<{ source_id: string; version_id: string; last_checked: number; content: string }, string[]>(
+      `SELECT s.source_id, v.version_id, v.last_checked, substr(c.content,1,801) AS content
+       FROM knowledge_fts JOIN knowledge_chunks c ON knowledge_fts.rowid=c.id
+       JOIN brand_source_versions v ON v.version_id=c.version_id AND v.current=1
+       JOIN brand_sources s ON s.source_id=v.source_id
+       WHERE s.brand_id=? AND s.retired=0 AND s.authority='official'
+         AND (s.source_id,v.version_id) IN (${input.sourceVersions.map(() => '(?,?)').join(',')})
+         AND knowledge_fts.normalized_content MATCH ?
+       ORDER BY bm25(knowledge_fts),c.id LIMIT 12`,
+    ).all(...args, lexical);
+    return {
+      available: true,
+      facts: rows.map((row) => ({
+        sourceId: row.source_id, versionId: row.version_id, authority: 'official' as const,
+        current: true as const, lastChecked: row.last_checked, text: row.content.slice(0, 800),
+      })),
+    };
+  }
+
   /** Active-source policy conflicts, never an instruction to silently override an approved policy. */
   listConflicts(brandId:string):SourceConflict[] {
     const rows=this.db.query<{source_id:string;version_id:string;content:string}, [string]>("SELECT s.source_id,v.version_id,c.content FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.current=1 JOIN knowledge_chunks c ON c.version_id=v.version_id WHERE s.brand_id=? AND s.retired=0").all(brandId);

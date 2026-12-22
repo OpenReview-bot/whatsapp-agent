@@ -15,8 +15,15 @@ import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactM
 import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, phoneVariantChatIds, samePhoneIdentity } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import { validatePollPayload } from '../domain/poll-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
+import {
+  contactRetrievalDepsFromMemoryStore,
+  createContactRetrieval,
+  type ContactRetrievalDirectory,
+} from './contact-retrieval';
+import type { WhatsAppVerificationService } from '../domain/whatsapp-verification';
 
 const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
 
@@ -53,17 +60,36 @@ export function isValidTrigger(trigger: unknown): trigger is AutomationTrigger {
       return trigger.selectionIds === undefined ||
         (Array.isArray(trigger.selectionIds) && trigger.selectionIds.length <= 32 &&
           trigger.selectionIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 256));
+    case 'poll_vote':
+      return isValidOptionIndexes(trigger.optionIndexes) &&
+        (trigger.minVotes === undefined ||
+          (typeof trigger.minVotes === 'number' && Number.isSafeInteger(trigger.minVotes) &&
+            trigger.minVotes >= 1 && trigger.minVotes <= 100_000));
+    case 'poll_closed':
+      return isValidOptionIndexes(trigger.optionIndexes);
     default:
       return false;
   }
 }
 
+function isValidOptionIndexes(value: unknown): boolean {
+  return value === undefined ||
+    (Array.isArray(value) && value.length <= 12 &&
+      value.every((index) => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index <= 11));
+}
+
 /** #418: stored interactive actions carry the normalized payload, never the raw request shape. */
 export function normalizeAutomationActions(actions: AutomationAction[]): AutomationAction[] {
   return actions.map((action) => {
-    if (action.type !== 'send_interactive') return action;
-    const validated = validateInteractivePayload(action.interactive);
-    return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+    if (action.type === 'send_interactive') {
+      const validated = validateInteractivePayload(action.interactive);
+      return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+    }
+    if (action.type === 'send_poll') {
+      const validated = validatePollPayload(action.poll);
+      return validated.ok ? { type: 'send_poll', poll: validated.value } : action;
+    }
+    return action;
   });
 }
 
@@ -76,6 +102,8 @@ export function isValidAction(action: unknown): action is AutomationAction {
       return typeof action.quickReplyId === 'string' && action.quickReplyId.trim().length > 0;
     case 'send_interactive':
       return validateInteractivePayload(action.interactive).ok;
+    case 'send_poll':
+      return validatePollPayload(action.poll).ok;
     case 'add_tag':
       return typeof action.tagName === 'string' && action.tagName.trim().length > 0;
     case 'set_stage':
@@ -89,7 +117,9 @@ export function isValidAction(action: unknown): action is AutomationAction {
   }
 }
 
-import { LabelSourceUnavailableError, reconcileLabels, type LabelSource } from './label-reconcile';
+import { LabelSourceUnavailableError, type LabelSource } from './label-reconcile';
+import type { LabelSyncDirection, LabelSyncService } from './label-sync-service';
+import { TagRenameError } from './crm-store';
 
 export interface CrmRoutesDeps {
   crmStore: CrmStore;
@@ -104,6 +134,18 @@ export interface CrmRoutesDeps {
   labelSource?: LabelSource;
   /** #458 slice 3: stage-transition producer for the flywheel. Best-effort. */
   onStageTransition?: (input: { chatId: string; fromStage?: string; toStage: string; source: string; at: number }) => void;
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: ContactRetrievalDirectory;
+  brandId?: string;
+  canonicalizeJid?: (jid: string) => Promise<string> | string;
+  /** #493: onWhatsApp verification for import preflight + number-change invalidation. */
+  verification?: WhatsAppVerificationService;
+  /**
+   * #502: the two-way label/tag sync. Absent on transports with no label
+   * surface (Meta Cloud): the label routes then answer honestly unsupported
+   * instead of pretending a sync ran.
+   */
+  labelSync?: LabelSyncService;
 }
 
 function mergeErrorResponse(c: Context, err: unknown) {
@@ -124,6 +166,11 @@ const alertSseWired = new WeakSet<CrmStore>();
 
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
+  const retrieval = () => createContactRetrieval(contactRetrievalDepsFromMemoryStore(memoryStore, {
+    directory: deps.contactDirectory,
+    brandId: deps.brandId,
+    canonicalizeJid: deps.canonicalizeJid,
+  }));
   // #492: SSE parity for catalog emissions when this surface owns the stream.
   if (deps.sse && !crmStore.onCatalogEvent) {
     const sse = deps.sse;
@@ -157,18 +204,48 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
 
   // #502: reconcile WhatsApp labels into CRM tags. Owner-triggered rather than automatic,
   // because it writes tags; a dry run reports what it would do and writes nothing.
+  // #502: two-way label/tag sync. Reconcile is owner-triggered here (the
+  // service also runs it on connect and periodically); a dry run reports
+  // what both directions would do and writes nothing. Conflicts ride along
+  // in the response and the status endpoint so the owner sees every
+  // divergence the policy refused to guess at.
+  app.get('/api/crm/labels/status', (c) => {
+    if (!deps.labelSync) {
+      return c.json({
+        supported: false,
+        transport: 'meta-cloud',
+        hydrated: false,
+        labels: [],
+        unlinkedTags: crmStore.listTags().length,
+        recentConflicts: [],
+        reason: 'Meta Cloud API exposes no WhatsApp label endpoints; CRM tags stay local to the CRM',
+      });
+    }
+    return c.json(deps.labelSync.status());
+  });
+
   app.post('/api/crm/labels/reconcile', async (c) => {
+    if (!deps.labelSync) {
+      return c.json({
+        supported: false,
+        error: 'WhatsApp labels are not supported by this transport; CRM tags stay local to the CRM',
+      }, 503);
+    }
     const raw: unknown = await c.req.json().catch(() => ({}));
     const dryRun = isRecord(raw) && raw.dryRun === true;
-    const knownChats = new Set(memoryStore.listDossiers().map((dossier) => dossier.chatId));
+    const rawDirection = isRecord(raw) ? raw.direction : undefined;
+    const direction: LabelSyncDirection | undefined =
+      rawDirection === undefined ? 'two-way'
+        : rawDirection === 'two-way' || rawDirection === 'pull' || rawDirection === 'push' ? rawDirection
+          : undefined;
+    if (!direction) return c.json({ error: 'direction must be two-way, pull, or push' }, 400);
     try {
-      const result = await reconcileLabels(
-        { source: deps.labelSource, crmStore, knownChats },
-        dryRun ? { dryRun: true } : {}
-      );
-      return c.json(result);
+      const result = await deps.labelSync.reconcile({ dryRun, direction });
+      return c.json({ supported: true, ...result });
     } catch (error) {
-      if (error instanceof LabelSourceUnavailableError) return c.json({ error: error.message }, 503);
+      if (error instanceof LabelSourceUnavailableError) {
+        return c.json({ supported: true, hydrated: false, error: error.message }, 503);
+      }
       throw error;
     }
   });
@@ -205,6 +282,40 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       .map((d) => Object.assign({}, d, { tags: tagsByChatId.get(d.chatId) ?? [] }));
 
     return c.json({ contacts });
+  });
+
+  // --- Contact-centric retrieval (#582); static routes precede :chatId ---
+  app.get('/api/crm/contacts/resolve', async (c) => {
+    const query = c.req.query('q') ?? '';
+    const limitRaw = Number(c.req.query('limit'));
+    const result = await retrieval().resolveContact(query, {
+      limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined,
+    });
+    return c.json(result);
+  });
+
+  app.get('/api/crm/contacts/:chatId/chats', async (c) => {
+    const chatId = decodeURIComponent(c.req.param('chatId'));
+    const limitRaw = Number(c.req.query('limit'));
+    const result = await retrieval().getContactChats(chatId, {
+      limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined,
+      cursor: c.req.query('cursor'),
+    });
+    if (!result.ok) {
+      const status = result.code === 'contact_not_found' ? 404 : result.code === 'ambiguous_contact' ? 409 : 400;
+      return c.json({ error: result.reason ?? result.code, code: result.code, candidates: result.candidates }, status);
+    }
+    return c.json(result);
+  });
+
+  app.get('/api/crm/contacts/:chatId/last-interaction', async (c) => {
+    const chatId = decodeURIComponent(c.req.param('chatId'));
+    const result = await retrieval().getLastInteraction(chatId);
+    if (!result.ok) {
+      const status = result.code === 'contact_not_found' ? 404 : result.code === 'ambiguous_contact' ? 409 : 400;
+      return c.json({ error: result.reason ?? result.code, code: result.code, candidates: result.candidates }, status);
+    }
+    return c.json(result);
   });
 
   app.patch('/api/crm/contacts/:chatId/stage', async (c) => {
@@ -271,6 +382,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }, async () => {
       const { rows, skipped } = parseContactsCsv(csv);
       let imported = 0;
+      const importedRows: Array<{ chatId: string; phone?: string }> = [];
       const possibleDuplicates: Array<{ chatId: string; phone?: string; existingChatId: string; reason: string }> = [];
       const seenResolvedChatIds = new Map<string, string>();
       // Existing dossiers by canonical digits (chat id first, then phone field),
@@ -328,6 +440,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           addDuplicate(row.chatId, coexistingPhoneField, 'phone_field', row.phone);
         }
         seenResolvedChatIds.set(row.chatId, row.chatId);
+        // #493: a stored phone number replaced by this import invalidates
+        // the old number's cached verdict (number-change signal).
+        if (existing?.phone && row.phone) {
+          const oldDigits = canonicalizePhoneDigits(existing.phone);
+          const newDigits = canonicalizePhoneDigits(row.phone);
+          if (oldDigits && newDigits && oldDigits !== newDigits) {
+            deps.verification?.invalidate(existing.phone);
+          }
+        }
         memoryStore.saveDossier({
           chatId: row.chatId,
           name: row.name,
@@ -343,6 +464,40 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           crmStore.addTagToContact(row.chatId, tag);
         }
         imported += 1;
+        importedRows.push({ chatId: row.chatId, ...(row.phone ? { phone: row.phone } : {}) });
+      }
+      // #493: import preflight. Everyone imports (a number may register
+      // later), but proven not-on-WhatsApp rows are reported and cached so
+      // sends and broadcasts gate on the verdict immediately.
+      let verificationSummary: {
+        supported: boolean;
+        checked: number;
+        onWhatsapp: number;
+        notOnWhatsapp: Array<{ chatId: string; phone?: string }>;
+        unknown: number;
+      } | undefined;
+      if (deps.verification && importedRows.length > 0) {
+        const decisions = await deps.verification.verifyMany(
+          importedRows.map((row) => row.chatId),
+          { source: 'onwhatsapp' },
+        );
+        const notOnWhatsapp: Array<{ chatId: string; phone?: string }> = [];
+        let onWhatsapp = 0;
+        let unknown = 0;
+        for (const row of importedRows) {
+          const decision = decisions.get(row.chatId);
+          if (decision?.status === 'on_whatsapp') onWhatsapp++;
+          else if (decision?.status === 'not_on_whatsapp') {
+            notOnWhatsapp.push({ chatId: row.chatId, ...(row.phone ? { phone: row.phone } : {}) });
+          } else unknown++;
+        }
+        verificationSummary = {
+          supported: deps.verification.supported,
+          checked: importedRows.length,
+          onWhatsapp,
+          notOnWhatsapp,
+          unknown,
+        };
       }
       deps.sse?.broadcast('dossier_updated', { imported });
       return {
@@ -352,6 +507,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           skipped,
           possibleDuplicates,
           ...(duplicates.length > 0 ? { duplicates } : {}),
+          ...(verificationSummary ? { verification: verificationSummary } : {}),
         },
       };
     });
@@ -400,6 +556,10 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
         actor: typeof body?.actor === 'string' ? body.actor : 'dashboard',
       });
+      // #493: a merge rebinds numbers to identities; cached verdicts for
+      // both sides must re-verify against the surviving binding.
+      deps.verification?.invalidate(result.sourceChatId);
+      deps.verification?.invalidate(result.survivorChatId);
       deps.sse?.broadcast('dossier_updated', { chatId: result.survivorChatId, mergedFrom: result.sourceChatId });
       return c.json({
         merged: !result.alreadyMerged,
@@ -449,6 +609,23 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       route: 'POST /api/crm/tags',
     }, async () => ({ status: 201, body: { tag: crmStore.findOrCreateTag(name, color) } }));
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #502: rename a tag in place; the store's mutation hook propagates the
+  // new name to the linked WhatsApp label (CRM wins on rename).
+  app.patch('/api/crm/tags/:id', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const name = typeof body?.name === 'string' ? body.name : '';
+    try {
+      const result = crmStore.renameTag(c.req.param('id'), name);
+      return c.json({ tag: result.tag, previousName: result.previousName });
+    } catch (error) {
+      if (error instanceof TagRenameError) {
+        const status = error.code === 'not_found' ? 404 : error.code === 'conflict' ? 409 : 400;
+        return c.json({ error: error.message, code: error.code }, status);
+      }
+      throw error;
+    }
   });
 
   app.delete('/api/crm/tags/:id', (c) => {
@@ -971,6 +1148,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     return c.json({ data: memoryStore.getMessages(chatId, limit) });
   });
 
+  app.get('/api/v1/conversations/:chatId/polls/:pollMessageId', (c) => {
+    const auth = authenticateV1(c, 'messages:read');
+    if (!auth.ok) return auth.res;
+    const chatId = decodeURIComponent(c.req.param('chatId'));
+    const results = memoryStore.getPollStore().getResults(chatId, c.req.param('pollMessageId'));
+    if (!results) return c.json({ error: { code: 'not_found', message: 'Poll not found' } }, 404);
+    return c.json({ data: results });
+  });
+
   app.post('/api/v1/messages', async (c) => {
     const auth = authenticateV1(c, 'messages:send');
     if (!auth.ok) return auth.res;
@@ -982,6 +1168,43 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const text = typeof body?.text === 'string' ? body.text.trim() : '';
     const normalized = normalizePhoneToChatId(to);
     const idempotencyKey = c.req.header('idempotency-key')?.trim() || crypto.randomUUID();
+    // #497: a native poll is an alternative to text, never both at once.
+    // Group JIDs pass through (polls are a group surface); direct chats
+    // normalize like every other v1 send.
+    if (body?.poll !== undefined) {
+      const pollChatId = to.endsWith('@g.us') ? to : normalized?.chatId;
+      if (!pollChatId || text) {
+        return c.json({ error: { code: 'bad_request', message: 'Send either text or poll, with a valid to/chatId' } }, 400);
+      }
+      const validated = validatePollPayload(body.poll);
+      if (!validated.ok) {
+        return c.json({
+          error: {
+            code: 'bad_request', message: 'Invalid poll payload',
+            details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+          }
+        }, 400);
+      }
+      try {
+        const result = await deps.getDelivery().sendPoll({
+          chatId: pollChatId,
+          text: validated.value.question,
+          poll: validated.value,
+          sourceKind: 'mcp',
+          sourceId: `api_v1:${idempotencyKey}`,
+          sourceRevision: 1,
+          actionKind: 'poll',
+          policyRevision: 1,
+        });
+        void crmStore.dispatchWebhookEvent('message.sent', { chatId: pollChatId, text: validated.value.question, status: result.intent.state });
+        return c.json({ data: result }, 200);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'PollUnavailableError') {
+          return c.json({ error: { code: 'unavailable', message: error.message } }, 503);
+        }
+        throw error;
+      }
+    }
     // #418: an interactive prompt is an alternative to text, never both at once.
     if (body?.interactive !== undefined) {
       if (!normalized || text) {

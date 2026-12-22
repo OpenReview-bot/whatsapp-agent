@@ -4,7 +4,7 @@ import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/ro
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
-import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
+import { decodeAssistantSettings, isVoiceProfile, replyDelayRangeError } from '../domain/assistant-settings';
 import { CALL_STATUSES } from '../domain/call-log-store';
 import { GroupAdminError, type GroupAdminService } from '../agent/group-admin-service';
 import type { GroupRecord } from '../domain/group-store';
@@ -17,23 +17,46 @@ import { streamSSE } from 'hono/streaming';
 import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, readRequestBodyBytesWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
 import { admitMedia, mediaOutboxDir, MediaRefusalError, prepareMediaForSend, resolveMediaRoots, writeOutboxFile, type MediaDescriptor } from '../media/media-store';
 import { sharedAudioPrep } from '../media/audio-prep';
+import type { MediaRetrievalService } from '../agent/media-retrieval';
+import {
+  MEDIA_ERROR_HTTP_STATUS,
+  MediaReferenceError,
+  MediaRetrievalError,
+  mediaAffordance,
+  safeMediaFileName,
+  verifyMediaReference,
+} from '../domain/media-descriptor';
 import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
+import type { DossierReextractionService } from '../domain/dossier-reextract';
+import type { HistoryBackfillService } from '../domain/history-backfill';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
+import { renderPollSummary, validatePollPayload, type PollResults } from '../domain/poll-message';
+import { mapPollClosed } from '../domain/event-catalog';
+import { PollUnavailableError } from '../domain/send-intent-service';
 import { SendIntentService } from '../domain/send-intent-service';
+import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../domain/outbound-budget';
+import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
+import { registerVerificationRoutes } from './verification-routes';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
-import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-rules';
-import { attachRuleTraces } from '../domain/rule-trace-pairing';
+import { parsedRulePreview, ruleTextContinuousIssue, ruleTextValuesIssue, rulesFromEnforcedRules } from '../domain/conditional-rules';
+import { attachClaimGateTraces, attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONTACT_STAGES, CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
+import {
+  MESSAGE_TYPES,
+  MessageSearchError,
+  type MessageSearchFilters,
+  type MessageType,
+} from '../domain/message-search';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
@@ -82,8 +105,13 @@ import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
+import { registerStatusRoutes } from './status-routes';
+import type { StatusService } from '../agent/status-service';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
+import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import { registerClaimBackfillRoutes } from './claim-backfill-routes';
+import type { LabelSyncService } from '../crm/label-sync-service';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
@@ -230,13 +258,19 @@ function serializeRetentionPolicy(policy: ResolvedRetentionPolicy): Record<strin
 
 export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
+  /** #497: owner-closed polls reach the runtime's poll automation runner. */
+  onPollClosed?: (results: PollResults) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
+  /** #502: two-way WhatsApp label ↔ CRM tag sync (Baileys runtimes only). */
+  labelSync?: LabelSyncService;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   funnelDisabled?: boolean;
   moderatorAgent: ModeratorAgent;
+  /** #625: dossier re-extraction service for the operator re-extract route. */
+  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
   sse: SSEBroadcaster;
   audioTranscriber?: AudioTranscriber;
   voiceSynthesizer?: VoiceSynthesizer;
@@ -251,6 +285,9 @@ export interface ApiDependencies {
   /** #459: the composed prompt a scope resolves to right now; read-only. */
   ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
+  brandId?: string;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -289,6 +326,8 @@ export interface ApiDependencies {
   sendIntents?: SendIntentService;
   /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
   groupAdmin?: GroupAdminService;
+  /** #493: shared onWhatsApp verification service; built from the store + transport when absent. */
+  verification?: WhatsAppVerificationService;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;
@@ -310,6 +349,7 @@ export interface ApiDependencies {
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
+  statusService?: StatusService;
   ceoSettings?: CeoExecutiveSettingsStore;
   usageLedger?: AiUsageLedger;
   runBrake?: AutonomousRunBrake;
@@ -322,6 +362,10 @@ export interface ApiDependencies {
   salesPipeline?: SalesPipelineStore;
   /** #452: retention lifecycle owner; an unstarted one is created when absent. */
   retention?: RetentionScheduler;
+  /** #579: lazy media retrieval behind the media endpoints and viewer. */
+  mediaRetrieval?: MediaRetrievalService;
+  /** #580: composed older-history fetch service; absent refuses backfill honestly. */
+  historyBackfill?: HistoryBackfillService;
 }
 
 function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<string, unknown> {
@@ -343,6 +387,55 @@ function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<stri
     rawBytes: row.rawBody.length,
     ...(includeRaw ? { rawBody: row.rawBody, headers: row.headers } : {}),
   };
+}
+
+// #578: query parsing for the message-search routes. Typed errors map to
+// HTTP statuses in the handlers; these helpers only narrow raw strings.
+function searchErrorStatus(error: MessageSearchError): 400 | 404 | 409 {
+  return error.code === 'message_not_found' ? 404 : error.code === 'ambiguous_message_id' ? 409 : 400;
+}
+
+function searchTimestamp(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) throw new MessageSearchError('invalid_filter', `${field} must be a ms epoch timestamp or ISO date`);
+  return parsed;
+}
+
+function searchBoolean(raw: string | undefined, field: string): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  throw new MessageSearchError('invalid_filter', `${field} must be 1, 0, true, or false`);
+}
+
+function searchCount(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) throw new MessageSearchError('invalid_filter', `${field} must be a non-negative integer`);
+  return Number(raw);
+}
+
+function searchMatchMode(raw: string | undefined): MessageSearchFilters['matchMode'] {
+  if (raw !== undefined && raw !== 'all' && raw !== 'any') {
+    throw new MessageSearchError('invalid_filter', "matchMode must be 'all' or 'any'");
+  }
+  return raw;
+}
+
+function searchMessageType(raw: string | undefined): MessageType | undefined {
+  if (raw === undefined) return undefined;
+  const found = MESSAGE_TYPES.find((type) => type === raw);
+  if (!found) throw new MessageSearchError('invalid_filter', `type must be one of ${MESSAGE_TYPES.join(', ')}`);
+  return found;
+}
+
+/** #579: typed media failures map to their HTTP status; anything else is a retryable 503. */
+function mediaErrorResponse(c: Context, error: unknown) {
+  if (error instanceof MediaRetrievalError) {
+    return c.json({ status: error.code, message: error.message }, MEDIA_ERROR_HTTP_STATUS[error.code]);
+  }
+  return c.json({ status: 'transport_unavailable', message: 'Media retrieval failed' }, 503);
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -389,12 +482,34 @@ export function createApiServer(deps: ApiDependencies): Hono {
     for (const draftId of expired) deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
   };
 
+  // #493: one verification service for the gate, broadcast preflight,
+  // import preflight, and the operator routes. The runtime passes its
+  // instance; embedded/test use builds one from the store and (on
+  // Baileys) the socket probe. Meta Cloud gets no probe: unsupported,
+  // honestly reported.
+  const verificationProbeClient = deps.transportMode !== 'meta-cloud' ? deps.whatsappClient : undefined;
+  const verification = deps.verification ?? deps.sendIntents?.verificationRef() ?? createWhatsAppVerificationService({
+    store: deps.memoryStore.getWhatsAppVerificationStore(),
+    ...(verificationProbeClient
+      ? { probe: { verifyBatch: (digits: readonly string[]) => verificationProbeClient.verifyOnWhatsApp(digits) } }
+      : {}),
+    getPersona: () => deps.moderatorAgent.getPersona(),
+    hasInboundHistory: (chatId) => deps.memoryStore.hasInboundMessage(chatId),
+    emitCatalog: (emission) => {
+      try {
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
+      }
+    },
+  });
   let delivery = deps.sendIntents;
   const interactiveDelivery = () =>
     deps.transportMode === 'meta-cloud' && delivery?.interactiveAvailable ? delivery : undefined;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     diagnostics: deps.diagnostics,
+    verification,
     sendText: (chatId, text, options) => {
       if (!deps.whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
       return deps.whatsappClient.sendMessage(chatId, text, options);
@@ -458,8 +573,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
           }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
+    // #497: native polls ride the Baileys socket in the fallback service too.
+    pollTransport: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? {
+          send: (chatId, payload) => {
+            if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+            return deps.whatsappClient.sendPoll(chatId, payload);
+          }
+        }
+      : undefined,
     publish: (event, data) => deps.sse.broadcast(event, data)
   });
+  // #497: native polls ride Baileys; Meta-only runtimes refuse with the capability reason.
+  const pollDelivery = () => {
+    const service = getDelivery();
+    return service.pollAvailable ? service : undefined;
+  };
   // WA-023: when the profile disables the funnel, routes answer with explicit disabled
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
@@ -999,6 +1128,32 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
 
   // Status & Connection
+  // #257: number-health read model + operator pause/resume. The live gate
+  // on the send service is authoritative; the fallback gate reads the same
+  // durable store so status stays truthful in profiles without one wired.
+  const outboundGateFor = (): OutboundGate => delivery?.outboundGateRef() ?? new OutboundGate({
+    store: deps.memoryStore.getOutboundBudgetStore(),
+    policy: () => outboundPolicyFromPersona(deps.moderatorAgent.getPersona()),
+    hasPriorInbound: (chatId) => deps.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+  });
+
+  app.get('/api/outbound/health', (c) => {
+    return c.json({ outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY) });
+  });
+
+  app.post('/api/outbound/pause', (c) => {
+    const gate = outboundGateFor();
+    gate.pause(BAILEYS_ACCOUNT_KEY, 'manual', 'owner');
+    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
+  });
+
+  app.post('/api/outbound/resume', (c) => {
+    const gate = outboundGateFor();
+    gate.resume(BAILEYS_ACCOUNT_KEY, 'owner');
+    void getDelivery().dispatchDue().catch((error) => logEvent('warn', 'outbound_resume_dispatch_failed', { error: describeErrorDetail(error) }));
+    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
+  });
+
   app.get('/api/status', async (c) => {
     const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
     // #451: the dashboard status carries the same mute facts readiness
@@ -1033,6 +1188,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         transportHealth,
         webhookAlerts,
         draftOutcomes,
+        outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -1048,6 +1204,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
       webhookAlerts,
+      // #257: number health (budget remaining, warm-up day, pause state)
+      // rides the dashboard status the owner already watches.
+      outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
+      // #493: verification cache health where the owner already looks.
+      verification: verification.stats(),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
@@ -1056,12 +1217,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/api/runtime/capabilities', (c) => {
     const capability = 'owner:interactive-send';
     const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
+    // #497: poll sending is owner-gated the same way, on the Baileys transport.
+    const pollCapability = 'owner:poll-send';
+    const pollEnabled = isVerifiedDashboardOwner(c) && pollDelivery() !== undefined;
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
       capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability),
-        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' }
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== pollCapability),
+        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
+        { capability: pollCapability, enabled: pollEnabled, reason: pollEnabled ? 'configured owner delivery' : 'requires verified owner and the Baileys transport (Meta Cloud has no poll message type)' }
       ]
     });
   });
@@ -1117,6 +1282,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
       ttlMs: IDEMPOTENCY_TTL_MS,
       reservationMs: IDEMPOTENCY_RESERVATION_MS,
     });
+  });
+
+  // #579: media descriptor/cache operator surface — counts and bytes only,
+  // never retrieval material or file paths.
+  app.get('/api/db/media', (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    return c.json(deps.mediaRetrieval.stats());
+  });
+
+  app.post('/api/db/media/sweep', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    return c.json(await deps.mediaRetrieval.sweepCache());
   });
 
   app.post('/api/connect', async (c) => {
@@ -1854,6 +2031,68 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
+  // #580: history coverage — how far back local history reaches, per chat
+  // and as a rollup, plus the on-demand older-history fetch.
+  app.get('/api/chats/:chatId/history-coverage', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const coverage = deps.memoryStore.getHistoryCoverage(chatId);
+    if (!coverage) return c.json({ error: 'Chat not found' }, 404);
+    return c.json({
+      coverage,
+      historyBackfill: deps.historyBackfill?.capability() ?? {
+        supported: false,
+        reason: 'History backfill is not composed in this runtime',
+      },
+    });
+  });
+
+  app.post('/api/chats/:chatId/history-backfill', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    if (!deps.memoryStore.getHistoryCoverage(chatId)) return c.json({ error: 'Chat not found' }, 404);
+    if (!deps.historyBackfill) {
+      return c.json({
+        status: 'unsupported', chatId, requested: 0, received: 0, stored: 0,
+        reason: 'History backfill is not composed in this runtime',
+      }, 501);
+    }
+    let count: number | undefined;
+    try {
+      const raw = await readRequestBodyTextWithCap(c.req.raw, 4096);
+      const body: unknown = raw.trim() ? JSON.parse(raw) : {};
+      if (isRecordValue(body) && body.count !== undefined) {
+        if (typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count < 1) {
+          return c.json({ error: 'count must be a positive integer' }, 400);
+        }
+        count = body.count;
+      }
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'Request body too large' }, 413);
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const result = await deps.historyBackfill.fetchOlderHistory(chatId, count);
+    if (result.status === 'unsupported') return c.json(result, 501);
+    if (result.status === 'failed') return c.json(result, 502);
+    return c.json(result);
+  });
+
+  app.get('/api/history-coverage', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? 100);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 100;
+    return c.json({
+      rollup: deps.memoryStore.getHistoryCoverageRollup(limit),
+      historyBackfill: deps.historyBackfill?.capability() ?? {
+        supported: false,
+        reason: 'History backfill is not composed in this runtime',
+      },
+    });
+  });
+
   app.get('/api/chats/:chatId/messages', async (c) => {
     let chatId = c.req.param('chatId');
     if (deps.whatsappClient?.canonicalizeJid) {
@@ -1875,10 +2114,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
         sender: 'me',
         text: intent.actionKind === 'interactive' && intent.interactive
           ? renderInteractiveSummary(intent.interactive)
-          : intent.text,
+          : intent.actionKind === 'poll' && intent.poll
+            ? renderPollSummary(intent.poll)
+            : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'poll' ? 'poll' : 'text',
         replyToId: intent.replyToMessageId,
         status: 'pending',
         deliveryState: intent.state === 'queued' || intent.state === 'attempting' || intent.state === 'uncertain' || intent.state === 'failed' ? intent.state : undefined,
@@ -1886,16 +2127,211 @@ export function createApiServer(deps: ApiDependencies): Hono {
         nativeMessageId: intent.nativeMessageId
       };
       if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      if (intent.actionKind === 'poll' && intent.poll) {
+        message.poll = {
+          question: intent.poll.question,
+          options: intent.poll.options,
+          selectableCount: intent.poll.selectableCount,
+          state: 'open',
+          tallies: intent.poll.options.map((name, index) => ({ index, name, votes: 0 })),
+          totalVoters: 0,
+          createdAt: intent.createdAt,
+        };
+      }
       return message;
     });
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);
     // #321: each sent reply carries the rule trace of the turn that produced it.
-    const withTraces = attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2));
+    const withTraces = attachClaimGateTraces(
+      attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2)),
+      deps.memoryStore.getClaimGateTraces(chatId, limit * 2)
+    );
     messages.splice(0, messages.length, ...withTraces);
     deps.memoryStore.markChatRead(chatId);
     deps.sse.broadcast('chat_updated', { chatId, unreadCount: 0 });
     return c.json({ messages });
+  });
+
+  // #321: the continuous-rule windows currently governing a chat, with the rule text each one
+  // carries, so the owner can see why a rule keeps applying to follow-up turns.
+  app.get('/api/chats/:chatId/rule-windows', (c) => {
+    const chatId = c.req.param('chatId');
+    const memoryManager = deps.dualMemoryManager || deps.moderatorAgent.getDualMemoryManager();
+    const rules = memoryManager ? rulesFromEnforcedRules(memoryManager.getWorkbook().enforcedRules) : [];
+    const byId = new Map(rules.map((rule) => [rule.id, rule]));
+    const windows = [...deps.memoryStore.getRuleWindows(chatId).entries()]
+      .flatMap(([ruleId, window]) => {
+        const rule = byId.get(ruleId);
+        return rule ? [{ ruleId, action: rule.action, turnsRemaining: window.turnsRemaining, continuousTurns: window.continuousTurns, lastFiredAt: window.lastFiredAt }] : [];
+      });
+    return c.json({ windows });
+  });
+
+  // #578: cross-chat message search + message-anchored context. Owner-session
+  // surfaces like the chat routes above; read-only, and search never marks a
+  // chat read (unlike GET /api/chats/:chatId/messages, which is the owner
+  // opening the thread). Text is verbatim here: the dashboard is the owner's
+  // own surface, and provenance rides along for rendering.
+  app.get('/api/messages/search', async (c) => {
+    try {
+      const direction = c.req.query('direction');
+      if (direction !== undefined && direction !== 'incoming' && direction !== 'outgoing') {
+        throw new MessageSearchError('invalid_filter', "direction must be 'incoming' or 'outgoing'");
+      }
+      const type = searchMessageType(c.req.query('type'));
+      const isFromMe = searchBoolean(c.req.query('isFromMe'), 'isFromMe');
+      const fromDirection = direction === undefined ? undefined : direction === 'outgoing';
+      if (fromDirection !== undefined && isFromMe !== undefined && fromDirection !== isFromMe) {
+        throw new MessageSearchError('invalid_filter', 'direction and isFromMe disagree');
+      }
+      let chatId = c.req.query('chatId');
+      if (chatId && deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      const filters: MessageSearchFilters = {
+        query: c.req.query('q'),
+        matchMode: searchMatchMode(c.req.query('matchMode')),
+        chatId,
+        senderJid: c.req.query('senderJid'),
+        senderPhone: c.req.query('senderPhone'),
+        after: searchTimestamp(c.req.query('after'), 'after'),
+        before: searchTimestamp(c.req.query('before'), 'before'),
+        isFromMe: fromDirection ?? isFromMe,
+        type,
+        hasMedia: searchBoolean(c.req.query('hasMedia'), 'hasMedia'),
+        limit: searchCount(c.req.query('limit'), 'limit'),
+        cursor: c.req.query('cursor'),
+        includeContext: searchBoolean(c.req.query('includeContext'), 'includeContext'),
+        contextBefore: searchCount(c.req.query('contextBefore'), 'contextBefore'),
+        contextAfter: searchCount(c.req.query('contextAfter'), 'contextAfter'),
+      };
+      const page = deps.memoryStore.searchMessages(filters);
+      c.header('Cache-Control', 'no-store');
+      return c.json(page);
+    } catch (error) {
+      if (error instanceof MessageSearchError) {
+        return c.json({ error: error.message, code: error.code, ...error.details }, searchErrorStatus(error));
+      }
+      throw error;
+    }
+  });
+
+  app.get('/api/messages/:messageId/context', async (c) => {
+    try {
+      let chatId = c.req.query('chatId');
+      if (chatId && deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      const result = deps.memoryStore.getMessageContext(c.req.param('messageId'), {
+        chatId,
+        before: searchCount(c.req.query('before'), 'before'),
+        after: searchCount(c.req.query('after'), 'after'),
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof MessageSearchError) {
+        return c.json({ error: error.message, code: error.code, ...error.details }, searchErrorStatus(error));
+      }
+      throw error;
+    }
+  });
+
+  // #579: lazy media retrieval. The dashboard viewer and external agents share
+  // one path: owner routes fetch by (chatId, messageId); the download route
+  // redeems the scoped, expiring reference those fetches issue. Retrieval
+  // material (media keys, CDN paths) never appears in any response.
+  const mediaOwnerOk = (c: Context): boolean => !dashboardToken.trim() || isVerifiedDashboardOwner(c);
+  const canonicalMediaChatId = async (raw: string): Promise<string> =>
+    deps.whatsappClient?.canonicalizeJid ? deps.whatsappClient.canonicalizeJid(raw) : raw;
+
+  app.get('/api/chats/:chatId/messages/:messageId/media', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    if (!mediaOwnerOk(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const chatId = await canonicalMediaChatId(c.req.param('chatId'));
+    const descriptor = deps.memoryStore.getMediaDescriptor(chatId, c.req.param('messageId'));
+    if (!descriptor) return c.json({ status: 'not_media', message: 'This message carries no downloadable media' }, 404);
+    return c.json({
+      ...mediaAffordance(descriptor),
+      ...(descriptor.sha256 ? { sha256: descriptor.sha256 } : {}),
+    });
+  });
+
+  app.post('/api/chats/:chatId/messages/:messageId/media', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    if (!mediaOwnerOk(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const chatId = await canonicalMediaChatId(c.req.param('chatId'));
+    const messageId = c.req.param('messageId');
+    try {
+      const result = await deps.mediaRetrieval.downloadMessageMedia(chatId, messageId);
+      const reference = deps.mediaRetrieval.issueReference(chatId, messageId);
+      return c.json({
+        status: 'ready',
+        chatId, messageId,
+        kind: result.descriptor.kind,
+        ...(result.descriptor.mimetype ? { mimetype: result.descriptor.mimetype } : {}),
+        ...(result.descriptor.fileName ? { fileName: result.descriptor.fileName } : {}),
+        sizeBytes: result.bytes,
+        sha256: result.sha256,
+        fromCache: result.fromCache,
+        download: { path: reference.path, expiresAt: reference.expiresAt },
+      });
+    } catch (error) {
+      return mediaErrorResponse(c, error);
+    }
+  });
+
+  app.get('/api/chats/:chatId/messages/:messageId/media/thumbnail', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    if (!mediaOwnerOk(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const chatId = await canonicalMediaChatId(c.req.param('chatId'));
+    const thumbnail = deps.mediaRetrieval.readThumbnail(chatId, c.req.param('messageId'));
+    if (!thumbnail) return c.json({ error: 'No thumbnail for this message' }, 404);
+    return new Response(new Uint8Array(thumbnail), {
+      headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' },
+    });
+  });
+
+  app.get('/api/media/download', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    const ref = c.req.query('ref') ?? '';
+    let claims;
+    try {
+      claims = verifyMediaReference(deps.mediaRetrieval.getReferenceSecret(), ref);
+    } catch (error) {
+      if (error instanceof MediaReferenceError) {
+        return c.json({ error: error.reason === 'expired' ? 'Media reference expired' : 'Invalid media reference' },
+          error.reason === 'expired' ? 410 : 403);
+      }
+      return c.json({ error: 'Invalid media reference' }, 403);
+    }
+    try {
+      const result = await deps.mediaRetrieval.downloadMessageMedia(claims.chatId, claims.messageId);
+      const fileName = safeMediaFileName(result.descriptor.fileName, result.descriptor.kind, result.descriptor.mimetype);
+      const contentType = result.descriptor.mimetype?.split(';')[0] ?? 'application/octet-stream';
+      const headers = new Headers({
+        'content-type': contentType,
+        'content-disposition': `attachment; filename="${fileName}"`,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+        'accept-ranges': 'bytes',
+      });
+      const range = c.req.header('range');
+      const file = Bun.file(result.path);
+      const rangeMatch = range ? /^bytes=(\d+)-(\d*)$/.exec(range.trim()) : null;
+      if (rangeMatch) {
+        const start = Number(rangeMatch[1]);
+        const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), result.bytes - 1) : result.bytes - 1;
+        if (start > end || start >= result.bytes) {
+          headers.set('content-range', `bytes */${result.bytes}`);
+          return new Response(null, { status: 416, headers });
+        }
+        headers.set('content-range', `bytes ${start}-${end}/${result.bytes}`);
+        headers.set('content-length', String(end - start + 1));
+        return new Response(file.slice(start, end + 1), { status: 206, headers });
+      }
+      headers.set('content-length', String(result.bytes));
+      return new Response(file, { headers });
+    } catch (error) {
+      return mediaErrorResponse(c, error);
+    }
   });
 
   app.post('/api/chats/:chatId/messages', async (c) => {
@@ -1997,6 +2433,101 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #497: native polls. Direct chats and groups are both poll venues
+  // (unlike Meta interactive prompts, which are direct-only).
+  app.post('/api/chats/:chatId/poll', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const service = pollDelivery();
+    if (!service) return c.json({ error: 'Native polls require the Baileys transport; Meta Cloud API has no poll message type', code: 'poll_transport_unavailable' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    if (!/^\d{5,20}@s\.whatsapp\.net$/.test(chatId) && !/^[0-9A-Za-z._:-]+@g\.us$/.test(chatId)) {
+      return c.json({ error: 'A direct phone or group chat is required' }, 400);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'payload')) {
+      return c.json({ error: 'Only a poll payload is accepted' }, 400);
+    }
+    const validated = validatePollPayload(body.payload);
+    if (!validated.ok) return c.json({ error: 'Invalid poll payload', fields: validated.errors }, 400);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/poll`;
+    const sourceId = 'poll:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, payload: validated.value },
+      chatId, route: 'POST /api/chats/:chatId/poll'
+    }, async () => {
+      try {
+        const { intent, message } = await service.sendOwnerPoll({ chatId, sourceId, payload: validated.value });
+        const success = ['accepted', 'delivered', 'read'].includes(intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, intent.state, intent.createdAt);
+        return {
+          status: success ? 200 : intent.state === 'failed' ? 409 : 202,
+          body: { success, state: intent.state, intentId: intent.id, message, pollMessageId: intent.nativeMessageId,
+            needsReconciliation: intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof PollUnavailableError) {
+          return { status: 503, body: { error: error.message, code: 'poll_transport_unavailable' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send poll' } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.get('/api/chats/:chatId/polls', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const rawLimit = Number(c.req.query('limit') ?? 20);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.max(1, Math.min(Math.floor(rawLimit), 100)) : 20;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ polls: deps.memoryStore.getPollStore().listPolls(chatId, limit) });
+  });
+
+  app.get('/api/chats/:chatId/polls/:pollMessageId', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const results = deps.memoryStore.getPollStore().getResults(chatId, c.req.param('pollMessageId'));
+    if (!results) return c.json({ error: 'Poll not found' }, 404);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ poll: results });
+  });
+
+  app.post('/api/chats/:chatId/polls/:pollMessageId/close', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const pollMessageId = c.req.param('pollMessageId');
+    const pollStore = deps.memoryStore.getPollStore();
+    const existing = pollStore.getResults(chatId, pollMessageId);
+    if (!existing) return c.json({ error: 'Poll not found' }, 404);
+    const closed = pollStore.closePoll(chatId, pollMessageId, Date.now(), 'owner');
+    if (closed) {
+      deps.sse.broadcast('poll_updated', { chatId, pollMessageId, results: closed });
+      try {
+        const emission = mapPollClosed({
+          chatId, pollMessageId, reason: 'owner',
+          totalVoters: closed.totalVoters,
+          tallies: closed.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: closed.closedAt,
+        });
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: 'poll.closed', error: describeErrorDetail(err) });
+      }
+      deps.onPollClosed?.(closed);
+      return c.json({ poll: closed, alreadyClosed: false });
+    }
+    return c.json({ poll: existing, alreadyClosed: true });
   });
 
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
@@ -2698,9 +3229,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     if (typeof body?.rule === 'string' && body.rule.trim()) {
       // #321: a [values:] marker with no readable approved value is rejected at write time, and
-      // the parsed condition/values come back so the owner sees what the rule will do.
+      // the parsed condition/values come back so the owner sees what the rule will do. A
+      // continuous marker with no readable window length is rejected the same way.
       const valuesIssue = ruleTextValuesIssue(body.rule);
       if (valuesIssue) return c.json({ error: valuesIssue }, 400);
+      const continuousIssue = ruleTextContinuousIssue(body.rule);
+      if (continuousIssue) return c.json({ error: continuousIssue }, 400);
       memoryManager.addEnforcedRule(body.rule);
       return c.json({ success: true, workbook: memoryManager.getWorkbook(), parsed: parsedRulePreview(body.rule) });
     }
@@ -2878,6 +3412,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     const current = deps.moderatorAgent.getPersona();
     if ((updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs) > (updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs)) return c.json({error:'Minimum response delay exceeds maximum'},400);
+    const replyDelayError = replyDelayRangeError(
+      updates.persona?.replyDelayMinSeconds ?? current.replyDelayMinSeconds ?? 0,
+      updates.persona?.replyDelayMaxSeconds ?? current.replyDelayMaxSeconds ?? 0
+    );
+    if (replyDelayError) return c.json({error: replyDelayError},400);
     deps.moderatorAgent.updateSettings(updates);
     return c.json({
       success: true,
@@ -2927,6 +3466,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       chatId,
       updatedAt: Date.now()
     };
+    // #625: an operator-supplied fact/commitment list replaces the records;
+    // dropping them lets the store reconcile (kept provenance survives,
+    // removed texts retract as operator edits, new texts become operator records).
+    if (Array.isArray(body.facts)) delete updated.factRecords;
+    if (Array.isArray(body.commitments)) delete updated.commitmentRecords;
     deps.memoryStore.saveDossier(updated);
     deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
     return c.json({ success: true, dossier: updated });
@@ -2982,6 +3526,23 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return { status: 200, body: { success: true, dossier: updated } };
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.post('/api/contacts/:chatId/dossier/reextract', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    if (!deps.dossierReextraction) {
+      return c.json({ error: 'Dossier re-extraction is not wired in this runtime' }, 503);
+    }
+    // Operator-triggered re-extraction over current stored truth (#625):
+    // stale records resolve to reactivated/superseded/retracted.
+    deps.dossierReextraction.requestReextraction(chatId);
+    await deps.dossierReextraction.flush(chatId);
+    const dossier = deps.memoryStore.getDossier(chatId);
+    deps.sse.broadcast('dossier_updated', { chatId, dossier });
+    return c.json({ success: true, dossier });
   });
 
   // Keep preview requests outside live conversations and customer history.
@@ -3511,6 +4072,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       store: broadcastStore,
       memoryStore: deps.memoryStore,
       composer: new BroadcastComposer(),
+      verification,
       whatsappClient: deps.whatsappClient,
       templateStore: deps.memoryStore.getMetaTemplateStore(),
       voiceSynthesizer: deps.voiceSynthesizer,
@@ -3519,6 +4081,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
       publish: (event, data) => deps.sse.broadcast(event, data),
     });
     registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
+  }
+
+  // #320 backfill: owner-triggered historical claim-trace pairing (dry-run default).
+  if (deps.memoryStore) {
+    registerClaimBackfillRoutes(app, { memoryStore: deps.memoryStore });
+  }
+  if (deps.statusService) {
+    registerStatusRoutes(app, { service: deps.statusService });
   }
 
   const crmStore = typeof deps.memoryStore?.getCrmStore === 'function'
@@ -3537,9 +4107,20 @@ export function createApiServer(deps: ApiDependencies): Hono {
         ? (input) => deps.flywheel?.store.recordTurnEvent({
           brandId: deps.flywheel?.brandId ?? 'default', kind: 'stage_transition', ...input,
         })
+
         : undefined,
+      contactDirectory: deps.contactDirectory,
+      brandId: deps.brandId,
+      canonicalizeJid: deps.whatsappClient?.canonicalizeJid
+        ? (jid) => deps.whatsappClient?.canonicalizeJid(jid) ?? jid
+        : undefined,
+      verification,
+      labelSync: deps.labelSync,
     });
   }
+
+  // #493: operator surface for onWhatsApp verification (stats, verdicts, recheck).
+  registerVerificationRoutes(app, { verification });
 
   const usageLedger = deps.usageLedger ?? new AiUsageLedger();
   const trafficRadar = deps.trafficRadar ?? new AiTrafficRadar();
@@ -3605,11 +4186,17 @@ export function createApiServer(deps: ApiDependencies): Hono {
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,
     broadcastOrchestrator: deps.broadcastOrchestrator,
+    statusService: deps.statusService,
     ceoSettings: deps.ceoSettings,
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,
+    mediaRetrieval: deps.mediaRetrieval,
     sse: deps.sse,
+    historyBackfill: deps.historyBackfill,
     transportMode: deps.transportMode,
+    contactDirectory: deps.contactDirectory,
+    brandId: deps.brandId,
+    labelSync: deps.labelSync,
     runtimeProfile: deps.runtimeProfile,
     capabilityMatrix: deps.capabilityMatrix,
     dataDir: getWorkspaceDataDir(),

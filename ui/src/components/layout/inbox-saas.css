@@ -270,6 +270,49 @@
 .saas-shell .wa-choice-chip small { font-size: 11.5px; color: var(--fy-readable-muted); }
 .saas-shell .wa-selection-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 12.5px; color: var(--foreground); }
 .saas-shell .wa-selection-chip small { font-size: 11.5px; color: var(--fy-readable-muted); }
+/* #497: native poll tallies, composer, contact-view results, and poll drafts */
+.saas-shell .wa-poll { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.saas-shell .wa-poll-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.saas-shell .wa-poll-header strong { font-size: 13.5px; line-height: 1.5; color: var(--foreground); overflow-wrap: anywhere; }
+.saas-shell .wa-poll-state { flex: none; border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; font-size: 11.5px; line-height: 1.5; background: var(--muted); color: var(--fy-readable-muted); white-space: nowrap; }
+.saas-shell .wa-poll-state.is-open { color: var(--foreground); font-weight: 600; }
+.saas-shell .wa-poll-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; line-height: 1.5; color: var(--fy-readable-muted); }
+.saas-shell .wa-poll-options { display: flex; flex-direction: column; gap: 6px; }
+.saas-shell .wa-poll-option { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 10px; background: var(--card); color: var(--foreground); font-size: 12.5px; line-height: 1.5; box-sizing: border-box; }
+.saas-shell .wa-poll-option.is-leading { border-color: var(--fy-700, var(--foreground)); }
+.saas-shell .wa-poll-fill { position: absolute; inset-inline-start: 0; top: 0; bottom: 0; background: var(--muted); }
+.saas-shell .wa-poll-option-name { position: relative; overflow-wrap: anywhere; }
+.saas-shell .wa-poll-option-count { position: relative; flex: none; white-space: nowrap; font-weight: 600; }
+.saas-shell .wa-poll-close { align-self: flex-start; min-height: 36px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground); padding: 6px 10px; font-size: 12.5px; cursor: pointer; }
+.saas-shell .wa-poll-close:disabled { opacity: .6; cursor: wait; }
+.saas-shell .wa-poll-composer { max-inline-size: 912px; margin: 8px auto 0; padding-inline: 16px; }
+.saas-shell .wa-poll-composer summary { cursor: pointer; padding: 6px 0; font-size: 13px; color: var(--fy-readable-muted); }
+.saas-shell .wa-poll-composer fieldset { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--card); }
+.saas-shell .wa-poll-composer legend { padding: 0 4px; font-size: 12.5px; color: var(--fy-readable-muted); }
+.saas-shell .wa-poll-composer label { font-size: 12.5px; color: var(--fy-readable-muted); }
+.saas-shell .wa-poll-composer input, .saas-shell .wa-poll-composer select { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--foreground); padding: 8px 10px; font-size: 13px; }
+.saas-shell .wa-poll-composer input:focus, .saas-shell .wa-poll-composer select:focus { border-color: var(--ring); outline: 0; }
+.saas-shell .wa-poll-choice { display: flex; flex-direction: column; gap: 4px; }
+.saas-shell .wa-poll-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.saas-shell .wa-poll-settings > div { display: flex; flex-direction: column; gap: 4px; }
+.saas-shell .wa-poll-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.saas-shell .wa-poll-actions button { min-height: 36px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); color: var(--foreground); padding: 7px 10px; font-size: 12.5px; cursor: pointer; }
+.saas-shell .wa-poll-actions button[type="submit"] { background: var(--foreground); color: var(--card); font-weight: 600; }
+.saas-shell .wa-poll-composer p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--fy-readable-muted); }
+.saas-shell .wa-poll-composer p[role="alert"] { color: var(--fy-danger-text); }
+.saas-shell .wa-polls-section .wa-agent-section-heading h3 { display: inline-flex; align-items: center; gap: 6px; }
+.saas-shell .wa-contact-poll { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding: 12px 0; }
+.saas-shell .wa-contact-poll:first-of-type { border-top: 0; padding-top: 0; }
+.saas-shell .wa-contact-poll-voters { display: flex; flex-direction: column; gap: 4px; }
+.saas-shell .wa-contact-poll-voters p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--fy-readable-muted); overflow-wrap: anywhere; }
+.saas-shell .wa-contact-poll-voters strong { color: var(--foreground); }
+.saas-shell .wa-draft-poll { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+.saas-shell .wa-draft-poll strong { font-size: 12.5px; }
+.saas-shell .wa-draft-poll p { margin: 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.saas-shell .wa-draft-poll-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.saas-shell .wa-draft-poll-options span { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; background: var(--card); color: var(--foreground); overflow-wrap: anywhere; }
+.saas-shell .wa-draft-poll small { font-size: 11.5px; color: var(--fy-readable-muted); }
+@media (max-width: 560px) { .saas-shell .wa-poll-settings { grid-template-columns: 1fr; } }
 .saas-shell .wa-choices-panel {
   position: absolute; inset-inline-start: 16px; bottom: 100%; margin-bottom: 8px;
   width: min(380px, calc(100% - 32px)); max-height: min(420px, 60vh); overflow-y: auto;
@@ -511,3 +554,39 @@
 .wa-app .saas-shell .wa-rule-trace-values { display:inline-flex; gap:4px; }
 .wa-app .saas-shell .wa-rule-trace-value { font-size:11px; padding:1px 6px; border-radius:999px; border:1px solid var(--mode-copilot-border); }
 .wa-app .saas-shell .wa-rule-trace-misses summary { cursor:pointer; font-size:12px; }
+.wa-app .saas-shell .wa-rule-trace-windows { display:flex; flex-direction:column; gap:4px; padding-block-start:6px; border-block-start:1px solid var(--mode-copilot-border); }
+.wa-app .saas-shell .wa-rule-windows { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; padding:8px 12px; border-block-end:1px solid var(--mode-copilot-border); background:var(--mode-copilot-bg); color:var(--mode-copilot-text); font-size:12px; }
+.wa-app .saas-shell .wa-rule-windows-item { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
+
+/* #578: global message search in the inbox column. Flat rows, no nested cards. */
+.saas-shell .wa-inbox-modes { display:flex; gap:12px; margin-block:12px 4px; }
+.saas-shell .wa-message-search { margin-block-start:12px; }
+.saas-shell .wa-message-search-filters { display:flex; flex-wrap:wrap; gap:8px; margin-block-start:10px; align-items:end; }
+.saas-shell .wa-message-search-filters label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--fy-readable-muted); }
+.saas-shell .wa-message-search-filters select,
+.saas-shell .wa-message-search-filters input[type="date"] { min-height:36px; font-size:13px; padding:4px 8px; border:1px solid var(--border); border-radius:6px; background:var(--bg-surface); color:var(--fy-text); }
+.saas-shell .wa-message-search-media { flex-direction:row; align-items:center; min-height:36px; }
+.saas-shell .wa-message-search-submit { min-height:36px; padding:4px 14px; font-size:13px; font-weight:600; border:1px solid var(--border); border-radius:6px; background:var(--fy-soft); color:var(--fy-text); cursor:pointer; }
+.saas-shell .wa-message-search-submit:disabled { opacity:0.6; cursor:default; }
+.saas-shell .wa-message-search-error { font-size:13px; margin-block:10px 0; }
+.saas-shell .wa-message-search-results { margin-block-start:8px; }
+.saas-shell .wa-message-hit { padding:10px 2px; border-block-end:1px solid var(--border); }
+.saas-shell .wa-message-hit-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; }
+.saas-shell .wa-message-hit-head strong { font-size:13px; }
+.saas-shell .wa-message-hit-chat { color:var(--fy-readable-muted); }
+.saas-shell .wa-message-hit-head time { color:var(--fy-readable-muted); font-variant-numeric:tabular-nums; }
+.saas-shell .wa-message-hit-text { font-size:13px; line-height:1.55; margin-block:6px 0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.saas-shell .wa-message-hit-text mark { background:var(--fy-soft); color:inherit; padding-inline:1px; border-radius:2px; }
+.saas-shell .wa-message-hit-transcription { font-size:12px; color:var(--fy-readable-muted); margin-block:4px 0; overflow-wrap:anywhere; }
+.saas-shell .wa-message-hit-actions { display:flex; gap:8px; margin-block-start:8px; }
+.saas-shell .wa-message-hit-actions button { display:inline-flex; align-items:center; gap:4px; min-height:32px; padding:2px 10px; font-size:12px; border:1px solid var(--border); border-radius:999px; background:transparent; color:var(--fy-text); cursor:pointer; }
+.saas-shell .wa-message-hit-actions button:hover { background:var(--muted); }
+.saas-shell .wa-message-hit-note { font-size:12px; color:var(--fy-readable-muted); margin-block:8px 0; }
+.saas-shell .wa-message-context { list-style:none; margin-block:8px 0; padding:8px 10px; border-inline-start:2px solid var(--border); display:flex; flex-direction:column; gap:6px; }
+.saas-shell .wa-message-context li { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; font-size:12px; overflow-wrap:anywhere; }
+.saas-shell .wa-message-context li.is-anchor { background:var(--fy-soft); border-radius:4px; padding:2px 6px; }
+.saas-shell .wa-message-context-sender { font-weight:600; }
+.saas-shell .wa-message-context time { color:var(--fy-readable-muted); font-variant-numeric:tabular-nums; }
+.saas-shell .wa-message-context-more { color:var(--fy-readable-muted); }
+.saas-shell .wa-message-search-more { width:100%; min-height:40px; margin-block-start:8px; font-size:13px; font-weight:600; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--fy-text); cursor:pointer; }
+.saas-shell .wa-message-search-more:hover { background:var(--muted); }

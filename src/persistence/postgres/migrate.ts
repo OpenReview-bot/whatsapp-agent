@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 15;
+const VERSION = 28;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -23,12 +23,26 @@ const CONVERSATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/006_conver
 const CALL_LOG_SQL = readFileSync(new URL('./migrations/007_call_log.sql', import.meta.url), 'utf8');
 const RULE_TRACES_SQL = readFileSync(new URL('./migrations/008_rule_traces.sql', import.meta.url), 'utf8');
 const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list_discovery.sql', import.meta.url), 'utf8');
+// Version 12 follows the #578 message-search lane (11); merge order keeps it ahead of this one.
+const SENDER_INDEX_SQL = readFileSync(new URL('./migrations/020_sender_index.sql', import.meta.url), 'utf8');
 
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
 const GROUP_ADMIN_SQL = readFileSync(new URL('./migrations/011_group_admin.sql', import.meta.url), 'utf8');
 const GROUP_ADMIN_ACTIONS_SQL = readFileSync(new URL('./migrations/012_group_admin_actions.sql', import.meta.url), 'utf8');
 const GROUP_JOIN_REQUESTS_SQL = readFileSync(new URL('./migrations/013_group_join_requests.sql', import.meta.url), 'utf8');
 const GROUP_JOIN_POLICIES_SQL = readFileSync(new URL('./migrations/014_group_join_policies.sql', import.meta.url), 'utf8');
+const RULE_WINDOWS_SQL = readFileSync(new URL('./migrations/016_rule_windows.sql', import.meta.url), 'utf8');
+const CLAIM_GATE_TRACES_SQL = readFileSync(new URL('./migrations/017_claim_gate_traces.sql', import.meta.url), 'utf8');
+const CLAIM_BACKFILL_RUNS_SQL = readFileSync(new URL('./migrations/018_claim_backfill_runs.sql', import.meta.url), 'utf8');
+const MESSAGE_SEARCH_SQL = readFileSync(new URL('./migrations/019_message_search.sql', import.meta.url), 'utf8');
+const MEDIA_DESCRIPTORS_SQL = readFileSync(new URL('./migrations/021_media_descriptors.sql', import.meta.url), 'utf8');
+const DOSSIER_PROVENANCE_SQL = readFileSync(new URL('./migrations/022_dossier_fact_provenance.sql', import.meta.url), 'utf8');
+const HISTORY_COVERAGE_SQL = readFileSync(new URL('./migrations/023_history_coverage.sql', import.meta.url), 'utf8');
+const OUTBOUND_BUDGET_SQL = readFileSync(new URL('./migrations/024_outbound_budget.sql', import.meta.url), 'utf8');
+const WHATSAPP_VERIFICATION_SQL = readFileSync(new URL('./migrations/025_whatsapp_verification.sql', import.meta.url), 'utf8');
+const STATUS_POSTS_SQL = readFileSync(new URL('./migrations/026_status_posts.sql', import.meta.url), 'utf8');
+const POLLS_SQL = readFileSync(new URL('./migrations/027_polls.sql', import.meta.url), 'utf8');
+const LABEL_LINKS_SQL = readFileSync(new URL('./migrations/028_label_links.sql', import.meta.url), 'utf8');
 
 const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
@@ -57,6 +71,19 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(GROUP_JOIN_REQUESTS_SQL),
     ...getMigrationStatements(GROUP_JOIN_POLICIES_SQL),
     ...getMigrationStatements(DRAFT_OUTCOMES_SQL),
+    ...getMigrationStatements(RULE_WINDOWS_SQL),
+    ...getMigrationStatements(CLAIM_GATE_TRACES_SQL),
+    ...getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL),
+    ...getMigrationStatements(MESSAGE_SEARCH_SQL),
+    ...getMigrationStatements(SENDER_INDEX_SQL),
+    ...getMigrationStatements(MEDIA_DESCRIPTORS_SQL),
+    ...getMigrationStatements(DOSSIER_PROVENANCE_SQL),
+    ...getMigrationStatements(HISTORY_COVERAGE_SQL),
+    ...getMigrationStatements(OUTBOUND_BUDGET_SQL),
+    ...getMigrationStatements(WHATSAPP_VERIFICATION_SQL),
+    ...getMigrationStatements(STATUS_POSTS_SQL),
+    ...getMigrationStatements(POLLS_SQL),
+    ...getMigrationStatements(LABEL_LINKS_SQL),
   ];
 }
 
@@ -169,6 +196,85 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(15)) {
       for (const stmt of getMigrationStatements(DRAFT_OUTCOMES_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [15, Date.now()]);
+      applied = true;
+    }
+    // Version 16 adds the continuous rule windows (issue #321).
+    if (!versions.includes(16)) {
+      for (const stmt of getMigrationStatements(RULE_WINDOWS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [16, Date.now()]);
+      applied = true;
+    }
+
+    // Version 17 adds the per-turn claim-gate traces (issue #320).
+    if (!versions.includes(17)) {
+      for (const stmt of getMigrationStatements(CLAIM_GATE_TRACES_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [17, Date.now()]);
+      applied = true;
+    }
+    // Version 18 adds the claim-gate backfill run ledger (issue #320).
+    if (!versions.includes(18)) {
+      for (const stmt of getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [18, Date.now()]);
+      applied = true;
+    }
+    // Version 19 adds Arabic-normalized message search (issue #578).
+    if (!versions.includes(19)) {
+      for (const stmt of getMigrationStatements(MESSAGE_SEARCH_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [19, Date.now()]);
+      applied = true;
+    }
+    // Version 20 adds the sender index for contact-centric retrieval (issue #582).
+    if (!versions.includes(20)) {
+      for (const stmt of getMigrationStatements(SENDER_INDEX_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [20, Date.now()]);
+      applied = true;
+    }
+    // Version 21 adds the durable media descriptors (issue #579).
+    if (!versions.includes(21)) {
+      for (const stmt of getMigrationStatements(MEDIA_DESCRIPTORS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [21, Date.now()]);
+      applied = true;
+    }
+    // Version 22 adds dossier fact provenance (issue #625).
+    if (!versions.includes(22)) {
+      for (const stmt of getMigrationStatements(DOSSIER_PROVENANCE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [22, Date.now()]);
+      applied = true;
+    }
+    // Version 23 adds the history coverage watermark (issue #580).
+    if (!versions.includes(23)) {
+      for (const stmt of getMigrationStatements(HISTORY_COVERAGE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [23, Date.now()]);
+      applied = true;
+    }
+    // Version 24 adds the outbound budget tables (issue #257).
+    if (!versions.includes(24)) {
+      for (const stmt of getMigrationStatements(OUTBOUND_BUDGET_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [24, Date.now()]);
+      applied = true;
+    }
+    // Version 25 adds the onWhatsApp verification cache (issue #493).
+    if (!versions.includes(25)) {
+      for (const stmt of getMigrationStatements(WHATSAPP_VERIFICATION_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [25, Date.now()]);
+      applied = true;
+    }
+    // Version 26 adds WhatsApp Status posts and their view receipts (#499).
+    if (!versions.includes(26)) {
+      for (const stmt of getMigrationStatements(STATUS_POSTS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [26, Date.now()]);
+      applied = true;
+    }
+    // Version 27 adds native polls and their votes (issue #497).
+    if (!versions.includes(27)) {
+      for (const stmt of getMigrationStatements(POLLS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [27, Date.now()]);
+      applied = true;
+    }
+    // Version 28 adds the WhatsApp label to CRM tag links (issue #502).
+    if (!versions.includes(28)) {
+      for (const stmt of getMigrationStatements(LABEL_LINKS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [28, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

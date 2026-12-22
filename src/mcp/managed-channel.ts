@@ -2,7 +2,7 @@ import type { PairingState } from '../domain/types';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 
 /** Everything the tool server calls on the client, so a lifecycle-only fake cannot be cast into it. */
-export type ManagedChannelClient = Pick<WhatsAppSocketClient, 'start' | 'getState' | 'disconnect' | 'sendMessage' | 'sendReaction'>;
+export type ManagedChannelClient = Pick<WhatsAppSocketClient, 'start' | 'getState' | 'disconnect' | 'sendMessage' | 'sendReaction' | 'fetchOlderHistory'>;
 
 export interface ManagedChannelOptions<C extends ManagedChannelClient> {
   /** Builds the transport client. Receives a state listener the channel uses to detect readiness. */

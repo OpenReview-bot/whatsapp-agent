@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageCircle, Search, Users } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
 import { api, ApiError } from '../api/client';
+import { MessageSearchPanel } from './MessageSearchPanel';
 import type { ChatSummary } from '../api/types';
 import { useLocale } from '../locale-context';
 
@@ -16,6 +17,8 @@ type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
 
 export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingDraftChatIds, onSelectChat }: ChatListProps) {
   const { tr } = useLocale();
+  // #578: the inbox column hosts both the chat list and global message search.
+  const [mode, setMode] = useState<'chats' | 'messages'>('chats');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
   // #501 slice 2: create-group form state.
@@ -139,6 +142,29 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
             </div>
           </form>
         )}
+        <fieldset className="wa-inbox-modes" style={{ minInlineSize: 0, border: 0, marginInline: 0, paddingInline: 0 }}>
+          <legend className="sr-only">{tr('وضع العرض', 'View mode')}</legend>
+          <button
+            type="button"
+            className={'wa-filter ' + (mode === 'chats' ? 'is-active' : '')}
+            aria-pressed={mode === 'chats'}
+            onClick={() => setMode('chats')}
+          >
+            {tr('المحادثات', 'Chats')}
+          </button>
+          <button
+            type="button"
+            className={'wa-filter ' + (mode === 'messages' ? 'is-active' : '')}
+            aria-pressed={mode === 'messages'}
+            onClick={() => setMode('messages')}
+          >
+            {tr('بحث الرسائل', 'Message search')}
+          </button>
+        </fieldset>
+        {mode === 'messages' ? (
+          <MessageSearchPanel chats={chats} onSelectChat={onSelectChat} />
+        ) : (
+          <>
         <label className="wa-search">
           <Search size={19} aria-hidden="true" />
           <span className="sr-only">{tr('ابحث عن محادثة', 'Search chats')}</span>
@@ -174,8 +200,11 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
             </button>
           ))}
         </fieldset>
+          </>
+        )}
       </div>
 
+      {mode === 'chats' && (
       <div className="wa-chat-list">
         {filtered.length === 0 ? (
           <div className="wa-inbox-empty">
@@ -216,6 +245,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
           );
         })}
       </div>
+      )}
     </section>
   );
 });

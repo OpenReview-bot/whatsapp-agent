@@ -1,4 +1,7 @@
 import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import type { PollPayload, PollResults, PollSnapshot } from '../../../src/domain/poll-message';
+
+export type { PollPayload, PollResults, PollSnapshot };
 
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
@@ -34,6 +37,22 @@ export interface InteractiveSelection {
   promptIntentId?: string;
 }
 
+/** #579: durable media descriptor metadata riding on message reads. */
+export interface MediaAffordance {
+  available: boolean;
+  kind: 'image' | 'video' | 'audio' | 'document' | 'sticker';
+  state: 'available' | 'cached' | 'expired' | 'revoked' | 'too_large';
+  messageId: string;
+  chatId: string;
+  mimetype?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  hasThumbnail?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -42,8 +61,10 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
   mediaUrl?: string;
+  /** #579: lazy-media affordance; bytes load on demand through the media endpoint. */
+  mediaAffordance?: MediaAffordance;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
@@ -60,8 +81,72 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
+  /** #497: live native-poll snapshot rendered as tally rows in the thread. */
+  poll?: PollSnapshot;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
+  claimGate?: ClaimGateTrace;
+}
+
+/** #578: one cross-chat search hit, shaped by the server search core. */
+export interface MessageSearchHit {
+  messageId: string;
+  id: string;
+  chatId: string;
+  chatName?: string;
+  senderJid: string;
+  sender: string;
+  from: string;
+  senderName: string;
+  nameSource: 'owner' | 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
+  provenance: { origin: 'customer' | 'owner' | 'agent' | 'system'; chatId: string; messageId: string };
+  timestamp: string;
+  timestampMs: number;
+  isFromMe: boolean;
+  type: ChatMessage['type'];
+  text: string;
+  transcription?: string;
+  mediaAvailable: boolean;
+  media?: { kind: ChatMessage['type']; messageId: string; chatId: string };
+  quotedMessageId?: string;
+  reactions?: string[];
+  status?: ChatMessage['status'];
+  edited: boolean;
+  deleted: boolean;
+  historical: boolean;
+  isAnchor?: true;
+  context?: { messages: MessageSearchHit[]; hasMoreBefore: boolean; hasMoreAfter: boolean };
+}
+
+export interface MessageSearchPage {
+  hits: MessageSearchHit[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  limit: number;
+  queryTokens: string[];
+  index: 'fts5';
+}
+
+export interface MessageContextResult {
+  anchor: MessageSearchHit;
+  messages: MessageSearchHit[];
+  hasMoreBefore: boolean;
+  hasMoreAfter: boolean;
+}
+
+export interface MessageSearchQuery {
+  q?: string;
+  matchMode?: 'all' | 'any';
+  chatId?: string;
+  senderJid?: string;
+  senderPhone?: string;
+  after?: number;
+  before?: number;
+  direction?: 'incoming' | 'outgoing';
+  type?: ChatMessage['type'];
+  hasMedia?: boolean;
+  limit?: number;
+  cursor?: string;
 }
 
 /** #419: conversation lifecycle status, independent of agentMode. */
@@ -186,6 +271,8 @@ export interface AgentDecision {
   confidence: number;
   simulatedDelayMs: number;
   suggestedReaction?: string;
+  /** #497: native poll offered with this decision, when the model proposed one. */
+  poll?: PollPayload;
   modelRouting?: ModelRoutingTrace;
   automationStandDown?: AutomationStandDownTrace;
   claimGate?: ClaimGateTrace;
@@ -210,6 +297,8 @@ export interface AgentDraft {
   proposedReply: string;
   sendAsVoiceNote?: boolean;
   interactive?: InteractivePayload;
+  /** #497: native poll carried by this draft; approval sends it as a poll. */
+  poll?: PollPayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
@@ -228,24 +317,40 @@ export interface ClaimGateTrace {
   claims: string[];
   unverified: string[];
   evidence: string[];
+  records?: ClaimEvidenceRecord[];
+}
+
+/** #320: one claim's verdict and what backed it, rendered beside the reply or draft. */
+export interface ClaimEvidenceRecord {
+  claim: string;
+  kind: 'amount' | 'percent' | 'commitment' | 'words';
+  value?: number;
+  currency?: string;
+  verdict: 'verified' | 'unverified';
+  source?: string;
 }
 
 /** #321: one rule that fired for a turn, with the condition that fired it. */
 export interface RuleTraceMatch {
   ruleId: string;
-  via: 'always' | 'intent' | 'keyword';
+  via: 'always' | 'intent' | 'keyword' | 'continuous';
   detail?: string;
   intentSource?: 'previous_turn' | 'classified';
   action: string;
   template?: boolean;
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  commitments?: Array<'free' | 'guarantee' | 'refund' | 'same_day'>;
   late?: boolean;
+  /** #321: the rule rode its continuous window instead of matching this turn. */
+  carried?: true;
+  turnsRemaining?: number;
+  continuousTurns?: number;
 }
 
 /** #321: one rule that did not fire, with the reason. */
 export interface RuleTraceMiss {
   ruleId: string;
-  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss' | 'cap_overflow';
   detail?: string;
 }
 
@@ -257,6 +362,32 @@ export interface DecisionRuleTrace {
   misses: RuleTraceMiss[];
   intent?: string;
   intentSource?: 'previous_turn' | 'classified';
+  /** #321: continuous windows still open after this turn. */
+  continuousWindows?: Array<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>;
+}
+
+/** #321: one continuous-rule window currently governing a chat. */
+export interface RuleWindowView {
+  ruleId: string;
+  action: string;
+  turnsRemaining: number;
+  continuousTurns: number;
+  lastFiredAt: number;
+}
+
+/** #625: one dossier fact/commitment with provenance and correction lifecycle. */
+export interface DossierFactRecord {
+  id: string;
+  text: string;
+  sourceMessageIds: string[];
+  provenance: 'extraction' | 'operator' | 'unknown';
+  status: 'active' | 'stale' | 'retracted' | 'superseded';
+  createdAt: number;
+  updatedAt: number;
+  staleSince?: number;
+  retractedAt?: number;
+  retractReason?: 'source_edited' | 'source_deleted' | 'support_vanished' | 'operator';
+  supersededById?: string;
 }
 
 export interface ContactDossier {
@@ -266,6 +397,8 @@ export interface ContactDossier {
   stage?: 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
   facts: string[];
   commitments: string[];
+  factRecords?: DossierFactRecord[];
+  commitmentRecords?: DossierFactRecord[];
   preferredTone?: string;
   notes?: string;
   updatedAt: number;
@@ -569,7 +702,98 @@ export interface ModeratorPersona {
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
   linkPreviews?: boolean;
+  /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
+  replyDelayMinSeconds?: number;
+  replyDelayMaxSeconds?: number;
+  /** #496: hold replies while the customer types (bounded). */
+  presenceAwareTurnTaking?: boolean;
+  /** #331: appear online always, or only while replying. */
+  presenceMode?: 'always_online' | 'online_when_replying';
+  /** #257: account-level outbound budget gate for the Baileys number. */
+  outboundGateEnabled?: boolean;
+  outboundPerMinute?: number;
+  outboundPerHour?: number;
+  outboundPerDay?: number;
+  outboundWarmupEnabled?: boolean;
+  outboundWarmupDays?: number;
+  outboundWarmupStartPercent?: number;
+  outboundAllowColdOutreach?: boolean;
+  outboundAutoPauseEnabled?: boolean;
+  outboundOptOutSpikeThreshold?: number;
+  outboundDisconnectThreshold?: number;
+  outboundLowReplyMinSample?: number;
+  outboundLowReplyRatePercent?: number;
+  /** #493: onWhatsApp registration check before first send (Baileys only). */
+  whatsappVerificationEnabled?: boolean;
+  whatsappVerificationPositiveTtlDays?: number;
+  whatsappVerificationNegativeTtlDays?: number;
 }
+
+/** #257: number-health read model from GET /api/outbound/health. */
+export interface OutboundHealth {
+  accountKey: string;
+  enabled: boolean;
+  metaTierManagedExternally: boolean;
+  paused: boolean;
+  pauseReason?: 'manual' | 'opt_out_spike' | 'disconnect_spike' | 'restriction' | 'low_reply_rate';
+  pausedAt?: number;
+  accountAgeDays: number;
+  warmupDay: number;
+  warmupFraction: number;
+  effectivePerMinute: number;
+  effectivePerHour: number;
+  effectivePerDay: number;
+  usedMinute: number;
+  usedHour: number;
+  usedDay: number;
+  repliesDay: number;
+  remainingMinute: number;
+  remainingHour: number;
+  remainingDay: number;
+  lastRefusal?: { reason: string; window?: 'minute' | 'hour' | 'day'; at: number };
+  heldCount: number;
+}
+
+export interface VerificationRecordView {
+  chatId: string;
+  phoneDigits: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp';
+  source: string;
+  lidJid?: string;
+  checkedAt: number;
+  expiresAt: number;
+}
+
+export interface VerificationStats {
+  supported: boolean;
+  enabled: boolean;
+  liveChecks: number;
+  liveBatches: number;
+  cacheHits: number;
+  cacheMisses: number;
+  unknowns: number;
+  probeFailures: number;
+  circuitOpen: boolean;
+  store: {
+    total: number;
+    onWhatsapp: number;
+    notOnWhatsapp: number;
+    fresh: number;
+    stale: number;
+    withLid: number;
+  };
+  recent: VerificationRecordView[];
+}
+
+export interface VerificationDecisionView {
+  chatId: string;
+  phoneDigits?: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp' | 'unknown';
+  source: string;
+  lidJid?: string;
+  checkedAt?: number;
+  expiresAt?: number;
+  previousStatus?: string;}
 
 export interface DisclosurePolicy {
   mode: 'off' | 'first_message' | 'always_signature';
@@ -886,6 +1110,46 @@ export interface BroadcastCampaignStats {
   optedOut: number;
 }
 
+export type StatusPostKind = 'text' | 'image' | 'video';
+export type StatusPostState = 'scheduled' | 'posting' | 'posted' | 'expired' | 'cancelled' | 'deleted' | 'failed' | 'uncertain';
+
+export interface StatusPostStats {
+  postId: string;
+  audienceCount: number;
+  delivered: number;
+  viewed: number;
+  viewRate: number;
+}
+
+export interface StatusPostSummary {
+  id: string;
+  kind: StatusPostKind;
+  text: string;
+  mediaUrl?: string;
+  backgroundColor?: string;
+  font?: number;
+  audienceFilter: BroadcastAudienceFilter;
+  status: StatusPostState;
+  scheduledAt: number;
+  postedAt?: number;
+  expiresAt?: number;
+  nativeMessageId?: string;
+  audienceCount?: number;
+  failureReason?: string;
+  revision: number;
+  createdBy: 'owner' | 'agent';
+  createdAt: number;
+  updatedAt: number;
+  stats: StatusPostStats;
+}
+
+export interface StatusPostView {
+  postId: string;
+  viewerJid: string;
+  deliveredAt?: number;
+  viewedAt?: number;
+}
+
 export interface BroadcastCampaignSummary {
   id: string;
   name: string;
@@ -937,7 +1201,7 @@ export interface EligibleBroadcastContact {
   lastSnippet?: string;
 }
 
-export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number}
+export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number; excludeOptedOut?: boolean; minMessages?: number}
 
 export type FablePatchMode = 'merge' | 'replace';
 export type FablePatchSection = 'persona' | 'policy' | 'learning' | 'sales';

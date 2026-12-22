@@ -17,7 +17,7 @@ export type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMess
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
   /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
-  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'|'getMessage'>>
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'|'getMessage'|'saveClaimGateTrace'>>
   /** #416: only the per-chat ledger read the cap needs, so a stub is enough in tests. */
   &Partial<{getSendLedger:()=>{countAutopilotReplyTurns:(chatId:string,messageId:string,cap:number)=>number}}>;
   /** #416: owner setting, 0 or absent turns the cap off, which is the default. */
@@ -211,6 +211,7 @@ export class AgentTurnCoordinator {
    * be saved the turn ends with nothing sent; it never falls through to another reply path.
    */
   private salesOutcome(message:ChatMessage, decision:AgentDecision, shouldSendImmediately:boolean):DecisionResult{
+    this.persistClaimGate(message, decision.claimGate);
     if (decision.action !== 'draft' || !this.deps.memory.saveDraft) return { decision, shouldSendImmediately };
     const draftCreated:AgentDraft = {
       id: `draft_sales_${crypto.randomUUID()}`,
@@ -218,6 +219,7 @@ export class AgentTurnCoordinator {
       incomingMessageId: message.id,
       incomingText: message.text ?? '',
       proposedReply: decision.replyText ?? '',
+      ...(decision.poll ? { poll: decision.poll } : {}),
       reasoning: decision.reasoning,
       confidence: decision.confidence,
       status: 'pending',
@@ -240,7 +242,18 @@ export class AgentTurnCoordinator {
    * #320: an operator reply that states something its own sources do not back waits for the owner, and
    * is kept as a draft so he sees it; if the draft cannot be saved nothing is sent.
    */
+  /** #320: a sales or operator verdict is stored beside its turn like the moderator's, so the
+   * sent reply (or the held draft once approved) renders its gate evidence beside the message. */
+  private persistClaimGate(message:ChatMessage, claimGate:ClaimGateTrace|undefined):void{
+    if (!claimGate || claimGate.claims.length === 0 || !this.deps.memory.saveClaimGateTrace) return;
+    try {
+      this.deps.memory.saveClaimGateTrace({ chatId: message.chatId, inboundMessageId: message.id, trace: claimGate, createdAt: Date.now() });
+    } catch (err: unknown) {
+      logEvent('warn', 'claim_gate_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+    }
+  }
   private heldOperatorOutcome(message:ChatMessage,reply:string,claimGate:ClaimGateTrace):DecisionResult{
+    this.persistClaimGate(message, claimGate);
     const decision:AgentDecision={
       action:'draft',intent:'general_faq',replyText:reply,
       reasoning:`Operator reply held: ${claimGate.unverified.join(', ')} not in the operator's own sources`,
@@ -401,6 +414,7 @@ export class AgentTurnCoordinator {
         // it read from the provider sends and one it did not read waits for the owner.
         const claimGate=resolved.claims?commercialClaimGate(resolved.reply,resolved.claims):undefined;
         if(claimGate && claimGate.unverified.length>0)return this.heldOperatorOutcome(message,resolved.reply,claimGate);
+        this.persistClaimGate(message, claimGate);
         return {
           decision:{
             action:'reply',intent:'general_faq',replyText:resolved.reply,

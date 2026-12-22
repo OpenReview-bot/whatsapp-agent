@@ -223,6 +223,14 @@ describe('intent-conditioned rules in the moderator (#321 remainder)', () => {
       });
       expect(held.decision.action).toBe('draft');
       expect(held.decision.claimGate?.unverified.length).toBeGreaterThan(0);
+
+      // #320: both verdicts persist beside their turns, so the sent reply renders its gate
+      // evidence next to the message and the held draft keeps its blocked verdict on record.
+      const sentGate = memory.getClaimGateTraces(chatId).get('msg_values_1');
+      expect(sentGate?.unverified).toEqual([]);
+      expect(sentGate?.records?.some((record) => record.verdict === 'verified')).toBe(true);
+      const heldGate = memory.getClaimGateTraces(chatId).get('msg_values_2');
+      expect(heldGate?.unverified.length).toBeGreaterThan(0);
     } finally {
       memory.close();
     }

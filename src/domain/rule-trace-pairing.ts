@@ -6,16 +6,33 @@
  * claimed. A trace whose inbound is outside the window pairs with nothing, so a partial history
  * never pins a trace to the wrong reply.
  */
-import type { ChatMessage, DecisionRuleTrace } from './types';
+import type { ChatMessage, ClaimGateTrace, DecisionRuleTrace } from './types';
 
 export function attachRuleTraces(
   messages: readonly ChatMessage[],
   traces: ReadonlyMap<string, DecisionRuleTrace>
 ): ChatMessage[] {
+  return attachTurnTraces(messages, traces, (message, trace) => ({ ...message, ruleTrace: trace }));
+}
+
+/** #320: the same pairing for claim-gate verdicts, so a sent reply carries the gate record of
+ * the turn that produced it beside its rule trace. */
+export function attachClaimGateTraces(
+  messages: readonly ChatMessage[],
+  traces: ReadonlyMap<string, ClaimGateTrace>
+): ChatMessage[] {
+  return attachTurnTraces(messages, traces, (message, trace) => ({ ...message, claimGate: trace }));
+}
+
+function attachTurnTraces<T>(
+  messages: readonly ChatMessage[],
+  traces: ReadonlyMap<string, T>,
+  attach: (message: ChatMessage, trace: T) => ChatMessage
+): ChatMessage[] {
   if (traces.size === 0) return [...messages];
   const present = new Set(messages.map((message) => message.id));
   const claimed = new Set<string>();
-  const paired = new Map<string, DecisionRuleTrace>();
+  const paired = new Map<string, T>();
 
   for (const message of messages) {
     if (!message.isFromMe || !message.replyToId) continue;
@@ -44,6 +61,6 @@ export function attachRuleTraces(
 
   return messages.map((message) => {
     const trace = paired.get(message.id);
-    return trace ? { ...message, ruleTrace: trace } : message;
+    return trace ? attach(message, trace) : message;
   });
 }

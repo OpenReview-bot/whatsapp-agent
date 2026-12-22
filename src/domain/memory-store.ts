@@ -35,10 +35,13 @@ import type {
   ConversationFold,
   ChatSummary,
   ContactDossier,
-  ContactStage
-, DecisionRuleTrace } from './types';
+  ContactStage,
+  SenderChatActivity,
+  SenderNameEvidence
+, ClaimGateTrace, DecisionRuleTrace } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
+import type { MessageContextResult, MessageSearchFilters, MessageSearchPage } from './message-search';
 
 export interface MemoryStoreOptions {
   dataDir?: string;
@@ -120,6 +123,40 @@ export class MemoryStore {
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     return this.sqlite.getMessage(chatId, messageId);
+  }
+
+  /** #578: cross-chat message search with filters and keyset cursors. Read-only. */
+  searchMessages(filters: MessageSearchFilters = {}): MessageSearchPage {
+    return this.sqlite.searchMessages(filters);
+  }
+
+  /** #578: message-anchored context window by message id. Read-only. */
+  getMessageContext(
+    messageId: string,
+    options: { chatId?: string; before?: number; after?: number } = {},
+  ): MessageContextResult {
+    return this.sqlite.getMessageContext(messageId, options);
+  }
+
+  /** #578: rebuilds the message search index from stored messages. */
+  rebuildMessageSearchIndex(): number {
+    return this.sqlite.rebuildMessageSearchIndex();
+  }
+
+  // --- Sender-indexed retrieval (#582) ---
+  listSenderChatActivity(senders: readonly string[]): SenderChatActivity[] {
+    return this.sqlite.listSenderChatActivity(senders);
+  }
+
+  getLatestMessageForContact(
+    senders: readonly string[],
+    directChatIds: readonly string[],
+  ): ChatMessage | undefined {
+    return this.sqlite.getLatestMessageForContact(senders, directChatIds);
+  }
+
+  listSenderNames(limit = 2000): SenderNameEvidence[] {
+    return this.sqlite.listSenderNames(limit);
   }
 
   saveFold(fold: ConversationFold): void {
@@ -228,6 +265,43 @@ export class MemoryStore {
     return this.sqlite.getRuleTraces(chatId, limit);
   }
 
+  saveClaimGateTrace(record: { chatId: string; inboundMessageId: string; trace: ClaimGateTrace; createdAt: number }) {
+    this.sqlite.saveClaimGateTrace(record);
+  }
+
+  getClaimGateTraces(chatId: string, limit?: number): Map<string, ClaimGateTrace> {
+    return this.sqlite.getClaimGateTraces(chatId, limit);
+  }
+
+  /** #320 backfill source: drafts still carrying a claim-gate record. */
+  listClaimGateDrafts(chatId?: string) {
+    return this.sqlite.listClaimGateDrafts(chatId);
+  }
+
+  recordClaimBackfillRun(record: Parameters<SqliteStore['recordClaimBackfillRun']>[0]) {
+    this.sqlite.recordClaimBackfillRun(record);
+  }
+
+  getLatestClaimBackfillRun() {
+    return this.sqlite.getLatestClaimBackfillRun();
+  }
+
+  listClaimBackfillRuns(limit?: number) {
+    return this.sqlite.listClaimBackfillRuns(limit);
+  }
+
+  getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {
+    return this.sqlite.getRuleWindows(chatId);
+  }
+
+  saveRuleWindows(
+    chatId: string,
+    windows: ReadonlyArray<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>,
+    now: number
+  ) {
+    this.sqlite.saveRuleWindows(chatId, windows, now);
+  }
+
   saveDraft(draft: AgentDraft) {
     this.sqlite.saveDraft(draft);
   }
@@ -324,8 +398,39 @@ export class MemoryStore {
     this.sqlite.addCommitmentToDossier(chatId, commitment);
   }
 
-  updateDossierExtracts(chatId: string, updates: { facts?: string[]; commitments?: string[]; stage?: ContactStage }) {
+  updateDossierExtracts(chatId: string, updates: {
+    facts?: string[]; commitments?: string[]; stage?: ContactStage; sourceMessageIds?: string[];
+  }) {
     this.sqlite.updateDossierExtracts(chatId, updates);
+  }
+
+  /** #625: apply a message edit/delete to dossier provenance (stale/retract/survive). */
+  applyDossierCorrection(chatId: string, messageId: string, kind: 'edit' | 'delete', now = Date.now()) {
+    return this.sqlite.applyDossierCorrection(chatId, messageId, kind, now);
+  }
+
+  /** #625: resolve stale dossier records against a fresh extraction. */
+  resolveDossierReextraction(chatId: string, input: {
+    facts: Array<{ text: string; sourceMessageIds?: string[] }>;
+    commitments: Array<{ text: string; sourceMessageIds?: string[] }>;
+    triggerMessageIds?: string[]; now?: number;
+  }) {
+    return this.sqlite.resolveDossierReextraction(chatId, input);
+  }
+
+  getDossierFactAudit(chatId: string, limit = 200) {
+    return this.sqlite.getDossierFactAudit(chatId, limit);
+  }
+
+  recordDossierReextractionFailure(chatId: string, detail: { attempts: number; triggerMessageIds: string[] }, now = Date.now()) {
+    this.sqlite.recordDossierReextractionFailure(chatId, detail, now);
+  }
+
+  /** #625: retract enterprise memories/relationships sourced from a corrected message. */
+  retractEnterpriseMemoriesBySource(chatId: string, sourceMessageId: string, reason: string, now = Date.now()) {
+    return this.sqlite.getEnterpriseMemoryStore().retractBySourceMessage({
+      brandId: 'default', scope: 'contact', scopeId: chatId, sourceMessageId, reason, now,
+    });
   }
 
   // --- Contact Memory & Preferences ---
@@ -565,6 +670,15 @@ export class MemoryStore {
     return this.sqlite.getSendLedger();
   }
 
+  getOutboundBudgetStore() {
+    return this.sqlite.getOutboundBudgetStore();
+  }
+
+  /** #497: durable native polls (definitions, secrets, votes). */
+  getPollStore() {
+    return this.sqlite.getPollStore();
+  }
+
   getWebhookArchive() {
     return this.sqlite.getWebhookArchive();
   }
@@ -601,6 +715,11 @@ export class MemoryStore {
     return this.sqlite.getBroadcastStore();
   }
 
+  /** #499: durable WhatsApp Status posts. */
+  getStatusStore() {
+    return this.sqlite.getStatusStore();
+  }
+
   getMetaTemplateStore() {
     return this.sqlite.getMetaTemplateStore();
   }
@@ -621,6 +740,34 @@ export class MemoryStore {
   /** #501: durable group metadata + invite lifecycle store. */
   getGroupStore() {
     return this.sqlite.getGroupStore();
+  }
+
+  /** #579: durable media descriptors for lazy retrieval by message reference. */
+  getMediaDescriptorStore() {
+    return this.sqlite.getMediaDescriptorStore();
+  }
+
+  getMediaCache() {
+    return this.sqlite.getMediaCache();
+  }
+
+  getMediaDescriptor(chatId: string, messageId: string) {
+    return this.sqlite.getMediaDescriptor(chatId, messageId);
+  }
+
+  /** #579/#495: a deleted message's media becomes unretrievable. */
+  revokeMediaDescriptor(chatId: string, messageId: string) {
+    this.sqlite.revokeMediaDescriptor(chatId, messageId);
+  }
+
+  /** #493: durable onWhatsApp verification cache. */
+  getWhatsAppVerificationStore() {
+    return this.sqlite.getWhatsAppVerificationStore();
+  }
+
+  /** #493: whether this chat ever produced a stored inbound message. */
+  hasInboundMessage(chatId: string): boolean {
+    return this.sqlite.hasInboundMessage(chatId);
   }
 
   /**
@@ -647,6 +794,39 @@ export class MemoryStore {
 
   saveInboundMessageWithJob(msg: ChatMessage, options: InboundMessageOptions) {
     return this.sqlite.saveInboundMessageWithJob(msg, options);
+  }
+
+  /** #580: side-effect-free historical ingest (history sync / older fetch). */
+  ingestHistoricalMessage(
+    msg: ChatMessage,
+    source: 'history' | 'fetch',
+    options: { nameHint?: string; now?: number } = {}
+  ) {
+    return this.sqlite.ingestHistoricalMessage(msg, source, options);
+  }
+
+  getHistoryCoverage(chatId: string) {
+    return this.sqlite.getHistoryCoverage(chatId);
+  }
+
+  getHistoryCoverageRollup(limit?: number) {
+    return this.sqlite.getHistoryCoverageRollup(limit);
+  }
+
+  getOldestMessage(chatId: string) {
+    return this.sqlite.getOldestMessage(chatId);
+  }
+
+  beginHistoryBackfill(chatId: string, now?: number) {
+    return this.sqlite.beginHistoryBackfill(chatId, now);
+  }
+
+  recordHistoryBackfillBatch(chatId: string, batch: { received: number; exhausted: boolean; now?: number }) {
+    return this.sqlite.recordHistoryBackfillBatch(chatId, batch);
+  }
+
+  interruptHistoryBackfill(chatId: string, reason: string, now?: number) {
+    return this.sqlite.interruptHistoryBackfill(chatId, reason, now);
   }
 
   deleteChat(chatId: string): boolean {

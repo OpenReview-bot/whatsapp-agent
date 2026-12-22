@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
+import { consultCustomerGrounding, type CustomerGroundingStore, customerFactEvidence } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
+import { VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS, VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS } from '../domain/whatsapp-verification';
+import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, resolveContinuousWindows, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type ContinuousWindow, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { autoDecisionKey } from '../domain/draft-outcomes';
-import { detectPromptInjection } from '../domain/prompt-injection-guard';
+import { detectPromptInjection, isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { sanitizeInventedHostLinks } from '../security/invented-host-links';
 import type { AutonomousRunBrake } from '../agent/run-brake';
 import type { BudgetPolicyStore } from './budget-policy-store';
@@ -50,7 +51,7 @@ import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
 import { commercialClaimGate, extractCommercialClaims } from '../domain/commercial-claims';
-import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
+import { evidenceFromBrandFacts, evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
 import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import { classifyCommitmentParty, inferCommitmentDueAt } from '../agent/proactive-detectors';
 import { deriveConversationGoalState, evaluatePreDecisionWorldGate, formatGoalStatePrompt } from './proactive-intelligence';
@@ -70,6 +71,7 @@ function claimTexts(text: string): string {
   return extractCommercialClaims(text).map((claim) => claim.text).join('|');
 }
 import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
+import { isRecord } from './response-validation';
 import {
   formatUntrustedCustomerMessage,
   formatUntrustedQuotedMessage,
@@ -127,9 +129,33 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   // #500: calls keep ringing until the owner opts in; the fallback text is prefilled so enabling reject is one switch.
   callAutoReject: false,
   callFallbackText: CALL_FALLBACK_DEFAULT_TEXT,
-  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES
+  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+  // #508: no reply delay until the owner sets a range; presence-aware turn
+  // taking (#496) is on, bounded, and only ever reads live typing state.
+  replyDelayMinSeconds: 0,
+  replyDelayMaxSeconds: 0,
+  presenceAwareTurnTaking: true,
+  presenceMode: 'always_online',
+  // #257: the outbound budget gate stays off until the owner turns it on;
+  // the defaults below are the conservative starting point once enabled.
+  outboundGateEnabled: false,
+  outboundPerMinute: 30,
+  outboundPerHour: 300,
+  outboundPerDay: 1000,
+  outboundWarmupEnabled: true,
+  outboundWarmupDays: 14,
+  outboundWarmupStartPercent: 10,
+  outboundAllowColdOutreach: false,
+  outboundAutoPauseEnabled: true,
+  outboundOptOutSpikeThreshold: 5,
+  outboundDisconnectThreshold: 4,
+  outboundLowReplyMinSample: 20,
+  outboundLowReplyRatePercent: 10,
+  // #493: verification is fail-safe (only a proven not-on-WhatsApp blocks), so it defaults on.
+  whatsappVerificationEnabled: true,
+  whatsappVerificationPositiveTtlDays: VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS,
+  whatsappVerificationNegativeTtlDays: VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS
 };
-
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
 export const DEFAULT_POLICY_CONFIG: PolicyConfig = {
   version: 1,
@@ -554,7 +580,9 @@ export class ModeratorAgent {
           intent: 'blocked_boundary',
           reasoning: 'Contact blocked due to dignity/boundary violation',
           confidence: 1,
-          simulatedDelayMs: 0
+          simulatedDelayMs: 0,
+          // #459: every turn records the prompt versions it ran under, early exits included.
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: false
       };
@@ -568,7 +596,8 @@ export class ModeratorAgent {
           replyText: dignityResult.boundaryMessage,
           reasoning: `Dignity boundary warning triggered (${dignityResult.violationType ?? 'boundary'})`,
           confidence: 1,
-          simulatedDelayMs: 1200
+          simulatedDelayMs: 1200,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: true
       };
@@ -587,7 +616,8 @@ export class ModeratorAgent {
           intent: 'identity_question_handoff',
           reasoning: 'The contact asked whether they are talking to a bot; the owner hands these chats to a person',
           confidence: 1,
-          simulatedDelayMs: 0
+          simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: false
       };
@@ -625,6 +655,7 @@ export class ModeratorAgent {
           reasoning: injectionAssessment.reason ?? 'Prompt injection or manipulation attempt detected',
           confidence: 1,
           simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
           securityAlert: {
             detected: true,
             severity: injectionAssessment.severity === 'high' ? 'high' : 'medium',
@@ -656,6 +687,7 @@ export class ModeratorAgent {
           reasoning: 'Jev manipulation signal (deciding) flagged a manipulation attempt the deterministic guard did not match',
           confidence: manipulationSignal.jevConfidence ?? 1,
           simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
           securityAlert: {
             detected: true,
             severity: 'medium',
@@ -770,12 +802,21 @@ ${formatUntrustedQuotedMessage(referenced.text || `[${referenced.type}]`, sender
       const commitmentsList = dossier.commitments?.length
         ? dossier.commitments.map((c) => `- ${neutralizeUntrustedInlineText(c)}`).join('\n')
         : 'لا توجد التزامات معلقة';
+      // #625: `dossier.facts`/`commitments` project active records only, so
+      // stale (source edited, re-extraction pending) and retracted facts
+      // never reach the model as current truth. The count note carries no
+      // retracted content.
+      const staleCount = [...(dossier.factRecords ?? []), ...(dossier.commitmentRecords ?? [])]
+        .filter((record) => record.status === 'stale').length;
+      const staleNote = staleCount > 0
+        ? `\n- تنبيه: ${staleCount} معلومة محفوظة قيد إعادة التحقق بعد تعديل/حذف رسالة مصدرها، ومستبعدة من السياق الحالي حتى تكتمل إعادة الاستخراج.`
+        : '';
       dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):
 - المرحلة الحالية: ${sanitizeUntrustedPromptLabel(dossier.stage || 'lead')}
 - حقائق سابقة مسجلة عن الشخص (مسجلة من محادثات سابقة، غير مؤكدة):
 ${factsList}
 - وعود والتزامات سابقة مسجلة (غير مؤكدة):
-${commitmentsList}\n`;
+${commitmentsList}${staleNote}\n`;
     }
 
     // Turn Intent & Retrieval Planner (skips heavy memory/graph queries on trivial greetings/acks)
@@ -844,8 +885,9 @@ ${commitmentsList}\n`;
     let localTacticsPrompt = '';
     let workbookRulesPrompt = '';
     // #321: which rules this turn was matched against and which were injected, recorded on the decision.
-    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [] };
+    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [], overflow: [], windowsAfter: [] };
     let turnRules: ConditionalRule[] = [];
+    const turnWindows = new Map<string, ContinuousWindow>();
 
     if (this.dualMemoryManager) {
       const nbContext = this.dualMemoryManager.getActiveContextForPrompt(message.chatId);
@@ -861,9 +903,20 @@ ${commitmentsList}\n`;
       // that the prompt missed holds the reply for the owner.
       turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
       const carriedIntent = this.lastIntentByChat.get(message.chatId);
+      // #321: this chat's open continuous-rule windows, read from the durable store so a rule
+      // matched before a restart still governs the turns after it. A failed read matches without
+      // windows (the trace shows plain misses) rather than failing the turn.
+      try {
+        for (const [ruleId, window] of this.memoryStore.getRuleWindows(message.chatId)) {
+          turnWindows.set(ruleId, { turnsRemaining: window.turnsRemaining });
+        }
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_windows_load_failed', { chatId: message.chatId, error: describeError(err) });
+      }
       ruleSelection = selectRules(turnRules, {
         text: inboundText,
-        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {})
+        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {}),
+        ...(turnWindows.size > 0 ? { continuousWindows: turnWindows } : {})
       });
       const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
       // #321: wording the owner approved for a sensitive moment, for the rules that actually fired.
@@ -995,6 +1048,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   "replyText": "الرد البشري الطبيعي الذي سيتم إرساله أو تسجيله صوتياً",
   "sendAsVoiceNote": false, // اجعلها true إذا طلب المتصل رسالة صوتية/فويس نوت صراحة
   "interactive": null, // أو كائن اختيارات عندما يناسب عرض خيارات قابلة للضغط: {"kind":"buttons","body":"نص السؤال","buttons":[{"id":"confirm","title":"تأكيد"}]} بحد أقصى 3 أزرار وعنوان الزر 20 حرفاً، أو {"kind":"list","body":"نص السؤال","buttonLabel":"اختر","sections":[{"rows":[{"id":"slot_9","title":"09:00"}]}]} بحد أقصى 10 صفوف. عند استخدامها اجعل replyText نفس نص body
+  "poll": null, // أو استطلاع واتساب أصلي عندما يناسب سؤال باختيارات متعددة أو تصويت مجموعة: {"question":"نص السؤال","options":["اختيار 1","اختيار 2"],"selectableCount":1} من 2 إلى 12 اختياراً، وselectableCount أكبر من 1 يسمح باختيارات متعددة. عند استخدامه اجعل replyText نفس نص question، ولا تجمعه مع interactive في نفس الرد
   "reasoning": "سبب اختيار هذا الرد والتصرف في جملة واحدة",
   "confidence": 0.95,
   "reaction": { "emoji": "👍", "fit": "clear", "reason": "العميل شكر على الخدمة" }, // أو null. الإيموجي من دول بس: ${DEFAULT_ALLOWED_REACTIONS.join(' ')}. fit تبقى "clear" لو الريأكشن مناسب تماماً لكلام العميل ومزاجه، و"unsure" لو عندك أي شك (ساعتها مش هيتبعت). ممنوع الضحك أو الاستغراب على شكوى أو مشكلة دفع أو طلب متأخر أو مكسور أو خبر حزين
@@ -1506,6 +1560,11 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.replyText = parsedDecision.interactive.body;
       parsedDecision.sendAsVoiceNote = false;
     }
+    // #497: an offered poll carries its question as the reply text and is never a voice note.
+    if (parsedDecision.poll) {
+      parsedDecision.replyText = parsedDecision.poll.question;
+      parsedDecision.sendAsVoiceNote = false;
+    }
 
     // #294: the model's reading, corrected downwards by the signed evidence in the same message, then
     // recorded, so the history the direction is read from holds the corrected reading and not the raw one.
@@ -1556,17 +1615,29 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     // approved in the rules that fired into this turn's prompt (#321); nothing else backs a claim.
     const turnEvidence = evidenceFromToolResults(turnToolResults, turnNowMs);
     const ruleEvidence = evidenceFromRules(turnRules, ruleSelection);
+    // #320: the owner's pinned official BrandBrain facts join the evidence set, retrieved on the
+    // customer's words and the reply's own claims; unpinned, superseded or unreadable facts
+    // contribute nothing, so the gate fails closed on them.
+    const factEvidence = parsedDecision.replyText
+      ? evidenceFromBrandFacts(
+          customerFactEvidence(this.knowledge, this.persona, this.brandId ?? 'default',
+            `${inboundText}\n${parsedDecision.replyText}`),
+          turnNowMs,
+        )
+      : { evidence: { amounts: [], percents: [] }, labels: [] };
     const claimGate = parsedDecision.replyText
       ? commercialClaimGate(parsedDecision.replyText, {
           ...turnEvidence.evidence,
+          facts: factEvidence.evidence.facts,
           ownerAmounts: ruleEvidence.amounts,
-          ownerPercents: ruleEvidence.percents
+          ownerPercents: ruleEvidence.percents,
+          commitmentSources: ruleEvidence.commitments
         })
       : undefined;
     const unbacked = claimGate?.unverified ?? [];
     if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
-      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...ruleEvidence.labels] };
+      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...factEvidence.labels, ...ruleEvidence.labels] };
       if (unbacked.length > 0) {
         // FL-062: unverified commercial claims are always held in drafts for owner review,
         // even if warn_only is configured in persona settings.
@@ -1618,7 +1689,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.styleMetrics = computeStyleMetrics(parsedDecision.replyText, this.persona.language);
     }
 
-    const applicableRules = selectRules(turnRules, { text: inboundText, intent: parsedDecision.intent, intentSource: 'classified' });
+    const applicableRules = selectRules(turnRules, {
+      text: inboundText,
+      intent: parsedDecision.intent,
+      intentSource: 'classified',
+      ...(turnWindows.size > 0 ? { continuousWindows: turnWindows } : {})
+    });
     const promptedRules = new Set(ruleSelection.injected);
     const lateRuleIds = applicableRules.injected.filter((id) => !promptedRules.has(id));
     // #321: the trace the dashboard renders is the final one: prompt-time matches, the rules the
@@ -1654,7 +1730,14 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         : (heldByChecks || heldByOwnerRule)
           ? parsedDecision.extractedCommitments?.filter((commitment) => inboundText.includes(commitment))
           : parsedDecision.extractedCommitments;
-      await this.persistDossierExtracts(message, { ...parsedDecision, extractedCommitments });
+      // #625: stamp the extraction with the messages that fed it (focal +
+      // inbound window) so a later edit/delete can stale exactly the facts
+      // it supported. Over-attribution is safe: re-extraction reactivates.
+      const extractionSources = [
+        message.id,
+        ...history.filter((m) => !m.isFromMe).map((m) => m.id),
+      ];
+      await this.persistDossierExtracts(message, { ...parsedDecision, extractedCommitments }, extractionSources);
     }
 
     if (this.worldModel) {
@@ -1737,6 +1820,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         proposedReply: parsedDecision.replyText || '',
         sendAsVoiceNote: parsedDecision.sendAsVoiceNote,
         ...(parsedDecision.interactive ? { interactive: parsedDecision.interactive } : {}),
+        ...(parsedDecision.poll ? { poll: parsedDecision.poll } : {}),
         reasoning: parsedDecision.reasoning,
         confidence: parsedDecision.confidence,
         status: 'pending',
@@ -1821,6 +1905,37 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         });
       } catch (err: unknown) {
         logEvent('warn', 'rule_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+      }
+    }
+
+    // #320: the claim-gate verdict is stored beside the turn the same way, so the sent reply
+    // renders its gate evidence next to the message; a blocked verdict persists too, because
+    // the draft it held may be approved and sent later. A failed write never blocks the reply.
+    if (!options.dryRun && parsedDecision.claimGate && parsedDecision.claimGate.claims.length > 0) {
+      try {
+        this.memoryStore.saveClaimGateTrace({
+          chatId: message.chatId,
+          inboundMessageId: message.id,
+          trace: parsedDecision.claimGate,
+          createdAt: Date.now()
+        });
+      } catch (err: unknown) {
+        logEvent('warn', 'claim_gate_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+      }
+    }
+
+    // #321: the windows the next turn inherits, resolved through the late match. Only a real
+    // turn advances a window: a dry run must leave the chat exactly as it found it, and a failed
+    // write costs continuity, never the reply.
+    if (!options.dryRun && turnRules.length > 0) {
+      try {
+        this.memoryStore.saveRuleWindows(
+          message.chatId,
+          resolveContinuousWindows(turnRules, ruleSelection, applicableRules),
+          Date.now()
+        );
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_windows_save_failed', { chatId: message.chatId, error: describeError(err) });
       }
     }
 
@@ -2079,6 +2194,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       contactStage: output.contactStage,
       groupIntervention: output.groupIntervention,
       ...(output.interactive ? { interactive: output.interactive } : {}),
+      ...(output.poll ? { poll: output.poll } : {}),
       checks: output.checks,
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls,
@@ -2090,7 +2206,9 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   }
 
   /** Saves new facts, commitments and stage from either generation branch in one update. */
-  private async persistDossierExtracts(message: ChatMessage, decision: AgentDecision): Promise<void> {
+  private async persistDossierExtracts(
+    message: ChatMessage, decision: AgentDecision, sourceMessageIds: string[] = [message.id],
+  ): Promise<void> {
     const facts = decision.extractedFacts ?? [];
     const commitments = decision.extractedCommitments ?? [];
     if (facts.length === 0 && commitments.length === 0 && !decision.contactStage) return;
@@ -2099,7 +2217,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       this.memoryStore.updateDossierExtracts(message.chatId, {
         facts: decision.extractedFacts,
         commitments: decision.extractedCommitments,
-        stage: decision.contactStage
+        stage: decision.contactStage,
+        sourceMessageIds
       });
     } catch (err: unknown) {
       logEvent('warn', 'dossier_extracts_save_failed', { chatId: message.chatId, error: describeError(err) });
@@ -2134,6 +2253,75 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     ).catch((err: unknown) => {
       logEvent('warn', 'memory_consolidation_failed', { error: describeError(err) });
     });
+  }
+
+  /**
+   * #625: extraction-only pass for dossier re-extraction after a message
+   * edit/delete. Reads current stored truth only (the caller supplies the
+   * corrected window; superseded text never reaches this prompt), asks the
+   * model for facts/commitments with their supporting message ids, and
+   * parses fail-closed: poisoned or malformed candidates drop out, source
+   * ids outside the window are discarded. The grounding consult (#455/#473
+   * pattern) runs first so re-extracted facts stay consistent with approved
+   * brand knowledge; the consult trace is logged, never the fact texts.
+   */
+  async extractDossierFacts(input: {
+    chatId: string; messages: ChatMessage[]; triggerMessageIds: string[];
+  }): Promise<{
+    facts: Array<{ text: string; sourceMessageIds: string[] }>;
+    commitments: Array<{ text: string; sourceMessageIds: string[] }>;
+  }> {
+    const windowIds = new Set(input.messages.map((m) => m.id));
+    const grounding = consultCustomerGrounding(
+      this.knowledge, this.persona, this.brandId ?? 'default',
+      input.messages.filter((m) => !m.isFromMe).map((m) => m.text).join('\n').slice(0, 2000),
+    );
+    if (grounding.trace) {
+      logEvent('info', 'dossier_reextraction_grounding_consult', {
+        mode: grounding.trace.mode, state: grounding.trace.state, hits: grounding.trace.hits,
+      });
+    }
+    const transcript = input.messages.map((m) => {
+      const speaker = m.isFromMe ? 'assistant' : 'customer';
+      const content = neutralizeUntrustedInlineText(m.transcription || m.text || `[${m.type}]`);
+      return `[${m.id}] ${speaker}: ${content}`;
+    }).join('\n');
+    const prompt = `استخرج فقط الحقائق والالتزامات المدعومة صراحة في المحادثة التالية عن العميل (اسمه، رقمه، ميزانيته، تفضيلاته، وعوده أو وعودنا له). لا تستنتج ما لم يُقل. أعد JSON فقط بالشكل:
+{"facts":[{"text":"...","sourceMessageIds":["<id>"]}],"commitments":[{"text":"...","sourceMessageIds":["<id>"]}]}
+كل sourceMessageIds يجب أن تكون من المعرفات الظاهرة بين الأقواس في المحادثة.
+
+المحادثة:
+${transcript}${grounding.prompt ? `\n\n${grounding.prompt}` : ''}`;
+    const model = this.persona.model;
+    const { result } = await executeWithModelFallback(
+      [model],
+      (candidate) => this.gemini.generateContent(
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        { model: candidate, temperature: 0, responseMimeType: 'application/json' },
+      ),
+      { preferredModel: model, provider: 'gemini', lane: 'interactive' },
+    );
+    const parsed: unknown = JSON.parse(result.text);
+    const readEntries = (value: unknown): Array<{ text: string; sourceMessageIds: string[] }> => {
+      if (!Array.isArray(value)) return [];
+      const entries: Array<{ text: string; sourceMessageIds: string[] }> = [];
+      for (const item of value) {
+        if (!isRecord(item)) continue;
+        const record: Record<string, unknown> = item;
+        const text = typeof record.text === 'string' ? record.text.trim() : '';
+        if (!text || isPoisonedMemoryCandidate(text)) continue;
+        const sources = Array.isArray(record.sourceMessageIds)
+          ? record.sourceMessageIds.filter((id): id is string => typeof id === 'string' && windowIds.has(id))
+          : [];
+        entries.push({ text, sourceMessageIds: sources.length > 0 ? sources : input.triggerMessageIds });
+      }
+      return entries.slice(0, 20);
+    };
+    if (!isRecord(parsed)) {
+      throw new Error('dossier re-extraction returned a non-object payload');
+    }
+    const payload: Record<string, unknown> = parsed;
+    return { facts: readEntries(payload.facts), commitments: readEntries(payload.commitments) };
   }
 
 }

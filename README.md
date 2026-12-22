@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 170 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 201 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,13 +137,14 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
 |---|---|---|
 | `whatsapp_list_chats` | `query?: string`, `sortBy?: 'last_active' \| 'name' \| 'unread'`, `cursor?: string`, `limit?: number`, `includeLastMessage?: boolean`, `isGroup?: boolean`, `tag?: string`, `stage?: string`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | Discover chats by Arabic-normalized name/contact/phone/JID query with keyset cursor pagination; rows carry lifecycle state, CRM contact summaries, and framed last-message excerpts. |
 | `whatsapp_list_calls` | `chatId?: string`, `status?: string`, `limit?: number`, `offset?: number` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. |
+| `whatsapp_download_media` | `chatId: string`, `messageId: string` | Fetch a message's media on demand by reference through the durable descriptor (cache-hit dedupe, per-kind size caps, SHA-256 integrity); returns metadata plus a scoped, expiring download reference — media keys and CDN URLs are never returned (#579). |
 | `whatsapp_group_metadata` | `groupId: string`, `refresh?: boolean` | Read a WhatsApp group's metadata: subject, description, settings (announce/restrict/member-add/join-approval), ephemeral duration, participant count and roster with roles, and this number's own role. Serves the stored snapshot, refreshed when stale or on request; drift is reported as changedFields. |
 | `whatsapp_group_invite_get` | `groupId: string` | Get the current invite link for a WhatsApp group this number participates in (invite code, chat.whatsapp.com link, invite generation). |
 | `whatsapp_group_invite_revoke` | `groupId: string` | Revoke a WhatsApp group's invite link and rotate its code so the previous link stops admitting anyone. Requires this number to be a group admin. |
@@ -162,6 +163,12 @@ The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_group_join_policy_update` | `groupId: string`, `enabled?: boolean`, `autoApprove?: string`, `autoRejectDenylist?: boolean`, `allowlist?: string[]`, `denylist?: string[]`, `approveMethods?: string[]`, `maxAutoDecisionsPerHour?: number`, `autoApproveDelayMs?: number` | Save the auto-policy (fail-closed validation; denylist rejects first, opt-out always blocks auto-approve). Evaluates the pending queue on save and on every ingestion. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number`, `asOf?: number \| string` | Retrieve conversation history with provenance-tagged, sender-resolved message rendering; compact format renders one framed line per message. Edited messages carry `edited`/`editedAt`/`editCount` with the corrected text (compact: `[edited edits=n]`); deleted messages render as tombstones (`deleted`/`deletedAt`, compact: `[deleted]`) with text, transcription, and media affordance withheld. `asOf` (epoch ms or ISO 8601) reads state as of that instant, marked `historical`, without marking the chat read. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds, rendered through the same provenance-tagged layer as `whatsapp_get_messages`. |
+| `whatsapp_get_verification_stats` | — | OnWhatsApp verification cache health: verdict counts by status/freshness, live-check vs cache-hit counters, circuit-breaker state, and transport support (honestly unsupported on Meta Cloud). |
+| `whatsapp_get_contact_verification` | `chatId?: string`, `phone?: string` | The cached onWhatsApp verdict for one contact (status, source, captured LID, freshness) without triggering a live check. |
+| `whatsapp_recheck_whatsapp_number` | `chatId?: string`, `phone?: string` | Force a live onWhatsApp recheck for one number, bypassing the cache and attempt cooldown (still rate-guarded). |
+| `whatsapp_list_verification_records` | `status?: string`, `staleOnly?: boolean`, `limit?: number`, `offset?: number` | List cached verification verdicts newest first, optionally filtered by status or staleness. |
+| `whatsapp_search_messages` | `query?: string`, `matchMode?: string`, `chatId?: string`, `senderJid?: string`, `senderPhone?: string`, `after?: number`, `before?: number`, `direction?: string`, `isFromMe?: boolean`, `type?: string`, `hasMedia?: boolean`, `limit?: number`, `cursor?: string`, `includeContext?: boolean`, `contextBefore?: number`, `contextAfter?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Search stored messages across all chats with filters, stable cursor pagination, and optional per-hit context. Read-only; never marks chats read. |
+| `whatsapp_get_message_context` | `messageId: string`, `chatId?: string`, `before?: number`, `after?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Return the messages surrounding one stored message, by message id alone, with the anchor marked. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
 | `whatsapp_consolidate_memory` | `scopeId: string`, `text: string`, `scope?: string`, `category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
 | `whatsapp_get_memory_graph` | `scopeId: string`, `query: string`, `depth?: number`, `asOf?: number`, `knownAt?: number` | Traverse the temporal entity-relationship graph. Both cutoffs are Unix milliseconds: `asOf` selects effective time, `knownAt` selects knowledge recorded by that time (omitted: current knowledge). |
@@ -171,10 +178,23 @@ The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_decompress_fold` | `chatId: string`, `foldId: string`, `aroundMessageId?: string`, `offset?: number`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Inspect raw messages behind a fold through the provenance-tagged rendering layer (marked historical). |
 | `whatsapp_send_message` | `chatId: string`, `text: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. |
 | `whatsapp_send_interactive` | `chatId: string`, `interactive: object`, `replyToMessageId?: string`, `mutationId?: string` | Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text). |
+| `whatsapp_send_poll` | `chatId: string`, `poll: object`, `replyToMessageId?: string`, `mutationId?: string` | Send a native WhatsApp poll (Baileys transport; Meta Cloud has no poll message type). Votes are decrypted and aggregated durably. |
+| `whatsapp_get_poll_results` | `chatId: string`, `pollMessageId: string` | Read a poll's live results: per-option tallies with voters, total voters, lifecycle state, and uncounted vote counts. |
+| `whatsapp_close_poll` | `chatId: string`, `pollMessageId: string` | Close a poll now: the tally freezes, poll.closed fires, and later votes are never counted. |
 | `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string`, `mutationId?: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
+| `whatsapp_status_list` | `limit?: number` | List WhatsApp Status posts with delivery/view statistics (Baileys only; the Meta Cloud API has no Status endpoint). |
+| `whatsapp_status_get` | `id: string` | Get one Status post with its statistics and per-viewer receipts. |
+| `whatsapp_status_preview_audience` | `filter?: object` | Preview the segment audience for a Status post; opted-out contacts are always excluded. |
+| `whatsapp_status_create` | `kind: string`, `text: string`, `mediaUrl?: string`, `backgroundColor?: string`, `font?: number`, `audienceFilter?: object`, `scheduledAt?: number` | Create or schedule a text, image or video Status post to a segment audience; visible for 24 hours. |
+| `whatsapp_status_cancel` | `id: string` | Cancel a scheduled Status post before it dispatches. |
+| `whatsapp_status_reschedule` | `id: string`, `scheduledAt: number` | Move a scheduled Status post to a new time. |
+| `whatsapp_status_delete` | `id: string` | Delete a posted Status post from WhatsApp. |
+| `whatsapp_status_repost` | `id: string`, `scheduledAt?: number` | Repost a Status post whose dispatch outcome is uncertain, as a fresh revision. |
 | `whatsapp_send_file` | `chatId: string`, `mediaRef: string`, `caption?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a document, image, or audio file from the allowlisted media store (never arbitrary host paths) through the send ledger with size/type caps and duplicate protection. |
 | `whatsapp_send_voice_note` | `chatId: string`, `mediaRef?: string`, `text?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a voice note (PTT) with real Ogg/Opus duration and waveform: from allowlisted audio (converted to Opus when needed) or synthesized from text. |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
+| `whatsapp_get_chat_history_coverage` | `chatId: string` | Read how far back local history reaches for one chat: oldest stored message, message count, coverage state (complete, partial, or unknown), last sync source, and backfill progress. |
+| `whatsapp_fetch_older_history` | `chatId: string`, `count?: number` | Fetch one bounded batch (count ≤ 100) of older WhatsApp history anchored at the oldest stored message; backfilled messages are stored side-effect-free and interrupted fetches resume from the persisted anchor. Meta Cloud returns an honest unsupported result. |
 | `whatsapp_inbound_archive_status` | `limit?: number` | Inspect inbound durability: raw webhook archive counts, replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action. |
 | `whatsapp_inbound_archive_requeue` | `id: string` | Requeue a dead or error inbound archive row for replay through the same parser and dispatch; delivery is idempotent by message id. |
 | `whatsapp_inbound_job_requeue` | `id: string` | Requeue a terminally failed inbound job with a fresh attempt budget. |
@@ -200,6 +220,9 @@ The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_usage_summary` | `accountId?: string` | Inspect AI token usage and micro-USD cost ledger summary. |
 | `whatsapp_query_sql_readonly` | `sql: string`, `maxRows?: number` | Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables. |
 | `whatsapp_funnel_scatter_gather` | `method: string`, `payload?: object`, `queryParams?: object`, `timeoutMs?: number` | Execute concurrent scatter-gather or hedged race dispatch across multiple external APIs/ERPs/CRMs with automatic circuit breaking and telemetry receipt. |
+| `whatsapp_get_outbound_health` | *(none)* | Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget. |
+| `whatsapp_pause_outbound` | *(none)* | Pause agent-initiated (proactive) sends on the Baileys number. Customer replies keep flowing; held initiated sends resume when outbound is resumed. Returns the updated number health. |
+| `whatsapp_resume_outbound` | *(none)* | Resume agent-initiated sends on the Baileys number after a manual or automatic pause, and dispatch held sends that are due. Returns the updated number health. |
 | `whatsapp_get_persona_settings` | *(none)* | Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings. |
 | `whatsapp_update_persona_settings` | `persona?: object`, `policy?: object` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, reactions, policy.defaultAction, policy.minConfidence, policy.rules). |
 | `whatsapp_design_voice_ai` | `description: string` | Generate an AI voice design plan (voice prompt, style, and parameters) from a natural-language description. |
@@ -217,8 +240,11 @@ The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_retry_send_intent` | `intentId: string` | Retry a failed or uncertain outbound WhatsApp send intent. |
 | `whatsapp_delete_chat` | `chatId: string` | Delete a chat and its stored records. |
 | `whatsapp_clear_chat_messages` | `chatId: string` | Clear all messages inside a specific WhatsApp chat. |
+| `whatsapp_resolve_contact` | `query: string`, `limit?: number` | Resolve a partial name, phone (incl. Arabic-Indic digits), JID, or LID to ranked contact candidates; ambiguous matches return candidates, never a guess (#582). |
+| `whatsapp_get_contact_chats` | `contact: string`, `limit?: number`, `cursor?: string` | List every chat involving a contact: direct chat plus groups where they sent stored messages, with last-message summary, unread, lifecycle, and stable keyset pagination (#582). |
+| `whatsapp_get_last_interaction` | `contact: string` | Most recent message involving a contact across all chats, either direction, with provenance and a contextRef linkable to the anchored message-context tool (#582). |
 | `whatsapp_get_contact_dossier` | `chatId: string` | Retrieve the structured contact dossier (name, stage, facts, commitments). |
-| `whatsapp_update_contact_dossier` | `chatId: string`, `name?: string`, `stage?: string`, `addFact?: string`, `addCommitment?: string` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). |
+| `whatsapp_update_contact_dossier` | `chatId: string`, `name?: string`, `stage?: string`, `addFact?: string`, `addCommitment?: string`, `reextract?: boolean` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). |
 | `whatsapp_get_predictive_scores` | `limit?: number` | List predictive lead-buy and churn-risk scores across contacts. |
 | `whatsapp_recompute_predictive_scores` | `queueDrafts?: boolean` | Recompute predictive lead and churn scores for all contacts and optionally queue drafts. |
 | `whatsapp_get_learning_state` | *(none)* | Get continuous learning workbook rules, notebook, compaction status, and recent reflection runs. |
@@ -237,6 +263,9 @@ The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_update_contact_stage` | `chatId: string`, `stage: string` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). |
 | `whatsapp_create_tag` | `name: string`, `color?: string` | Create a CRM tag (or return existing tag with same name). |
 | `whatsapp_delete_tag` | `tagId: string` | Delete a CRM tag by ID. |
+| `whatsapp_rename_tag` | `tagId: string`, `name: string` | Rename a CRM tag by ID; the rename propagates to the linked WhatsApp label when label sync is available. |
+| `whatsapp_label_sync_status` | *(none)* | Report WhatsApp label ↔ CRM tag sync status: support, hydration, linked labels with member counts, last reconcile summary, and recent conflicts. |
+| `whatsapp_reconcile_labels` | `dryRun?: boolean`, `direction?: string` | Reconcile WhatsApp labels with CRM tags (two-way by default; `pull` or `push` for one direction). `dryRun` previews the plan without writing. |
 | `whatsapp_update_quick_reply` | `id: string`, `shortcut?: string`, `title?: string`, `body?: string`, `category?: string` | Update an existing CRM quick-reply template. |
 | `whatsapp_delete_quick_reply` | `id: string` | Delete a CRM quick-reply template by ID. |
 | `whatsapp_render_quick_reply` | `id: string`, `chatId?: string`, `variables?: object` | Render a CRM quick-reply template with contact/custom variables without sending it. |
@@ -312,6 +341,8 @@ The MCP server exposes 170 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_external_mcp` | *(none)* | List connected external MCP servers and their available tools. |
 | `whatsapp_call_external_mcp_tool` | `namespacedName: string`, `args?: object`, `approved?: boolean` | Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true. |
 | `whatsapp_get_ai_traffic` | `limit?: number` | Inspect AI traffic radar telemetry and recent detections. |
+| `whatsapp_claim_backfill_status` | *(none)* | Historical claim-gate backfill audit: the run ledger plus a live pending scan (paired / ambiguous / unpaired / already-present counts). Writes nothing. |
+| `whatsapp_backfill_claim_traces` | `dryRun?: boolean`, `confirm?: boolean`, `batchSize?: number`, `cursor?: string` | Run one bounded batch of the historical claim-gate backfill: joins draft-held gate verdicts to sent replies only where pairing is provable (exact replyToId, exact sent-text match, or single-pending order); ambiguous pairs are refused and counted. Dry-run by default; set dryRun false with confirm true to write. Resume with the returned nextCursor. |
 
 Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.
 
@@ -346,6 +377,7 @@ Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data 
 | `interactive.selection_rejected` | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?`      |
 | `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496)                                                                                           |
 | `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500)                                                                                          |
+| `contact.verification_updated`   | Baileys, CRM             | `chatId`, `status` (`on_whatsapp`/`not_on_whatsapp`), `previousStatus?`, `source`, `lidJid?`, `checkedAt?`, `expiresAt?`                                     |
 
 Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Message edit/delete events are tracked separately in #495; Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope — webhook + SSE covers the integrator need without the ops burden.
 

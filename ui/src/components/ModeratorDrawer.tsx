@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
+import { BarChart3, BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
 import { ModelIcon } from '@lobehub/icons';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
-import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona } from '../api/types';
+import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, DossierFactRecord, ModeratorPersona, PollResults } from '../api/types';
 import { api } from '../api/client';
+import { pollPercent } from '../lib/poll-composer';
 import { RuleTraceNote } from './RuleTraceNote';
+import { ClaimGateNote } from './ClaimGateNote';
 import { useLocale } from '../locale-context';
 import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
 
@@ -63,6 +65,43 @@ function confidenceLabel(value: number): string {
   return Math.round(Math.max(0, Math.min(1, value)) * 100).toString() + '%';
 }
 
+/** #625: provenance label for one dossier record (source messages, operator, or legacy unknown). */
+function provenanceLabel(record: DossierFactRecord, tr: (arabic: string, english: string) => string): string {
+  if (record.provenance === 'operator') return tr('أضافها المشغّل', 'Added by operator');
+  if (record.provenance === 'unknown') return tr('مصدر غير موثّق (سجل قديم)', 'Unverified source (legacy)');
+  const count = record.sourceMessageIds.length;
+  return count === 1
+    ? tr('من رسالة واحدة', 'From 1 message')
+    : tr(`من ${count} رسائل`, `From ${count} messages`);
+}
+
+/** #625: one dossier record row — active/stale show text; retracted tombstones never do. */
+export function DossierRecordRow({ record, tr }: { record: DossierFactRecord; tr: (arabic: string, english: string) => string }) {
+  if (record.status === 'retracted' || record.status === 'superseded') {
+    const reason = record.status === 'superseded'
+      ? tr('استُبدلت بعد إعادة الاستخراج', 'Superseded after re-extraction')
+      : record.retractReason === 'source_deleted'
+        ? tr('سُحبت: حُذفت رسالة المصدر', 'Retracted: source message deleted')
+        : record.retractReason === 'support_vanished'
+          ? tr('سُحبت: لم يعد النص المصحح يدعمها', 'Retracted: corrected text no longer supports it')
+          : tr('سُحبت', 'Retracted');
+    return (
+      <p className="wa-memory-item wa-memory-retracted" key={record.id}>
+        <span aria-hidden="true">🚫</span> {reason}
+      </p>
+    );
+  }
+  return (
+    <p className="wa-memory-item" dir="auto" key={record.id}>
+      {record.text}
+      <span className="wa-memory-provenance"> · {provenanceLabel(record, tr)}</span>
+      {record.status === 'stale' && (
+        <span className="wa-memory-stale"> · {tr('قيد إعادة التحقق بعد تعديل/حذف رسالة المصدر', 'Re-verifying after source edit/delete')}</span>
+      )}
+    </p>
+  );
+}
+
 export function ModeratorDrawer({
   view, drafts, latestThought, persona, selectedChatId, selectedChatMode, assistantTab, onAssistantTabChange,
   onSelectChat, onApproveDraft, onRejectDraft, contacts
@@ -86,6 +125,11 @@ export function ModeratorDrawer({
   const [memoryState, setMemoryState] = useState<{ key: string; failed: boolean } | null>(null);
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [memoryBusy, setMemoryBusy] = useState(false);
+  const [polls, setPolls] = useState<PollResults[]>([]);
+  const [pollState, setPollState] = useState<{ key: string; failed: boolean } | null>(null);
+  const [pollRevision, setPollRevision] = useState(0);
+  const [closingPollId, setClosingPollId] = useState<string | null>(null);
+  const pollReadRevision = useRef(0);
   const memoryLock = useRef(false);
   const draftLock = useRef(false);
   const readRevision = useRef(0);
@@ -107,6 +151,9 @@ export function ModeratorDrawer({
   const memoryKey = selectedChatId && memoryVisible ? `${selectedChatId}:${memoryRevision}:${contactThought?.messageId ?? ''}` : null;
   const memoryLoading = Boolean(memoryKey && memoryState?.key !== memoryKey);
   const memoryFailed = Boolean(memoryKey && memoryState?.key === memoryKey && memoryState.failed);
+  const pollKey = selectedChatId && memoryVisible ? `${selectedChatId}:${pollRevision}` : null;
+  const pollsLoading = Boolean(pollKey && pollState?.key !== pollKey);
+  const pollsFailed = Boolean(pollKey && pollState?.key === pollKey && pollState.failed);
   useEffect(() => {
     if (!selectedChatId || !memoryVisible || !memoryKey) return undefined;
     let active = true;
@@ -128,6 +175,24 @@ export function ModeratorDrawer({
     });
     return () => { active = false; };
   }, [selectedChatId, memoryVisible, memoryKey]);
+
+  // #497: poll results are part of the contact view; the store's tally is the
+  // only tally, refreshed on demand rather than guessed from message text.
+  useEffect(() => {
+    if (!selectedChatId || !memoryVisible || !pollKey) return undefined;
+    let active = true;
+    const revision = ++pollReadRevision.current;
+    void api.listPolls(selectedChatId, 10).then((response) => {
+      if (!active || revision !== pollReadRevision.current) return null;
+      setPolls(response.polls);
+      setPollState({ key: pollKey, failed: false });
+      return null;
+    }, () => {
+      if (active && revision === pollReadRevision.current) setPollState({ key: pollKey, failed: true });
+      return null;
+    });
+    return () => { active = false; };
+  }, [selectedChatId, memoryVisible, pollKey]);
 
   async function runMemoryAction(action: () => Promise<void>) {
     if (memoryLock.current || memoryLoading || memoryFailed) return;
@@ -186,6 +251,29 @@ export function ModeratorDrawer({
       if (type === 'fact') { setNewFact(''); setAddingFact(false); }
       else { setNewCommitment(''); setAddingCommitment(false); }
     });
+  };
+
+  const reextractDossier = () => {
+    if (!selectedChatId) return;
+    void runMemoryAction(async () => {
+      const response = await api.reextractDossier(selectedChatId);
+      if (!response.success) throw new Error(tr('تعذّرت إعادة الاستخراج', 'Re-extraction failed'));
+      setDossier(response.dossier);
+    });
+  };
+
+  const closePoll = async (poll: PollResults) => {
+    if (!selectedChatId || closingPollId === poll.pollMessageId) return;
+    setClosingPollId(poll.pollMessageId);
+    setError('');
+    try {
+      const response = await api.closePoll(selectedChatId, poll.pollMessageId);
+      setPolls((previous) => previous.map((item) => (item.pollMessageId === poll.pollMessageId ? response.poll : item)));
+    } catch {
+      setError(tr('تعذّر قفل الاستطلاع', 'Could not close the poll'));
+    } finally {
+      setClosingPollId(null);
+    }
   };
 
   const performDraftAction = async (draft: AgentDraft, action: 'approve' | 'voice' | 'reject') => {
@@ -261,6 +349,18 @@ export function ModeratorDrawer({
                 ) : (
                   <ReplyBubbles text={draft.proposedReply} />
                 )}
+                {draft.poll && (
+                  <div className="wa-draft-poll">
+                    <strong>{tr('استطلاع مقترح', 'Proposed poll')}</strong>
+                    <p dir="auto">{draft.poll.question}</p>
+                    <div className="wa-draft-poll-options">
+                      {draft.poll.options.map((option) => <span key={option} dir="auto">{option}</span>)}
+                    </div>
+                    {draft.poll.selectableCount > 1 && (
+                      <small>{tr(`اختر لحد ${draft.poll.selectableCount}`, `Choose up to ${draft.poll.selectableCount}`)}</small>
+                    )}
+                  </div>
+                )}
                 {draft.hold && (
                   <div className="wa-tool-approval-note">
                     <strong>{draft.hold.reason === 'automation_dispatch_unknown'
@@ -275,12 +375,7 @@ export function ModeratorDrawer({
                   </div>
                 )}
                 {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
-                {draft.claimGate && draft.claimGate.unverified.length > 0 && (
-                  <div className="wa-tool-approval-note">
-                    <strong>{tr('ادعاء تجاري غير مؤكد', 'Unverified commercial claim')}</strong>
-                    <span dir="auto">{draft.claimGate.unverified.join(' · ')}</span>
-                  </div>
-                )}
+                {draft.claimGate && <ClaimGateNote trace={draft.claimGate} tr={tr} />}
                 {draft.ruleTrace && <RuleTraceNote trace={draft.ruleTrace} tr={tr} />}
                 <div className="wa-draft-actions">
                   <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
@@ -425,8 +520,15 @@ export function ModeratorDrawer({
                     <span><BookOpenText size={15} /> {tr('معلومات محفوظة', 'Saved facts')}</span>
                     <button type="button" disabled={memoryBusy} aria-expanded={addingFact} onClick={() => setAddingFact(!addingFact)} aria-label={tr('إضافة معلومة', 'Add fact')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
                   </div>
-                  {Array.from(new Set(dossier?.facts), (fact) => <p className="wa-memory-item" dir="auto" key={fact}>{fact}</p>)}
-                  {!dossier?.facts?.length && <p className="wa-agent-hint">{tr('مافيش معلومات محفوظة لسه', 'No saved facts yet')}</p>}
+                  {[...(dossier?.factRecords ?? []), ...(dossier?.commitmentRecords ?? [])].some((record) => record.status === 'stale') && (
+                    <button type="button" className="wa-memory-reextract" disabled={memoryBusy} onClick={reextractDossier}>
+                      {tr('إعادة استخراج المعلومات من الرسائل المصححة', 'Re-extract facts from corrected messages')}
+                    </button>
+                  )}
+                  {dossier?.factRecords?.length
+                    ? dossier.factRecords.map((record) => <DossierRecordRow key={record.id} record={record} tr={tr} />)
+                    : Array.from(new Set(dossier?.facts), (fact) => <p className="wa-memory-item" dir="auto" key={fact}>{fact}</p>)}
+                  {!dossier?.facts?.length && !dossier?.factRecords?.some((record) => record.status === 'stale') && <p className="wa-agent-hint">{tr('مافيش معلومات محفوظة لسه', 'No saved facts yet')}</p>}
                   {addingFact && (
                     <form className="wa-memory-form" onSubmit={(event) => addEntry(event, 'fact')}>
                       <input disabled={memoryBusy} value={newFact} onChange={(event) => setNewFact(event.target.value)} placeholder={tr('اكتب معلومة جديدة', 'Add a new fact')} aria-label={tr('معلومة جديدة', 'New fact')} />
@@ -439,8 +541,10 @@ export function ModeratorDrawer({
                     <span><CalendarCheck size={15} /> {tr('الوعود والالتزامات', 'Commitments')}</span>
                     <button type="button" disabled={memoryBusy} aria-expanded={addingCommitment} onClick={() => setAddingCommitment(!addingCommitment)} aria-label={tr('إضافة التزام', 'Add commitment')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
                   </div>
-                  {Array.from(new Set(dossier?.commitments), (item) => <p className="wa-memory-item" dir="auto" key={item}><CheckCircle2 size={15} />{item}</p>)}
-                  {!dossier?.commitments?.length && <p className="wa-agent-hint">{tr('مافيش التزامات محفوظة لسه', 'No saved commitments yet')}</p>}
+                  {dossier?.commitmentRecords?.length
+                    ? dossier.commitmentRecords.map((record) => <DossierRecordRow key={record.id} record={record} tr={tr} />)
+                    : Array.from(new Set(dossier?.commitments), (item) => <p className="wa-memory-item" dir="auto" key={item}><CheckCircle2 size={15} />{item}</p>)}
+                  {!dossier?.commitments?.length && !dossier?.commitmentRecords?.some((record) => record.status === 'stale') && <p className="wa-agent-hint">{tr('مافيش التزامات محفوظة لسه', 'No saved commitments yet')}</p>}
                   {addingCommitment && (
                     <form className="wa-memory-form" onSubmit={(event) => addEntry(event, 'commitment')}>
                       <input disabled={memoryBusy} value={newCommitment} onChange={(event) => setNewCommitment(event.target.value)} placeholder={tr('اكتب التزام جديد', 'Add a commitment')} aria-label={tr('التزام جديد', 'New commitment')} />
@@ -450,6 +554,78 @@ export function ModeratorDrawer({
                 </div>
               </>
             )}
+          </section>
+        )}
+      {showMemory && (
+          <section className="wa-agent-section wa-polls-section">
+            <div className="wa-agent-section-heading">
+              <h3><BarChart3 size={17} /> {tr('الاستطلاعات', 'Polls')}</h3>
+              {selectedChatId && (
+                <button type="button" className="wa-memory-refresh" disabled={pollsLoading} onClick={() => setPollRevision((value) => value + 1)}>
+                  {tr('تحديث', 'Refresh')}
+                </button>
+              )}
+            </div>
+            {!selectedChatId ? (
+              <p className="wa-agent-hint">{tr('اختار محادثة لعرض الاستطلاعات', 'Select a chat to view polls')}</p>
+            ) : pollsLoading ? (
+              <output className="wa-agent-hint">{tr('جارٍ تحميل الاستطلاعات…', 'Loading polls…')}</output>
+            ) : pollsFailed ? (
+              <div className="wa-memory-load-error" role="alert">
+                <p>{tr('تعذّر تحميل الاستطلاعات', 'Could not load polls')}</p>
+                <button type="button" className="wa-secondary-button" onClick={() => setPollRevision((value) => value + 1)}>{tr('إعادة المحاولة', 'Retry')}</button>
+              </div>
+            ) : polls.length === 0 ? (
+              <p className="wa-agent-hint">{tr('مافيش استطلاعات في المحادثة دي', 'No polls in this conversation')}</p>
+            ) : polls.map((poll) => (
+              <article className="wa-contact-poll" key={poll.pollMessageId}>
+                <div className="wa-poll-header">
+                  <strong dir="auto">{poll.question}</strong>
+                  <span className={'wa-poll-state is-' + poll.state}>
+                    {poll.state === 'open' ? tr('مفتوح', 'Open') : poll.state === 'closed' ? tr('مقفول', 'Closed') : tr('منتهي', 'Expired')}
+                  </span>
+                </div>
+                <div className="wa-poll-meta">
+                  <span>{tr(`${poll.totalVoters} مصوّت`, `${poll.totalVoters} voters`)}</span>
+                  {poll.selectableCount > 1 && <span>{tr(`اختر لحد ${poll.selectableCount}`, `Choose up to ${poll.selectableCount}`)}</span>}
+                  {poll.undecryptableVotes + poll.invalidVotes > 0 && (
+                    <span>{tr(`${poll.undecryptableVotes + poll.invalidVotes} صوت غير محسوب`, `${poll.undecryptableVotes + poll.invalidVotes} uncounted votes`)}</span>
+                  )}
+                </div>
+                <div className="wa-poll-options">
+                  {poll.options.map((option) => {
+                    const percent = pollPercent(option.votes, poll.totalVoters);
+                    return (
+                      <div className="wa-poll-option" key={option.index}>
+                        <span className="wa-poll-fill" style={{ width: `${percent}%` }} aria-hidden="true" />
+                        <span className="wa-poll-option-name" dir="auto">{option.name}</span>
+                        <span className="wa-poll-option-count"><bdi dir="ltr">{option.votes}</bdi> · <bdi dir="ltr">{percent}%</bdi></span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {poll.options.some((option) => option.voters.length > 0) && (
+                  <div className="wa-contact-poll-voters">
+                    {poll.options.filter((option) => option.voters.length > 0).map((option) => (
+                      <p key={option.index} dir="auto">
+                        <strong>{option.name}:</strong>{' '}
+                        {option.voters.map((voter) => contactLabel(voter, contacts)?.name ?? tr('مصوّت', 'Voter')).join(' · ')}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {poll.state === 'open' && (
+                  <button
+                    type="button"
+                    className="wa-poll-close"
+                    disabled={closingPollId === poll.pollMessageId}
+                    onClick={() => void closePoll(poll)}
+                  >
+                    {closingPollId === poll.pollMessageId ? tr('جاري القفل', 'Closing') : tr('قفل الاستطلاع', 'Close poll')}
+                  </button>
+                )}
+              </article>
+            ))}
           </section>
         )}
     </>

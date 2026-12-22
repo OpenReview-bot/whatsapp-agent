@@ -21,12 +21,25 @@ void test('initial CRM exposes named filters, linked tab panel and loading rathe
   assert.doesNotMatch(html, /No matching contacts/);
   assert.doesNotMatch(html, /201001234567/);
 });
+void test('#502: the label sync tab is offered in both locales', () => {
+  const english = render('en');
+  const arabic = render('ar');
+  assert.match(english, /Label sync/);
+  assert.match(arabic, /مزامنة الملصقات/);
+});
+
 void test('automation action rejects unknown stages and blank values rather than changing a contact to lead', () => {
   assert.equal(typeof crmHelpers.buildAutomationAction, 'function');
   assert.equal(crmHelpers.buildAutomationAction('set_stage', 'typo'), null);
   assert.equal(crmHelpers.buildAutomationAction('add_tag', '  '), null);
   assert.deepEqual(crmHelpers.buildAutomationAction('set_stage', 'vip'), {type:'set_stage',stage:'vip'});
   assert.deepEqual(crmHelpers.buildAutomationAction('send_text', ' Hello '), {type:'send_text',text:'Hello'});
+});
+
+void test('#582 contact group activity stays collapsed until a contact row is expanded', () => {
+  const html = render('en');
+  assert.doesNotMatch(html, /crm-activity/);
+  assert.doesNotMatch(html, /Last interaction:/);
 });
 
 const { IdentityReviewPanel } = await vite.ssrLoadModule('/src/components/IdentityReviewPanel.tsx');

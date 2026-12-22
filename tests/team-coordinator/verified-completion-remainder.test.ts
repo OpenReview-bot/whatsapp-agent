@@ -306,7 +306,7 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
   it('never auto-accepts a task without a low-criticality contract', async () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const { store, memory, handler } = buildHandler({ sent });
-    store.updateSettings({ claimAutoAcceptHours: 1, timeZone: 'UTC' }, 0);
+    store.updateSettings({ claimAutoAcceptHours: 1, timeZone: 'UTC', quietStartHour: 0, quietEndHour: 0 }, 0);
     const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
     await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
 

@@ -7,7 +7,7 @@ import {
   requiredString,
   resolveBrandId,
 } from '../tool-registry';
-import { parsedRulePreview, rulesFromEnforcedRules, ruleTextValuesIssue } from '../../domain/conditional-rules';
+import { parsedRulePreview, rulesFromEnforcedRules, ruleTextValuesIssue, ruleTextContinuousIssue } from '../../domain/conditional-rules';
 import { FlywheelApplyError } from '../../flywheel/apply';
 import { aggregateGaps } from '../../flywheel/gaps';
 import { reconstructGroundingTrace } from '../../flywheel/traces';
@@ -206,7 +206,7 @@ export const learningTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_add_learning_rule',
-    description: 'Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, and [template] for approved wording.',
+    description: 'Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [continuous: 3] to stay active for 3 turns of a chat once matched, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, [allows: free, refund] for promises (free, guarantee, refund, same_day) the claim gate accepts, and [template] for approved wording.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
@@ -222,6 +222,8 @@ export const learningTools: McpToolDefinition[] = [
       if (!rule) throw new Error('rule must be a non-empty string');
       const valuesIssue = ruleTextValuesIssue(rule);
       if (valuesIssue) throw new Error(valuesIssue);
+      const continuousIssue = ruleTextContinuousIssue(rule);
+      if (continuousIssue) throw new Error(continuousIssue);
       manager.addEnforcedRule(rule);
       return { success: true, workbook: manager.getWorkbook(), parsed: parsedRulePreview(rule) };
     },

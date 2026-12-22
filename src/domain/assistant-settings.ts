@@ -1,4 +1,5 @@
 import { isRecord } from './sqlite-values';
+import { VERIFICATION_MAX_NEGATIVE_TTL_DAYS, VERIFICATION_MAX_POSITIVE_TTL_DAYS } from './whatsapp-verification';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
@@ -7,6 +8,17 @@ const bounded = (value: unknown, max: number): value is string => typeof value =
 
 /** #500: call-handling owner controls; shared by validation, defaults, and the handler. */
 export const CALL_FALLBACK_TEXT_MAX_LENGTH = 500;
+/** #508: the reply-delay range ceiling, in seconds (ten minutes). */
+export const REPLY_DELAY_MAX_SECONDS = 600;
+
+/**
+ * #508: the cross-field rule every settings boundary enforces on the merged
+ * range: reject min > max instead of silently swapping. Returns the error
+ * message, or undefined when the range is sound.
+ */
+export function replyDelayRangeError(minSeconds: number, maxSeconds: number): string | undefined {
+  return minSeconds > maxSeconds ? 'Minimum reply delay exceeds maximum' : undefined;
+}
 export const CALL_FALLBACK_COOLDOWN_MAX_MINUTES = 1440;
 export const CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES = 60;
 export const CALL_FALLBACK_DEFAULT_TEXT = 'أهلاً بيك! إحنا بنرد على الرسايل النصية هنا، ابعتلنا رسالتك وهنرد عليك على طول.';
@@ -78,7 +90,22 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'flywheelSamplingRate': return numeric(v,0,1);
       case 'flywheelMaxJudgeCallsPerRun': return numeric(v,0,1000) && Number.isInteger(v);
       case 'flywheelMaxJudgeCallsPerDay': return numeric(v,0,10000) && Number.isInteger(v);
+      case 'whatsappVerificationEnabled': return typeof v === 'boolean';
+      case 'whatsappVerificationPositiveTtlDays': return numeric(v,1,VERIFICATION_MAX_POSITIVE_TTL_DAYS) && Number.isInteger(v);
+      case 'whatsappVerificationNegativeTtlDays': return numeric(v,1,VERIFICATION_MAX_NEGATIVE_TTL_DAYS) && Number.isInteger(v);
       case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
+      case 'replyDelayMinSeconds': case 'replyDelayMaxSeconds': return numeric(v,0,REPLY_DELAY_MAX_SECONDS) && Number.isInteger(v);
+      case 'presenceAwareTurnTaking': return typeof v === 'boolean';
+      case 'presenceMode': return v === 'always_online' || v === 'online_when_replying';
+      case 'outboundGateEnabled': case 'outboundWarmupEnabled':
+      case 'outboundAllowColdOutreach': case 'outboundAutoPauseEnabled': return typeof v === 'boolean';
+      case 'outboundPerMinute': return numeric(v,0,600) && Number.isInteger(v);
+      case 'outboundPerHour': return numeric(v,0,10000) && Number.isInteger(v);
+      case 'outboundPerDay': return numeric(v,0,100000) && Number.isInteger(v);
+      case 'outboundWarmupDays': return numeric(v,1,90) && Number.isInteger(v);
+      case 'outboundWarmupStartPercent': case 'outboundLowReplyRatePercent': return numeric(v,0,100) && Number.isInteger(v);
+      case 'outboundOptOutSpikeThreshold': case 'outboundDisconnectThreshold': return numeric(v,1,1000) && Number.isInteger(v);
+      case 'outboundLowReplyMinSample': return numeric(v,1,10000) && Number.isInteger(v);
       default: return false;
     }
   });

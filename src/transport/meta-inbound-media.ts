@@ -1,4 +1,5 @@
 import { MEDIA_LIMITS, type MediaLimiter } from '../agent/media-bounds';
+import type { MediaDescriptorInput } from '../domain/media-descriptor';
 import type { ChatMessage } from '../domain/types';
 import type { MetaCloudDownloadedMedia, MetaCloudInboundMedia } from './meta-cloud-api';
 import { MetaCloudMediaError } from './meta-cloud-api';
@@ -36,7 +37,23 @@ function labelFor(media: MetaCloudInboundMedia): { type: ChatMessage['type']; te
   if (media.kind === 'document') {
     return { type: 'document', text: media.caption ? `📄 ${media.caption}` : `📄 [ملف: ${media.fileName || 'مستند'}]` };
   }
+  if (media.kind === 'sticker') return { type: 'other', text: '🏷️ [ملصق]' };
   return { type: 'audio', text: VOICE_LABEL };
+}
+
+/**
+ * #579: the durable descriptor for a Meta media event — the media id is
+ * the retrieval material; bytes stay on Meta until an agent asks.
+ */
+function descriptorFor(media: MetaCloudInboundMedia): MediaDescriptorInput {
+  return {
+    kind: media.kind,
+    transport: 'meta-cloud',
+    ...(media.mimeType ? { mimetype: media.mimeType } : {}),
+    ...(media.fileName ? { fileName: media.fileName } : {}),
+    ...(media.sha256 ? { sha256: media.sha256 } : {}),
+    retrieval: { transport: 'meta-cloud', mediaId: media.mediaId },
+  };
 }
 
 export async function metaInboundMediaMessage(
@@ -48,7 +65,10 @@ export async function metaInboundMediaMessage(
     chatId: event.chatId,
     sender: event.chatId,
     timestamp: event.timestampMs,
-    isFromMe: false
+    isFromMe: false,
+    // #579: every Meta media message carries its durable descriptor, so a
+    // failed or skipped eager audio download still leaves a retrievable one.
+    media: descriptorFor(event.media)
   };
   const label = labelFor(event.media);
   if (event.media.kind !== 'audio') {

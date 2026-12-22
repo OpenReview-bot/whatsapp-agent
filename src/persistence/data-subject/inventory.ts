@@ -51,6 +51,12 @@ export type TableEntry =
       readonly via?: readonly ParentLink[];
       readonly neighbors?: ExclusiveNeighbors;
       /**
+       * Columns erased with the contact but kept out of the privacy export:
+       * secret-adjacent material (e.g. #579 media retrieval keys) follows the
+       * session-key precedent — names and metadata export, key contents do not.
+       */
+      readonly redactColumns?: readonly string[];
+      /**
        * Directory rows kept when the contact opted out of follow-ups: the opt-out is keyed by the
        * directory contact id, so the entry must stay for a returning number to find it.
        */
@@ -89,12 +95,28 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agenda_owner_schedules: none('Owner-configured service availability; no customer identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
+  // #578: the FTS5 index over message text. Rows carry chat_id so erasure can
+  // address them by contact; the messages delete trigger removes a row with
+  // its message on every other deletion path.
+  message_search_fts: { kind: 'contact', columns: cols('chat_id') },
+  // #579: media descriptors describe the contact's media; retrieval material
+  // (media keys, CDN paths) is redacted from exports like session keys, and
+  // erasing the rows orphans the cached bytes for the cache sweep.
+  media_descriptors: { kind: 'contact', columns: cols('chat_id'), redactColumns: ['retrieval_json'] },
   drafts: { kind: 'contact', columns: cols('chat_id') },
   // #321: per-turn rule traces name the chat whose reply they explain.
   rule_traces: { kind: 'contact', columns: cols('chat_id') },
   // #297: draft outcome labels name the chat; they store no message text, only
   // the gate features and an edit ratio, but they are still the contact's rows.
   draft_outcomes: { kind: 'contact', columns: cols('chat_id') },
+  // #321: open continuous-rule windows name the chat they govern.
+  rule_windows: { kind: 'contact', columns: cols('chat_id') },
+  // #320: per-turn claim-gate verdicts name the chat whose reply they explain.
+  claim_gate_traces: { kind: 'contact', columns: cols('chat_id') },
+  // #320 backfill: run rows are counts only, but the resume cursor is a chat id.
+  claim_backfill_runs: { kind: 'contact', columns: cols('cursor', 'next_cursor') },
+  // #580: history coverage watermarks name the chat whose backfill they track.
+  history_coverage: { kind: 'contact', columns: cols('chat_id') },
   contact_dossiers: { kind: 'contact', columns: [...cols('chat_id'), phone('phone')] },
   contact_memories: { kind: 'contact', columns: cols('jid') },
   chat_pre_resolved_context: { kind: 'contact', columns: cols('chat_id') },
@@ -143,6 +165,21 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     kind: 'contact',
     via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
   },
+  // #625: dossier fact audit rows track one contact's fact lifecycle (ids/reasons only).
+  dossier_fact_audit: { kind: 'contact', columns: cols('chat_id') },
+  // #257: outbound budget rows name the contact a send went to (events,
+  // signals, reply evidence); account/pause/refusal rows carry no contact id.
+  outbound_accounts: none('Paired-number first-seen anchor for warm-up age; account key only'),
+  outbound_events: { kind: 'contact', columns: cols('chat_id') },
+  outbound_signals: { kind: 'contact', columns: cols('chat_id') },
+  outbound_inbound_replies: { kind: 'contact', columns: cols('chat_id') },
+  outbound_pause: none('Number-level proactive-send pause state; no contact identifiers'),
+  outbound_refusals: none('Budget hold bookkeeping keyed by send intent; the text lives on the send intent'),
+  // #493: verification rows name the contact by number, chat id, and captured LID.
+  whatsapp_verification: { kind: 'contact', columns: [...cols('chat_id', 'lid_jid'), phone('phone_digits')] },
+  // #497: poll definitions name their chat and creator; votes name each voter.
+  polls: { kind: 'contact', columns: cols('chat_id', 'creator_jid') },
+  poll_votes: { kind: 'contact', columns: cols('chat_id', 'voter_jid') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
@@ -202,12 +239,16 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     reason: 'an opt-out must outlive the erasure, or the next campaign would message the contact again',
   },
   broadcast_campaigns: none('campaign settings'),
+  status_posts: none('status post content and segment settings'),
+  status_post_views: { kind: 'contact', columns: cols('viewer_jid') },
   meta_templates: none('Meta template approval statuses'),
   meta_template_sync_state: none('template sync bookkeeping'),
   crm_api_keys: none('API keys'),
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),
   crm_tags: none('tag names'),
+  // #502: label↔tag link rows hold label ids, tag ids, and names — no chat id.
+  crm_label_links: none('WhatsApp label to CRM tag links; label and tag names, no chat id'),
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   crm_webhook_endpoints: none('webhook settings'),
@@ -342,10 +383,15 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
 const TEAM_COORDINATOR_PREFIX = 'tc_';
 /** SQLite keeps the search index over brand knowledge in shadow tables named after it. */
 const KNOWLEDGE_INDEX_PREFIX = 'knowledge_fts_';
+/** SQLite keeps the #578 message search index in shadow tables named after it. */
+const MESSAGE_INDEX_PREFIX = 'message_search_fts_';
 
 /** The entry for a table, or undefined for a table this build does not know. */
 export function inventoryEntry(table: string): TableEntry | undefined {
   if (table.startsWith(TEAM_COORDINATOR_PREFIX)) return team('Team Coordinator workspace data');
   if (table.startsWith(KNOWLEDGE_INDEX_PREFIX)) return none('the search index over brand knowledge');
+  // FTS5 segments are rewritten by the index itself when rows go; they hold no
+  // addressable contact rows of their own, so erasure targets the index table.
+  if (table.startsWith(MESSAGE_INDEX_PREFIX)) return none('FTS5 segments of the message search index; rows are erased with the index table');
   return CONTACT_DATA_INVENTORY[table];
 }
