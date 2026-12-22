@@ -64,6 +64,8 @@ describe('parseModeratorDecision (#316)', () => {
 
   it('rejects unknown or missing actions and a non-string reply', () => {
     expect(parseModeratorDecision(decision({ action: 'send_now' })).ok).toBe(false);
+    // #448 L6: `act` is internal; the prompt never offers it, so it does not parse.
+    expect(parseModeratorDecision(decision({ action: 'act' }))).toEqual({ ok: false, error: 'invalid_action' });
     expect(parseModeratorDecision(decision({ action: undefined })).ok).toBe(false);
     expect(parseModeratorDecision(decision({ replyText: 42 })).ok).toBe(false);
     expect(parseModeratorDecision(decision({ action: 'ignore', replyText: undefined })).ok).toBe(true);

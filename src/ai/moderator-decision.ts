@@ -63,7 +63,12 @@ function reasoningOf(reasoning: unknown, intent: unknown): string {
   return label && !isModeratorIntent(label) ? `[model intent: ${label.slice(0, 80)}] ${text}`.trimEnd() : text;
 }
 
-const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
+/**
+ * #448 L6: the actions the prompt offers, and only those. `act` stays an
+ * internal AutonomyAction (policy rules, JEPA/RSI), but a model that emits it
+ * produced an unoffered action, so the turn fails closed to a hold (#317).
+ */
+const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
 const GROUP_INTERVENTIONS: readonly GroupIntervention[] = ['correction', 'dispute', 'personal'];
 /** Ways a model writes "no flag"; the prompt shows the field as null, which some models echo as text. */

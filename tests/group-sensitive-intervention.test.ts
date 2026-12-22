@@ -79,8 +79,11 @@ describe('sensitive group interventions go to the owner as a draft (#292)', () =
   });
 
   it('holds a flagged group reply whatever action the model or the saved policy picks', async () => {
+    const reply = await runTurn(GROUP, decision({ action: 'reply', groupIntervention: 'dispute' }));
+    expect(reply.result.decision.action).toBe('draft');
+    expect(reply.result.shouldSendImmediately).toBe(false);
+    // #448 L6: `act` is not an action the prompt offers; it fails closed and is never sent.
     const act = await runTurn(GROUP, decision({ action: 'act', groupIntervention: 'dispute' }));
-    expect(act.result.decision.action).toBe('draft');
     expect(act.result.shouldSendImmediately).toBe(false);
 
     const replyByDefault = await runTurn(
