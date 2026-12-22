@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
-import type { SendIntentInput } from '../src/domain/send-ledger';
+import { fairSelect, type SendIntentInput } from '../src/domain/send-ledger';
 import { isQuietHour, quietHoursEnd, quietHoursFromEnv, type QuietHours } from '../src/domain/quiet-hours';
 
 // #211 (ledger-internal leg): consent is rechecked at dispatch for
@@ -169,5 +169,46 @@ describe('#211 quiet hours at dispatch', () => {
     }
     expect(() => quietHoursFromEnv({ AGENT_PROACTIVE_QUIET_HOURS: '21-9', AGENT_PROACTIVE_QUIET_TZ: 'Mars/Olympus' }))
       .toThrow('AGENT_PROACTIVE_QUIET_TZ');
+  });
+});
+
+const queued = (chatId: string, n: number) => ({ chatId, id: `${chatId}-${n}` });
+
+describe('#211 fair batch selection', () => {
+
+  test('round-robin across chats, each chat keeps its own order, bounded by the limit', () => {
+    const backlog = [queued('a', 1), queued('a', 2), queued('a', 3), queued('a', 4), queued('b', 1), queued('a', 5), queued('c', 1), queued('b', 2)];
+    expect(fairSelect(backlog, 5).map((item) => item.id)).toEqual(['a-1', 'b-1', 'c-1', 'a-2', 'b-2']);
+    expect(fairSelect(backlog, 100).map((item) => item.id)).toEqual(['a-1', 'b-1', 'c-1', 'a-2', 'b-2', 'a-3', 'a-4', 'a-5']);
+    expect(fairSelect(backlog, 0)).toEqual([]);
+    expect(fairSelect([], 5)).toEqual([]);
+  });
+
+  test('one chat\'s backlog cannot starve another chat in a saturated sweep', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:' });
+    stores.push(memoryStore);
+    const OTHER = '202222222222@s.whatsapp.net';
+    for (const id of [CHAT, OTHER]) memoryStore.saveChat({ id, name: id, unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const sentTo: string[] = [];
+    const service = new SendIntentService({
+      memoryStore,
+      sendText: async (chatId) => { sentTo.push(chatId); return { messageId: `native-${sentTo.length}` }; },
+    });
+    const ledger = memoryStore.getSendLedger();
+    // Thirty queued sends for one chat, then one for another chat: oldest-first would take only the first chat.
+    for (let index = 0; index < 30; index++) ledger.createIntent(input({ sourceId: `burst-${index}`, text: `part ${index}` }));
+    ledger.createIntent(input({ chatId: OTHER, sourceId: 'other-1' }));
+    const now = Date.now() + 1000;
+    const fair = ledger.dueFair(now, 5);
+    expect(fair.intents.map((intent) => intent.chatId)).toContain(OTHER);
+    expect(fair.intents.length).toBe(5);
+    expect(fair.deferred).toBe(26);
+    const results = await service.dispatchDue(now, 5);
+    expect(results.length).toBe(5);
+    expect(sentTo).toContain(OTHER);
+    // The first chat's sends still go in their own order across sweeps.
+    const firstChatTexts = ledger.due(now + 1, 100).filter((intent) => intent.chatId === CHAT).map((intent) => intent.text);
+    expect(firstChatTexts[0]).toBe('part 4');
+    expect(firstChatTexts.length).toBe(26);
   });
 });
