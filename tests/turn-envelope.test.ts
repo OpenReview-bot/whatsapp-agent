@@ -54,7 +54,9 @@ describe('turn decision envelope (#214 slice 3)', () => {
     expect(turn && verifyEnvelope(turn)).toBe(true);
     const stored = JSON.stringify(turn);
     expect(stored).not.toContain('الشنطة');
-    expect(stored).not.toContain('250');
+    // The reply's words, not its digits: hex hashes and ids in the envelope can contain "250".
+    expect(stored).not.toContain('السعر');
+    expect(stored).not.toContain('جنيه');
   });
 
   it('a lane that never reaches the moderator still writes its envelope', async () => {
