@@ -1446,29 +1446,28 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       }
     }
 
-    let budgetReservationId: string | undefined;
+    let budgetReservationIds: string[] = [];
     if (this.budgetPolicies) {
       const workspaceId = this.brandId ?? 'default';
-      const observedSpendMicroUsd = this.usageLedger?.getAccountSpendMicroUsd(workspaceId, { billedOnly: true }) ?? 0;
       const isModelPriced = this.usageLedger ? this.usageLedger.isModelPriced(orchestration.selectedModel) : true;
-      const reservation = this.budgetPolicies.reserve(
+      // #215: every applicable policy (workspace and account, daily and monthly) is checked against
+      // spend inside its own window, so a daily limit resets each day and a monthly one each month.
+      const admission = this.budgetPolicies.admit(
         {
           workspaceId,
-          scopeType: 'workspace',
-          scopeId: workspaceId,
-          windowKind: 'daily',
-          observedSpendMicroUsd,
+          accountId: workspaceId,
+          spendSince: (since) => this.usageLedger?.getAccountSpendMicroUsd(workspaceId, { billedOnly: true, since }) ?? 0,
           estimatedCostMicroUsd: 0,
           isModelPriced,
         },
         this.now(),
       );
-      if (!reservation.allowed) {
+      if (!admission.allowed) {
         return {
           decision: {
             action: 'human',
             intent: 'budget_hold',
-            reasoning: `Budget policy blocked turn: ${reservation.reason ?? 'budget_exhausted'}`,
+            reasoning: `Budget policy blocked turn: ${admission.reason ?? 'budget_exhausted'}`,
             confidence: 0,
             simulatedDelayMs: 0,
             modelRouting: routing,
@@ -1476,7 +1475,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           shouldSendImmediately: false,
         };
       }
-      budgetReservationId = reservation.reservationId;
+      budgetReservationIds = admission.reservationIds;
     }
 
     // #459: provider usage accumulated over this turn's model calls. The
@@ -1759,8 +1758,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         modelRouting: routing
       };
     } finally {
-      if (budgetReservationId) {
-        this.budgetPolicies?.releaseReservation(budgetReservationId, this.now());
+      for (const reservationId of budgetReservationIds) {
+        this.budgetPolicies?.releaseReservation(reservationId, this.now());
       }
     }
 

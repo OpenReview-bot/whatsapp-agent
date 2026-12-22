@@ -20,6 +20,8 @@ import type { ToolSafeguardAuditLedger } from '../security/tool-safeguard-audit'
 export interface ControlPlaneRouteDeps {
   runBrake: AutonomousRunBrake;
   budgetPolicies: BudgetPolicyStore;
+  /** #215: the workspace that moderator admission budgets under; budget reads and writes use it too. */
+  budgetWorkspaceId?: string;
   decisionQueues: DecisionQueueStore;
   safeguardAudits: ToolSafeguardAuditLedger;
   secretProposals: SecretProposalStore;
@@ -100,8 +102,8 @@ export function registerControlPlaneRoutes(app: Hono, deps: ControlPlaneRouteDep
   // B-02: Budget policies & incidents
   app.get('/api/costs/budgets', (c) =>
     c.json({
-      policies: deps.budgetPolicies.listPolicies(),
-      incidents: deps.budgetPolicies.listIncidents(),
+      policies: deps.budgetPolicies.listPolicies(deps.budgetWorkspaceId ?? 'default'),
+      incidents: deps.budgetPolicies.listIncidents(deps.budgetWorkspaceId ?? 'default'),
     }),
   );
 
@@ -118,6 +120,7 @@ export function registerControlPlaneRoutes(app: Hono, deps: ControlPlaneRouteDep
       return c.json({ error: 'Invalid scopeId or limitMicroUsd' }, 400);
     }
     const policy = deps.budgetPolicies.upsertPolicy({
+      workspaceId: deps.budgetWorkspaceId ?? 'default',
       scopeType: body.scopeType,
       scopeId,
       windowKind: body.windowKind,

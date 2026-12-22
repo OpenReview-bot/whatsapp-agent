@@ -148,4 +148,29 @@ describe('registerControlPlaneRoutes integration', () => {
     lifecycle.registerEventLoopStallMonitor({ intervalMs: 100, thresholdMs: 500 });
     expect(await lifecycle.shutdown('TEST')).toBe(0);
   });
+
+  it('#215: budget routes read and write the same workspace that moderator admission uses', async () => {
+    const app = new Hono();
+    const budgetPolicies = new BudgetPolicyStore();
+    registerControlPlaneRoutes(app, {
+      runBrake: new AutonomousRunBrake('shop', { consecutiveProviderRefusals: 2 }, 0),
+      budgetPolicies,
+      budgetWorkspaceId: 'shop',
+      decisionQueues: new DecisionQueueStore(),
+      safeguardAudits: new ToolSafeguardAuditLedger(),
+      secretProposals: new SecretProposalStore(),
+      isOwnerSession: () => true,
+    });
+    const put = await app.request('/api/costs/budgets', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scopeType: 'workspace', scopeId: 'shop', windowKind: 'monthly', limitMicroUsd: 500 }),
+    });
+    expect(put.status).toBe(200);
+    expect(await readRecord(put)).toMatchObject({ workspaceId: 'shop', windowKind: 'monthly' });
+    const listed = await readRecord(await app.request('/api/costs/budgets'));
+    expect(Array.isArray(listed.policies) ? listed.policies.length : 0).toBe(1);
+    // The stored policy is the one admission for workspace 'shop' consults.
+    const admission = budgetPolicies.admit({ workspaceId: 'shop', accountId: 'shop', spendSince: () => 900, estimatedCostMicroUsd: 0, isModelPriced: true });
+    expect(admission).toMatchObject({ allowed: false, reason: 'budget_exhausted' });
+  });
 });

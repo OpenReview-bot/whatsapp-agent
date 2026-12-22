@@ -360,6 +360,8 @@ export interface ApiDependencies {
   usageLedger?: AiUsageLedger;
   runBrake?: AutonomousRunBrake;
   budgetPolicies?: BudgetPolicyStore;
+  /** #215: workspace that budgets apply to; the same id moderator admission uses. */
+  budgetWorkspaceId?: string;
   decisionQueues?: DecisionQueueStore;
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
@@ -4425,6 +4427,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerControlPlaneRoutes(app, {
     runBrake: deps.runBrake ?? new AutonomousRunBrake('default'),
     budgetPolicies: deps.budgetPolicies ?? new BudgetPolicyStore(),
+    budgetWorkspaceId: deps.budgetWorkspaceId,
     decisionQueues: deps.decisionQueues ?? new DecisionQueueStore(),
     safeguardAudits: deps.safeguardAudits ?? new ToolSafeguardAuditLedger(),
     secretProposals: deps.secretProposals ?? new SecretProposalStore(),

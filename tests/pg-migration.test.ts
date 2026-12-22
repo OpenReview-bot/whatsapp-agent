@@ -85,7 +85,8 @@ describe('PostgreSQL migration contract', () => {
         'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
         'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
         'memory_embeddings',
-        'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+        'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
       ]) {
         historical.run(`DROP TABLE IF EXISTS ${name}`);
       }
@@ -414,7 +415,8 @@ test('offline import carries the call log so call history survives cutover (#500
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -460,7 +462,8 @@ test('offline import carries the verification cache so proven verdicts survive c
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -502,7 +505,8 @@ test('a pre-#493 source without a verification cache imports as empty, but a rec
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -563,7 +567,8 @@ test('offline import carries Chatwoot bridge state so mirror mappings survive cu
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -649,7 +654,8 @@ test('offline import carries the agenda so bookings survive cutover (#461)', asy
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -695,7 +701,8 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -744,6 +751,7 @@ test('offline import carries the edit/delete audit trail so corrections survive 
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
       'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents',
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -792,7 +800,8 @@ test('offline import carries the outbound budget so windows and pause survive cu
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -837,6 +846,7 @@ test('a pre-#495 source without the audit table imports as empty, but version 8 
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
       'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents',
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -877,7 +887,8 @@ test('a pre-#625 source without dossier provenance imports as empty, but a recor
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -928,7 +939,8 @@ test('offline import carries Status posts and view receipts so history survives 
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -986,7 +998,8 @@ test('offline import carries native polls, votes and poll drafts so tallies surv
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -1032,7 +1045,8 @@ test('offline import carries label links so label identity survives cutover (#50
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -1075,7 +1089,8 @@ test('a pre-#257 source without outbound tables imports as empty, but a recorded
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -1118,7 +1133,8 @@ test('a pre-#499 source without Status tables imports as empty, but a recorded v
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -1161,7 +1177,8 @@ test('a pre-#497 source without poll tables imports as empty, but a recorded ver
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
@@ -1204,7 +1221,8 @@ test('a pre-#502 source without label links imports as empty, but crm v4 without
       'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
       'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
       'memory_embeddings',
-      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes'
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
