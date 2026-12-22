@@ -1,3 +1,4 @@
+import { sendOperationView } from '../domain/send-operation';
 import { buildDiagnosticBundle, diagnosticBundleFileName, readAppVersion } from '../observability/diagnostic-bundle';
 import { capabilityMatrix, resolveRuntimeProfile } from '../runtime-profile';
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
@@ -3213,6 +3214,28 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!job) return c.json({ error: 'Inbound job not found or not failed' }, 404);
     deps.webhookReplay?.refreshAlert();
     return c.json({ success: true, job: { id: job.id, state: job.state, attemptCount: job.attemptCount } });
+  });
+
+  // #209: durable operation handle. A client that lost its connection polls
+  // by id; the view carries state and history, never message content.
+  app.get('/api/send-intents/:intentId', (c) => {
+    const view = sendOperationView(deps.memoryStore.getSendLedger(), c.req.param('intentId'));
+    if (!view) return c.json({ error: 'Operation not found' }, 404);
+    c.header('Cache-Control', 'no-store');
+    return c.json({ operation: view });
+  });
+
+  app.post('/api/send-intents/:intentId/cancel', async (c) => {
+    const body: unknown = await c.req.json().catch(() => ({}));
+    if (!isRecord(body) || body.confirm !== true) return c.json({ error: 'Explicit cancel confirmation is required' }, 400);
+    const intentId = c.req.param('intentId');
+    const result = getDelivery().cancelQueued(intentId);
+    const view = sendOperationView(deps.memoryStore.getSendLedger(), intentId);
+    if (!view) return c.json({ error: 'Operation not found' }, 404);
+    if (!result.cancelled) {
+      return c.json({ error: 'Only a queued operation can be cancelled', code: 'not_cancellable', operation: view }, 409);
+    }
+    return c.json({ success: true, operation: view });
   });
 
   app.post('/api/send-intents/:intentId/retry', async (c) => {

@@ -27,7 +27,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Team coordinator (executive) | `GET/PUT /api/team-coordinator/v1/executive/roster` (members with `context`: who they are and what they own; `id` edits in place), `DELETE .../roster/:id`, `GET .../reminders`, `POST .../reminders/:id/cancel` | D |
 | Drafts | `GET /api/drafts`; `POST /api/drafts/:id/approve`, `/reject` | D |
 | Claim-gate backfill | `POST /api/claims/backfill` (dry-run default; `confirm: true` applies one bounded batch), `GET /api/claims/backfill/status` (run ledger + pending paired/ambiguous/unpaired counts) | D |
-| Delivery | `POST /api/send-intents/:id/retry` | D |
+| Delivery | `POST /api/send-intents/:id/retry`, `GET /api/send-intents/:id` (payload-free operation handle — #209), `POST /api/send-intents/:id/cancel` (`confirm: true`; queued only, otherwise 409 `not_cancellable` with the current view) | D |
 | Contacts | `/api/contacts/:jid/memories` (GET, POST), `DELETE /api/contacts/:jid/memories/:id`, `/api/contacts/:chatId/dossier` (+ `/facts`, `/commitments`), `/api/chats/:jid/style` | D |
 | Persona and learning | `GET/PUT /api/persona`, `/api/learning/state`, `PUT /api/learning/rules`, `GET /api/chats/:chatId/rule-windows` (open continuous-rule windows), `POST /api/learning/reflect`, `/compact`, `POST /api/learning/compaction/:id/approve`, `/reject` | D |
 | Media, simulation | `POST /api/media/sticker`, `/api/simulate` | D |

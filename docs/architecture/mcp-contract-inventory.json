@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 244,
-      "toolListJsonBytes": 153418,
+      "count": 246,
+      "toolListJsonBytes": 154359,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -22,6 +22,7 @@
         "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_cancel_appointment",
+        "whatsapp_cancel_operation",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_chatwoot_redrive_dead",
@@ -93,6 +94,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -262,8 +264,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 113,
-      "toolListJsonBytes": 58750,
+      "count": 114,
+      "toolListJsonBytes": 59213,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -305,6 +307,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -407,8 +410,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 245,
-      "toolListJsonBytes": 154222,
+      "count": 247,
+      "toolListJsonBytes": 155163,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -422,6 +425,7 @@
         "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_cancel_appointment",
+        "whatsapp_cancel_operation",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_chatwoot_redrive_dead",
@@ -494,6 +498,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -665,8 +670,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 245,
-      "toolListJsonBytes": 154222,
+      "count": 247,
+      "toolListJsonBytes": 155163,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -680,6 +685,7 @@
         "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_cancel_appointment",
+        "whatsapp_cancel_operation",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_chatwoot_redrive_dead",
@@ -752,6 +758,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -921,8 +928,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 244,
-      "toolListJsonBytes": 153418,
+      "count": 246,
+      "toolListJsonBytes": 154359,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -936,6 +943,7 @@
         "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_cancel_appointment",
+        "whatsapp_cancel_operation",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_chatwoot_redrive_dead",
@@ -1007,6 +1015,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -1176,8 +1185,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 244,
-      "toolListJsonBytes": 153418,
+      "count": 246,
+      "toolListJsonBytes": 154359,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1191,6 +1200,7 @@
         "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_cancel_appointment",
+        "whatsapp_cancel_operation",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_chatwoot_redrive_dead",
@@ -1262,6 +1272,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -1988,6 +1999,51 @@
           ]
         },
         "annotations": {
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_cancel_operation",
+      "source": {
+        "path": "src/mcp/tools/workspace-and-ops.ts",
+        "directContextReferences": [
+          "getDelivery",
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_cancel_operation",
+        "description": "Cancel a send operation that is still queued. An operation a send already claimed runs to an outcome and cannot be cancelled. Requires confirm: true.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operationId": {
+              "type": "string",
+              "description": "Send intent ID"
+            },
+            "confirm": {
+              "type": "boolean",
+              "description": "Must be true to cancel"
+            }
+          },
+          "required": [
+            "operationId",
+            "confirm"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
           "destructiveHint": true
         }
       },
@@ -5301,6 +5357,45 @@
         "standalone-managed",
         "standalone-none",
         "g04-scoped-reader",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_operation",
+      "source": {
+        "path": "src/mcp/tools/workspace-and-ops.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_operation",
+        "description": "Durable handle for one send operation (send intent): state, terminal flag, whether it can still be cancelled, last attempt and recent state history. Payload-free: message text and media are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operationId": {
+              "type": "string",
+              "description": "Send intent ID returned when the send was queued"
+            }
+          },
+          "required": [
+            "operationId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
         "full-baileys",
         "full-meta-cloud",
         "core-minimal-baileys",
@@ -13073,6 +13168,7 @@
       "whatsapp_book_appointment",
       "whatsapp_call_external_mcp_tool",
       "whatsapp_cancel_appointment",
+      "whatsapp_cancel_operation",
       "whatsapp_catalog_sync_health",
       "whatsapp_chat_initiate",
       "whatsapp_chatwoot_redrive_dead",
@@ -13145,6 +13241,7 @@
       "whatsapp_get_memory_graph",
       "whatsapp_get_message_context",
       "whatsapp_get_messages",
+      "whatsapp_get_operation",
       "whatsapp_get_outbound_health",
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",

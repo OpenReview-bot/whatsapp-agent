@@ -1878,6 +1878,22 @@ export class SendIntentService {
     return { created: true, result };
   }
 
+  /**
+   * #209: cancel an operation that has not been claimed yet. Only `queued`
+   * intents stop; anything a send already claimed runs to an outcome, so a
+   * cancel can never race a message that may already be on the wire.
+   */
+  cancelQueued(id: string, reason = 'cancelled_by_owner', now = Date.now()): { cancelled: boolean; intent?: SendIntent } {
+    const ledger = this.options.memoryStore.getSendLedger();
+    const current = ledger.getIntent(id);
+    if (!current || current.sourceKind === 'team') return { cancelled: false };
+    if (current.state !== 'queued') return { cancelled: false, intent: current };
+    const stopped = ledger.supersede(id, reason, now);
+    if (!stopped) return { cancelled: false, intent: ledger.getIntent(id) };
+    this.notify(stopped);
+    return { cancelled: true, intent: stopped };
+  }
+
   async retryUncertain(id: string, mutationId: string): Promise<SendResult> {
     const original = this.options.memoryStore.getSendLedger().getIntent(id);
     if (!original || original.sourceKind === 'team' || original.state !== 'uncertain') {
