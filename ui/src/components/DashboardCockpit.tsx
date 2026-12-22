@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useAccountSwitchGuard } from '../account-switch';
 import { BookOpen, Blocks, CalendarDays, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from './ui/status-dot';
 import { AppShell } from './layout/AppShell';
@@ -159,6 +160,8 @@ async function refreshChats(setChats: (chats: ChatSummary[]) => void) {
 }
 
 export function DashboardCockpit() {
+  // #219: reload when the account behind this address changes, so nothing stale stays on screen.
+  useAccountSwitchGuard();
   const { language, setLanguage, direction, tr } = useLocale();
   const ownerAccess = useOwnerAccess();
   const [signingOut, setSigningOut] = useState(false);

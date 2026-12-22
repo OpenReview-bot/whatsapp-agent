@@ -10,6 +10,15 @@ import { authorizeExecution, dashboardPrincipal } from '../security/execution-au
 import { evaluateHostPinning, resolveCookieSecure, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 
 const SESSION_COOKIE = 'wa_owner_session';
+
+/**
+ * #219: a process bound to a registered account names its cookie after that account, so two account
+ * processes on one host never overwrite or read each other's owner session. Unbound runtimes keep
+ * the original name.
+ */
+export function ownerSessionCookieName(accountId?: string): string {
+  return accountId ? `${SESSION_COOKIE}_${accountId.slice(5).replaceAll('-', '').slice(0, 16)}` : SESSION_COOKIE;
+}
 const SESSION_SECONDS = 12 * 60 * 60;
 const SESSION_IDLE_MS = 2 * 60 * 60_000;
 const MAX_SESSIONS = 64;
@@ -128,7 +137,8 @@ export function isAppLocalOwner(app: Hono): boolean {
   return appLocalOwner.has(app);
 }
 
-export function registerDashboardAuth(app: Hono, token: string, hostPinning?: HostPinningConfig): DashboardAuth {
+export function registerDashboardAuth(app: Hono, token: string, hostPinning?: HostPinningConfig, accountId?: string): DashboardAuth {
+  const sessionCookie = ownerSessionCookieName(accountId);
   const pinning = hostPinning ?? resolveHostPinningConfig(process.env, { dashboardToken: token });
   const trustedLoginProxies = readTrustedLoginProxies(process.env.AGENT_DASHBOARD_TRUSTED_PROXY);
   const sessions = new Map<string, BrowserSession>();
@@ -197,7 +207,7 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
       required: Boolean(token),
       authenticated: !token || authenticated({
         authorization: c.req.header('authorization'),
-        cookie: getCookie(c, SESSION_COOKIE)
+        cookie: getCookie(c, sessionCookie)
       })
     });
   });
@@ -248,7 +258,7 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     const sessionId = crypto.randomUUID();
     const epoch = SESSION_EPOCH_BASE + ++sessionEpochSequence;
     sessions.set(sessionId, { expiresAt: now + SESSION_SECONDS * 1000, lastSeenAt: now, epoch });
-    setCookie(c, SESSION_COOKIE, sessionId, {
+    setCookie(c, sessionCookie, sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
       secure: resolveCookieSecurity(c, pinning),
@@ -260,9 +270,9 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
   });
 
   app.delete('/api/auth/session', (c) => {
-    const cookie = getCookie(c, SESSION_COOKIE);
+    const cookie = getCookie(c, sessionCookie);
     if (cookie) sessions.delete(cookie);
-    deleteCookie(c, SESSION_COOKIE, {
+    deleteCookie(c, sessionCookie, {
       path: '/api',
       httpOnly: true,
       sameSite: 'Strict',
@@ -298,7 +308,7 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     }
     if (!authenticated({
       authorization: c.req.header('authorization'),
-      cookie: getCookie(c, SESSION_COOKIE)
+      cookie: getCookie(c, sessionCookie)
     })) {
       c.header('Cache-Control', 'no-store');
       return c.json({ error: 'Owner authentication required' }, 401);
@@ -323,14 +333,14 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     if (!token) return false;
     return verifiedOwners.has(context) || authenticated({
       authorization: context.req.header('authorization'),
-      cookie: getCookie(context, SESSION_COOKIE)
+      cookie: getCookie(context, sessionCookie)
     });
   });
 
   return Object.assign((context: Context) => verifiedOwners.has(context), {
     browserSessionEpoch(context: Context): number | undefined {
       if (!verifiedOwners.has(context)) return undefined;
-      return readSession(getCookie(context, SESSION_COOKIE))?.epoch;
+      return readSession(getCookie(context, sessionCookie))?.epoch;
     },
   });
 }

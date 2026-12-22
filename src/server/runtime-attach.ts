@@ -27,6 +27,11 @@ export interface RuntimeAttachConfig {
    * text. Off unless RUNTIME_ATTACH_PAIR=1, never on a plaintext listener, and never with writes.
    */
   pair?: boolean;
+  /**
+   * #219: the registered account this runtime serves (WA_ACCOUNT_ID). Grants are signed over it and
+   * every negotiation answer names it, so an attached client always knows which account it reached.
+   */
+  accountId?: string;
 }
 
 /** Tools a pair grant adds to the reads: start pairing, and read the code or QR text it produced. */
@@ -56,6 +61,8 @@ export function readRuntimeAttachConfig(env: Readonly<Record<string, string | un
   const config: RuntimeAttachConfig = { token: token ?? '', runtimeId: runtimeId ?? '', port: Number(port ?? '') };
   if (env.RUNTIME_ATTACH_WRITE === '1') config.write = true;
   if (env.RUNTIME_ATTACH_PAIR === '1') config.pair = true;
+  const accountId = env.WA_ACCOUNT_ID?.trim();
+  if (accountId) config.accountId = accountId;
   validateConfig(config, false);
   if (config.token === env.AGENT_DASHBOARD_TOKEN || config.token === env.AGENT_CAPABILITIES_OWNER_TOKEN) {
     throw new Error('Runtime attach requires a separate credential');
@@ -104,7 +111,9 @@ export function startRuntimeAttachGateway(
   // alone grants reads; writes and pairing each require a proof issued by explicit
   // negotiation for that scope, so one proof never unlocks the other.
   const grantKey = randomBytes(32);
-  const sign = (scope: string, nonce: string) => createHmac('sha256', grantKey).update(`${runtimeId}:${scope}:${nonce}`).digest('base64url');
+  const accountClaim = config.accountId ?? '';
+  const sign = (scope: string, nonce: string) => createHmac('sha256', grantKey).update(`${runtimeId}:${accountClaim}:${scope}:${nonce}`).digest('base64url');
+  const named = config.accountId ? { accountId: config.accountId } : {};
   const validGrant = (scope: string, proof: string): boolean => {
     const match = /^([A-Za-z0-9_-]{43})[.]([A-Za-z0-9_-]{43})$/.exec(proof);
     return Boolean(match?.[1] && match[2] && timingSafeEqual(digest(match[2]), digest(sign(scope, match[1]))));
@@ -183,12 +192,12 @@ export function startRuntimeAttachGateway(
       if (body.protocolVersion !== PROTOCOL_VERSION) return denial(409, 'VERSION_MISMATCH');
       if (!isReady()) return denial(503, 'UNAVAILABLE');
       if (granted === ATTACH_WRITE_SCOPE) {
-        return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted], writeGrant: issueGrant(granted) });
+        return reply(200, { runtimeId, ...named, protocolVersion: PROTOCOL_VERSION, grants: [granted], writeGrant: issueGrant(granted) });
       }
       if (granted === ATTACH_PAIR_SCOPE) {
-        return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted], pairGrant: issueGrant(granted) });
+        return reply(200, { runtimeId, ...named, protocolVersion: PROTOCOL_VERSION, grants: [granted], pairGrant: issueGrant(granted) });
       }
-      return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted] });
+      return reply(200, { runtimeId, ...named, protocolVersion: PROTOCOL_VERSION, grants: [granted] });
     },
   });
 }
