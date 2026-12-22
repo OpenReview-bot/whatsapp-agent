@@ -211,6 +211,8 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
     const onAlertEvent = () => setRevision(value => value + 1);
     events.addEventListener('crm_webhook_alert', onAlertEvent);
     events.addEventListener('crm_webhook_alert_resolved', onAlertEvent);
+    // #213: missed alert transitions can no longer be replayed; reload them.
+    events.addEventListener('resync_required', onAlertEvent);
     return () => {
       clearTimeout(firstTick);
       clearInterval(ticker);

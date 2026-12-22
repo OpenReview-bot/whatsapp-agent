@@ -1,3 +1,5 @@
+import { MARKETING_PAGES_ENABLED } from './enabled';
+
 export type PublicRoute =
   | { type: 'funnel' }
   | { type: 'landing'; vertical: string }
@@ -5,14 +7,20 @@ export type PublicRoute =
   | { type: 'booking-manage'; token: string }
   | { type: 'booking-waitlist'; token: string };
 
-export function parsePublicRoute(pathname?: string): PublicRoute | null {
+export interface PublicRouteOptions {
+  /** #265: marketing pages are opt-in per build; booking routes are always public. */
+  marketing?: boolean;
+}
+
+export function parsePublicRoute(pathname?: string, options: PublicRouteOptions = {}): PublicRoute | null {
   if (typeof window === 'undefined' && !pathname) return null;
   const path = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
   if (!path) return null;
-  if (path === '/start' || path === '/start/') {
+  const marketing = options.marketing ?? MARKETING_PAGES_ENABLED;
+  if (marketing && (path === '/start' || path === '/start/')) {
     return { type: 'funnel' };
   }
-  if (path.startsWith('/lp/')) {
+  if (marketing && path.startsWith('/lp/')) {
     const raw = path.slice(4).replace(/\/$/, '') || 'clinics';
     return { type: 'landing', vertical: raw };
   }
@@ -34,6 +42,6 @@ export function parsePublicRoute(pathname?: string): PublicRoute | null {
   return null;
 }
 
-export function isPublicMarketingRoute(pathname?: string): boolean {
-  return parsePublicRoute(pathname) !== null;
+export function isPublicMarketingRoute(pathname?: string, options: PublicRouteOptions = {}): boolean {
+  return parsePublicRoute(pathname, options) !== null;
 }

@@ -21,7 +21,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Area | Routes | Auth |
 | --- | --- | --- |
 | Session | `GET /api/auth/status`, `POST/DELETE /api/auth/session` | N (these establish auth) |
-| Status | `GET /api/status` (includes `llmProvider`: active provider id, capabilities, supported models — #258), `/api/diagnostics`, `/api/db/health`, `/api/agent/status`* | D (`/api/agent/status` is C) |
+| Status | `GET /api/status` (includes `llmProvider`: active provider id, capabilities, supported models — #258), `/api/diagnostics`, `/api/diagnostics/export` (redacted support bundle, attachment, no upload — #212), `/api/db/health`, `/api/agent/status`* | D (`/api/agent/status` is C) |
 | Connection | `POST /api/connect`, `/api/disconnect` (Baileys pairing; 409 in Meta mode) | D |
 | Chats | `GET /api/chats`, `/api/chats/:id/messages` (outbound replies carry their turn's `ruleTrace` and `claimGate` verdict), `/api/chats/:id/folds`; `POST .../messages`, `/voice` (owner voice note in the persona voice), `/mode`, `/reaction`, `/fold-now` | D |
 | Team coordinator (executive) | `GET/PUT /api/team-coordinator/v1/executive/roster` (members with `context`: who they are and what they own; `id` edits in place), `DELETE .../roster/:id`, `GET .../reminders`, `POST .../reminders/:id/cancel` | D |
@@ -31,7 +31,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Contacts | `/api/contacts/:jid/memories` (GET, POST), `DELETE /api/contacts/:jid/memories/:id`, `/api/contacts/:chatId/dossier` (+ `/facts`, `/commitments`), `/api/chats/:jid/style` | D |
 | Persona and learning | `GET/PUT /api/persona`, `/api/learning/state`, `PUT /api/learning/rules`, `GET /api/chats/:chatId/rule-windows` (open continuous-rule windows), `POST /api/learning/reflect`, `/compact`, `POST /api/learning/compaction/:id/approve`, `/reject` | D |
 | Media, simulation | `POST /api/media/sticker`, `/api/simulate` | D |
-| Live events | `GET /api/events` (SSE) | D |
+| Live events | `GET /api/events` (SSE; broadcast events carry `id`, a reconnect with `Last-Event-ID` replays the missed gap from a bounded buffer or gets `resync_required` — #213) | D |
 | Brand knowledge and customers | `/api/brands/:brandId/...` sources, documents/ingest, retrieve, web/search, evaluations, tools, quality, conflicts, followups, connectors/google-sheets, customers (context, facts, cases, optout) | C |
 | Planner | `POST /api/agent/plan`, `/api/agent/resolve` | C |
 | Funnel | `GET /api/funnel/methods`, `/api/funnel/stats` | N (read) |

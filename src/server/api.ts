@@ -1,3 +1,5 @@
+import { buildDiagnosticBundle, diagnosticBundleFileName, readAppVersion } from '../observability/diagnostic-bundle';
+import { capabilityMatrix, resolveRuntimeProfile } from '../runtime-profile';
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
 import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
 import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
@@ -293,6 +295,11 @@ export interface ApiDependencies {
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   funnelDisabled?: boolean;
+  /**
+   * #265: the founder pricing calculators (/api/founder/*) are seller tools,
+   * registered only when set here or with FOUNDER_TOOLS_ENABLED=1. Off by default.
+   */
+  founderTools?: boolean;
   moderatorAgent: ModeratorAgent;
   /** #625: dossier re-extraction service for the operator re-extract route. */
   dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
@@ -833,6 +840,47 @@ export function createApiServer(deps: ApiDependencies): Hono {
         snapshot
       }
     });
+  });
+
+  // #212: the same counts as /api/diagnostics, redacted into a bundle the
+  // owner can attach to a support request. Behind the dashboard owner
+  // session like every /api route; nothing here uploads anywhere.
+  app.get('/api/diagnostics/export', (c) => {
+    const generatedAt = Date.now();
+    const sections: Record<string, unknown> = {
+      deliveryLedger: deps.memoryStore.getSendLedger().getDiagnosticsSummary(),
+      inboundArchive: deps.memoryStore.getWebhookArchive().summary(generatedAt),
+      inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
+    };
+    try {
+      sections.processDiagnostics = deps.diagnostics?.snapshot() ?? { status: 'unavailable' };
+    } catch {
+      sections.processDiagnostics = { status: 'unavailable' };
+    }
+    const transport = (process.env.WHATSAPP_TRANSPORT ?? 'baileys').trim().toLowerCase() === 'meta-cloud' ? 'meta-cloud' : 'baileys';
+    let runtimeProfile: string | undefined;
+    let capabilities: ReturnType<typeof capabilityMatrix> | undefined;
+    try {
+      const profile = resolveRuntimeProfile();
+      runtimeProfile = profile.name;
+      capabilities = capabilityMatrix(profile, transport);
+    } catch {
+      sections.runtimeProfile = { status: 'invalid' };
+    }
+    const bundle = buildDiagnosticBundle({
+      appVersion: readAppVersion(),
+      bunVersion: Bun.version,
+      platform: `${process.platform}-${process.arch}`,
+      runtimeProfile,
+      transport,
+      generatedAt,
+      env: process.env,
+      capabilities,
+      sections,
+    });
+    c.header('Cache-Control', 'no-store');
+    c.header('Content-Disposition', `attachment; filename="${diagnosticBundleFileName(generatedAt)}"`);
+    return c.json(bundle);
   });
 
   // Liveness & Readiness Probes (#451: truthful health — every check is a
@@ -2392,7 +2440,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return c.json({ error: 'Invalid media reference' }, 403);
     }
     try {
-      const result = await deps.mediaRetrieval.downloadMessageMedia(claims.chatId, claims.messageId);
+      const result = await deps.mediaRetrieval.downloadMessageMedia(claims.chatId, claims.messageId, { allowRemoteUrl: true });
+      // #506: bytes held only by the durable tier go out as a short-lived signed URL.
+      if (result.remoteUrl) {
+        return new Response(null, { status: 302, headers: { location: result.remoteUrl, 'cache-control': 'private, no-store' } });
+      }
       const fileName = safeMediaFileName(result.descriptor.fileName, result.descriptor.kind, result.descriptor.mimetype);
       const contentType = result.descriptor.mimetype?.split(';')[0] ?? 'application/octet-stream';
       const headers = new Headers({
@@ -4291,17 +4343,23 @@ export function createApiServer(deps: ApiDependencies): Hono {
       // Broadcast writes are serialized and awaited per subscriber behind a
       // bounded queue; a slow client is disconnected so it reconnects and
       // resyncs from the authoritative snapshot instead of growing RAM.
+      // #213: events carry `id`, so a reconnecting EventSource sends
+      // Last-Event-ID and gets the gap replayed (or `resync_required` when
+      // the gap is gone, and the client reloads its snapshot).
       unsubscribe = deps.sse.subscribeStream(
         async (msg) => {
           await stream.writeSSE({
             event: msg.event,
-            data: JSON.stringify(msg.data)
+            data: JSON.stringify(msg.data),
+            ...(msg.id ? { id: msg.id } : {}),
           });
         },
         {
           onDisconnect: () => {
             finish();
-          }
+          },
+          prelude: [{ event: 'connected', data: { timestamp: Date.now(), lastEventId: deps.sse.lastEventId } }],
+          lastEventId: c.req.header('last-event-id') ?? c.req.query('lastEventId'),
         }
       );
       if (!unsubscribe) {
@@ -4309,12 +4367,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
         resolveEndStream?.();
         return;
       }
-
-      // Send initial keep-alive
-      await stream.writeSSE({
-        event: 'connected',
-        data: JSON.stringify({ timestamp: Date.now() })
-      });
 
       // Keep alive interval; never leave more than one ping write pending.
       let pingInFlight = false;
@@ -4734,7 +4786,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     secretProposals: deps.secretProposals ?? new SecretProposalStore(),
     isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
   });
-  registerFounderRoutes(app);
+  if (deps.founderTools ?? process.env.FOUNDER_TOOLS_ENABLED === '1') registerFounderRoutes(app);
   if (deps.flywheel) registerFlywheelRoutes(app, {
     ...deps.flywheel,
     // #458 slice 3: route-quality cost joins the usage ledger's per-model totals.

@@ -29,7 +29,11 @@ export function OwnerAccessGate({ children, currentPath }: { children: ReactNode
     initialPath ??
     (typeof window !== 'undefined' ? window.location.pathname : undefined);
 
-  const isPublic = isPublicMarketingRoute(resolvedPath);
+  // #265: a child App handed a marketing renderer serves /start and /lp/*
+  // publicly; otherwise only builds with VITE_MARKETING_PAGES=1 do.
+  const childMarketing = typeof childProps === 'object' && childProps !== null &&
+    'marketingPages' in childProps && Boolean(childProps.marketingPages);
+  const isPublic = isPublicMarketingRoute(resolvedPath, childMarketing ? { marketing: true } : {});
 
   const checkAccess = useCallback(async () => {
     try {

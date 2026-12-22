@@ -396,6 +396,9 @@ export function DashboardCockpit() {
     const bootstrapTimer = window.setTimeout(() => void loadInitialData(), 0);
 
     const eventSource = new EventSource('/api/events');
+    // #213: a reconnect replays missed events from Last-Event-ID; when the
+    // gap is gone the server says so and the snapshot is reloaded instead.
+    eventSource.addEventListener('resync_required', () => void loadInitialData());
 
     eventSource.addEventListener('state_change', (e: MessageEvent) => {
       try {

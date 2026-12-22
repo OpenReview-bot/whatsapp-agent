@@ -41,8 +41,12 @@ import {
 } from '../domain/media-descriptor';
 import type { MediaDescriptorStore } from '../domain/media-descriptor-store';
 import { sharedMediaLimiter, type MediaLimiter } from './media-bounds';
+import type { MediaObjectStore } from '../domain/media-object-store';
 
 export type MediaTransportFetcher = (descriptor: MediaDescriptor, capBytes: number) => Promise<Readable>;
+
+/** #506: signed download URLs live five minutes. */
+export const MEDIA_SIGNED_URL_TTL_SECONDS = 300;
 
 export interface MediaDownloadResult {
   descriptor: MediaDescriptor;
@@ -52,6 +56,11 @@ export interface MediaDownloadResult {
   /** Internal cache path; surfaces serve it through the download endpoint, never raw. */
   path: string;
   fromCache: boolean;
+  /**
+   * #506: a short-lived signed URL, set only when the caller asked for one
+   * and the bytes live in the durable tier but not the local cache.
+   */
+  remoteUrl?: string;
 }
 
 export interface MediaCacheSweepResult {
@@ -114,9 +123,11 @@ export class MediaRetrievalService {
     cacheTtlMs?: number;
     cacheMaxBytes?: number;
     now?: () => number;
+    /** #506: durable tier; undefined reads MEDIA_S3_*, null forces local-only. */
+    remote?: MediaObjectStore | null;
   }) {
     this.store = opts.store;
-    this.cache = new MediaCache(opts.cacheDir);
+    this.cache = new MediaCache(opts.cacheDir, opts.remote);
     this.fetchers = opts.fetchers ?? {};
     this.limiter = opts.limiter ?? sharedMediaLimiter;
     this.referenceSecret = opts.referenceSecret ?? resolveMediaReferenceSecret(undefined);
@@ -127,6 +138,11 @@ export class MediaRetrievalService {
 
   get descriptorStore(): MediaDescriptorStore {
     return this.store;
+  }
+
+  /** #506: waits for durable-tier uploads and deletions in flight (shutdown and tests). */
+  flushRemote(): Promise<void> {
+    return this.cache.flushUploads();
   }
 
   /** Issues the scoped, expiring reference MCP/REST hand to owner channels. */
@@ -143,18 +159,18 @@ export class MediaRetrievalService {
    * Resolves (chatId, messageId) to servable bytes, fetching lazily on
    * a cache miss. Throws MediaRetrievalError with a typed code.
    */
-  async downloadMessageMedia(chatId: string, messageId: string): Promise<MediaDownloadResult> {
-    const key = `${chatId}::${messageId}`;
+  async downloadMessageMedia(chatId: string, messageId: string, options: { allowRemoteUrl?: boolean } = {}): Promise<MediaDownloadResult> {
+    const key = `${chatId}::${messageId}::${options.allowRemoteUrl ? 'url' : 'bytes'}`;
     const existing = this.inFlight.get(key);
     if (existing) return existing;
-    const pending = this.downloadOnce(chatId, messageId).finally(() => {
+    const pending = this.downloadOnce(chatId, messageId, options.allowRemoteUrl === true).finally(() => {
       if (this.inFlight.get(key) === pending) this.inFlight.delete(key);
     });
     this.inFlight.set(key, pending);
     return pending;
   }
 
-  private async downloadOnce(chatId: string, messageId: string): Promise<MediaDownloadResult> {
+  private async downloadOnce(chatId: string, messageId: string, allowRemoteUrl: boolean): Promise<MediaDownloadResult> {
     const descriptor = this.store.get(chatId, messageId);
     if (!descriptor) {
       throw new MediaRetrievalError('not_media', 'This message carries no downloadable media');
@@ -183,6 +199,31 @@ export class MediaRetrievalService {
         sha256: descriptor.cachedSha256, bytes: descriptor.cachedBytes ?? 0,
         path: this.cache.pathFor(descriptor.cachedSha256), fromCache: true,
       };
+    }
+    if (descriptor.state === 'cached' && descriptor.cachedSha256 && this.cache.remote) {
+      // #506: the local copy was evicted; the durable tier still holds it.
+      const sha256 = descriptor.cachedSha256;
+      if (allowRemoteUrl) {
+        const remoteUrl = await this.cache.remoteUrl(sha256, {
+          expiresInSeconds: MEDIA_SIGNED_URL_TTL_SECONDS,
+          contentType: descriptor.mimetype?.split(';')[0],
+        });
+        if (remoteUrl) {
+          this.store.touchAccess(chatId, messageId, this.now());
+          return {
+            descriptor, affordance: mediaAffordance(descriptor),
+            sha256, bytes: descriptor.cachedBytes ?? 0, path: '', fromCache: true, remoteUrl,
+          };
+        }
+      }
+      const restored = await this.cache.restore(sha256, capBytes);
+      if (restored) {
+        this.store.touchAccess(chatId, messageId, this.now());
+        return {
+          descriptor, affordance: mediaAffordance(descriptor),
+          sha256, bytes: restored.bytes, path: restored.path, fromCache: true,
+        };
+      }
     }
     if (descriptor.state === 'cached') {
       // Bytes were pruned under a live descriptor: fall through to re-download.
@@ -263,6 +304,17 @@ export class MediaRetrievalService {
       const overBudget = totalBytes > this.cacheMaxBytes;
       if (!expiredByAge && !overBudget) continue;
       const bytes = descriptor.cachedBytes ?? 0;
+      if (this.cache.remote) {
+        // #506: with a durable tier the descriptor stays cached and only the
+        // local copy goes; a later read restores it from the bucket.
+        if (!this.cache.has(descriptor.cachedSha256)) continue;
+        if (this.cache.evictLocal(descriptor.cachedSha256)) {
+          result.removedFiles++;
+          result.removedBytes += bytes;
+          totalBytes -= bytes;
+        }
+        continue;
+      }
       this.store.clearCached(descriptor.chatId, descriptor.messageId, now);
       result.prunedDescriptors++;
       if (!this.store.isReferenced(descriptor.cachedSha256) && this.cache.remove(descriptor.cachedSha256)) {
