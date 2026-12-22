@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AccountRegistry, canonicalDir, dirsOverlap, isAccountId, type NewAccount } from '../src/accounts/account-registry';
@@ -105,6 +105,15 @@ describe('account registry (#217)', () => {
     registry.requestDelete(a.id, 'owner', 4_000);
     registry.confirmDeleted(a.id, 'owner', 5_000);
     expect(registry.create(account('sales'), 'owner', 6_000).ok).toBe(true);
+  });
+
+  it('refuses a directory that reaches another account through a symlink', () => {
+    const { root, registry, account } = setup();
+    const a = created(registry.create(account('sales'), 'owner', 1_000));
+    mkdirSync(a.dataDir, { recursive: true });
+    symlinkSync(a.dataDir, join(root, 'alias'));
+    expect(registry.create(account('alias', { dataDir: join(root, 'alias'), sessionDir: join(root, 'alias-session') }), 'owner', 2_000))
+      .toEqual({ ok: false, refusal: 'directory_overlap', detail: 'other_account' });
   });
 
   it('keeps account directories away from the registry and inside their own tree', () => {

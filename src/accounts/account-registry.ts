@@ -19,6 +19,7 @@
  * data directory. It holds no customer data: only account labels, transport mode and paths.
  */
 import { randomUUID } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, normalize, relative, sep } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { runMigrations } from '../persistence/sqlite/migrations';
@@ -124,6 +125,18 @@ export function canonicalDir(path: unknown): string | undefined {
 }
 
 /** True when `a` and `b` are the same directory or one contains the other. */
+/**
+ * The directory as the filesystem resolves it, so a symlink cannot make two accounts share a
+ * tree. A directory that does not exist yet is compared as written.
+ */
+export function resolvedDir(path: string): string {
+  try {
+    return existsSync(path) ? (canonicalDir(realpathSync(path)) ?? path) : path;
+  } catch {
+    return path;
+  }
+}
+
 const insideRelative = (rel: string) => rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 
 export function dirsOverlap(a: string, b: string): boolean {
@@ -192,7 +205,7 @@ export class AccountRegistry {
         for (const mine of [dataDir, sessionDir]) {
           for (const theirs of [other.dataDir, other.sessionDir]) {
             if (mine === theirs) return refuse<AccountRecord>('directory_in_use');
-            if (dirsOverlap(mine, theirs)) return refuse<AccountRecord>('directory_overlap', 'other_account');
+            if (dirsOverlap(mine, theirs) || dirsOverlap(resolvedDir(mine), resolvedDir(theirs))) return refuse<AccountRecord>('directory_overlap', 'other_account');
           }
         }
       }

@@ -11,7 +11,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { REGISTRY_FILES } from '../persistence/sqlite/data-files';
-import { AccountRegistry, canonicalDir, isAccountId, type AccountRecord, type AccountTransport } from './account-registry';
+import { AccountRegistry, canonicalDir, isAccountId, resolvedDir, type AccountRecord, type AccountTransport } from './account-registry';
 
 export const ACCOUNT_REGISTRY_FILE = REGISTRY_FILES.accountRegistry.file;
 
@@ -41,6 +41,12 @@ export function openAccountRegistry(registryDir: string): AccountRegistry {
   return new AccountRegistry(openDatabase(join(dir, ACCOUNT_REGISTRY_FILE)), dir);
 }
 
+/** Compared as written and as the filesystem resolves them, so a symlinked path cannot stand in. */
+function sameDir(given: string, registered: string): boolean {
+  const written = canonicalDir(resolve(given));
+  return written === registered && resolvedDir(written) === resolvedDir(registered);
+}
+
 export function resolveAccountBinding(input: {
   registryDir?: string;
   accountId?: string;
@@ -61,8 +67,8 @@ export function resolveAccountBinding(input: {
   const decision = registry.resolveForAttach(accountId);
   if (!decision.allowed) throw new AccountBindingError(decision.reason);
   const { account } = decision;
-  if (canonicalDir(resolve(input.dataDir)) !== account.dataDir) throw new AccountBindingError('data_dir_mismatch');
-  if (canonicalDir(resolve(input.sessionDir)) !== account.sessionDir) throw new AccountBindingError('session_dir_mismatch');
+  if (!sameDir(input.dataDir, account.dataDir)) throw new AccountBindingError('data_dir_mismatch');
+  if (!sameDir(input.sessionDir, account.sessionDir)) throw new AccountBindingError('session_dir_mismatch');
   if (input.transport !== account.transport) throw new AccountBindingError('transport_mismatch');
   return { registry, account };
 }
