@@ -420,6 +420,66 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_configure_public_booking_page',
+    description: 'Create or update a public booking page (#461): an owner-controlled slug (served at /book/<slug>) bound to one configured service/provider schedule. Pages are off by default — enabled must be true before visitors can see slots or book. Public availability uses the same verified calendar path as every other surface and fails closed when the calendar cannot be verified. Slugs are lowercase letters, digits and hyphens (3-63 chars); reserved words are refused.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Public URL slug (lowercase, 3-63 chars)' },
+        serviceId: { type: 'string', description: 'Configured service id' },
+        providerId: { type: 'string', description: 'Configured provider id' },
+        title: { type: 'string', description: 'Page title shown to visitors (1-120 chars)' },
+        description: { type: 'string', description: 'Optional page description (max 500 chars)' },
+        enabled: { type: 'boolean', description: 'True publishes the page; false keeps it dark' },
+      },
+      required: ['slug', 'serviceId', 'providerId', 'title', 'enabled'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const saved = agenda.publicBooking().configurePage({
+        slug: requiredString(args.slug, 'slug'),
+        serviceId: requiredString(args.serviceId, 'serviceId'),
+        providerId: requiredString(args.providerId, 'providerId'),
+        title: requiredString(args.title, 'title'),
+        description: args.description === undefined ? undefined : requiredString(args.description, 'description'),
+        enabled: optionalBoolean(args.enabled, 'enabled'),
+      });
+      if (!saved) throw new Error('Public booking page refused (slug, title, and a published schedule are required)');
+      return { saved: true, path: `/book/${requiredString(args.slug, 'slug')}` };
+    },
+  },
+  {
+    name: 'whatsapp_list_public_booking_pages',
+    description: 'List public booking pages with their slug, bound service/provider, title, enabled state, and public path (/book/<slug>).',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      return { pages: agenda.publicBooking().listPages() };
+    },
+  },
+  {
+    name: 'whatsapp_remove_public_booking_page',
+    description: 'Remove a public booking page by slug. Existing bookings keep their manage links; no new visitor can reach the page.',
+    annotations: { destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Public URL slug to remove' },
+      },
+      required: ['slug'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      if (!agenda.publicBooking().removePage(requiredString(args.slug, 'slug'))) {
+        throw new Error('No public booking page with that slug');
+      }
+      return { removed: true };
+    },
+  },
+  {
     name: 'whatsapp_list_appointments',
     description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state, Meet/Teams meeting link state (meetingUrl when meetingState is created), and the payment view for priced services (payment_pending with the hosted checkout link until a verified payment confirms). Times are epoch milliseconds.',
     readOnly: true,

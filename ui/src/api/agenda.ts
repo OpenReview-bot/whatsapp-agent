@@ -307,6 +307,29 @@ export interface AgendaOAuthResultDto {
   health: AgendaBindingHealthDto;
 }
 
+export interface AgendaPublicPageDto {
+  slug: string;
+  serviceId: string;
+  providerId: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  path: string;
+}
+
+export interface AgendaPublicBookingDto {
+  appointmentId: string;
+  slug: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  startMs: number;
+  endMs: number;
+  meetingUrl: string | null;
+  createdAtMs: number;
+}
+
 export interface AgendaStatusDto {
   brandId: string;
   bindings: AgendaBindingDto[];
@@ -462,4 +485,18 @@ export const agendaApi = {
     agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/refund/complete`,
       (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment),
       post(amountMinor === undefined ? {} : { amountMinor })),
+  publicPages: () => agendaJson<{ pages: AgendaPublicPageDto[] }>('/api/agenda/public-pages',
+    (v): v is { pages: AgendaPublicPageDto[] } => isRecordOf(v) && Array.isArray(v.pages)),
+  savePublicPage: (page: Omit<AgendaPublicPageDto, 'path'>) =>
+    agendaJson<{ saved: boolean }>('/api/agenda/public-pages',
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
+      { method: 'PUT', body: JSON.stringify(page) }),
+  removePublicPage: (slug: string) =>
+    agendaJson<{ removed: boolean }>(`/api/agenda/public-pages/${encodeURIComponent(slug)}`,
+      (v): v is { removed: boolean } => isRecordOf(v) && v.removed === true, { method: 'DELETE' }),
+  publicBookings: () => agendaJson<{ bookings: AgendaPublicBookingDto[] }>('/api/agenda/public-bookings',
+    (v): v is { bookings: AgendaPublicBookingDto[] } => isRecordOf(v) && Array.isArray(v.bookings)),
+  revokePublicToken: (appointmentId: string) =>
+    agendaJson<{ revoked: boolean }>(`/api/agenda/public-bookings/${encodeURIComponent(appointmentId)}/revoke-token`,
+      (v): v is { revoked: boolean } => isRecordOf(v) && v.revoked === true, post({})),
 };

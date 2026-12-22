@@ -12,6 +12,9 @@ const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel } =
   await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const { personFilterPersonsFromText, reminderLeadsFromText } = await vite.ssrLoadModule('/src/api/agenda.ts');
+const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView } =
+  await vite.ssrLoadModule('/src/components/PublicBookingPage.tsx');
+const { parsePublicRoute } = await vite.ssrLoadModule('/src/marketing/routing.ts');
 const render = (language, props) => renderToStaticMarkup(
   React.createElement(LocaleProvider, { initial: language }, React.createElement(AgendaWeekGrid, props)));
 
@@ -199,4 +202,60 @@ await test('#461 oauth token panel shows the refresh token once with env-var ins
   const ar = renderPanel('ar', result);
   assert.match(ar, /يُعرض مرة واحدة فقط/);
   assert.match(ar, /لا يُحفظ الرمز على الخادم/);
+});
+
+const renderPub = (language, component, props) => renderToStaticMarkup(
+  React.createElement(LocaleProvider, { initial: language }, React.createElement(component, props)));
+const pubBooking = {
+  status: 'confirmed', startMs: SLOT, endMs: SLOT + 30 * 60_000, timeZone: 'UTC',
+  title: 'Consultation', name: 'Sara Nour', contactMasked: '•••78',
+  meetingUrl: 'https://meet.google.com/pub-link', canCancel: true, canReschedule: true,
+  managePath: '/book/manage/pb1.fixture.sig',
+};
+
+await test('#461 public booking slots render selectable times grouped by day', () => {
+  const html = renderPub('en', PublicBookingSlotsView, {
+    timeZone: 'UTC',
+    slots: [{ startMs: SLOT, endMs: SLOT + 30 * 60_000 }, { startMs: SLOT + 60 * 60_000, endMs: SLOT + 90 * 60_000 }],
+    selectedStartMs: SLOT,
+    onSelect: () => undefined,
+  });
+  assert.match(html, /wa-pub-slot is-selected/);
+  assert.match(html, /09:00/);
+  assert.match(html, /10:00/);
+  const empty = renderPub('en', PublicBookingSlotsView, { timeZone: 'UTC', slots: [], selectedStartMs: null, onSelect: () => undefined });
+  assert.match(empty, /No available times/);
+});
+
+await test('#461 public confirmation carries the Meet link and manage path, never the raw contact', () => {
+  const html = renderPub('en', PublicBookingConfirmationView, { booking: pubBooking });
+  assert.match(html, /Your booking is confirmed/);
+  assert.match(html, /href="https:\/\/meet\.google\.com\/pub-link"/);
+  assert.match(html, /\/book\/manage\/pb1\.fixture\.sig/);
+  assert.match(html, /Sara Nour/);
+  assert.doesNotMatch(html, /12345678/);
+});
+
+await test('#461 public manage view offers reschedule and cancel only while live', () => {
+  const html = renderPub('ar', PublicBookingManageView, {
+    booking: pubBooking,
+    slots: [{ startMs: SLOT + 60 * 60_000, endMs: SLOT + 90 * 60_000 }],
+    onCancel: () => undefined, onReschedule: () => undefined, busy: false,
+  });
+  assert.match(html, /إلغاء الحجز/);
+  assert.match(html, /إعادة الجدولة/);
+  const cancelled = renderPub('en', PublicBookingManageView, {
+    booking: { ...pubBooking, status: 'cancelled', canCancel: false, canReschedule: false, meetingUrl: null },
+    slots: [], onCancel: () => undefined, onReschedule: () => undefined, busy: false,
+  });
+  assert.match(cancelled, /Cancelled/);
+  assert.doesNotMatch(cancelled, /Cancel booking/);
+});
+
+await test('#461 public booking routes parse outside the owner gate', () => {
+  assert.deepEqual(parsePublicRoute('/book/consult'), { type: 'booking', slug: 'consult' });
+  assert.deepEqual(parsePublicRoute('/book/manage/pb1.abc.def'), { type: 'booking-manage', token: 'pb1.abc.def' });
+  assert.equal(parsePublicRoute('/book/'), null);
+  assert.equal(parsePublicRoute('/book/a/b'), null);
+  assert.equal(parsePublicRoute('/'), null);
 });

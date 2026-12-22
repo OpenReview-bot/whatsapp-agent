@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 233 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 236 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -170,7 +170,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 233 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 236 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -183,6 +183,9 @@ The MCP server exposes 233 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_cancel_appointment` | `appointmentId: string` | Cancel an appointment, delete its external calendar event, and offer the freed slot to the waitlist. |
 | `whatsapp_join_waitlist` | `serviceId: string`, `providerId: string`, `contactId: string`, `earliestMs: number`, `latestMs: number`, `urgency?: number`, `consent: boolean` | Join a consenting known contact to the appointment waitlist; promotion is urgency-first with time-boxed offers. |
 | `whatsapp_list_appointments` | `fromMs: number`, `toMs: number` | List appointments overlapping a time range with calendar sync state. |
+| `whatsapp_configure_public_booking_page` | `slug: string`, `serviceId: string`, `providerId: string`, `title: string`, `description?: string`, `enabled: boolean` | Create/update a public booking page at /book/:slug bound to a service/provider schedule; off until enabled, availability always from the verified calendar path. |
+| `whatsapp_list_public_booking_pages` | *(none)* | List public booking pages with slug, binding, title, enabled state, and path. |
+| `whatsapp_remove_public_booking_page` | `slug: string` | Remove a public booking page by slug; existing bookings keep their manage links. |
 | `whatsapp_get_booking_payments` | `limit?: number` | Read the booking payment slot: config by env-var name, checkout/webhook readiness, per-service prices, and payment rows by honest state. |
 | `whatsapp_set_booking_payments` | `config?: object`, `serviceId?: string`, `providerId?: string`, `payment?: object` | Configure the payment slot (env-var names only) and per-service prices with optional deposit splits; hosted checkout links only, no card data. |
 | `whatsapp_manage_booking_payment` | `action: string`, `appointmentId: string`, `amountMinor?: number` | Retry a checkout link for the outstanding leg, mark a deposit/balance leg paid manually, or request/complete an honest-manual refund (partial amounts supported). |

@@ -4,6 +4,7 @@ import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes'
 import type { AttributionStore } from '../attribution/store';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
+import { registerPublicBookingRoutes } from '../agenda/public-booking';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile, replyDelayRangeError } from '../domain/assistant-settings';
@@ -701,7 +702,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
-  if (deps.ownerAgenda && dashboardToken.trim()) registerOwnerAgendaRoutes(app, deps.ownerAgenda, isVerifiedDashboardOwner);
+  if (deps.ownerAgenda && dashboardToken.trim()) {
+    registerOwnerAgendaRoutes(app, deps.ownerAgenda, isVerifiedDashboardOwner, deps.ownerAgenda.publicBooking());
+    registerPublicBookingRoutes(app, deps.ownerAgenda.publicBooking());
+  }
   if (deps.ownerIdentityReview && dashboardToken.trim()) {
     registerOwnerIdentityReview(app, deps.ownerIdentityReview, isVerifiedDashboardOwner);
   }

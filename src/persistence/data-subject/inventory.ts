@@ -108,6 +108,12 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // Transient rebuild target of the v2 deposit-split migration (renamed in place).
   agenda_payments_v2: { kind: 'contact', columns: cols('contact_id') },
   agenda_payment_events: none('Payment webhook replay ledger; provider event ids and booking references only, no customer identifiers'),
+  // #461 public booking: pages are owner configuration; bookings carry the
+  // visitor's name plus phone/email (matched by phone digits on erasure;
+  // contact_id is a salted pub: hash, never a chat id).
+  agenda_public_pages: none('Owner-configured public booking pages; service/provider ids and page copy only'),
+  agenda_public_bookings: { kind: 'contact', columns: [phone('phone'), ...cols('email', 'contact_id')] },
+  agenda_public_secrets: none('Per-brand manage-token signing secret; no contact identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #578: the FTS5 index over message text. Rows carry chat_id so erasure can
