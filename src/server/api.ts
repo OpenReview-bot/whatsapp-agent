@@ -49,6 +49,8 @@ import type { VoiceSampleStore } from '../ai/voice-sample-store';
 import type { MemoryStore } from '../domain/memory-store';
 import type { DossierReextractionService } from '../domain/dossier-reextract';
 import type { HistoryBackfillService } from '../domain/history-backfill';
+import { envelopeCompleteness, verifyEnvelope } from '../ai/decision-envelope';
+import { parseReplayCandidate, replayEnvelope } from '../ai/decision-replay';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
@@ -2806,6 +2808,33 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!job) return c.json({ error: 'Inbound job not found or not failed' }, 404);
     deps.webhookReplay?.refreshAlert();
     return c.json({ success: true, job: { id: job.id, state: job.state, attemptCount: job.attemptCount } });
+  });
+
+  // #214 slice 2: captured decision envelopes and a fenced dry-run replay.
+  // The envelope holds hashes and references, never customer or reply text;
+  // a replay reads only and reports would-have effects. Model re-runs stay
+  // off on this surface.
+  app.get('/api/decision-envelopes', (c) => {
+    const chatId = c.req.query('chatId')?.trim();
+    if (!chatId) return c.json({ error: 'chatId is required' }, 400);
+    const limit = Number(c.req.query('limit') ?? 50);
+    const envelopes = deps.memoryStore.getDecisionEnvelopeStore().listForChat(chatId, Number.isFinite(limit) ? limit : 50);
+    c.header('Cache-Control', 'no-store');
+    return c.json({ envelopes: envelopes.map((envelope) => Object.assign(envelope, { completeness: envelopeCompleteness(envelope), intact: verifyEnvelope(envelope) })) });
+  });
+
+  app.post('/api/decision-envelopes/:envelopeId/replay', async (c) => {
+    const envelope = deps.memoryStore.getDecisionEnvelopeStore().get(c.req.param('envelopeId'));
+    if (!envelope) return c.json({ error: 'Decision envelope not found' }, 404);
+    const body: unknown = await c.req.json().catch(() => ({}));
+    const candidate = isRecord(body) ? parseReplayCandidate(body.candidate) : undefined;
+    if (!candidate) return c.json({ error: 'candidate needs an id and a positive integer version; model, rules and promptStampHash are optional' }, 400);
+    const report = await replayEnvelope(envelope, {
+      candidate,
+      readInput: (chatId, messageId) => deps.memoryStore.getMessage(chatId, messageId)?.text,
+    });
+    c.header('Cache-Control', 'no-store');
+    return c.json({ replay: report, modelRerun: 'off' });
   });
 
   // #209: durable operation handle. A client that lost its connection polls
