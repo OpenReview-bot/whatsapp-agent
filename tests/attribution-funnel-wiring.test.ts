@@ -244,7 +244,10 @@ describe('#463 funnel capture wiring: handoff composes with conversion planning'
       bindFunnelRef(s, { brandId: BRAND, chatId: CHAT, text: funnelRefLine(mustToken(captured)), now: 4_000_000 });
       const plan = planConversion({
         brandId: BRAND, chatId: CHAT, stage: 'post_sale',
-        origin: s.getOrigin(BRAND, CHAT), valueCents: 12_500, currency: 'egp', now: 4_000_000,
+        origin: s.getOrigin(BRAND, CHAT), valueCents: 12_500, currency: 'egp',
+        // The click is stamped at 3_000_000; judge expiry at the bind moment,
+        // not the wall clock, so the test stays inside the Google window.
+        now: 4_000_000,
       });
       expect(plan).toMatchObject({ plan: { platform: 'google', clickId: 'g-plan', eventName: 'Purchase', clickCapturedAt: 3_000_000 } });
     } finally {

@@ -578,6 +578,69 @@ export interface PipelineIntelligenceDto {
   inbox: NextActionProposalDto[];
 }
 
+export interface AttributionSettingsDto {
+  stageEvents: Record<string, string>;
+  windowsDays: { metaClick: number; metaSend: number; googleClick: number; googleSend: number };
+  sendersEnabled: { meta: boolean; google: boolean };
+  agentOriginEnabled: boolean;
+}
+
+export interface AttributionPlatformHealthDto {
+  pending: number;
+  sent: number;
+  dead: number;
+  suppressed: number;
+  lastError?: string;
+}
+
+export interface AttributionLedgerRowDto {
+  idempotencyKey: string;
+  eventName: string;
+  platform: 'meta' | 'google';
+  state: string;
+  attempts: number;
+  nextAttemptAt: number;
+  suppressionReason?: string;
+  lastError?: string;
+  clickIdKind?: string;
+}
+
+export interface AttributionCampaignRowDto {
+  platform: string;
+  campaign: string;
+  conversations: number;
+  qualifiedConversations: number;
+  wonConversations: number;
+  revenueCents: Record<string, number>;
+  wonWithoutValue: number;
+}
+
+export interface AttributionReportDto {
+  campaigns: AttributionCampaignRowDto[];
+  unattributed: { conversations: number; wonConversations: number };
+  zeroQualifiedCampaigns: string[];
+  conversions?: AttributionLedgerRowDto[];
+  suppression?: { optedOut: number; clickExpired: number; clickAgeUnknown: number };
+  capture?: {
+    pending: number; bound: number; expired: number;
+    boundByPlatform: Record<string, number>;
+  };
+  health?: { meta: AttributionPlatformHealthDto; google: AttributionPlatformHealthDto };
+}
+
+export interface AttributionSettingsResponseDto {
+  settings: AttributionSettingsDto;
+  warnings: string[];
+  configured: { meta: boolean; google: boolean };
+}
+
+export interface AgentVisibleOriginDto {
+  platform: string;
+  source?: string;
+  medium?: string;
+  campaign?: string;
+}
+
 export interface SalesSimulationDto {
   decision: {
     action: string;
@@ -628,6 +691,27 @@ export const salesAgentApi = {
   },
   savePipelineSettings(scope: BrandScope, patch: Partial<PipelineSettingsDto>) {
     return brandRequest(scope, brandPath(scope, '/sales/pipeline/settings'), (v): v is { settings: PipelineSettingsDto } => isRecordObj(v) && isRecordObj(v.settings), 'PUT', patch);
+  },
+  attributionReport(scope: BrandScope) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}`,
+      (v): v is AttributionReportDto => isRecordObj(v) && Array.isArray(v.campaigns));
+  },
+  attributionSettings(scope: BrandScope) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/settings`,
+      (v): v is AttributionSettingsResponseDto => isRecordObj(v) && isRecordObj(v.settings) && Array.isArray(v.warnings));
+  },
+  saveAttributionSettings(scope: BrandScope, patch: Partial<AttributionSettingsDto>) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/settings`,
+      (v): v is AttributionSettingsResponseDto => isRecordObj(v) && isRecordObj(v.settings) && Array.isArray(v.warnings), 'PUT', patch);
+  },
+  retryAttributionConversion(scope: BrandScope, idempotencyKey: string) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/conversions/retry`,
+      (v): v is { retried: boolean } => isRecordObj(v) && v.retried === true, 'POST', { idempotencyKey });
+  },
+  attributionOrigins(scope: BrandScope, chatIds: string[]) {
+    const query = chatIds.map(encodeURIComponent).join(',');
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/origins?chatIds=${query}`,
+      (v): v is { origins: Record<string, AgentVisibleOriginDto | undefined> } => isRecordObj(v) && isRecordObj(v.origins));
   },
   updateDeal(scope: BrandScope, chatId: string, patch: Record<string, unknown>) {
     return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId)), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'PUT', patch);

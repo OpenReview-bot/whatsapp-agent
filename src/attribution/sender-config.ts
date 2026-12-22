@@ -1,3 +1,4 @@
+import { createGoogleConversionsSender } from './google-ads';
 import { createMetaConversionsSender } from './meta-capi';
 import type { ConversionSender } from './outbox';
 
@@ -85,4 +86,77 @@ export function metaSenderFromEnv(env: MetaSenderEnv): ConversionSender | undefi
     whatsappBusinessAccountId,
     ...(partnerAgent ? { partnerAgent } : {}),
   });
+}
+
+/**
+ * #463: the Google sender's environment contract. The conversion-action map
+ * is a JSON object from event name to action id (or full resource name);
+ * anything malformed means no sender at all, so Google conversions wait in
+ * the outbox instead of uploading against a guessed action.
+ */
+export const GOOGLE_SENDER_ENV = {
+  customerId: 'WA_GOOGLE_ADS_CUSTOMER_ID',
+  developerToken: 'WA_GOOGLE_ADS_DEVELOPER_TOKEN',
+  accessToken: 'WA_GOOGLE_ADS_ACCESS_TOKEN',
+  loginCustomerId: 'WA_GOOGLE_ADS_LOGIN_CUSTOMER_ID',
+  conversionActions: 'WA_GOOGLE_ADS_CONVERSION_ACTIONS',
+} as const;
+
+function parseConversionActions(raw: string | undefined): Record<string, string> | undefined {
+  if (!raw?.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const actions: Record<string, string> = {};
+    for (const [event, action] of Object.entries(parsed)) {
+      if (typeof action !== 'string' || !action.trim()) return undefined;
+      actions[event] = action.trim();
+    }
+    return Object.keys(actions).length ? actions : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function googleSenderFromEnv(env: MetaSenderEnv): ConversionSender | undefined {
+  const customerId = env[GOOGLE_SENDER_ENV.customerId]?.replace(/-/g, '').trim();
+  const developerToken = env[GOOGLE_SENDER_ENV.developerToken]?.trim();
+  const accessToken = env[GOOGLE_SENDER_ENV.accessToken]?.trim();
+  const conversionActions = parseConversionActions(env[GOOGLE_SENDER_ENV.conversionActions]);
+  if (!customerId || !/^\d{1,20}$/.test(customerId) || !developerToken || !accessToken || !conversionActions) {
+    return undefined;
+  }
+  const loginCustomerId = env[GOOGLE_SENDER_ENV.loginCustomerId]?.replace(/-/g, '').trim();
+  return createGoogleConversionsSender({
+    customerId,
+    developerToken,
+    accessToken,
+    conversionActions,
+    ...(loginCustomerId && /^\d{1,20}$/.test(loginCustomerId) ? { loginCustomerId } : {}),
+  });
+}
+
+/**
+ * Routes each conversion to its platform's sender. A platform with no sender
+ * configured, or one the owner disabled in settings, defers its conversions
+ * without spending a retry attempt: waiting for configuration is not a
+ * delivery failure, and the ledger must not kill conversions for it.
+ */
+export function createConversionSenderRouter(deps: {
+  meta?: ConversionSender;
+  google?: ConversionSender;
+  isEnabled?: (platform: 'meta' | 'google') => boolean;
+}): ConversionSender {
+  return {
+    async send(conversion) {
+      const sender = conversion.platform === 'meta' ? deps.meta : deps.google;
+      if (!sender) {
+        return { ok: false, retryable: true, defer: true, error: `${conversion.platform} sender is not configured` };
+      }
+      if (deps.isEnabled && !deps.isEnabled(conversion.platform)) {
+        return { ok: false, retryable: true, defer: true, error: `${conversion.platform} sender is disabled in settings` };
+      }
+      return sender.send(conversion);
+    },
+  };
 }

@@ -46,15 +46,24 @@ export interface MetaEventPayload {
   data: {
     event_name: string;
     event_time: number;
-    action_source: 'business_messaging';
-    messaging_channel: 'whatsapp';
-    user_data: { whatsapp_business_account_id: string; ctwa_clid: string };
+    action_source: 'business_messaging' | 'system_generated';
+    messaging_channel?: 'whatsapp';
+    user_data:
+      | { whatsapp_business_account_id: string; ctwa_clid: string }
+      | { lead_id: string };
     custom_data?: { currency: string; value: number };
   }[];
   partner_agent?: string;
 }
 
-/** The documented body for one click-to-WhatsApp conversion. */
+/**
+ * The documented body for one Meta conversion. A click-to-WhatsApp conversion
+ * follows the business-messaging shape above; a Lead Ads (leadgen) conversion
+ * is a page-origin CRM event instead — Meta matches it on `lead_id` with
+ * action_source `system_generated`, and there is no WhatsApp click to name.
+ * The leadgen shape is proven against a fake transport only, like the rest of
+ * this client: no owner ad account was available to verify it live.
+ */
 export function buildMetaEventPayload(
   conversion: PlannedConversion,
   config: Pick<MetaConversionsConfig, 'whatsappBusinessAccountId' | 'partnerAgent'>,
@@ -63,6 +72,18 @@ export function buildMetaEventPayload(
   const customData = typeof conversion.valueCents === 'number' && conversion.valueCents > 0
     ? { currency: conversion.currency ?? 'USD', value: conversion.valueCents / 100 }
     : undefined;
+  if (conversion.clickIdKind === 'leadgen') {
+    return {
+      data: [{
+        event_name: conversion.eventName,
+        event_time: Math.floor(eventTimeSeconds),
+        action_source: 'system_generated',
+        user_data: { lead_id: conversion.clickId },
+        ...(customData ? { custom_data: customData } : {}),
+      }],
+      ...(config.partnerAgent ? { partner_agent: config.partnerAgent } : {}),
+    };
+  }
   return {
     data: [{
       event_name: conversion.eventName,

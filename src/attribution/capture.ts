@@ -1,5 +1,5 @@
 import { extractCtwaAttribution, type CtwaAttribution } from '../crm/compliance-guard';
-import { parseFunnelParams, type FunnelParams } from './funnel-capture';
+import { funnelClickOf, parseFunnelParams, type FunnelParams } from './funnel-capture';
 import type { AttributionStore } from './store';
 import type { AttributionTouchInput } from './types';
 
@@ -28,7 +28,7 @@ export function captureMetaReferral(
     brandId: context.brandId,
     chatId: context.chatId,
     platform: 'meta',
-    ...(parsed.ctwaClid ? { clickId: parsed.ctwaClid } : {}),
+    ...(parsed.ctwaClid ? { clickId: parsed.ctwaClid, clickIdKind: 'ctwa_clid' as const } : {}),
 
     ...(parsed.sourceId && /^\d{1,30}$/.test(parsed.sourceId) ? { sourceId: parsed.sourceId } : {}),
     ...(parsed.sourceType === 'ad' || parsed.sourceType === 'post' ? { sourceType: parsed.sourceType } : {}),
@@ -66,13 +66,12 @@ export function captureFunnelParams(
 ): { captured: boolean; claimedOrigin: boolean } {
   const parsed = parseFunnelParams(params);
   if (!parsed) return { captured: false, claimedOrigin: false };
-  const platform = parsed.gclid ? 'google' : parsed.fbclid || parsed.ctwaClid ? 'meta' : 'organic';
+  const click = funnelClickOf(parsed);
   const input: AttributionTouchInput = {
     brandId: context.brandId,
     chatId: context.chatId,
-    platform,
-    ...(platform === 'google' ? { clickId: parsed.gclid } : {}),
-    ...(platform === 'meta' ? { clickId: parsed.ctwaClid ?? parsed.fbclid } : {}),
+    platform: click?.platform ?? 'organic',
+    ...(click ? { clickId: click.clickId, clickIdKind: click.clickIdKind } : {}),
     ...(parsed.utmSource ? { utmSource: parsed.utmSource } : {}),
     ...(parsed.utmMedium ? { utmMedium: parsed.utmMedium } : {}),
     ...(parsed.utmCampaign ? { utmCampaign: parsed.utmCampaign } : {}),

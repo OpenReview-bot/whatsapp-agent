@@ -30,6 +30,7 @@ import { eraseContact, exportContact, scrubLearningMirror } from './persistence/
 import { applyPhoneBackfill } from './crm/contact-backfill';
 import { claimBackfillStatus, runClaimGateBackfill } from './domain/claim-gate-backfill';
 import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './crm/contact-merge';
+import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
@@ -505,25 +506,45 @@ function contactDedupe(options: string[]): boolean {
       process.exitCode = 1;
       return true;
     }
-    if (!options.includes('--yes')) {
-      const plan = planContactMerge(memory, crm, { sourceChatId, survivorChatId });
-      console.log(JSON.stringify({ dryRun: true, ...plan }, null, 2));
-      console.log('Dry run only. Apply with: bun run cli contact merge <sourceChatId> <survivorChatId> --yes');
+    // #463: attribution carries across the merge for every brand that
+    // recorded touches; the CLI has no single runtime brand, so it previews
+    // and carries per brand from the attribution store when one exists.
+    const attributionPath = dataFilePath('attribution', resolveDataDir());
+    const attribution = attributionPath !== ':memory:' && existsSync(attributionPath)
+      ? new AttributionStore({ dbPath: attributionPath }) : undefined;
+    try {
+      if (!options.includes('--yes')) {
+        const plan = planContactMerge(memory, crm, { sourceChatId, survivorChatId });
+        const attributionPreviews = attribution
+          ? attribution.listBrandIds().map((brandId) => Object.assign(
+            { brandId }, attribution.previewAttributionCarry(brandId, sourceChatId, survivorChatId)
+          ))
+          : undefined;
+        console.log(JSON.stringify({ dryRun: true, ...plan, ...(attributionPreviews ? { attributionPreviews } : {}) }, null, 2));
+        console.log('Dry run only. Apply with: bun run cli contact merge <sourceChatId> <survivorChatId> --yes');
+        return true;
+      }
+      const keyFlag = options.indexOf('--idempotency-key');
+      const result = applyContactMerge(memory, crm, {
+        sourceChatId,
+        survivorChatId,
+        acknowledgeAmbiguous: options.includes('--acknowledge-ambiguous'),
+        idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
+        actor: 'cli',
+      });
+      const attributionCarries = attribution && !result.alreadyMerged
+        ? attribution.listBrandIds().map((brandId) => Object.assign(
+          { brandId }, attribution.carryAttributionOnMerge(brandId, sourceChatId, survivorChatId)
+        ))
+        : undefined;
+      console.log(JSON.stringify({ ...result, ...(attributionCarries ? { attributionCarries } : {}) }, null, 2));
+      console.log(result.alreadyMerged
+        ? `Already merged (audit ${result.audit.id}); nothing changed.`
+        : `Merged ${sourceChatId} into ${survivorChatId} (audit ${result.audit.id}).`);
       return true;
+    } finally {
+      attribution?.close();
     }
-    const keyFlag = options.indexOf('--idempotency-key');
-    const result = applyContactMerge(memory, crm, {
-      sourceChatId,
-      survivorChatId,
-      acknowledgeAmbiguous: options.includes('--acknowledge-ambiguous'),
-      idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
-      actor: 'cli',
-    });
-    console.log(JSON.stringify(result, null, 2));
-    console.log(result.alreadyMerged
-      ? `Already merged (audit ${result.audit.id}); nothing changed.`
-      : `Merged ${sourceChatId} into ${survivorChatId} (audit ${result.audit.id}).`);
-    return true;
   } catch (error) {
     if (error instanceof ContactMergeError) {
       console.error(`contact ${action} refused (${error.code}): ${error.message}`);

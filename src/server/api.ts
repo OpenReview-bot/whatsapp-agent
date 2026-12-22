@@ -1,5 +1,7 @@
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
 import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
+import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
+import type { AttributionStore } from '../attribution/store';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
@@ -307,6 +309,10 @@ export interface ApiDependencies {
   ownerAttributionReport?: OwnerAttributionReport;
   /** #463 slice b: public funnel-click capture; absent when the brand has not opted in. */
   funnelCapture?: FunnelCaptureDeps;
+  /** #463: Meta Lead Ads webhook intake; absent until the owner configures it. */
+  leadAds?: LeadAdsRouteDeps;
+  /** #463: attribution store for the #424 merge carry, when the runtime captures attribution. */
+  crmAttribution?: { brandId: string; store: AttributionStore };
   /** #459: the composed prompt a scope resolves to right now; read-only. */
   ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
@@ -703,6 +709,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
   }
   if (deps.funnelCapture) registerFunnelCaptureRoutes(app, deps.funnelCapture);
+  if (deps.leadAds) registerLeadAdsRoutes(app, deps.leadAds);
   if (deps.ownerPromptReport && dashboardToken.trim()) {
     registerOwnerPromptRoutes(app, deps.ownerPromptReport, isVerifiedDashboardOwner);
   }
@@ -4681,6 +4688,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         : undefined,
       verification,
       labelSync: deps.labelSync,
+      attribution: deps.crmAttribution,
     });
   }
 

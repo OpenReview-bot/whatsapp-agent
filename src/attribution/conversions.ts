@@ -1,4 +1,4 @@
-import type { AttributionOrigin } from './types';
+import type { AttributionOrigin, ClickIdKind } from './types';
 import type { SuppressionVerdict } from './suppression';
 import { PLATFORM_WINDOW_MAXIMA, type AttributionWindows } from './sender-config';
 
@@ -33,6 +33,8 @@ export interface PlannedConversion {
   eventName: string;
   /** The origin's click id, the only identifier the platforms match on. */
   clickId: string;
+  /** Which identifier `clickId` holds; senders name the upload field per kind. */
+  clickIdKind?: ClickIdKind;
   /**
    * When the click was captured. Carried into the ledger so the send-time gate can judge the
    * click's age without re-deriving it from an origin that retention may have pruned.
@@ -72,7 +74,9 @@ export interface ConversionInput {
  * `Lead` is the one event that must never follow a click-to-WhatsApp click: Meta already
  * counts that click as the lead, so sending it again inflates the campaign the owner paid
  * for. A rule that maps a stage to Lead on a Meta click origin is refused, not quietly sent;
- * a Google click has no such built-in lead, so the same rule is allowed there.
+ * a Google click has no such built-in lead, so the same rule is allowed there. A Lead Ads
+ * (leadgen) origin is the page-origin exception: Meta counted a form submission, not a
+ * WhatsApp click, and the Lead event is how that submission is reported back.
  */
 export function planConversion(input: ConversionInput): ConversionPlan {
   const rules = input.rules ?? DEFAULT_STAGE_EVENTS;
@@ -83,7 +87,9 @@ export function planConversion(input: ConversionInput): ConversionPlan {
   if (!origin) return { skipped: 'no_origin' };
   if (origin.platform === 'organic') return { skipped: 'no_click_id' };
   if (!origin.clickId) return { skipped: 'no_click_id' };
-  if (origin.platform === 'meta' && eventName === 'Lead') return { skipped: 'lead_on_click_to_whatsapp' };
+  if (origin.platform === 'meta' && eventName === 'Lead' && origin.clickIdKind !== 'leadgen') {
+    return { skipped: 'lead_on_click_to_whatsapp' };
+  }
   // A click older than the platform's window attributes nothing there; reporting it anyway
   // would credit a campaign for a conversion the platform itself refuses to count.
   const windows = input.windows ?? PLATFORM_WINDOW_MAXIMA;
@@ -98,6 +104,7 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       platform: origin.platform,
       eventName,
       clickId: origin.clickId,
+      ...(origin.clickIdKind ? { clickIdKind: origin.clickIdKind } : {}),
       clickCapturedAt: origin.capturedAt,
       ...(typeof input.valueCents === 'number' && Number.isSafeInteger(input.valueCents) && input.valueCents >= 0
         ? { valueCents: input.valueCents } : {}),

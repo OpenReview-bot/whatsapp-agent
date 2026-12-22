@@ -10,7 +10,10 @@ import { PLATFORM_WINDOW_MAXIMA, type AttributionWindows } from './sender-config
  * ledger simply holds the conversions as pending.
  */
 export interface ConversionSender {
-  send(conversion: PlannedConversion): Promise<{ ok: true } | { ok: false; retryable: boolean; error: string }>;
+  send(conversion: PlannedConversion): Promise<
+    | { ok: true }
+    | { ok: false; retryable: boolean; error: string; defer?: true }
+  >;
 }
 
 /** Retry ladder for a failed conversion, in milliseconds. */
@@ -111,6 +114,14 @@ export async function flushConversions(
     if (outcome.ok) {
       store.markConversionSent(conversion.idempotencyKey, now);
       result.sent += 1;
+      continue;
+    }
+    if (outcome.defer) {
+      // The platform's sender is unconfigured or owner-disabled: the
+      // conversion waits for configuration, it does not burn its retry
+      // budget on a delivery nobody attempted.
+      store.deferConversion(conversion.idempotencyKey, now + SUPPRESSION_DEFER_MS);
+      result.deferred += 1;
       continue;
     }
     const dead = !outcome.retryable || conversion.attempts + 1 >= MAX_CONVERSION_ATTEMPTS;
