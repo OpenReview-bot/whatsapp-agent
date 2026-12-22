@@ -375,6 +375,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   account_alias_history: none('retired account aliases, so an old alias never resolves to another account; no contact fields'),
   account_registry_settings: none('registry settings such as the default account id; no contact fields'),
   account_pairing_leases: none('per-account pairing leases with a process holder and expiry; no contact fields'),
+  account_pairing_grants: none('owner approvals for one live pairing per account, with expiry; no contact fields'),
   account_audit_v2: none('transient copy of account_audit while schema v2 rebuilds it; renamed back in the same migration'),
   prompt_versions: none('immutable prompt layer versions, with no contact fields'),
   prompt_pointers: none('the version each scope currently resolves to, with no contact fields'),
