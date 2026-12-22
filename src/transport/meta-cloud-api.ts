@@ -1297,8 +1297,9 @@ export class MetaCloudApi {
    * #448 L7: events for one chat run in order through that chat's lane, so a
    * redelivered event meets the dedupe set only after the first copy
    * finished; different chats run in parallel up to the lane cap. Account
-   * events (templates) share one lane. The first failure is rethrown after
-   * every lane settles, so the archive retry ladder still owns the batch.
+   * events (templates) share one lane. After every lane settles, a transient
+   * failure is rethrown in preference to a permanent one, so the archive
+   * retry ladder keeps the row for the lane that can still recover.
    */
   private async dispatchEvents(events: MetaCloudWebhookEvent[], source: MetaCloudDeliverySource): Promise<void> {
     const lanes = new Map<string, MetaCloudWebhookEvent[]>();
@@ -1321,8 +1322,14 @@ export class MetaCloudApi {
           }
         }
       })));
-    const failed = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
-    if (failed) throw failed.reason;
+    // A transient failure in any lane wins over a permanent one elsewhere, so
+    // the archive row stays on the retry ladder for the lane that can recover.
+    const failures = settled
+      .filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected')
+      .map((outcome): unknown => outcome.reason);
+    if (failures.length > 0) {
+      throw failures.find((reason) => classifyFailure(reason) !== 'permanent') ?? failures[0];
+    }
   }
 
   private dropReasonCode(drops: MetaWebhookDrop[]): string {
