@@ -279,6 +279,10 @@ export interface SendEvent {
   createdAt: number;
 }
 
+/** #210: how long a receipt with no matching intent waits for its acceptance. */
+export const RECEIPT_BUFFER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+type BufferedReceiptStatus = 'delivered' | 'read' | 'failed';
+
 const RECEIPT_RANK: Partial<Record<SendIntentState, number>> = {
   accepted: 0,
   delivered: 1,
@@ -474,7 +478,17 @@ export class SendLedger {
     runMigrations(db, 'memory.send_ledger', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'interactive-consumption', up: () =>
-        addColumnIfMissing(db, 'send_intents', 'interactive_consumed_at', 'interactive_consumed_at INTEGER') }
+        addColumnIfMissing(db, 'send_intents', 'interactive_consumed_at', 'interactive_consumed_at INTEGER') },
+      // #210: receipts that arrive before the acceptance that names their native id wait here.
+      { version: 3, name: 'receipt-buffer', up: () => db.run(`
+        CREATE TABLE IF NOT EXISTS send_receipt_buffer (
+          chat_id TEXT NOT NULL,
+          native_message_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          received_at INTEGER NOT NULL,
+          PRIMARY KEY (chat_id, native_message_id, status)
+        )
+      `) }
     ]);
   }
 
@@ -1426,7 +1440,10 @@ export class SendLedger {
         logEvent('warn', 'draft_outcome_record_failed', { intent: intent.id, error: err instanceof Error ? err.message : 'unknown' });
       }
     }
-    return intent;
+    if (intent?.state !== 'accepted') return intent;
+    // #210: a receipt may have arrived before this acceptance named the native id.
+    this.atomic(() => this.applyBufferedReceipts(intent.id, now));
+    return this.getIntent(intent.id);
   }
 
   /**
@@ -1569,7 +1586,10 @@ export class SendLedger {
         SELECT * FROM send_intents WHERE chat_id=? AND native_message_id=?
         ORDER BY created_at DESC LIMIT 1
       `).get(chatId, nativeMessageId);
-      if (!row) return undefined;
+      if (!row) {
+        this.bufferReceipt(chatId, nativeMessageId, 'failed', now);
+        return undefined;
+      }
       const intent = this.rowToIntent(row);
       if (intent.state !== 'accepted' && intent.state !== 'delivered') return undefined;
       const updated = this.db.prepare(
@@ -1582,12 +1602,17 @@ export class SendLedger {
   }
 
   advanceReceipt(chatId: string, nativeMessageId: string, status: 'sent' | 'delivered' | 'read', now = Date.now()): SendIntent | undefined {
+    if (!chatId || !nativeMessageId) return undefined;
     return this.atomic(() => {
       const row = this.db.prepare(`
         SELECT * FROM send_intents WHERE chat_id=? AND native_message_id=?
         ORDER BY created_at DESC LIMIT 1
       `).get(chatId, nativeMessageId);
-      if (!row) return undefined;
+      if (!row) {
+        // #210: the receipt beat the acceptance that records this native id. Keep it until then.
+        if (status !== 'sent') this.bufferReceipt(chatId, nativeMessageId, status, now);
+        return undefined;
+      }
       const intent = this.rowToIntent(row);
       const next = status === 'sent' ? 'accepted' : status;
       const beforeRank = RECEIPT_RANK[intent.state];
@@ -1597,6 +1622,67 @@ export class SendLedger {
       this.event(intent.id, intent.state, next, 'whatsapp_receipt', now);
       return this.getIntent(intent.id);
     });
+  }
+
+  /** #210: a receipt with no matching intent yet; the first copy of each status is kept. */
+  private bufferReceipt(chatId: string, nativeMessageId: string, status: BufferedReceiptStatus, now: number): void {
+    this.db.prepare(`
+      INSERT OR IGNORE INTO send_receipt_buffer (chat_id, native_message_id, status, received_at)
+      VALUES (?, ?, ?, ?)
+    `).run(chatId, nativeMessageId, status, now);
+  }
+
+  /**
+   * #210: apply receipts that arrived before acceptance. Read outranks a provider failure (a read
+   * message reached the customer), a failure outranks delivered, and nothing ever re-queues a send.
+   * Runs inside the caller's transaction.
+   */
+  private applyBufferedReceipts(intentId: string, now: number): void {
+    const intent = this.getIntent(intentId);
+    if (!intent?.nativeMessageId) return;
+    const rows = this.db.prepare(`
+      SELECT status FROM send_receipt_buffer WHERE chat_id=? AND native_message_id=?
+    `).all(intent.chatId, intent.nativeMessageId);
+    if (rows.length === 0) return;
+    const statuses = new Set(rows.map((row) => readText(readRow(row), 'status')));
+    this.db.prepare('DELETE FROM send_receipt_buffer WHERE chat_id=? AND native_message_id=?')
+      .run(intent.chatId, intent.nativeMessageId);
+    const target: SendIntentState | undefined = statuses.has('read') ? 'read'
+      : statuses.has('failed') ? 'failed'
+      : statuses.has('delivered') ? 'delivered'
+      : undefined;
+    if (!target) return;
+    const beforeRank = RECEIPT_RANK[intent.state];
+    if (beforeRank === undefined) return;
+    if (target !== 'failed' && (RECEIPT_RANK[target] ?? -1) <= beforeRank) return;
+    if (target === 'failed' && intent.state === 'read') return;
+    this.db.prepare('UPDATE send_intents SET state=?, updated_at=? WHERE id=?').run(target, now, intent.id);
+    this.event(intent.id, intent.state, target, target === 'failed' ? 'provider_delivery_failed_buffered' : 'whatsapp_receipt_buffered', now);
+  }
+
+  /**
+   * #210 repair sweep: buffered receipts whose intent has since recorded its native id are applied
+   * (covers an acceptance written by a path that did not drain the buffer); receipts older than
+   * `maxAgeMs` that still match nothing are dropped. Returns what it did.
+   */
+  repairReceiptBuffer(now = Date.now(), maxAgeMs = RECEIPT_BUFFER_MAX_AGE_MS): { applied: number; expired: number } {
+    return this.atomic(() => {
+      const pending = this.db.prepare(`
+        SELECT DISTINCT b.chat_id, b.native_message_id, i.id AS intent_id
+        FROM send_receipt_buffer b
+        JOIN send_intents i ON i.chat_id = b.chat_id AND i.native_message_id = b.native_message_id
+        LIMIT 500
+      `).all();
+      for (const row of pending) this.applyBufferedReceipts(readText(readRow(row), 'intent_id'), now);
+      const expired = this.db.prepare('DELETE FROM send_receipt_buffer WHERE received_at < ?').run(now - maxAgeMs).changes;
+      return { applied: pending.length, expired };
+    });
+  }
+
+  /** #210: receipts still waiting for their acceptance, for the inspector and tests. */
+  bufferedReceiptCount(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM send_receipt_buffer').get();
+    return row === null ? 0 : readNumber(readRow(row), 'n');
   }
 
   /**

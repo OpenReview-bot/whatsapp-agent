@@ -71,7 +71,7 @@ describe('PostgreSQL migration contract', () => {
       historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
       historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
       for (const name of [
-        'send_intent_events', 'send_attempts', 'send_intents',
+        'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
         'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
         'learning_states', 'learning_reflections',
         'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -147,7 +147,7 @@ describe('PostgreSQL migration contract', () => {
       store.close();
       const db = new Database(join(root, 'fable_whatsapp.db'));
       for (const name of [
-        'send_intent_events', 'send_attempts', 'send_intents',
+        'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
         'learning_states', 'learning_reflections'
       ]) db.run(`DROP TABLE ${name}`);
       db.close();
@@ -219,7 +219,7 @@ describe('PostgreSQL migration contract', () => {
       const store = new SqliteStore({ dbPath: join(root, 'fable_whatsapp.db') });
       store.close();
       const db = new Database(join(root, 'fable_whatsapp.db'));
-      for (const name of ['send_intent_events', 'send_attempts', 'send_intents']) {
+      for (const name of ['send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents']) {
         db.run(`DROP TABLE ${name}`);
       }
       db.close();
@@ -400,7 +400,7 @@ test('offline import carries the call log so call history survives cutover (#500
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -446,7 +446,7 @@ test('offline import carries the verification cache so proven verdicts survive c
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -488,7 +488,7 @@ test('a pre-#493 source without a verification cache imports as empty, but a rec
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -549,7 +549,7 @@ test('offline import carries Chatwoot bridge state so mirror mappings survive cu
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -635,7 +635,7 @@ test('offline import carries the agenda so bookings survive cutover (#461)', asy
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -681,7 +681,7 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -729,7 +729,7 @@ test('offline import carries the edit/delete audit trail so corrections survive 
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -778,7 +778,7 @@ test('offline import carries the outbound budget so windows and pause survive cu
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -822,7 +822,7 @@ test('a pre-#495 source without the audit table imports as empty, but version 8 
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -863,7 +863,7 @@ test('a pre-#625 source without dossier provenance imports as empty, but a recor
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -914,7 +914,7 @@ test('offline import carries Status posts and view receipts so history survives 
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -972,7 +972,7 @@ test('offline import carries native polls, votes and poll drafts so tallies surv
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -1018,7 +1018,7 @@ test('offline import carries label links so label identity survives cutover (#50
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -1061,7 +1061,7 @@ test('a pre-#257 source without outbound tables imports as empty, but a recorded
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -1104,7 +1104,7 @@ test('a pre-#499 source without Status tables imports as empty, but a recorded v
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -1147,7 +1147,7 @@ test('a pre-#497 source without poll tables imports as empty, but a recorded ver
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
@@ -1190,7 +1190,7 @@ test('a pre-#502 source without label links imports as empty, but crm v4 without
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
     historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
     for (const name of [
-      'send_intent_events', 'send_attempts', 'send_intents',
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',

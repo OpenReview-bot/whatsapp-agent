@@ -4,7 +4,7 @@
  * operation across two active databases, so fail before creating either one.
  */
 export const POST_S01_UNMIGRATED_TABLES = Object.freeze([
-  'send_intents', 'send_attempts', 'send_intent_events'
+  'send_intents', 'send_attempts', 'send_intent_events', 'send_receipt_buffer'
 ] as const);
 
 export function resolveRuntimeDatastore(
