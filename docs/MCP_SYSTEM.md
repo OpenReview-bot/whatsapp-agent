@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 180 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 201 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -22,7 +22,7 @@ Outbound connections to operator-configured external MCP servers pass four bound
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (60 tools)
+### Core Messaging, Connection & System (70 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -88,6 +88,16 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_get_conversation_lifecycle` | Lifecycle state and audit trail (status changes, assignments, reopens, first inbound/response) for one conversation. | **chatId***, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_chat_style` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. | **chatId***, **style*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_toggle_automation` | Enable or disable a CRM automation rule by id. | **id***, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_close_poll` | Close a poll now: the tally freezes, poll.closed fires, and later votes are never counted. | **chatId***, **pollMessageId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_contact_verification` | The cached onWhatsApp verdict for one contact (status on_whatsapp or not_on_whatsapp, source, checked/expiry times, captured LID, failure streak) without triggering a live check. A null record means the number was never verified. | chatId, phone | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_outbound_health` | Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_poll_results` | Read a poll's live results: per-option tallies with voters, total voters, lifecycle state (open/closed/expired), and undecryptable/invalid vote counts. | **chatId***, **pollMessageId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_verification_stats` | OnWhatsApp verification cache health: whether the transport supports registration checks (Baileys yes, Meta Cloud no), whether the gate is enabled, cached verdict counts (on WhatsApp / not on WhatsApp / fresh / stale / with captured LID), and runtime counters (live checks, batches, cache hits, unknowns, probe failures, circuit-breaker state). | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_verification_records` | List cached onWhatsApp verification records (newest checks first), optionally filtered by status (on_whatsapp / not_on_whatsapp) or to stale entries only. Page with limit (1-200, default 50) and offset. | status, staleOnly, limit, offset | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_pause_outbound` | Pause agent-initiated (proactive) sends on the Baileys number. Customer replies keep flowing; held initiated sends resume when outbound is resumed. Returns the updated number health. | — | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_recheck_whatsapp_number` | Run one live onWhatsApp registration check for a number, bypassing the cache (still rate-guarded and batched). Returns on_whatsapp, not_on_whatsapp, or unknown when the check itself failed — unknown never blocks sends. Use before a first send or broadcast to a number whose verdict is stale or missing. | chatId, phone | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_resume_outbound` | Resume agent-initiated sends on the Baileys number after a manual or automatic pause, and dispatch held sends that are due. Returns the updated number health. | — | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_send_poll` | Send a native WhatsApp poll (Baileys transport; Meta Cloud has no poll message type). Votes are decrypted and aggregated durably; read them with whatsapp_get_poll_results. Applied votes emit poll.voted and can fire poll_vote automations. | **chatId***, **poll***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Chat Threads, Media & History (17 tools)
 
@@ -140,7 +150,7 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_backfill_claim_traces` | Run one bounded batch of the historical claim-gate backfill: joins draft-held gate verdicts to sent replies only where pairing is provable (exact replyToId, exact sent-text match, or single-pending order); ambiguous pairs are refused and counted. Dry-run by default; set dryRun false with confirm true to write. Resume with the returned nextCursor. | dryRun, confirm, batchSize, cursor | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_claim_backfill_status` | Historical claim-gate backfill audit: the run ledger plus a live pending scan (paired / ambiguous / unpaired / already-present counts). Writes nothing. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### CRM Contacts, Tags, Notes & Webhooks (22 tools)
+### CRM Contacts, Tags, Notes & Webhooks (25 tools)
 
 Contact management, custom fields, interaction notes, CRM tags, API keys, and outbound webhooks.
 
@@ -168,8 +178,11 @@ Contact management, custom fields, interaction notes, CRM tags, API keys, and ou
 | `whatsapp_render_quick_reply` | Render a CRM quick-reply template with contact/custom variables without sending it. | **id***, chatId, variables | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_stage` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). | **chatId***, **stage*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_quick_reply` | Update an existing CRM quick-reply template. | **id***, shortcut, title, body, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_label_sync_status` | Report WhatsApp label ↔ CRM tag sync state: transport support, labels with their linked tags and member counts, last reconcile summary, and recent conflicts the policy refused to guess at. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reconcile_labels` | Run the two-way WhatsApp label ↔ CRM tag reconciliation (pull phone labels into tags, push CRM tags onto labels; CRM wins renames, associations union). Pass dryRun to preview both directions without writing. | dryRun, direction | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_rename_tag` | Rename a CRM tag in place (contact associations keep the tag). The linked WhatsApp label follows the new name (CRM wins on rename). Renaming onto another tag name fails instead of merging. | **tagId***, **name*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Broadcast Campaigns & Schedules (8 tools)
+### Broadcast Campaigns & Schedules (16 tools)
 
 Broadcast campaign creation, recipient targeting, rate-limited dispatch, and execution controls.
 
@@ -183,6 +196,14 @@ Broadcast campaign creation, recipient targeting, rate-limited dispatch, and exe
 | `whatsapp_preview_broadcast_audience` | Preview matching recipients for a broadcast audience filter or natural-language audience prompt. | filter, audiencePrompt | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_sync_meta_templates` | Sync Meta message templates and their approval lifecycle from the WhatsApp Business Account. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_tick_broadcast_followups` | Run a follow-up check tick for active broadcast campaigns. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_cancel` | Cancel a scheduled WhatsApp Status post before it posts. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_create` | Create a WhatsApp Status post (text, image, or video) for a contact segment, now or scheduled. Baileys only; Meta Cloud has no Status endpoint. | **kind***, **text***, mediaUrl, backgroundColor, font, audienceFilter, scheduledAt | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_delete` | Delete a live WhatsApp Status post (a still-scheduled post is cancelled instead). | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_get` | Get one WhatsApp Status post with delivery/view stats and per-viewer receipts. | **id*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_list` | List WhatsApp Status posts with lifecycle state and delivery/view stats. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_preview_audience` | Preview the segment a Status post would reach (opted-out contacts are always excluded). | filter | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_repost` | Repost a Status post whose dispatch outcome is uncertain, as a fresh revision. | **id***, scheduledAt | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_status_reschedule` | Move a scheduled WhatsApp Status post to a new time. | **id***, **scheduledAt*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Hierarchical Context & Memory Folds (7 tools)
 
@@ -290,9 +311,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (89 tools): returns data, no side effects. Results pass through the framing serializer.
-- **exfil** (16 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`.
-- **mutate** (75 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **read** (98 tools): returns data, no side effects. Results pass through the framing serializer.
+- **exfil** (19 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_status_create`, `whatsapp_status_repost`.
+- **mutate** (84 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

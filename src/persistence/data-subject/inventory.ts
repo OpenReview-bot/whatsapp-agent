@@ -167,6 +167,19 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   },
   // #625: dossier fact audit rows track one contact's fact lifecycle (ids/reasons only).
   dossier_fact_audit: { kind: 'contact', columns: cols('chat_id') },
+  // #257: outbound budget rows name the contact a send went to (events,
+  // signals, reply evidence); account/pause/refusal rows carry no contact id.
+  outbound_accounts: none('Paired-number first-seen anchor for warm-up age; account key only'),
+  outbound_events: { kind: 'contact', columns: cols('chat_id') },
+  outbound_signals: { kind: 'contact', columns: cols('chat_id') },
+  outbound_inbound_replies: { kind: 'contact', columns: cols('chat_id') },
+  outbound_pause: none('Number-level proactive-send pause state; no contact identifiers'),
+  outbound_refusals: none('Budget hold bookkeeping keyed by send intent; the text lives on the send intent'),
+  // #493: verification rows name the contact by number, chat id, and captured LID.
+  whatsapp_verification: { kind: 'contact', columns: [...cols('chat_id', 'lid_jid'), phone('phone_digits')] },
+  // #497: poll definitions name their chat and creator; votes name each voter.
+  polls: { kind: 'contact', columns: cols('chat_id', 'creator_jid') },
+  poll_votes: { kind: 'contact', columns: cols('chat_id', 'voter_jid') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
@@ -226,12 +239,16 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     reason: 'an opt-out must outlive the erasure, or the next campaign would message the contact again',
   },
   broadcast_campaigns: none('campaign settings'),
+  status_posts: none('status post content and segment settings'),
+  status_post_views: { kind: 'contact', columns: cols('viewer_jid') },
   meta_templates: none('Meta template approval statuses'),
   meta_template_sync_state: none('template sync bookkeeping'),
   crm_api_keys: none('API keys'),
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),
   crm_tags: none('tag names'),
+  // #502: label↔tag link rows hold label ids, tag ids, and names — no chat id.
+  crm_label_links: none('WhatsApp label to CRM tag links; label and tag names, no chat id'),
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   crm_webhook_endpoints: none('webhook settings'),

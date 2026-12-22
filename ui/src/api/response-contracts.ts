@@ -1,5 +1,6 @@
 import type { InteractivePayload, MessageSearchHit } from './types';
 import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import { isPollPayload, isPollSnapshot } from '../../../src/domain/poll-message';
 
 export type ResponseContract<T> = (value: unknown) => value is T;
 
@@ -208,14 +209,14 @@ const mediaAffordance = fields({
 
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
-  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
   mediaUrl: optionalString, mediaAffordance: optional(mediaAffordance), transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
-  nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace), claimGate: optional(claimGateTrace),
+  nativeChoice: optional(isNativeChoiceReceipt), poll: optional(isPollSnapshot), ruleTrace: optional(ruleTrace), claimGate: optional(claimGateTrace),
 });
 
 // #578: search hits nest a context window of hits, so the contract is recursive.
@@ -225,9 +226,9 @@ const messageSearchHit: ResponseContract<MessageSearchHit> = fields({
   nameSource: oneOf('owner', 'dossier', 'chat', 'push_name', 'phone', 'jid'),
   provenance: fields({ origin: oneOf('customer', 'owner', 'agent', 'system'), chatId: string, messageId: string }),
   timestamp: string, timestampMs: number, isFromMe: boolean,
-  type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+  type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
   text: string, transcription: optionalString, mediaAvailable: boolean,
-  media: optional(fields({ kind: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'), messageId: string, chatId: string })),
+  media: optional(fields({ kind: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'), messageId: string, chatId: string })),
   quotedMessageId: optionalString, reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')),
   edited: boolean, deleted: boolean, historical: boolean,
@@ -277,6 +278,7 @@ const draftHold = fields({
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
+  poll: optional(isPollPayload),
   modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
 });
 const pendingToolCall = fields({
@@ -289,7 +291,7 @@ const agentDraft = fields({
   status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
   expiresAt: optionalNumber, hold: optional(draftHold),
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
-  interactive: optional(interactivePayload),
+  interactive: optional(interactivePayload), poll: optional(isPollPayload),
 });
 const dossierFactRecord = fields({
   id: string, text: string, sourceMessageIds: strings,
@@ -315,7 +317,15 @@ const persona = fields({
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
   linkPreviews: optional(boolean),
-  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
+  replyDelayMinSeconds: optionalNumber, replyDelayMaxSeconds: optionalNumber,
+  presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')),
+  outboundGateEnabled: optional(boolean), outboundPerMinute: optionalNumber, outboundPerHour: optionalNumber,
+  outboundPerDay: optionalNumber, outboundWarmupEnabled: optional(boolean), outboundWarmupDays: optionalNumber,
+  outboundWarmupStartPercent: optionalNumber, outboundAllowColdOutreach: optional(boolean),
+  outboundAutoPauseEnabled: optional(boolean), outboundOptOutSpikeThreshold: optionalNumber,
+  outboundDisconnectThreshold: optionalNumber, outboundLowReplyMinSample: optionalNumber,
+  outboundLowReplyRatePercent: optionalNumber,
+  whatsappVerificationEnabled: optional(boolean), whatsappVerificationPositiveTtlDays: optionalNumber, whatsappVerificationNegativeTtlDays: optionalNumber,  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
   version: number, defaultAction: string, minConfidence: number,
@@ -409,6 +419,22 @@ const broadcastRecipient = fields({
   transportUsed: optional(oneOf('baileys', 'meta-cloud')), personalizedText: string, followUpCount: number,
   status: oneOf('draft', 'approved', 'queued', 'sent', 'delivered', 'read', 'replied', 'followed_up', 'skipped', 'failed', 'opted_out'),
   error: optionalString, richContent: optional(broadcastContent), sentAt: optionalNumber, deliveredAt: optionalNumber, readAt: optionalNumber, repliedAt: optionalNumber,
+});
+const statusPostStats = fields({
+  postId: string, audienceCount: number, delivered: number, viewed: number, viewRate: number,
+});
+const statusPost = fields({
+  id: string, kind: oneOf('text', 'image', 'video'), text: string,
+  mediaUrl: optionalString, backgroundColor: optionalString, font: optionalNumber,
+  audienceFilter: record,
+  status: oneOf('scheduled', 'posting', 'posted', 'expired', 'cancelled', 'deleted', 'failed', 'uncertain'),
+  scheduledAt: number, postedAt: optionalNumber, expiresAt: optionalNumber,
+  nativeMessageId: optionalString, audienceCount: optionalNumber, failureReason: optionalString,
+  revision: number, createdBy: oneOf('owner', 'agent'), createdAt: number, updatedAt: number,
+  stats: statusPostStats,
+});
+const statusPostView = fields({
+  postId: string, viewerJid: string, deliveredAt: optionalNumber, viewedAt: optionalNumber,
 });
 const eligibleBroadcastContact = fields({
   chatId: string, name: string, phoneNumber: optionalString, stage: string, messageCount: number, lastMessageAtMs: optionalNumber, nameSource: optional(oneOf("inferred_from_chat","contact","unknown")), nameConfidence: optionalNumber, lastSnippet: optionalString,
@@ -511,6 +537,30 @@ const shadowScope = fields({
   frontier: array(shadowCandidate),
 });
 
+
+// #497: native poll results carry voter JIDs for the owner surfaces; the
+// message snapshot (chatMessage.poll) stays tally-only.
+const pollOptionTally = fields({ index: number, name: string, votes: number, voters: strings });
+const pollResults = fields({
+  pollMessageId: string, chatId: string, question: string, options: array(pollOptionTally),
+  selectableCount: number, state: oneOf('open', 'closed', 'expired'), totalVoters: number,
+  createdAt: number, expiresAt: optionalNumber, closedAt: optionalNumber,
+  undecryptableVotes: number, invalidVotes: number,
+});
+const pollSendShape = fields({
+  success: boolean,
+  state: oneOf('queued', 'attempting', 'accepted', 'delivered', 'read', 'uncertain', 'failed', 'superseded'),
+  intentId: string,
+  message: optional(chatMessage),
+  pollMessageId: optionalString,
+  needsReconciliation: boolean,
+});
+const sendPoll: ResponseContract<ContractOutput<typeof pollSendShape>> = (
+  value,
+): value is ContractOutput<typeof pollSendShape> => pollSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
 export const responseContracts = {
   promptVersions: fields({
     scopeId: string,
@@ -807,6 +857,20 @@ export const responseContracts = {
     })),
     pendingCount: number,
   }),
+  outboundHealth: fields({
+    outbound: fields({
+      accountKey: string, enabled: boolean, metaTierManagedExternally: boolean, paused: boolean,
+      pauseReason: optional(oneOf('manual', 'opt_out_spike', 'disconnect_spike', 'restriction', 'low_reply_rate')),
+      pausedAt: optionalNumber, accountAgeDays: number, warmupDay: number, warmupFraction: number,
+      effectivePerMinute: number, effectivePerHour: number, effectivePerDay: number,
+      usedMinute: number, usedHour: number, usedDay: number, repliesDay: number,
+      remainingMinute: number, remainingHour: number, remainingDay: number,
+      lastRefusal: optional(fields({
+        reason: string, window: optional(oneOf('minute', 'hour', 'day')), at: number,
+      })),
+      heldCount: number,
+    }),
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),
@@ -819,6 +883,29 @@ export const responseContracts = {
       fallbackReason: optionalString, fallbackIntentId: optionalString, fallbackAt: optionalNumber,
     })),
     total: number, limit: number, offset: number,
+  }),
+  verificationStats: fields({
+    supported: boolean, enabled: boolean,
+    liveChecks: number, liveBatches: number, cacheHits: number, cacheMisses: number,
+    unknowns: number, probeFailures: number, circuitOpen: boolean,
+    store: fields({
+      total: number, onWhatsapp: number, notOnWhatsapp: number,
+      fresh: number, stale: number, withLid: number,
+    }),
+    recent: array(fields({
+      chatId: string, phoneDigits: string,
+      status: oneOf('on_whatsapp', 'not_on_whatsapp'), source: string,
+      lidJid: optionalString, checkedAt: number, expiresAt: number,
+    })),
+  }),
+  verificationRecheck: fields({
+    supported: boolean,
+    decision: fields({
+      chatId: string, phoneDigits: optionalString,
+      status: oneOf('on_whatsapp', 'not_on_whatsapp', 'unknown'), source: string,
+      lidJid: optionalString, checkedAt: optionalNumber, expiresAt: optionalNumber,
+      previousStatus: optionalString,
+    }),
   }),
   conversationLifecycle: fields({
     chat: chatSummary,
@@ -850,6 +937,10 @@ export const responseContracts = {
     download: fields({ path: string, expiresAt: number }),
   }),
   sendInteractive,
+  sendPoll,
+  pollResults: fields({ poll: pollResults }),
+  polls: fields({ polls: array(pollResults) }),
+  closePoll: fields({ poll: pollResults, alreadyClosed: boolean }),
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),
@@ -904,4 +995,8 @@ export const responseContracts = {
   broadcastDetails: fields({ campaign: broadcastCampaign, recipients: array(broadcastRecipient) }),
   broadcastRecipient: fields({ recipient: broadcastRecipient }),
   broadcastCampaign: fields({ campaign: broadcastCampaign }),
+  statusPosts: fields({ posts: array(statusPost) }),
+  statusPost: fields({ post: statusPost }),
+  statusPostDetails: fields({ post: statusPost, views: array(statusPostView) }),
+  statusAudience: fields({ count: number, contacts: array(eligibleBroadcastContact) }),
 };

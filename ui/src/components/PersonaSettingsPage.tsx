@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
-import type { CallRecord, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
+import type { CallRecord, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, VerificationDecisionView, VerificationStats, WorkspaceStats } from '../api/types';
 import { SUPPORTED_GEMINI_MODELS } from '../api/types';
 import { api } from '../api/client';
 import { Gemini, Google, ModelIcon } from '@lobehub/icons';
@@ -14,6 +14,7 @@ import { EvolutionPanel } from './EvolutionPanel';
 import { FastDecisionPanel } from './FastDecisionPanel';
 import { PromptVersionsPanel } from './PromptVersionsPanel';
 import { CalibrationPanel } from './CalibrationPanel';
+import { OutboundHealthPanel } from './OutboundHealthPanel';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
@@ -223,6 +224,10 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   const [showPresets, setShowPresets] = useState(false);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
   const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
+  const [verificationStats, setVerificationStats] = useState<VerificationStats | null>(null);
+  const [recheckPhone, setRecheckPhone] = useState('');
+  const [recheckBusy, setRecheckBusy] = useState(false);
+  const [recheckResult, setRecheckResult] = useState<VerificationDecisionView | null>(null);
   const [statsLoading, setStatsLoading] = useState(active === 'data');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -258,6 +263,35 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
     }
   };
 
+  const fetchVerification = async () => {
+    try {
+      setVerificationStats(await api.getVerificationStats());
+    } catch {
+      setFeedbackNotice({type:'error',message:tr('تعذر تحميل حالة التحقق من الأرقام','Could not load number verification status')});
+    }
+  };
+
+  const runRecheck = async () => {
+    const phone = recheckPhone.trim();
+    if (!phone || recheckBusy) return;
+    setRecheckBusy(true);
+    try {
+      const data = await api.recheckVerification(phone);
+      setRecheckResult(data.decision);
+      await fetchVerification();
+    } catch {
+      setFeedbackNotice({type:'error',message:tr('تعذر إعادة فحص الرقم','Could not recheck the number')});
+    } finally {
+      setRecheckBusy(false);
+    }
+  };
+
+  const verificationStatusLabel = (status: string): string => {
+    if (status === 'on_whatsapp') return tr('على واتساب', 'On WhatsApp');
+    if (status === 'not_on_whatsapp') return tr('مش على واتساب', 'Not on WhatsApp');
+    return tr('غير معروف', 'Unknown');
+  };
+
   const callStatusLabel = (call: CallRecord): string => {
     if (call.status === 'rejected') return call.rejectOutcome === 'rejected_by_agent' ? tr('مرفوضة تلقائياً', 'Auto-rejected') : tr('مرفوضة', 'Rejected');
     if (call.status === 'timeout') return tr('فائتة', 'Missed');
@@ -273,6 +307,12 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
       try {
         const data = await api.listCalls(10);
         if (mounted) setRecentCalls(data.calls);
+      } catch {
+        // The refresh button surfaces load failures; initial load stays quiet.
+      }
+      try {
+        const verification = await api.getVerificationStats();
+        if (mounted) setVerificationStats(verification);
       } catch {
         // The refresh button surfaces load failures; initial load stays quiet.
       }
@@ -593,9 +633,12 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <div className="wa-ps-card-head"><div><h2>{tr('التحكم في الاستجابة', 'Response controls')}</h2><p>{tr('اضبط شروط الرد والتوقيت في المحادثات', 'Fine-tune when and how the agent responds')}</p></div></div>
                     <div className="wa-ps-section-body">
                     <label className="wa-ps-range"><span>{tr('الحد الأدنى للثقة', 'Minimum confidence')}</span><strong dir="ltr">{Math.round(persona.minConfidence * 100)}%</strong><input type="range" min="0" max="1" step="0.01" value={persona.minConfidence} onChange={(event) => setField('minConfidence', Number(event.target.value))} /><small>{tr('يُطبق الحد الأعلى بين هذه القيمة وسياسة الصلاحيات', 'The stricter of this value and the permission policy is applied')}</small></label>
-                    <label className="wa-ps-switch-row" htmlFor="wa-ps-typing-delay" aria-labelledby="wa-ps-typing-delay-label"><span><strong id="wa-ps-typing-delay-label">{tr('محاكاة الكتابة الطبيعية', 'Natural typing delay')}</strong><small>{tr('انتظار قصير قبل إرسال الردود التلقائية', 'Pause briefly before sending automatic replies')}</small></span><input id="wa-ps-typing-delay" type="checkbox" role="switch" aria-checked={persona.simulateTypingDelay} checked={persona.simulateTypingDelay} onChange={(event) => setField('simulateTypingDelay', event.target.checked)} /></label>
+                    <label className="wa-ps-switch-row" htmlFor="wa-ps-typing-delay" aria-labelledby="wa-ps-typing-delay-label"><span><strong id="wa-ps-typing-delay-label">{tr('محاكاة الكتابة الطبيعية', 'Natural typing delay')}</strong><small>{tr('مدة ظهور «بيكتب…» قبل كل رسالة — دي مش مدة الانتظار قبل الرد', 'How long "typing…" shows before each message — not the wait before replying')}</small></span><input id="wa-ps-typing-delay" type="checkbox" role="switch" aria-checked={persona.simulateTypingDelay} checked={persona.simulateTypingDelay} onChange={(event) => setField('simulateTypingDelay', event.target.checked)} /></label>
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-link-previews" aria-labelledby="wa-ps-link-previews-label"><span><strong id="wa-ps-link-previews-label">{tr('معاينة الروابط', 'Link previews')}</strong><small>{tr('إظهار عنوان وصورة الرابط في الرسائل الصادرة', 'Show a link title and image on outbound messages')}</small></span><input id="wa-ps-link-previews" type="checkbox" role="switch" aria-checked={persona.linkPreviews !== false} checked={persona.linkPreviews !== false} onChange={(event) => setField('linkPreviews', event.target.checked)} /></label>
-                    </div>
+                    <label className="wa-ps-field"><span>{tr('الانتظار قبل الرد — الحد الأدنى (ثواني)', 'Wait before replying — minimum (seconds)')}</span><input dir="ltr" type="number" min={0} max={600} step={1} value={persona.replyDelayMinSeconds ?? 0} onChange={(event) => setField('replyDelayMinSeconds', Math.max(0, Math.min(600, Math.trunc(Number(event.target.value) || 0))))} /><small>{tr('المساعد بيستنى مدة عشوائية بين الحد الأدنى والأقصى قبل ما يرد، ووقت التفكير بيتحسب من المدة دي. صفر/صفر = رد فوري زي دلوقتي.', 'The agent waits a random time between the minimum and maximum before replying; thinking time counts toward it. 0/0 means reply immediately, as today.')}</small></label>
+                    <label className="wa-ps-field"><span>{tr('الانتظار قبل الرد — الحد الأقصى (ثواني)', 'Wait before replying — maximum (seconds)')}</span><input dir="ltr" type="number" min={0} max={600} step={1} value={persona.replyDelayMaxSeconds ?? 0} onChange={(event) => setField('replyDelayMaxSeconds', Math.max(0, Math.min(600, Math.trunc(Number(event.target.value) || 0))))} /><small>{(persona.replyDelayMinSeconds ?? 0) > (persona.replyDelayMaxSeconds ?? 0) ? tr('الحد الأدنى أكبر من الأقصى — الحفظ هيترفض لحد ما تصلّح المدى.', 'The minimum exceeds the maximum — saving is rejected until the range is fixed.') : tr('مثال: ١٠–٦٠ يعني الرد ييجي بعد ١٠ ثواني مرة و٤٣ مرة تانية. لو العميل بعت رسالة جديدة أو رديت بنفسك أثناء الانتظار، الرد المتأخر بيتلغي.', 'Example: 10–60 replies after 10s once, 43s another time. If the customer writes again or you reply yourself during the wait, the pending reply is cancelled.')}</small></label>
+                    <label className="wa-ps-switch-row" htmlFor="wa-ps-presence-turns" aria-labelledby="wa-ps-presence-turns-label"><span><strong id="wa-ps-presence-turns-label">{tr('انتظار العميل يخلّص كتابة', 'Wait while the customer types')}</strong><small>{tr('المساعد مبيبدأش يرد والعميل لسه بيكتب، بحد أقصى قصير عشان الرد ميعلقش', 'The agent holds its reply while the customer is typing, within a short cap so replies never stall')}</small></span><input id="wa-ps-presence-turns" type="checkbox" role="switch" aria-checked={persona.presenceAwareTurnTaking !== false} checked={persona.presenceAwareTurnTaking !== false} onChange={(event) => setField('presenceAwareTurnTaking', event.target.checked)} /></label>
+                    <label className="wa-ps-field"><span>{tr('الظهور أونلاين', 'Online presence')}</span><select value={persona.presenceMode ?? 'always_online'} onChange={(event) => setField('presenceMode', event.target.value === 'online_when_replying' ? 'online_when_replying' : 'always_online')}><option value="always_online">{tr('أونلاين دايماً', 'Always online')}</option><option value="online_when_replying">{tr('أونلاين وقت الرد بس', 'Online only while replying')}</option></select><small>{tr('«وقت الرد بس» بيخلي الحساب يبان أوفلاين إلا لحظات إرسال الردود (واتساب العادي بس).', '"Only while replying" keeps the account appearing offline except around sends (Baileys transport only).')}</small></label>                    </div>
                   </section>
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('المكالمات الواردة', 'Incoming calls')}</h2><p>{tr('رفض المكالمات تلقائياً وتحويل المتصل للرسائل، مع سجل مكالمات ظاهر في المحادثة', 'Reject calls automatically and redirect callers to messaging, with a call log in the conversation')}</p></div></div>
@@ -620,7 +663,49 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     </div>
                     </div>
                   </section>
-                </>
+                  <OutboundHealthPanel persona={persona} setField={setField} />
+                  <section className="wa-ps-card">
+                    <div className="wa-ps-card-head"><div><h2>{tr('التحقق من أرقام واتساب', 'WhatsApp number verification')}</h2><p>{tr('نتأكد إن الرقم مسجل على واتساب قبل أول رسالة أو حملة أو استيراد، عشان منضيعش حصص على أرقام مش مسجلة. لو الفحص نفسه فشل، الرسالة بتتبعت عادي.', 'Check a number is registered on WhatsApp before the first send, a broadcast, or an import, so quota is not wasted on unregistered numbers. If the check itself fails, sends proceed.')}</p></div></div>
+                    <div className="wa-ps-section-body">
+                    <label className="wa-ps-switch-row" htmlFor="wa-ps-verification-enabled" aria-labelledby="wa-ps-verification-enabled-label"><span><strong id="wa-ps-verification-enabled-label">{tr('التحقق قبل الإرسال', 'Verify before sending')}</strong><small>{tr('الرقم المؤكد إنه مش على واتساب بيتمنع من أول رسالة وبيتخطى في الحملات مع سبب ظاهر', 'A number proven not on WhatsApp is blocked at first send and skipped in broadcasts with the reason shown')}</small></span><input id="wa-ps-verification-enabled" type="checkbox" role="switch" aria-checked={persona.whatsappVerificationEnabled !== false} checked={persona.whatsappVerificationEnabled !== false} onChange={(event) => setField('whatsappVerificationEnabled', event.target.checked)} /></label>
+                    <label className="wa-ps-field"><span>{tr('صلاحية نتيجة «على واتساب» (أيام)', '“On WhatsApp” verdict lifetime (days)')}</span><input dir="ltr" type="number" min={1} max={365} step={1} value={persona.whatsappVerificationPositiveTtlDays ?? 30} onChange={(event) => setField('whatsappVerificationPositiveTtlDays', Math.max(1, Math.min(365, Math.trunc(Number(event.target.value) || 30))))} /><small>{tr('بعد المدة دي الرقم بيتفحص تاني عند الحاجة. الافتراضي ٣٠ يوم.', 'After this the number is rechecked when needed. Default 30 days.')}</small></label>
+                    <label className="wa-ps-field"><span>{tr('صلاحية نتيجة «مش على واتساب» (أيام)', '“Not on WhatsApp” verdict lifetime (days)')}</span><input dir="ltr" type="number" min={1} max={90} step={1} value={persona.whatsappVerificationNegativeTtlDays ?? 7} onChange={(event) => setField('whatsappVerificationNegativeTtlDays', Math.max(1, Math.min(90, Math.trunc(Number(event.target.value) || 7))))} /><small>{tr('أقصر من الإيجابية لأن الرقم ممكن يتسجل بعدين. الافتراضي ٧ أيام.', 'Shorter than the positive lifetime because a number may register later. Default 7 days.')}</small></label>
+                    <div className="wa-ps-call-log">
+                      <div className="wa-ps-detail-row"><span>{tr('حالة ذاكرة التحقق', 'Verification cache')}</span><button type="button" className="wa-ps-text-action" onClick={() => void fetchVerification()}>{tr('تحديث', 'Refresh')}</button></div>
+                      {verificationStats === null ? (
+                        <p className="wa-ps-call-empty">{tr('جارٍ التحميل…', 'Loading…')}</p>
+                      ) : !verificationStats.supported ? (
+                        <p className="wa-ps-call-empty">{tr('التحقق مش متاح على قناة Meta Cloud: المنصة بتتحقق من الأرقام بنفسها وقت الإرسال ومفيش فحص مسبق.', 'Verification is unavailable on Meta Cloud: the platform validates numbers itself at send time and offers no pre-send check.')}</p>
+                      ) : (
+                        <>
+                          <ul className="wa-ps-call-list">
+                            <li className="wa-ps-call-row"><span>{tr('أرقام على واتساب', 'On WhatsApp')}</span><strong dir="ltr">{verificationStats.store.onWhatsapp}</strong></li>
+                            <li className="wa-ps-call-row"><span>{tr('أرقام مش على واتساب', 'Not on WhatsApp')}</span><strong dir="ltr">{verificationStats.store.notOnWhatsapp}</strong></li>
+                            <li className="wa-ps-call-row"><span>{tr('نتائج سارية / منتهية', 'Fresh / stale verdicts')}</span><strong dir="ltr">{verificationStats.store.fresh} / {verificationStats.store.stale}</strong></li>
+                            <li className="wa-ps-call-row"><span>{tr('فحوصات حية / من الذاكرة', 'Live checks / cache hits')}</span><strong dir="ltr">{verificationStats.liveChecks} / {verificationStats.cacheHits}</strong></li>
+                          </ul>
+                          {verificationStats.recent.length === 0 ? (
+                            <p className="wa-ps-call-empty">{tr('لسه مفيش أرقام اتفحصت', 'No numbers checked yet')}</p>
+                          ) : (
+                            <ul className="wa-ps-call-list">
+                              {verificationStats.recent.map((record) => (
+                                <li key={record.phoneDigits} className="wa-ps-call-row">
+                                  <span dir="auto"><span dir="ltr">+{record.phoneDigits}</span> · {verificationStatusLabel(record.status)}</span>
+                                  <time dir="auto">{new Date(record.checkedAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}</time>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <label className="wa-ps-field"><span>{tr('إعادة فحص رقم', 'Recheck a number')}</span><input dir="ltr" type="tel" value={recheckPhone} onChange={(event) => setRecheckPhone(event.target.value)} placeholder="+201000000000" /><small>{tr('فحص فوري يتجاوز الذاكرة، مفيد لو الرقم لسه مسجل نفسه على واتساب.', 'A live check that bypasses the cache, useful when a number just registered.')}</small></label>
+                    <div className="wa-ps-detail-row">
+                      <span>{recheckResult ? `${verificationStatusLabel(recheckResult.status)}${recheckResult.phoneDigits ? ` · +${recheckResult.phoneDigits}` : ''}` : tr('مفيش نتيجة بعد', 'No result yet')}</span>
+                      <button type="button" className="wa-ps-text-action" disabled={recheckBusy || recheckPhone.trim().length === 0} onClick={() => void runRecheck()}>{tr('افحص دلوقتي', 'Check now')}</button>
+                    </div>
+                    </div>
+                  </section>                </>
               ) : active === 'patches' ? (
                 <FablePatchPanel
                   onPatchApplied={(updated) => {

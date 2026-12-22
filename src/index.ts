@@ -2,7 +2,7 @@ import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
-import { runInboundAutomations } from './crm/inbound-automations';
+import { runInboundAutomations, runPollAutomations } from './crm/inbound-automations';
 import { isRecord } from './domain/sqlite-values';
 import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './agent/automation-standdown';
 import type { AutomationReplyDispatch } from './domain/types';
@@ -26,6 +26,7 @@ import { ProactiveCoordinator } from './agent/proactive-coordinator';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
+import { registerStatusTools } from './agent/status-tools';
 import { registerOperationalHarnessTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
@@ -41,16 +42,22 @@ import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } f
 import { deliverBubbles } from './domain/bubble-delivery';
 import type { DecisionResult } from './agent/turn-coordinator';
 import { planReplyBubbles } from './domain/reply-pacing';
-import { pacingDelays, planPacing } from './domain/pacing-plan';
+import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from './domain/pacing-plan';
+import { PresenceTracker } from './domain/presence-tracker';
+import type { PacingRecord, SendIntentInput } from './domain/send-ledger';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import { prepareMediaForSend, resolveMediaRoots } from './media/media-store';
 import { sharedAudioPrep } from './media/audio-prep';
+import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
+import { createWhatsAppVerificationService, type WhatsAppVerificationService } from './domain/whatsapp-verification';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { validateInteractivePayload } from './domain/interactive-message';
+import { validatePollPayload } from './domain/poll-message';
+import { mapPollVoteHashes } from './domain/poll-vote-crypto';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -67,7 +74,8 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
+  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent, mapOutboundBudgetEvent,
+  mapPollClosed, mapPollVoted,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { HistoryBackfillService } from './domain/history-backfill';
@@ -76,17 +84,21 @@ import { GroupAdminService } from './agent/group-admin-service';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
-import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { WhatsAppSocketClient, type WhatsAppPollVoteEvent, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { BaileysLabelRegistry } from './transport/label-events';
+import { LabelSyncService } from './crm/label-sync-service';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, MetaCloudMediaError, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
-import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
+import { fetchGuardedImage, fetchGuardedStatusVideo, sharedMediaLimiter } from './agent/media-bounds';
 import { createLinkPreviewResolver } from './agent/link-preview';
 import { MediaRetrievalService, resolveMediaReferenceSecret } from './agent/media-retrieval';
 import { MediaRetrievalError } from './domain/media-descriptor';
 import { Readable } from 'node:stream';
+import { StatusService } from './agent/status-service';
+import { supportsFeature, transportCapabilities } from './transport/capabilities';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -255,7 +267,10 @@ export async function createFableWhatsAppAgent(options: {
     customerStateFloor: options.salesCustomerStateFloor ?? process.env.AGENT_SALES_CUSTOMER_STATE_FLOOR === '1',
     customerTurns: (chatId, beforeTimestamp) => memoryStore.getMessages(chatId, 20, beforeTimestamp - 1)
       .filter((m) => !m.isFromMe && m.text.trim().length > 0)
-      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
+      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp })),
+    // #497: the polls.results tool reads the durable poll store.
+    pollResults: (chatId, pollMessageId) => memoryStore.getPollStore().getResults(chatId, pollMessageId),
+    pollList: (chatId, limit) => memoryStore.getPollStore().listPolls(chatId, limit)
   });
   // #463: keep the conversion ledger current for the brand this runtime captures attribution
   // for, then deliver what is due. The sender exists only when the owner's ad-account values
@@ -490,11 +505,18 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   let whatsappClient: WhatsAppSocketClient | undefined;
+  let labelSync: LabelSyncService | undefined;
   const deferredServices: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
     groupAdmin?: GroupAdminService;
+    // #257: assigned once the send service is composed; transport/inbound
+    // closures above that point read it lazily.
+    outboundGate?: OutboundGate;
+    verification?: WhatsAppVerificationService;
+    statusService?: StatusService;
+    labelSync?: LabelSyncService;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -591,9 +613,16 @@ export async function createFableWhatsAppAgent(options: {
 
   // Burst Accumulator: fuses multi-line rapid messages before calling Gemini
   const webhookReplayRef: { current?: WebhookReplayService } = {};
+  // #496: live customer typing state (Baileys presence), consulted by the
+  // burst accumulator and the send path; never persisted.
+  const presenceTracker = new PresenceTracker();
+  const customerTyping = (chatId: string): boolean =>
+    moderatorAgent.getPersona().presenceAwareTurnTaking !== false &&
+    presenceTracker.isTyping(chatId, Date.now());
   const burstAccumulator = new BurstAccumulator({
     windowMs: 2000,
     maxBurstMessages: 6,
+    typingProbe: customerTyping,
     onBurst: async (burst: FusedBurst) => {
       const fusedMsg: ChatMessage = {
         id: burst.lastMessageId,
@@ -610,6 +639,35 @@ export async function createFableWhatsAppAgent(options: {
       };
 
       logEvent('info', 'burst_fused', describeBurst(fusedMsg));
+
+      // #331: admission-time read receipts. The burst is admitted for agent
+      // processing, so the customer's message is marked read now — not only
+      // when a reply happens to go out. Human-mode chats stay unmarked (the
+      // owner has not seen them), and the job ledger makes the mark
+      // idempotent across recovery re-drives. Failures never block the turn.
+      let admissionReadMarkedAt: number | undefined;
+      {
+        const persona = moderatorAgent.getPersona();
+        const mode = memoryStore.getChat(fusedMsg.chatId)?.agentMode;
+        if (persona.readReceipts !== false && (mode === 'autopilot' || mode === 'copilot')) {
+          const jobs = memoryStore.getInboundJobLedger();
+          const jobId = InboundJobLedger.jobIdFor(fusedMsg.chatId, fusedMsg.id);
+          admissionReadMarkedAt = jobs.readMarkedAt(jobId);
+          if (admissionReadMarkedAt === undefined) {
+            try {
+              const marked = metaClient
+                ? await metaClient.markRead(fusedMsg.id)
+                : whatsappClient ? await whatsappClient.markRead(fusedMsg.chatId, fusedMsg.id) : false;
+              if (marked) {
+                admissionReadMarkedAt = Date.now();
+                jobs.markReadMarked(jobId, admissionReadMarkedAt);
+              }
+            } catch (err) {
+              logEvent('warn', 'admission_read_receipt_failed', { error: describeError(err) });
+            }
+          }
+        }
+      }
 
       reflectionWorker?.recordActivity(fusedMsg.chatId, fusedMsg.timestamp);
 
@@ -647,6 +705,24 @@ export async function createFableWhatsAppAgent(options: {
                   chatId: targetChatId,
                   text: payload.body,
                   interactive: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
+            sendPoll: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendPoll({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-poll:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'poll',
+                  chatId: targetChatId,
+                  text: payload.question,
+                  poll: payload,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
                 sse.broadcast('chat_updated', { chatId: targetChatId });
@@ -789,6 +865,30 @@ export async function createFableWhatsAppAgent(options: {
                 return;
               }
 
+              // #508: sample this turn's reply delay once, at admission of the
+              // decision. The clock starts at the burst close and model time
+              // counts toward the sample; 0/0 keeps today's timing. Presence
+              // deferral (#496) rides the same durable timeline on Baileys.
+              const replyPersona = moderatorAgent.getPersona();
+              const sampledDelayMs = sampleReplyDelayMs(
+                replyPersona.replyDelayMinSeconds ?? 0, replyPersona.replyDelayMaxSeconds ?? 0, Math.random
+              );
+              const burstCloseAt = fusedMsg.timestamp;
+              const presenceCapMs = transportMode === 'baileys' && replyPersona.presenceAwareTurnTaking !== false
+                ? PRESENCE_DEFERRAL_CAP_MS : 0;
+              const replyPacing = (deadlineAt: number, thinkMs: number, bubbles: Array<{ typingMs: number; gapMs: number }>): PacingRecord | undefined =>
+                sampledDelayMs > 0 || presenceCapMs > 0 ? {
+                  v: 1,
+                  sampledDelayMs,
+                  burstCloseAt,
+                  deadlineAt,
+                  thinkMs,
+                  bubbles,
+                  ...(admissionReadMarkedAt !== undefined ? { readMarkedAt: admissionReadMarkedAt } : {}),
+                  presenceCapMs,
+                  deferralUsedMs: 0
+                } : undefined;
+
               // #418: an offered prompt goes out as choices (native on Meta,
               // numbered text on Baileys), with the final reply text as its body.
               if (result.decision.interactive) {
@@ -803,6 +903,9 @@ export async function createFableWhatsAppAgent(options: {
                     text: validated.value.body,
                     interactive: validated.value,
                     replyToMessageId: fusedMsg.id,
+                    answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                    ...(sampledDelayMs > 0 ? { notBeforeAt: burstCloseAt + sampledDelayMs } : {}),
+                    pacing: replyPacing(burstCloseAt + sampledDelayMs, Math.max(0, burstCloseAt + sampledDelayMs - Date.now()), [{ typingMs: 0, gapMs: 0 }]),
                     policyRevision: moderatorAgent.getPolicy().version,
                     ...turnPromptStamp
                   });
@@ -815,6 +918,32 @@ export async function createFableWhatsAppAgent(options: {
                 logEvent('warn', 'interactive_prompt_dropped', { reason: 'final reply text broke Meta caps; sending text' });
               }
 
+              // #497: an offered poll goes out as a native poll (Baileys).
+              // Without a poll transport the decision degrades to its text
+              // rendering instead of failing the turn.
+              if (result.decision.poll) {
+                const validated = validatePollPayload({ ...result.decision.poll, question: replyText });
+                if (validated.ok && sendIntents.pollAvailable) {
+                  const pollResult = await sendIntents.sendPoll({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:poll`,
+                    sourceRevision: 1,
+                    actionKind: 'poll',
+                    chatId: fusedMsg.chatId,
+                    text: validated.value.question,
+                    poll: validated.value,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(pollResult.intent.state)) {
+                    logEvent('warn', 'poll_delivery_pending', { state: pollResult.intent.state });
+                  }
+                  sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                  return;
+                }
+                logEvent('warn', 'poll_prompt_dropped', { reason: validated.ok ? 'poll transport unavailable; sending text' : 'final reply text broke poll caps; sending text' });
+              }
+
               // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
               if (result.decision.sendAsVoiceNote && voiceTransportReady) {
                 const voiceResult = await sendIntents.sendVoice({
@@ -825,6 +954,11 @@ export async function createFableWhatsAppAgent(options: {
                   chatId: fusedMsg.chatId,
                   text: replyText,
                   replyToMessageId: fusedMsg.id,
+                  answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                  // The recording indicator runs ~2.5s inside the send, so it
+                  // starts that much before the sampled deadline.
+                  ...(sampledDelayMs > 0 ? { notBeforeAt: Math.max(Date.now(), burstCloseAt + sampledDelayMs - 2500) } : {}),
+                  pacing: replyPacing(burstCloseAt + sampledDelayMs, Math.max(0, burstCloseAt + sampledDelayMs - Date.now()), [{ typingMs: 2500, gapMs: 0 }]),
                   policyRevision: moderatorAgent.getPolicy().version,
                   ...turnPromptStamp
                 });
@@ -836,15 +970,18 @@ export async function createFableWhatsAppAgent(options: {
               }
 
               // Natural multi-bubble human splitting for text replies
-              const replyPersona = moderatorAgent.getPersona();
               const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
               // #331: one timeline for the turn. The model's own time counts toward the think pause, the
               // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
               // ceiling. The customer's message is marked read before the first indicator.
+              // #508: when the owner set a reply-delay range, the sampled delay
+              // is the plan's total budget instead of the latency ceiling.
+              const elapsedMs = Math.max(0, Date.now() - fusedMsg.timestamp);
               const pacing = planPacing({
                 inboundChars: (fusedMsg.text ?? '').length,
                 bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
-                elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+                elapsedSinceBurstMs: elapsedMs,
+                replyDelayMs: sampledDelayMs,
                 settings: {
                   charsPerSecond: replyPersona.charsPerSecond,
                   maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
@@ -853,27 +990,47 @@ export async function createFableWhatsAppAgent(options: {
                 }
               });
               const typingDelays = pacingDelays(bubbles, pacing);
-              logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
+              logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs, sampledDelayMs });
+
+              // #508: the timeline is durable. The first bubble becomes due
+              // when its composing window should start (deadline minus its
+              // typing time); the retry scanner drives it from there, so a
+              // restart during the wait neither loses nor duplicates it.
+              const deadlineAt = burstCloseAt + (sampledDelayMs > 0 ? sampledDelayMs : elapsedMs + pacing.totalMs);
+              const composingStartAt = sampledDelayMs > 0
+                ? Math.max(Date.now(), deadlineAt - (typingDelays[0] ?? 0)) : undefined;
+              const timeline = replyPacing(deadlineAt, pacing.thinkMs, pacing.bubbles);
 
               // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
               // A crash mid-replay resumes from the ledger instead of re-splitting, and the
               // predecessor gate keeps bubbles strictly ordered across retries.
-              const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
-                sourceKind: 'autopilot',
-                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
-                sourceRevision: 1,
-                actionKind: 'text' as const,
-                chatId: fusedMsg.chatId,
-                text: bubble.text,
-                replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-                simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
-                answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                policyRevision: moderatorAgent.getPolicy().version,
-                promptHash: turnPromptStamp.promptHash,
-                promptVersionIds: turnPromptStamp.promptVersionIds
-              })));
+              const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => {
+                const part: SendIntentInput = {
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
+                  sourceRevision: 1,
+                  actionKind: 'text',
+                  chatId: fusedMsg.chatId,
+                  text: bubble.text,
+                  replyToMessageId: i === 0 ? fusedMsg.id : undefined,
+                  simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
+                  answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                  policyRevision: moderatorAgent.getPolicy().version,
+                  promptHash: turnPromptStamp.promptHash,
+                  promptVersionIds: turnPromptStamp.promptVersionIds
+                };
+                if (i === 0 && composingStartAt !== undefined) part.notBeforeAt = composingStartAt;
+                if (i === 0 && timeline) part.pacing = timeline;
+                return part;
+              }));
 
-              const delivery = await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
+              // #508: while the sampled wait is still running, the live turn
+              // hands the batch to the durable scanner instead of blocking
+              // the chat's turn lane; a newer inbound withdraws it there.
+              const delayPending = composingStartAt !== undefined && composingStartAt > Date.now();
+              const delivery = delayPending
+                ? { sent: [] as string[], superseded: [] as string[], stoppedAt: 'reply_delay_scheduled' }
+                : await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
                 dispatch: async (intentId) => {
                   const index = batch.findIndex((part) => part.intent.id === intentId);
                   if (batch[index]?.intent.state === 'queued') {
@@ -886,16 +1043,19 @@ export async function createFableWhatsAppAgent(options: {
                 supersede: (intentId, reason) => memoryStore.getSendLedger().supersede(intentId, reason) !== undefined,
                 onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
               }));
-              const bubblesAccepted = delivery.sent.length === batch.length;
-              if (delivery.stoppedAt) logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt });
+              if (delayPending) {
+                logEvent('info', 'reply_delay_scheduled', { sampledDelayMs, bubbles: batch.length });
+              }
+              if (delivery.stoppedAt && !delayPending) logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt });
 
               // #464: product media follows the text it belongs to — cover photo
               // first, then the owner-approved voice presentation. Each is its
-              // own ledgered send; a media failure never unsends the reply.
-              if (bubblesAccepted && result.decision.mediaAttachments?.length) {
+              // own ledgered send chained after the batch's last bubble
+              // (#508), so it waits out the reply delay with the text and is
+              // withdrawn with it; a media failure never unsends the reply.
+              if (result.decision.mediaAttachments?.length) {
+                const lastBubble = batch[batch.length - 1]?.intent;
                 for (const attachment of result.decision.mediaAttachments) {
-                  if (replyPersona.cancelOnNewMessage !== 'never' && answeredIngress > 0 &&
-                      inboundLedger.latestIngress(fusedMsg.chatId) > answeredIngress) break;
                   try {
                     if (attachment.kind === 'image') {
                       if (!whatsappClient || metaClient) continue;
@@ -908,9 +1068,13 @@ export async function createFableWhatsAppAgent(options: {
                         text: attachment.caption ?? '',
                         mediaUrl: attachment.url,
                         replyToMessageId: fusedMsg.id,
+                        answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                        afterIntentId: lastBubble?.id,
+                        ...(sampledDelayMs > 0 ? { notBeforeAt: deadlineAt } : {}),
+                        pacing: timeline,
                         policyRevision: moderatorAgent.getPolicy().version
                       });
-                      if (imageResult.intent.state !== 'accepted') {
+                      if (!['accepted', 'delivered', 'read', 'queued'].includes(imageResult.intent.state)) {
                         logEvent('warn', 'product_image_delivery_pending', { state: imageResult.intent.state });
                       }
                     } else if (voiceTransportReady) {
@@ -922,9 +1086,13 @@ export async function createFableWhatsAppAgent(options: {
                         chatId: fusedMsg.chatId,
                         text: attachment.text,
                         replyToMessageId: fusedMsg.id,
+                        answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                        afterIntentId: lastBubble?.id,
+                        ...(sampledDelayMs > 0 ? { notBeforeAt: deadlineAt } : {}),
+                        pacing: timeline,
                         policyRevision: moderatorAgent.getPolicy().version
                       });
-                      if (voiceResult.intent.state !== 'accepted') {
+                      if (!['accepted', 'delivered', 'read', 'queued'].includes(voiceResult.intent.state)) {
                         logEvent('warn', 'product_presentation_delivery_pending', { state: voiceResult.intent.state });
                       }
                     }
@@ -1097,6 +1265,8 @@ export async function createFableWhatsAppAgent(options: {
 
     if (!msg.isFromMe && !delivery?.historical && !fromWhatsAppService) {
       deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
+      // #493: a live inbound message proves the number is registered.
+      deferredServices.verification?.recordInbound(msg.chatId);
     }
 
     if (!msg.isFromMe && !fromWhatsAppService && recipientDirectory && brandId) {
@@ -1112,6 +1282,10 @@ export async function createFableWhatsAppAgent(options: {
     // its response job commit together; historical and self traffic is stored
     // without a job, exactly as before.
     let eligible = !msg.isFromMe && !delivery?.historical && !fromWhatsAppService;
+    // #497: an inbound poll is a deterministic surface, not a conversational
+    // turn — it is stored and rendered, and its votes (not the creation)
+    // drive automations. No moderator job is created for it.
+    if (msg.type === 'poll') eligible = false;
     if (eligible && transportMode === 'baileys') {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
@@ -1170,6 +1344,8 @@ export async function createFableWhatsAppAgent(options: {
       // #492: live inbound traffic reaches catalog subscribers; history
       // syncs and replays never re-fire integrator events.
       if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+        // #257: live inbound replies feed the low-reply-rate auto-pause rule.
+        deferredServices.outboundGate?.recordInboundReply(msg.chatId, msg.timestamp);
         const catalogSource: CatalogSource = transportMode === 'meta-cloud' ? 'meta-cloud' : 'baileys';
         emitCatalog({
           event: 'message.received',
@@ -1210,6 +1386,12 @@ export async function createFableWhatsAppAgent(options: {
         if (expired.length > 0) {
           logEvent('info', 'held_drafts_superseded', { chat: hashChatId(msg.chatId), count: expired.length, by: 'owner_message' });
           for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+        }
+        // #508: the owner answered by hand, so a reply still waiting out its
+        // sampled delay (or queued behind one) must never double-send.
+        const cancelled = deferredServices.sendIntents?.cancelPendingAutopilot(msg.chatId, 'owner_manual_send');
+        if (cancelled && cancelled.length > 0) {
+          logEvent('info', 'pending_replies_cancelled', { chat: hashChatId(msg.chatId), count: cancelled.length, by: 'owner_message' });
         }
       }
     }
@@ -1296,6 +1478,144 @@ export async function createFableWhatsAppAgent(options: {
     enabled: () => moderatorAgent.getPersona().linkPreviews !== false,
     transport: transportMode === 'meta-cloud' ? 'meta' : 'baileys',
   });
+  // #497: poll lifecycle — votes become deterministic intent (catalog
+  // event + automations + live tally), never a moderator turn. Expiry is
+  // swept on the same cadence as held drafts; vote-time expiry inside the
+  // store makes a missed tick harmless.
+  const runPollAutomationActions = async (
+    chatId: string,
+    event: 'poll_vote' | 'poll_closed',
+    pollSelection?: Parameters<typeof runPollAutomations>[0]['pollSelection'],
+    pollResults?: Parameters<typeof runPollAutomations>[0]['pollResults'],
+  ): Promise<void> => {
+    const crmStore = memoryStore.getCrmStore();
+    if (!crmStore.listAutomations().some((rule) => rule.enabled)) return;
+    let autoReplyIndex = 0;
+    try {
+      await runPollAutomations({
+        crmStore,
+        memoryStore,
+        // #458 slice 3: poll-driven stage moves feed flywheel stage accounting too.
+        onStageTransition: flywheelStore
+          ? (input) => flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'stage_transition', ...input })
+          : undefined,
+        chatId,
+        event,
+        pollSelection,
+        pollResults,
+        sendText: async (targetChatId, text) => {
+          const sendIntents = deferredServices.sendIntents;
+          if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
+          const replyIdx = ++autoReplyIndex;
+          let dispatch: AutomationReplyDispatch = { disposition: 'unknown', state: 'dispatch_incomplete' };
+          await rateLimiter.enqueue(targetChatId, async () => {
+            const sent = await sendIntents.sendText({
+              sourceKind: 'autopilot',
+              sourceId: `${chatId}:${pollSelection?.pollMessageId ?? pollResults?.pollMessageId ?? 'poll'}:poll-automation:${replyIdx}`,
+              sourceRevision: 1,
+              actionKind: 'text',
+              chatId: targetChatId,
+              text,
+              policyRevision: moderatorAgent.getPolicy().version
+            });
+            dispatch = { disposition: classifySendState(sent.intent.state), intentId: sent.intent.id, state: sent.intent.state };
+            sse.broadcast('chat_updated', { chatId: targetChatId });
+          });
+          return dispatch;
+        },
+        sendPoll: async (targetChatId, payload) => {
+          const sendIntents = deferredServices.sendIntents;
+          if (!sendIntents) return;
+          const replyIdx = ++autoReplyIndex;
+          await rateLimiter.enqueue(targetChatId, async () => {
+            await sendIntents.sendPoll({
+              sourceKind: 'autopilot',
+              sourceId: `${chatId}:${pollSelection?.pollMessageId ?? pollResults?.pollMessageId ?? 'poll'}:poll-automation-poll:${replyIdx}`,
+              sourceRevision: 1,
+              actionKind: 'poll',
+              chatId: targetChatId,
+              text: payload.question,
+              poll: payload,
+              policyRevision: moderatorAgent.getPolicy().version
+            });
+            sse.broadcast('chat_updated', { chatId: targetChatId });
+          });
+        },
+      });
+    } catch (err) {
+      logEvent('warn', 'poll_automation_failed', { error: describeError(err) });
+    }
+  };
+
+  const handlePollVote = (event: WhatsAppPollVoteEvent): void => {
+    try {
+      const pollStore = memoryStore.getPollStore();
+      const context = pollStore.getPollDecryptionContext(event.chatId, event.pollMessageId);
+      if (!context) {
+        // Unknown poll or missing secret: count it when the poll is known,
+        // never invent a tally for a poll we cannot verify.
+        if (pollStore.getResults(event.chatId, event.pollMessageId)) {
+          pollStore.noteUndecryptable(event.chatId, event.pollMessageId);
+        } else {
+          logEvent('warn', 'poll_vote_unknown_poll', { chat: hashChatId(event.chatId) });
+        }
+        return;
+      }
+      const mapping = mapPollVoteHashes(context.options, context.selectableCount, event.selectedHashes);
+      if (!mapping.ok) {
+        pollStore.noteInvalid(event.chatId, event.pollMessageId);
+        logEvent('warn', 'poll_vote_invalid', { reason: mapping.reason });
+        return;
+      }
+      const wasOpen = pollStore.getResults(event.chatId, event.pollMessageId)?.state === 'open';
+      const selection = pollStore.recordVote({
+        chatId: event.chatId,
+        pollMessageId: event.pollMessageId,
+        voterJid: event.voterJid,
+        selectedIndexes: mapping.indexes,
+        votedAtMs: event.votedAtMs,
+        nowMs: Date.now(),
+      });
+      const results = pollStore.getResults(event.chatId, event.pollMessageId);
+      if (results) sse.broadcast('poll_updated', { chatId: event.chatId, pollMessageId: event.pollMessageId, results });
+      if (selection.status === 'applied') {
+        emitCatalog(mapPollVoted(event.chatId, selection), 'baileys');
+        void runPollAutomationActions(event.chatId, 'poll_vote', selection, results);
+      }
+      if (wasOpen && results?.state === 'expired') {
+        emitCatalog(mapPollClosed({
+          chatId: event.chatId, pollMessageId: event.pollMessageId, reason: 'expired',
+          totalVoters: results.totalVoters,
+          tallies: results.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: results.closedAt,
+        }), 'baileys');
+        void runPollAutomationActions(event.chatId, 'poll_closed', undefined, results);
+      }
+    } catch (err) {
+      logEvent('warn', 'poll_vote_handle_failed', { error: describeError(err) });
+    }
+  };
+
+  const expirePolls = () => {
+    try {
+      const expired = memoryStore.getPollStore().expireDue(Date.now());
+      for (const results of expired) {
+        sse.broadcast('poll_updated', { chatId: results.chatId, pollMessageId: results.pollMessageId, results });
+        emitCatalog(mapPollClosed({
+          chatId: results.chatId, pollMessageId: results.pollMessageId, reason: 'expired',
+          totalVoters: results.totalVoters,
+          tallies: results.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: results.closedAt,
+        }), 'baileys');
+        void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
+      }
+    } catch (err) {
+      logEvent('warn', 'poll_expiry_failed', { error: describeError(err) });
+    }
+  };
+  expirePolls();
+  const pollExpiryTimer = setInterval(expirePolls, 60_000);
+  pollExpiryTimer.unref();
 
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
@@ -1311,6 +1631,9 @@ export async function createFableWhatsAppAgent(options: {
     }
     let lastCatalogConnectionKey = '';
     let lastCatalogPairingCredential = '';
+    // #502: the registry exists before the socket so no label event can land
+    // before the sync service is composed; the service adopts it below.
+    const labelRegistry = new BaileysLabelRegistry();
     const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
     sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
@@ -1336,13 +1659,26 @@ export async function createFableWhatsAppAgent(options: {
         emitCatalog(emission, 'baileys');
       }
       if (state.state === 'connected') {
+        // #257: pairing/first connection anchors the warm-up age.
+        memoryStore.getOutboundBudgetStore().noteAccountSeen(BAILEYS_ACCOUNT_KEY, Date.now());
         void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
+        // #502: labels have synced through app-state; run the initial pass.
+        deferredServices.labelSync?.notifyConnected();
+      }
+      // #257: unexpected disconnects and terminal transport failures feed
+      // the auto-pause rules; a deliberate owner disconnect is not a signal.
+      if (state.state === 'disconnected') {
+        deferredServices.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'disconnect' });
+      } else if (state.state === 'failed') {
+        deferredServices.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'restriction' });
       }
     },
     onMessageStatus: ({ chatId, messageId, status, receipt }) => {
       if (status !== 'pending') transportHealth.recordReceipt(Date.now());
       if (status !== 'pending') sendIntents?.receipt(chatId, messageId, status);
       if (status === 'delivered' || status === 'read') broadcastOrchestrator?.onMessageReceipt(messageId, status);
+      // #493: a delivery receipt proves the number is registered.
+      if (status === 'delivered' || status === 'read') deferredServices.verification?.recordReceipt(chatId);
       const persistedStatus = memoryStore.updateMessageStatus(chatId, messageId, status);
       if (persistedStatus) sse.broadcast('message_status', { chatId, messageId, status: persistedStatus });
       // #492: receipts/statuses to catalog subscribers (pending is not a
@@ -1406,6 +1742,61 @@ export async function createFableWhatsAppAgent(options: {
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
     },
+    // #496: presence feeds turn taking and the catalog. Events fire on
+    // transitions only; the tracker itself is never persisted.
+    onPresence: (event) => {
+      const changed = presenceTracker.record(event.chatId, event.presence, Date.now());
+      if (changed) {
+        emitCatalog({
+          event: 'presence.updated',
+          data: {
+            chatId: event.chatId, presence: event.presence,
+            ...(event.lastSeenAt !== undefined ? { lastSeenAt: event.lastSeenAt } : {})
+          }
+        }, 'baileys');
+      }
+    },
+    // #331: read live so a settings change applies without a restart.
+    presenceMode: () => moderatorAgent.getPersona().presenceMode ?? 'always_online',
+    // #499: per-viewer receipts on our own Status posts.
+    onStatusReceipt: (event) => {
+      deferredServices.statusService?.onStatusReceipt(event);
+    },
+    // #497: poll wiring — register creations durably, decrypt votes with
+    // the stored secret, and turn applied votes into deterministic intent.
+    onPollMessage: (event) => {
+      try {
+        memoryStore.getPollStore().registerPoll({
+          chatId: event.chatId,
+          pollMessageId: event.pollMessageId,
+          creatorJid: event.creatorJid,
+          payload: event.payload,
+          ...(event.messageSecret ? { messageSecret: event.messageSecret } : {}),
+          source: 'inbound',
+          createdAt: event.timestampMs,
+        });
+      } catch (err) {
+        logEvent('warn', 'poll_register_failed', { error: describeError(err) });
+      }
+    },
+    onPollVote: handlePollVote,
+    onPollVoteUndecryptable: ({ chatId, pollMessageId }) => {
+      try {
+        memoryStore.getPollStore().noteUndecryptable(chatId, pollMessageId);
+      } catch (err) {
+        logEvent('warn', 'poll_undecryptable_note_failed', { error: describeError(err) });
+      }
+    },
+    pollDecryptionContext: async (chatId, pollMessageId) => {
+      const context = memoryStore.getPollStore().getPollDecryptionContext(chatId, pollMessageId);
+      return context ? { creatorJid: context.creatorJid, secret: context.secret } : null;
+    },
+    onLabelEvent: (event) => {
+      // #502: before the service is composed the registry still records the
+      // event, so the initial reconcile plans against everything the phone sent.
+      if (deferredServices.labelSync) void deferredServices.labelSync.handleLabelEvent(event);
+      else labelRegistry.apply(event);
+    },
     onTeamProviderMessage: event => {
       try {
         participantAuthorization?.accept(event);
@@ -1441,6 +1832,27 @@ export async function createFableWhatsAppAgent(options: {
     }
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
+    // #502: two-way label/tag sync. The writer rides the socket client's
+    // label methods (honest errors when a port lacks them); every CRM tag
+    // write reaches the phone through the store's mutation hook.
+    const labelWriterClient = whatsappClient;
+    const labelSyncService = new LabelSyncService({
+      registry: labelRegistry,
+      writer: {
+        upsertLabel: (label) => labelWriterClient.upsertWhatsAppLabel(label),
+        addChatLabel: (chatId, labelId) => labelWriterClient.addChatLabel(chatId, labelId),
+        removeChatLabel: (chatId, labelId) => labelWriterClient.removeChatLabel(chatId, labelId),
+      },
+      crmStore: memoryStore.getCrmStore(),
+      knownChats: () => new Set(memoryStore.listDossiers().map((dossier) => dossier.chatId)),
+      emitCatalog,
+      publishSse: (event, data) => sse.broadcast(event, data),
+      transport: 'baileys',
+    });
+    labelSync = labelSyncService;
+    deferredServices.labelSync = labelSyncService;
+    memoryStore.getCrmStore().onTagMutation = (mutation) => { void labelSyncService.handleTagMutation(mutation); };
+    labelSyncService.startPeriodic(6 * 60 * 60_000);
     // The CEO and the team can write from a LID chat that carries no phone number; let the
     // transport match those chats to the numbers saved in Settings and the Team tab.
     whatsappClient.setKnownPhonesProvider(() => [
@@ -1650,6 +2062,7 @@ export async function createFableWhatsAppAgent(options: {
       sendIntents.receipt(event.chatId, event.nativeMessageId, event.status);
       if (event.status === 'delivered' || event.status === 'read') {
         broadcastOrchestrator?.onMessageReceipt(event.nativeMessageId, event.status);
+        deferredServices.verification?.recordReceipt(event.chatId);
       }
       const persistedStatus = memoryStore.updateMessageStatus(
         event.chatId, event.nativeMessageId, event.status
@@ -1812,10 +2225,52 @@ export async function createFableWhatsAppAgent(options: {
     };
   };
 
+  // #257: one outbound budget gate shared by the send-intent layer and
+  // broadcasts. Eligibility reads prior inbound history from the store;
+  // template consent counts as opt-in at the intent itself.
+  const outboundGate = new OutboundGate({
+    store: memoryStore.getOutboundBudgetStore(),
+    policy: () => outboundPolicyFromPersona(moderatorAgent.getPersona()),
+    hasPriorInbound: (chatId) => memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+    emitCatalog: (event, data) => emitCatalog(mapOutboundBudgetEvent(event, data), 'baileys'),
+  });
+  deferredServices.outboundGate = outboundGate;
+  // #493: one verification service for the send gate, broadcast/import
+  // preflight, and the operator surfaces. Baileys probes through the
+  // socket's onWhatsApp; Meta Cloud gets no probe (unsupported, honestly
+  // reported). LID pairings land in contact identity as observed aliases
+  // plus a transport-candidate review — a verified merge still needs the
+  // directory's evidence adapters, never this check alone.
+  const verification = createWhatsAppVerificationService({
+    store: memoryStore.getWhatsAppVerificationStore(),
+    ...(whatsappClient && transportMode === 'baileys'
+      ? { probe: { verifyBatch: (digits: readonly string[]) => whatsappClient.verifyOnWhatsApp(digits) } }
+      : {}),
+    getPersona: () => moderatorAgent.getPersona(),
+    hasInboundHistory: (chatId) => memoryStore.hasInboundMessage(chatId),
+    ...(recipientDirectory && brandId ? {
+      captureLid: (phoneJid: string, lidJid: string) => {
+        recipientDirectory.observeAlias({ brandId, jid: phoneJid });
+        recipientDirectory.observeAlias({ brandId, jid: lidJid });
+        const phone = recipientDirectory.resolve({ brandId, jid: phoneJid });
+        const lid = recipientDirectory.resolve({ brandId, jid: lidJid });
+        const alreadyPaired = phone?.verified === true && lid?.verified === true && phone.contactId === lid.contactId;
+        if (!alreadyPaired && !recipientDirectory.hasConflictingProviderPair(brandId, phoneJid, lidJid)) {
+          recipientDirectory.queueReview({ brandId, firstJid: phoneJid, secondJid: lidJid, reason: 'transport_candidate' });
+        }
+      },
+    } : {}),
+    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
+  });
+  deferredServices.verification = verification;
+
   const sendIntents = new SendIntentService({
     memoryStore,
     diagnostics,
+    outboundGate,
+    verification,
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
+    customerTyping,
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
     interactiveTransport: metaClient && recipientDirectory && brandId ? {
@@ -1832,25 +2287,75 @@ export async function createFableWhatsAppAgent(options: {
         return metaClient.sendInteractive({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
       }
     } : undefined,
+    // #497: native polls ride the Baileys socket; Meta-only deployments
+    // leave this unset and poll sends refuse with the capability reason.
+    pollTransport: whatsappClient ? {
+      send: (chatId, payload) => {
+        if (!whatsappClient) throw new Error('WhatsApp client unavailable');
+        return whatsappClient.sendPoll(chatId, payload);
+      }
+    } : undefined,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
+    // #499: Baileys-only status dispatch; absent on Meta Cloud so status
+    // intents fail terminally with the honest adapter reason. The budget
+    // seam wires the #257 gate: admission resolves at network time (a
+    // hold or refusal fails the post with the reason recorded rather
+    // than landing stale), and only a landed post is recorded.
+    statusDispatch: transportMode === 'baileys' && whatsappClient ? {
+      resolveAudience: (postId) => deferredServices.statusService?.resolveAudience(postId)
+        ?? { ok: false, reason: 'status_service_unavailable' },
+      checkBudget: (request) => {
+        const admission = outboundGate.admit({
+          accountKey: request.accountId, intentKey: request.postId,
+          chatId: 'status@broadcast', sendClass: request.classification,
+        });
+        return admission.decision === 'allow' ? { ok: true } : { ok: false, reason: admission.reason };
+      },
+      recordBudget: (request) => {
+        outboundGate.recordDispatch({
+          accountKey: request.accountId, intentKey: request.postId,
+          chatId: 'status@broadcast', sendClass: request.classification,
+        });
+      },
+      prepareMedia: (mediaUrl, kind) => kind === 'image'
+        ? fetchGuardedImage(mediaUrl)
+        : fetchGuardedStatusVideo(mediaUrl),
+      send: (request) => whatsappClient.sendStatusPost({
+        kind: request.kind,
+        text: request.text,
+        ...(request.media ? { media: { bytes: request.media.bytes, mimetype: request.media.mimetype } } : {}),
+        ...(request.backgroundColor !== undefined ? { backgroundColor: request.backgroundColor } : {}),
+        ...(request.font !== undefined ? { font: request.font } : {}),
+        statusJidList: request.statusJidList,
+      }),
+    } : undefined,
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
       : undefined,
     prepareText: async (intent, inboundId) => {
       const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
       const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
+      // #331: the durable timeline records the read mark, so a resume after
+      // admission marking (or an earlier bubble) never marks read twice.
+      const ledger = memoryStore.getSendLedger();
+      const timeline = intent.pacing ?? (intent.batchId ? ledger.batchFirst(intent.id)?.pacing : undefined);
+      const alreadyRead = timeline?.readMarkedAt !== undefined;
       if (metaClient) {
         const startedAt = Date.now();
         // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
         if (readReceipts) {
           if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
-          else if (intent.batchOrdinal === 0) await metaClient.markRead(inboundId);
+          else if (intent.batchOrdinal === 0 && !alreadyRead) await metaClient.markRead(inboundId);
+          if (!alreadyRead && (typingMs > 0 || intent.batchOrdinal === 0)) {
+            ledger.markPacingRead(intent.batchId ? ledger.batchFirst(intent.id)?.id ?? intent.id : intent.id, Date.now());
+          }
         }
         const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
         if (remaining > 0) await Bun.sleep(remaining);
       } else {
-        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
-          await whatsappClient.markRead(intent.chatId, inboundId);
+        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient && !alreadyRead) {
+          const marked = await whatsappClient.markRead(intent.chatId, inboundId);
+          if (marked) ledger.markPacingRead(intent.id, Date.now());
         }
         if (typingMs > 0) await Bun.sleep(typingMs);
       }
@@ -1940,6 +2445,29 @@ export async function createFableWhatsAppAgent(options: {
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
+
+  // #499: WhatsApp Status posting. Constructed on every transport so the
+  // API/MCP surfaces answer honestly; creation is refused where the
+  // capability row says unsupported (Meta Cloud has no Status endpoint).
+  const statusService = new StatusService({
+    store: memoryStore.getStatusStore(),
+    broadcastStore: memoryStore.getBroadcastStore(),
+    ledger: memoryStore.getSendLedger(),
+    delivery: sendIntents,
+    deleteStatus: transportMode === 'baileys' && whatsappClient
+      ? (nativeMessageId) => whatsappClient.deleteStatusPost(nativeMessageId)
+      : undefined,
+    statusSupported: () => supportsFeature(transportCapabilities(transportMode), 'status-posting')
+      && Boolean(whatsappClient),
+    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
+    publish: (event, data) => sse.broadcast(event, data),
+    policyRevision: () => moderatorAgent.getPolicy().version,
+  });
+  deferredServices.statusService = statusService;
+  const statusTickTimer = setInterval(() => {
+    void statusService.tick().catch((err) => logEvent('warn', 'status_tick_failed', { error: describeError(err) }));
+  }, 30_000);
+  statusTickTimer.unref();
 
   // #500: call handling composes the call log, the send ledger, and the
   // transport's reject. Baileys-only: Meta Cloud exposes no call events
@@ -2086,10 +2614,12 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     metaClient,
     resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
+    verification,
     templateStore: memoryStore.getMetaTemplateStore(),
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
     defaultTransport: transportMode,
+    outboundGate,
     publish: (event, data) => sse.broadcast(event, data),
   });
   deferredServices.broadcastOrchestrator = broadcastOrchestrator;
@@ -2097,6 +2627,7 @@ export async function createFableWhatsAppAgent(options: {
     store: broadcastStore,
     orchestrator: broadcastOrchestrator,
   });
+  registerStatusTools(capabilities.registry, brandId || 'default', { service: statusService });
   const broadcastFollowUpTimer = setInterval(() => {
     void broadcastOrchestrator?.tickFollowUps().catch((err) => logEvent('warn', 'broadcast_followup_tick_failed', { error: describeError(err) }));
   }, 60_000);
@@ -2236,13 +2767,18 @@ export async function createFableWhatsAppAgent(options: {
         captureFunnelClick(attributionStore, { brandId: funnelCaptureBrandId, surface, params, capturedAt }),
     } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
+    onPollClosed: (results) => {
+      void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
+    },
     memoryStore,
     whatsappClient,
     historyBackfill,
+    labelSync,
     moderatorAgent,
     dossierReextraction,
     sendIntents,
     groupAdmin,
+    verification,
     diagnostics,
     mediaRetrieval,
     retention: retentionScheduler,
@@ -2304,6 +2840,7 @@ export async function createFableWhatsAppAgent(options: {
     funnelDisabled: !runtimeProfile.funnelEnabled,
     mcpClientManager,
     broadcastOrchestrator,
+    statusService,
     ceoSettings,
     capabilities,
     ...options.teamCoordinatorHost
@@ -2394,6 +2931,7 @@ export async function createFableWhatsAppAgent(options: {
     clearInterval(inboundRecoveryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
+    clearInterval(statusTickTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();
@@ -2435,6 +2973,7 @@ export async function createFableWhatsAppAgent(options: {
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
+    clearInterval(statusTickTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();

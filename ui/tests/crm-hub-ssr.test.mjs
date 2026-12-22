@@ -21,6 +21,13 @@ void test('initial CRM exposes named filters, linked tab panel and loading rathe
   assert.doesNotMatch(html, /No matching contacts/);
   assert.doesNotMatch(html, /201001234567/);
 });
+void test('#502: the label sync tab is offered in both locales', () => {
+  const english = render('en');
+  const arabic = render('ar');
+  assert.match(english, /Label sync/);
+  assert.match(arabic, /مزامنة الملصقات/);
+});
+
 void test('automation action rejects unknown stages and blank values rather than changing a contact to lead', () => {
   assert.equal(typeof crmHelpers.buildAutomationAction, 'function');
   assert.equal(crmHelpers.buildAutomationAction('set_stage', 'typo'), null);

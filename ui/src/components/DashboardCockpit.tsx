@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
+import { BookOpen, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { AppShell } from './layout/AppShell';
 import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
@@ -10,7 +10,6 @@ import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
 import type { AgentDraft, AgentMode, ChatMessage, ConversationStatus, GroupPolicy, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
 import { isRenderableHold } from '../api/draft-hold-guard';
 import { ChatList } from './ChatList';
-import { BrandBrainPage } from './BrandBrainPage';
 import { ChatThread } from './ChatThread';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
@@ -29,10 +28,18 @@ const LazyCrmHubPage = lazy(() =>
   import('./CrmHubPage').then(mod => ({ default: mod.CrmHubPage })),
 );
 
-// The broadcast studio is a separate page: loading it on navigation keeps the
-// cockpit chunk inside the production budget.
+// Full-page surfaces (broadcast studio, brand brain, Status) load on navigation
+// so the cockpit chunk stays inside the production budget.
 const LazyBroadcastPage = lazy(() =>
   import('./BroadcastPage').then(mod => ({ default: mod.BroadcastPage })),
+);
+
+const LazyBrandBrainPage = lazy(() =>
+  import('./BrandBrainPage').then(mod => ({ default: mod.BrandBrainPage })),
+);
+
+const LazyStatusPage = lazy(() =>
+  import('./StatusPage').then(mod => ({ default: mod.StatusPage })),
 );
 
 
@@ -185,11 +192,12 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'team' | 'crm'>(() =>
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm'>(() =>
     typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/crm' ? 'crm' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
+    typeof window !== 'undefined' && window.location.pathname === '/status' ? 'status' :
     typeof window !== 'undefined' && (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats'
   );
   const [inspectorView, setInspectorView] = useState<'assistant' | 'drafts' | 'memory'>('assistant');
@@ -207,6 +215,7 @@ export function DashboardCockpit() {
       (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
       window.location.pathname === '/crm' ? 'crm' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
+      window.location.pathname === '/status' ? 'status' :
       (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats';
       if (nextPage === 'settings') settingsPathRef.current = targetPath;
       if (nextPage !== 'settings' && leaveGuardRef.current) {
@@ -519,6 +528,27 @@ export function DashboardCockpit() {
         }
       };
       void refreshMessages();
+    });
+
+    // #497: a poll vote/close changed the tally; refetch so the thread bubble
+    // renders the store's hydrated snapshot, never a client-side guess.
+    eventSource.addEventListener('poll_updated', (e: MessageEvent) => {
+      let chatId: unknown;
+      try {
+        chatId = readEvent(e)?.chatId;
+      } catch {
+        console.debug('[Dashboard] Ignored malformed poll update');
+        return;
+      }
+      void (async () => {
+        try {
+          if (typeof chatId !== 'string' || chatId !== selectedChatIdRef.current) return;
+          const response = await api.getMessages(chatId);
+          if (chatId === selectedChatIdRef.current) setMessages(response.messages);
+        } catch (error) {
+          console.warn('[Polls] Could not refresh poll tallies:', error);
+        }
+      })();
     });
 
     eventSource.addEventListener('agent_thought', (e: MessageEvent) => {
@@ -873,6 +903,16 @@ export function DashboardCockpit() {
     if (window.history.state?.waBroadcast) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
+  const openStatus = () => {
+    if (page === 'status') return;
+    window.history.pushState({ waStatus: true }, '', '/status');
+    setPage('status');
+    setInspectorOpen(false);
+  };
+  const closeStatus = () => {
+    if (window.history.state?.waStatus) window.history.back();
+    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
+  };
   const openTeam = () => {
     window.history.pushState({ waTeam: true }, '', '/team');
     setPage('team');
@@ -917,6 +957,7 @@ export function DashboardCockpit() {
     settings: tr('الإعدادات', 'Settings'),
     brain: tr('التخصيص', 'Customization'),
     broadcast: tr('البث الذكي', 'Broadcast'),
+    status: tr('حالة واتساب', 'WhatsApp Status'),
     team: tr('الفريق', 'Team'),
     crm: tr('CRM', 'CRM'),
   };
@@ -942,6 +983,14 @@ export function DashboardCockpit() {
           icon: <Radio size={17} />,
           active: page === 'broadcast',
           onClick: () => guardNavigation(openBroadcast),
+        },
+        {
+          id: 'status',
+          label: tr('حالة واتساب', 'WhatsApp Status'),
+          ariaLabel: tr('حالة واتساب', 'WhatsApp Status'),
+          icon: <CircleDashed size={17} />,
+          active: page === 'status',
+          onClick: () => guardNavigation(openStatus),
         },
         {
           id: 'brain',
@@ -1134,9 +1183,11 @@ export function DashboardCockpit() {
       {page === 'settings' ? (
         <PersonaSettingsPage initialPersona={persona} personaConfigured={personaConfigured} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onPatchApplied={(updated) => { setPersona(updated); setPersonaConfigured(true); }} onSave={handleSavePersona} />
       ) : page === 'brain' ? (
-        <BrandBrainPage onClose={closeBrain} />
+        <Suspense fallback={null}><LazyBrandBrainPage onClose={closeBrain} /></Suspense>
       ) : page === 'broadcast' ? (
         <Suspense fallback={null}><LazyBroadcastPage onClose={closeBroadcast} /></Suspense>
+      ) : page === 'status' ? (
+        <Suspense fallback={null}><LazyStatusPage onClose={closeStatus} /></Suspense>
       ) : page === 'team' ? (
         <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
       ) : page === 'crm' ? (
@@ -1175,7 +1226,7 @@ export function DashboardCockpit() {
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
           <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} contacts={draftContacts} />

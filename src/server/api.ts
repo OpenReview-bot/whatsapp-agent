@@ -4,7 +4,7 @@ import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/ro
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
-import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
+import { decodeAssistantSettings, isVoiceProfile, replyDelayRangeError } from '../domain/assistant-settings';
 import { CALL_STATUSES } from '../domain/call-log-store';
 import { GroupAdminError, type GroupAdminService } from '../agent/group-admin-service';
 import type { GroupRecord } from '../domain/group-store';
@@ -38,7 +38,13 @@ import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
+import { renderPollSummary, validatePollPayload, type PollResults } from '../domain/poll-message';
+import { mapPollClosed } from '../domain/event-catalog';
+import { PollUnavailableError } from '../domain/send-intent-service';
 import { SendIntentService } from '../domain/send-intent-service';
+import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../domain/outbound-budget';
+import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
+import { registerVerificationRoutes } from './verification-routes';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { parsedRulePreview, ruleTextContinuousIssue, ruleTextValuesIssue, rulesFromEnforcedRules } from '../domain/conditional-rules';
@@ -99,10 +105,13 @@ import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
+import { registerStatusRoutes } from './status-routes';
+import type { StatusService } from '../agent/status-service';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { registerClaimBackfillRoutes } from './claim-backfill-routes';
+import type { LabelSyncService } from '../crm/label-sync-service';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
@@ -249,8 +258,12 @@ function serializeRetentionPolicy(policy: ResolvedRetentionPolicy): Record<strin
 
 export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
+  /** #497: owner-closed polls reach the runtime's poll automation runner. */
+  onPollClosed?: (results: PollResults) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
+  /** #502: two-way WhatsApp label ↔ CRM tag sync (Baileys runtimes only). */
+  labelSync?: LabelSyncService;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
@@ -313,6 +326,8 @@ export interface ApiDependencies {
   sendIntents?: SendIntentService;
   /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
   groupAdmin?: GroupAdminService;
+  /** #493: shared onWhatsApp verification service; built from the store + transport when absent. */
+  verification?: WhatsAppVerificationService;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;
@@ -334,6 +349,7 @@ export interface ApiDependencies {
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
+  statusService?: StatusService;
   ceoSettings?: CeoExecutiveSettingsStore;
   usageLedger?: AiUsageLedger;
   runBrake?: AutonomousRunBrake;
@@ -466,12 +482,34 @@ export function createApiServer(deps: ApiDependencies): Hono {
     for (const draftId of expired) deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
   };
 
+  // #493: one verification service for the gate, broadcast preflight,
+  // import preflight, and the operator routes. The runtime passes its
+  // instance; embedded/test use builds one from the store and (on
+  // Baileys) the socket probe. Meta Cloud gets no probe: unsupported,
+  // honestly reported.
+  const verificationProbeClient = deps.transportMode !== 'meta-cloud' ? deps.whatsappClient : undefined;
+  const verification = deps.verification ?? deps.sendIntents?.verificationRef() ?? createWhatsAppVerificationService({
+    store: deps.memoryStore.getWhatsAppVerificationStore(),
+    ...(verificationProbeClient
+      ? { probe: { verifyBatch: (digits: readonly string[]) => verificationProbeClient.verifyOnWhatsApp(digits) } }
+      : {}),
+    getPersona: () => deps.moderatorAgent.getPersona(),
+    hasInboundHistory: (chatId) => deps.memoryStore.hasInboundMessage(chatId),
+    emitCatalog: (emission) => {
+      try {
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
+      }
+    },
+  });
   let delivery = deps.sendIntents;
   const interactiveDelivery = () =>
     deps.transportMode === 'meta-cloud' && delivery?.interactiveAvailable ? delivery : undefined;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     diagnostics: deps.diagnostics,
+    verification,
     sendText: (chatId, text, options) => {
       if (!deps.whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
       return deps.whatsappClient.sendMessage(chatId, text, options);
@@ -535,8 +573,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
           }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
+    // #497: native polls ride the Baileys socket in the fallback service too.
+    pollTransport: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? {
+          send: (chatId, payload) => {
+            if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+            return deps.whatsappClient.sendPoll(chatId, payload);
+          }
+        }
+      : undefined,
     publish: (event, data) => deps.sse.broadcast(event, data)
   });
+  // #497: native polls ride Baileys; Meta-only runtimes refuse with the capability reason.
+  const pollDelivery = () => {
+    const service = getDelivery();
+    return service.pollAvailable ? service : undefined;
+  };
   // WA-023: when the profile disables the funnel, routes answer with explicit disabled
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
@@ -1076,6 +1128,32 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
 
   // Status & Connection
+  // #257: number-health read model + operator pause/resume. The live gate
+  // on the send service is authoritative; the fallback gate reads the same
+  // durable store so status stays truthful in profiles without one wired.
+  const outboundGateFor = (): OutboundGate => delivery?.outboundGateRef() ?? new OutboundGate({
+    store: deps.memoryStore.getOutboundBudgetStore(),
+    policy: () => outboundPolicyFromPersona(deps.moderatorAgent.getPersona()),
+    hasPriorInbound: (chatId) => deps.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+  });
+
+  app.get('/api/outbound/health', (c) => {
+    return c.json({ outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY) });
+  });
+
+  app.post('/api/outbound/pause', (c) => {
+    const gate = outboundGateFor();
+    gate.pause(BAILEYS_ACCOUNT_KEY, 'manual', 'owner');
+    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
+  });
+
+  app.post('/api/outbound/resume', (c) => {
+    const gate = outboundGateFor();
+    gate.resume(BAILEYS_ACCOUNT_KEY, 'owner');
+    void getDelivery().dispatchDue().catch((error) => logEvent('warn', 'outbound_resume_dispatch_failed', { error: describeErrorDetail(error) }));
+    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
+  });
+
   app.get('/api/status', async (c) => {
     const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
     // #451: the dashboard status carries the same mute facts readiness
@@ -1110,6 +1188,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         transportHealth,
         webhookAlerts,
         draftOutcomes,
+        outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -1125,6 +1204,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
       webhookAlerts,
+      // #257: number health (budget remaining, warm-up day, pause state)
+      // rides the dashboard status the owner already watches.
+      outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
+      // #493: verification cache health where the owner already looks.
+      verification: verification.stats(),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
@@ -1133,12 +1217,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/api/runtime/capabilities', (c) => {
     const capability = 'owner:interactive-send';
     const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
+    // #497: poll sending is owner-gated the same way, on the Baileys transport.
+    const pollCapability = 'owner:poll-send';
+    const pollEnabled = isVerifiedDashboardOwner(c) && pollDelivery() !== undefined;
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
       capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability),
-        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' }
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== pollCapability),
+        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
+        { capability: pollCapability, enabled: pollEnabled, reason: pollEnabled ? 'configured owner delivery' : 'requires verified owner and the Baileys transport (Meta Cloud has no poll message type)' }
       ]
     });
   });
@@ -2026,10 +2114,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
         sender: 'me',
         text: intent.actionKind === 'interactive' && intent.interactive
           ? renderInteractiveSummary(intent.interactive)
-          : intent.text,
+          : intent.actionKind === 'poll' && intent.poll
+            ? renderPollSummary(intent.poll)
+            : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'poll' ? 'poll' : 'text',
         replyToId: intent.replyToMessageId,
         status: 'pending',
         deliveryState: intent.state === 'queued' || intent.state === 'attempting' || intent.state === 'uncertain' || intent.state === 'failed' ? intent.state : undefined,
@@ -2037,6 +2127,17 @@ export function createApiServer(deps: ApiDependencies): Hono {
         nativeMessageId: intent.nativeMessageId
       };
       if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      if (intent.actionKind === 'poll' && intent.poll) {
+        message.poll = {
+          question: intent.poll.question,
+          options: intent.poll.options,
+          selectableCount: intent.poll.selectableCount,
+          state: 'open',
+          tallies: intent.poll.options.map((name, index) => ({ index, name, votes: 0 })),
+          totalVoters: 0,
+          createdAt: intent.createdAt,
+        };
+      }
       return message;
     });
     messages.push(...outstanding);
@@ -2332,6 +2433,101 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #497: native polls. Direct chats and groups are both poll venues
+  // (unlike Meta interactive prompts, which are direct-only).
+  app.post('/api/chats/:chatId/poll', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const service = pollDelivery();
+    if (!service) return c.json({ error: 'Native polls require the Baileys transport; Meta Cloud API has no poll message type', code: 'poll_transport_unavailable' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    if (!/^\d{5,20}@s\.whatsapp\.net$/.test(chatId) && !/^[0-9A-Za-z._:-]+@g\.us$/.test(chatId)) {
+      return c.json({ error: 'A direct phone or group chat is required' }, 400);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'payload')) {
+      return c.json({ error: 'Only a poll payload is accepted' }, 400);
+    }
+    const validated = validatePollPayload(body.payload);
+    if (!validated.ok) return c.json({ error: 'Invalid poll payload', fields: validated.errors }, 400);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/poll`;
+    const sourceId = 'poll:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, payload: validated.value },
+      chatId, route: 'POST /api/chats/:chatId/poll'
+    }, async () => {
+      try {
+        const { intent, message } = await service.sendOwnerPoll({ chatId, sourceId, payload: validated.value });
+        const success = ['accepted', 'delivered', 'read'].includes(intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, intent.state, intent.createdAt);
+        return {
+          status: success ? 200 : intent.state === 'failed' ? 409 : 202,
+          body: { success, state: intent.state, intentId: intent.id, message, pollMessageId: intent.nativeMessageId,
+            needsReconciliation: intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof PollUnavailableError) {
+          return { status: 503, body: { error: error.message, code: 'poll_transport_unavailable' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send poll' } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.get('/api/chats/:chatId/polls', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const rawLimit = Number(c.req.query('limit') ?? 20);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.max(1, Math.min(Math.floor(rawLimit), 100)) : 20;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ polls: deps.memoryStore.getPollStore().listPolls(chatId, limit) });
+  });
+
+  app.get('/api/chats/:chatId/polls/:pollMessageId', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const results = deps.memoryStore.getPollStore().getResults(chatId, c.req.param('pollMessageId'));
+    if (!results) return c.json({ error: 'Poll not found' }, 404);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ poll: results });
+  });
+
+  app.post('/api/chats/:chatId/polls/:pollMessageId/close', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const pollMessageId = c.req.param('pollMessageId');
+    const pollStore = deps.memoryStore.getPollStore();
+    const existing = pollStore.getResults(chatId, pollMessageId);
+    if (!existing) return c.json({ error: 'Poll not found' }, 404);
+    const closed = pollStore.closePoll(chatId, pollMessageId, Date.now(), 'owner');
+    if (closed) {
+      deps.sse.broadcast('poll_updated', { chatId, pollMessageId, results: closed });
+      try {
+        const emission = mapPollClosed({
+          chatId, pollMessageId, reason: 'owner',
+          totalVoters: closed.totalVoters,
+          tallies: closed.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: closed.closedAt,
+        });
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: 'poll.closed', error: describeErrorDetail(err) });
+      }
+      deps.onPollClosed?.(closed);
+      return c.json({ poll: closed, alreadyClosed: false });
+    }
+    return c.json({ poll: existing, alreadyClosed: true });
   });
 
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
@@ -3216,6 +3412,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     const current = deps.moderatorAgent.getPersona();
     if ((updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs) > (updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs)) return c.json({error:'Minimum response delay exceeds maximum'},400);
+    const replyDelayError = replyDelayRangeError(
+      updates.persona?.replyDelayMinSeconds ?? current.replyDelayMinSeconds ?? 0,
+      updates.persona?.replyDelayMaxSeconds ?? current.replyDelayMaxSeconds ?? 0
+    );
+    if (replyDelayError) return c.json({error: replyDelayError},400);
     deps.moderatorAgent.updateSettings(updates);
     return c.json({
       success: true,
@@ -3871,6 +4072,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       store: broadcastStore,
       memoryStore: deps.memoryStore,
       composer: new BroadcastComposer(),
+      verification,
       whatsappClient: deps.whatsappClient,
       templateStore: deps.memoryStore.getMetaTemplateStore(),
       voiceSynthesizer: deps.voiceSynthesizer,
@@ -3884,6 +4086,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // #320 backfill: owner-triggered historical claim-trace pairing (dry-run default).
   if (deps.memoryStore) {
     registerClaimBackfillRoutes(app, { memoryStore: deps.memoryStore });
+  }
+  if (deps.statusService) {
+    registerStatusRoutes(app, { service: deps.statusService });
   }
 
   const crmStore = typeof deps.memoryStore?.getCrmStore === 'function'
@@ -3909,8 +4114,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
       canonicalizeJid: deps.whatsappClient?.canonicalizeJid
         ? (jid) => deps.whatsappClient?.canonicalizeJid(jid) ?? jid
         : undefined,
+      verification,
+      labelSync: deps.labelSync,
     });
   }
+
+  // #493: operator surface for onWhatsApp verification (stats, verdicts, recheck).
+  registerVerificationRoutes(app, { verification });
 
   const usageLedger = deps.usageLedger ?? new AiUsageLedger();
   const trafficRadar = deps.trafficRadar ?? new AiTrafficRadar();
@@ -3976,6 +4186,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,
     broadcastOrchestrator: deps.broadcastOrchestrator,
+    statusService: deps.statusService,
     ceoSettings: deps.ceoSettings,
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,
@@ -3985,6 +4196,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     transportMode: deps.transportMode,
     contactDirectory: deps.contactDirectory,
     brandId: deps.brandId,
+    labelSync: deps.labelSync,
     runtimeProfile: deps.runtimeProfile,
     capabilityMatrix: deps.capabilityMatrix,
     dataDir: getWorkspaceDataDir(),

@@ -1,4 +1,5 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
+import type { PollPayload, PollSnapshot } from './poll-message';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
@@ -87,7 +88,7 @@ export interface ChatMessage {
   isFromMe: boolean;
   /** #580: ingest provenance; absent on rows stored before it was tracked. */
   ingestProvenance?: MessageIngestProvenance;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   /** #584: media metadata only — bytes never ride the message record. */
@@ -136,6 +137,8 @@ export interface ChatMessage {
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
   nativeChoice?: NativeChoiceReceipt;
+  /** #497: live poll snapshot (question, options, tallies) for type 'poll' messages. */
+  poll?: PollSnapshot;
 }
 
 export interface ChatSummary {
@@ -426,6 +429,8 @@ export interface AgentDecision {
   interactive?: InteractivePayload;
   /** #459: the prompt versions pinned at turn start that produced this decision. */
   promptStamp?: PromptStamp;
+  /** #497: native poll to offer with this reply; the poll question is the prompt. */
+  poll?: PollPayload;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
@@ -747,8 +752,46 @@ export interface ModeratorPersona {
   flywheelMaxJudgeCallsPerRun?: number;
   /** #458: judge model-call budget per day across runs. */
   flywheelMaxJudgeCallsPerDay?: number;
+  /**
+   * #508: owner-set randomized reply delay. Each turn samples its wait
+   * uniformly inside [min, max] seconds, counted from the burst close with
+   * model time included. 0/0 (the default) keeps today's timing. This is
+   * the wait before replying, distinct from the per-bubble typing
+   * simulation (minTypingDelayMs/maxTypingDelayMs).
+   */
+  replyDelayMinSeconds?: number;
+  replyDelayMaxSeconds?: number;
+  /** #496: hold composition while the customer is typing, within hard caps; on by default. */
+  presenceAwareTurnTaking?: boolean;
+  /** #331: appear online always, or only while a reply is being sent (Baileys only). */
+  presenceMode?: PresenceMode;
+  /** #257: account-level outbound budget gate for Baileys numbers; off until the owner enables it. */
+  outboundGateEnabled?: boolean;
+  /** #257: initiated-send budgets per rolling minute/hour/day for the paired number. */
+  outboundPerMinute?: number;
+  outboundPerHour?: number;
+  outboundPerDay?: number;
+  /** #257: newly paired numbers ramp from the start percent of the budget over this many days. */
+  outboundWarmupEnabled?: boolean;
+  outboundWarmupDays?: number;
+  outboundWarmupStartPercent?: number;
+  /** #257: when false (default), initiated sends need prior inbound history or explicit opt-in. */
+  outboundAllowColdOutreach?: boolean;
+  /** #257: pause proactive sends automatically on opt-out spikes, disconnects and low reply rates. */
+  outboundAutoPauseEnabled?: boolean;
+  outboundOptOutSpikeThreshold?: number;
+  outboundDisconnectThreshold?: number;
+  outboundLowReplyMinSample?: number;
+  outboundLowReplyRatePercent?: number;
+  /** #493: verify numbers are on WhatsApp before first send / broadcast / import; on by default, fail-safe on check errors. */
+  whatsappVerificationEnabled?: boolean;
+  /** #493: days a positive verification verdict stays fresh (1-365). */
+  whatsappVerificationPositiveTtlDays?: number;
+  /** #493: days a negative verification verdict stays fresh (1-90); shorter, numbers register later. */
+  whatsappVerificationNegativeTtlDays?: number;
 }
 
+export type PresenceMode = 'always_online' | 'online_when_replying';
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
 /** #335: what a finished reply reads like, found by code and never by a model. */
 export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';
@@ -822,6 +865,8 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;
+  /** #497: native poll held with the draft; approval sends it as a poll, not plain text. */
+  poll?: PollPayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

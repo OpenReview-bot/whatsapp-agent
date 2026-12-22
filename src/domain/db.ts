@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
 import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
+import { OutboundBudgetStore } from './outbound-budget';
 import { FastDecisionStore } from '../ai/fast-decision/observation-store';
 import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
@@ -19,6 +20,7 @@ import { ExperienceEvolutionLedger } from './experience-ledger';
 import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
+import { StatusStore } from './status-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
@@ -28,6 +30,9 @@ import { DraftOutcomeStore, ensureDraftOutcomesSchema } from './draft-outcomes';
 import { MediaCache } from './media-cache';
 import { MEDIA_CAPS, mediaAffordance, type MediaDescriptor } from './media-descriptor';
 import { MediaDescriptorStore, createMediaDescriptorTable } from './media-descriptor-store';
+import { WhatsAppVerificationStore } from './whatsapp-verification-store';
+import { PollStore } from './poll-store';
+import { toPollSnapshot, validatePollPayload } from './poll-message';
 import { scrubCredentials } from './learning-memory';
 import {
   buildFtsMatch,
@@ -338,7 +343,7 @@ function decodeMessage(value: unknown): ChatMessage {
     text: textColumn(row, 'text'),
     timestamp: numberColumn(row, 'timestamp'),
     isFromMe: Boolean(numberColumn(row, 'is_from_me')),
-    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
     replyToId: optionalText(row, 'reply_to_id'),
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
@@ -401,7 +406,11 @@ function decodeDraft(value: unknown): AgentDraft {
     ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace'))),
     promptStamp: decodePromptStamp(parseJson(optionalText(row, 'prompt_stamp'))),
     intent: optionalText(row, 'intent') ?? undefined,
-    gate: decodeDraftGate(parseJson(optionalText(row, 'gate_json')))
+    gate: decodeDraftGate(parseJson(optionalText(row, 'gate_json'))),
+    poll: (() => {
+      const validated = validatePollPayload(parseJson(optionalText(row, 'poll_json')));
+      return validated.ok ? validated.value : undefined;
+    })()
   };
 }
 
@@ -767,6 +776,7 @@ export class SqliteStore {
   private aspectMemory: AspectMemoryStore;
   private experienceLedger: ExperienceEvolutionLedger;
   private broadcastStore: BroadcastStore;
+  private statusStore: StatusStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
   private fastDecisionStore: FastDecisionStore;
@@ -777,6 +787,9 @@ export class SqliteStore {
   private brandId: string;
   private mediaDescriptors: MediaDescriptorStore;
   private mediaCache?: MediaCache;
+  private outboundBudgetStore: OutboundBudgetStore;
+  private whatsappVerificationStore: WhatsAppVerificationStore;
+  private pollStore: PollStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -805,6 +818,7 @@ export class SqliteStore {
       this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
       this.experienceLedger = new ExperienceEvolutionLedger(this.db);
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
+      this.statusStore = new StatusStore(this.db);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
@@ -819,6 +833,9 @@ export class SqliteStore {
       if (this.dbPath !== ':memory:') {
         this.mediaCache = new MediaCache(join(dirname(this.dbPath), DATA_DIRECTORIES.mediaCache.dir));
       }
+      this.outboundBudgetStore = new OutboundBudgetStore(this.db);
+      this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
+      this.pollStore = new PollStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -1134,6 +1151,11 @@ export class SqliteStore {
           FROM messages m GROUP BY chat_id;
         `);
       } },
+      // #497: a held poll draft keeps its poll; approval sends the poll, not its question as text.
+      // Renumbered 21 behind #580's v20 history_coverage at integration (was 11).
+      { version: 21, name: 'draft_poll', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'poll_json', 'poll_json TEXT');
+      } },
     ]);
     this.repairMessageSearchIndex();
   }
@@ -1277,6 +1299,7 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'prompt_stamp', 'prompt_stamp TEXT');
     addColumnIfMissing(this.db, 'drafts', 'intent', 'intent TEXT');
     addColumnIfMissing(this.db, 'drafts', 'gate_json', 'gate_json TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'poll_json', 'poll_json TEXT');
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -2541,7 +2564,7 @@ export class SqliteStore {
       : this.db.query(
           'SELECT * FROM messages WHERE chat_id = ? ORDER BY timestamp DESC LIMIT ?;'
         ).all(chatId, limit);
-    const messages = rows.toReversed().map(decodeMessage);
+    const messages = rows.toReversed().map(decodeMessage).map((message) => this.withPollSnapshot(message));
     // #495: an as-of read reconstructs each message's text as it stood at
     // the cutoff, walking the audit trail; live reads show current truth.
     // #579: media affordances attach last so both paths carry descriptors.
@@ -2591,10 +2614,17 @@ export class SqliteStore {
     });
   }
 
+  /** #497: a poll message renders its live tally from the poll store, never a stale copy. */
+  private withPollSnapshot(message: ChatMessage): ChatMessage {
+    if (message.type !== 'poll') return message;
+    const results = this.pollStore.getResults(message.chatId, message.id);
+    return results ? { ...message, poll: toPollSnapshot(results) } : message;
+  }
+
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
     if (row === null) return undefined;
-    return this.attachMediaAffordances([decodeMessage(row)])[0];
+    return this.attachMediaAffordances([this.withPollSnapshot(decodeMessage(row))])[0];
   }
 
   /** #579: the durable media descriptor store beside the messages table. */
@@ -3303,8 +3333,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json, poll_json)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json, $poll_json)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -3315,7 +3345,8 @@ export class SqliteStore {
         rule_trace = excluded.rule_trace,
         prompt_stamp = excluded.prompt_stamp,
         intent = COALESCE(drafts.intent, excluded.intent),
-        gate_json = COALESCE(drafts.gate_json, excluded.gate_json);
+        gate_json = COALESCE(drafts.gate_json, excluded.gate_json),
+        poll_json = excluded.poll_json;
     `);
 
     stmt.run({
@@ -3336,7 +3367,8 @@ export class SqliteStore {
       $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null,
       $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null,
       $intent: draft.intent ?? null,
-      $gate_json: draft.gate ? JSON.stringify(draft.gate) : null
+      $gate_json: draft.gate ? JSON.stringify(draft.gate) : null,
+      $poll_json: draft.poll ? JSON.stringify(draft.poll) : null
     });
     this.recordDraftDecisionOutcome(draft);
   }
@@ -3823,6 +3855,10 @@ export class SqliteStore {
     return this.sendLedger;
   }
 
+  getOutboundBudgetStore(): OutboundBudgetStore {
+    return this.outboundBudgetStore;
+  }
+
   getWebhookArchive(): WebhookArchiveStore {
     return this.webhookArchive;
   }
@@ -3850,6 +3886,11 @@ export class SqliteStore {
     return this.broadcastStore;
   }
 
+  /** #499: durable WhatsApp Status posts. */
+  getStatusStore(): StatusStore {
+    return this.statusStore;
+  }
+
   getMetaTemplateStore(): MetaTemplateStore {
     return this.metaTemplateStore;
   }
@@ -3875,6 +3916,24 @@ export class SqliteStore {
   /** #501: durable group metadata + invite lifecycle store. */
   getGroupStore(): GroupStore {
     return this.groupStore;
+  }
+
+  /** #493: durable onWhatsApp verification cache. */
+  getWhatsAppVerificationStore(): WhatsAppVerificationStore {
+    return this.whatsappVerificationStore;
+  }
+
+  /** #493: whether this chat ever produced a stored inbound message (registration proof). */
+  hasInboundMessage(chatId: string): boolean {
+    const row = this.db.prepare(
+      'SELECT 1 AS found FROM messages WHERE chat_id = ? AND is_from_me = 0 LIMIT 1',
+    ).get(chatId);
+    return row !== null;
+  }
+
+  /** #497: durable native polls (definitions, secrets, votes). */
+  getPollStore(): PollStore {
+    return this.pollStore;
   }
 
   /**

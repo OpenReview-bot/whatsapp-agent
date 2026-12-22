@@ -1,4 +1,7 @@
 import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import type { PollPayload, PollResults, PollSnapshot } from '../../../src/domain/poll-message';
+
+export type { PollPayload, PollResults, PollSnapshot };
 
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
@@ -58,7 +61,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
   mediaUrl?: string;
   /** #579: lazy-media affordance; bytes load on demand through the media endpoint. */
   mediaAffordance?: MediaAffordance;
@@ -78,6 +81,8 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
+  /** #497: live native-poll snapshot rendered as tally rows in the thread. */
+  poll?: PollSnapshot;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
   claimGate?: ClaimGateTrace;
@@ -266,6 +271,8 @@ export interface AgentDecision {
   confidence: number;
   simulatedDelayMs: number;
   suggestedReaction?: string;
+  /** #497: native poll offered with this decision, when the model proposed one. */
+  poll?: PollPayload;
   modelRouting?: ModelRoutingTrace;
   automationStandDown?: AutomationStandDownTrace;
   claimGate?: ClaimGateTrace;
@@ -290,6 +297,8 @@ export interface AgentDraft {
   proposedReply: string;
   sendAsVoiceNote?: boolean;
   interactive?: InteractivePayload;
+  /** #497: native poll carried by this draft; approval sends it as a poll. */
+  poll?: PollPayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
@@ -693,7 +702,98 @@ export interface ModeratorPersona {
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
   linkPreviews?: boolean;
+  /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
+  replyDelayMinSeconds?: number;
+  replyDelayMaxSeconds?: number;
+  /** #496: hold replies while the customer types (bounded). */
+  presenceAwareTurnTaking?: boolean;
+  /** #331: appear online always, or only while replying. */
+  presenceMode?: 'always_online' | 'online_when_replying';
+  /** #257: account-level outbound budget gate for the Baileys number. */
+  outboundGateEnabled?: boolean;
+  outboundPerMinute?: number;
+  outboundPerHour?: number;
+  outboundPerDay?: number;
+  outboundWarmupEnabled?: boolean;
+  outboundWarmupDays?: number;
+  outboundWarmupStartPercent?: number;
+  outboundAllowColdOutreach?: boolean;
+  outboundAutoPauseEnabled?: boolean;
+  outboundOptOutSpikeThreshold?: number;
+  outboundDisconnectThreshold?: number;
+  outboundLowReplyMinSample?: number;
+  outboundLowReplyRatePercent?: number;
+  /** #493: onWhatsApp registration check before first send (Baileys only). */
+  whatsappVerificationEnabled?: boolean;
+  whatsappVerificationPositiveTtlDays?: number;
+  whatsappVerificationNegativeTtlDays?: number;
 }
+
+/** #257: number-health read model from GET /api/outbound/health. */
+export interface OutboundHealth {
+  accountKey: string;
+  enabled: boolean;
+  metaTierManagedExternally: boolean;
+  paused: boolean;
+  pauseReason?: 'manual' | 'opt_out_spike' | 'disconnect_spike' | 'restriction' | 'low_reply_rate';
+  pausedAt?: number;
+  accountAgeDays: number;
+  warmupDay: number;
+  warmupFraction: number;
+  effectivePerMinute: number;
+  effectivePerHour: number;
+  effectivePerDay: number;
+  usedMinute: number;
+  usedHour: number;
+  usedDay: number;
+  repliesDay: number;
+  remainingMinute: number;
+  remainingHour: number;
+  remainingDay: number;
+  lastRefusal?: { reason: string; window?: 'minute' | 'hour' | 'day'; at: number };
+  heldCount: number;
+}
+
+export interface VerificationRecordView {
+  chatId: string;
+  phoneDigits: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp';
+  source: string;
+  lidJid?: string;
+  checkedAt: number;
+  expiresAt: number;
+}
+
+export interface VerificationStats {
+  supported: boolean;
+  enabled: boolean;
+  liveChecks: number;
+  liveBatches: number;
+  cacheHits: number;
+  cacheMisses: number;
+  unknowns: number;
+  probeFailures: number;
+  circuitOpen: boolean;
+  store: {
+    total: number;
+    onWhatsapp: number;
+    notOnWhatsapp: number;
+    fresh: number;
+    stale: number;
+    withLid: number;
+  };
+  recent: VerificationRecordView[];
+}
+
+export interface VerificationDecisionView {
+  chatId: string;
+  phoneDigits?: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp' | 'unknown';
+  source: string;
+  lidJid?: string;
+  checkedAt?: number;
+  expiresAt?: number;
+  previousStatus?: string;}
 
 export interface DisclosurePolicy {
   mode: 'off' | 'first_message' | 'always_signature';
@@ -1010,6 +1110,46 @@ export interface BroadcastCampaignStats {
   optedOut: number;
 }
 
+export type StatusPostKind = 'text' | 'image' | 'video';
+export type StatusPostState = 'scheduled' | 'posting' | 'posted' | 'expired' | 'cancelled' | 'deleted' | 'failed' | 'uncertain';
+
+export interface StatusPostStats {
+  postId: string;
+  audienceCount: number;
+  delivered: number;
+  viewed: number;
+  viewRate: number;
+}
+
+export interface StatusPostSummary {
+  id: string;
+  kind: StatusPostKind;
+  text: string;
+  mediaUrl?: string;
+  backgroundColor?: string;
+  font?: number;
+  audienceFilter: BroadcastAudienceFilter;
+  status: StatusPostState;
+  scheduledAt: number;
+  postedAt?: number;
+  expiresAt?: number;
+  nativeMessageId?: string;
+  audienceCount?: number;
+  failureReason?: string;
+  revision: number;
+  createdBy: 'owner' | 'agent';
+  createdAt: number;
+  updatedAt: number;
+  stats: StatusPostStats;
+}
+
+export interface StatusPostView {
+  postId: string;
+  viewerJid: string;
+  deliveredAt?: number;
+  viewedAt?: number;
+}
+
 export interface BroadcastCampaignSummary {
   id: string;
   name: string;
@@ -1061,7 +1201,7 @@ export interface EligibleBroadcastContact {
   lastSnippet?: string;
 }
 
-export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number}
+export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number; excludeOptedOut?: boolean; minMessages?: number}
 
 export type FablePatchMode = 'merge' | 'replace';
 export type FablePatchSection = 'persona' | 'policy' | 'learning' | 'sales';

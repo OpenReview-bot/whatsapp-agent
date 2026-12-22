@@ -252,8 +252,51 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.tap', selectedId: 'yellow', selectedTitle: 'Yellow', tapKind: 'button_reply', status: 'unknown_selection', promptMessageId: 'wamid.prompt' },
   },
   {
+    name: 'poll.created', version: 1, sources: ['baileys'],
+    description: 'A native WhatsApp poll was accepted by the Baileys transport and registered for vote aggregation.',
+    fields: [
+      chat,
+      { name: 'pollMessageId', type: 'string', required: true },
+      { name: 'pollIntentId', type: 'string' },
+      { name: 'question', type: 'string' },
+      { name: 'optionCount', type: 'number' },
+      { name: 'selectableCount', type: 'number' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', pollMessageId: 'wamid.poll', pollIntentId: 'intent-sample', question: 'Which slot?', optionCount: 3, selectableCount: 1, state: 'accepted' },
+  },
+  {
+    name: 'poll.voted', version: 1, sources: ['baileys'],
+    description: 'A decrypted poll vote was applied (new or changed selection) and became deterministic intent; tallies reflect the vote.',
+    fields: [
+      chat,
+      { name: 'pollMessageId', type: 'string', required: true },
+      { name: 'voterJid', type: 'string', required: true },
+      { name: 'selectedOptions', type: 'array' },
+      { name: 'selectedIndexes', type: 'array' },
+      { name: 'previousIndexes', type: 'array' },
+      { name: 'totalVoters', type: 'number' },
+      { name: 'tallies', type: 'array' },
+      { name: 'votedAtMs', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', pollMessageId: 'wamid.poll', voterJid: '201000009999@s.whatsapp.net', selectedOptions: ['Morning'], selectedIndexes: [0], previousIndexes: [], totalVoters: 1, tallies: [{ index: 0, votes: 1 }], votedAtMs: 1700000000000 },
+  },
+  {
+    name: 'poll.closed', version: 1, sources: ['baileys'],
+    description: 'A poll closed (owner action or expiry); the tally in this event is final and later votes are never counted.',
+    fields: [
+      chat,
+      { name: 'pollMessageId', type: 'string', required: true },
+      { name: 'reason', type: 'string', required: true, values: ['owner', 'expired'] },
+      { name: 'totalVoters', type: 'number' },
+      { name: 'tallies', type: 'array' },
+      { name: 'closedAt', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', pollMessageId: 'wamid.poll', reason: 'expired', totalVoters: 2, tallies: [{ index: 0, votes: 2 }], closedAt: 1700000000000 },
+  },
+  {
     name: 'presence.updated', version: 1, sources: ['baileys'],
-    description: 'A contact presence changed (emitter wired by #508/#496 after this catalog merges).',
+    description: 'A contact presence changed; emitted on transitions by the Baileys presence listener (#496).',
     fields: [
       chat,
       { name: 'presence', type: 'string', required: true, values: ['available', 'unavailable', 'composing', 'recording', 'paused'] },
@@ -434,6 +477,40 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', state: 'partial', messageCount: 42, oldestMessageAt: 1700000000000, source: 'fetch', backfillStatus: 'idle' },
   },
   {
+    name: 'label.created', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp label appeared (created on the phone, or pushed from a CRM tag) and entered the label/tag sync.',
+    fields: [
+      { name: 'labelId', type: 'string', required: true },
+      { name: 'name', type: 'string', required: true },
+      { name: 'tagId', type: 'string' },
+    ],
+    sample: { labelId: '7', name: 'VIP', tagId: 'tag-sample' },
+  },
+  {
+    name: 'label.updated', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp label was renamed, recolored, deleted, or restored; CRM wins rename conflicts, reported in the sync status.',
+    fields: [
+      { name: 'labelId', type: 'string', required: true },
+      { name: 'name', type: 'string' },
+      { name: 'previousName', type: 'string' },
+      { name: 'change', type: 'string', required: true, values: ['renamed', 'recolored', 'deleted'] },
+      { name: 'tagId', type: 'string' },
+    ],
+    sample: { labelId: '7', name: 'Gold', previousName: 'VIP', change: 'renamed', tagId: 'tag-sample' },
+  },
+  {
+    name: 'label.association_changed', version: 1, sources: ['baileys', 'crm'],
+    description: 'A chat gained or lost a WhatsApp label; the matching CRM tag follows (explicit removals propagate, bulk reconcile only unions).',
+    fields: [
+      chat,
+      { name: 'labelId', type: 'string', required: true },
+      { name: 'name', type: 'string' },
+      { name: 'change', type: 'string', required: true, values: ['added', 'removed'] },
+      { name: 'tagId', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', labelId: '7', name: 'VIP', change: 'added', tagId: 'tag-sample' },
+  },
+  {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
     description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
     fields: [
@@ -593,6 +670,102 @@ export const EVENT_CATALOG = [
       { name: 'reason', type: 'string', required: true },
     ],
     sample: { handoffId: 'handoff-sample', outcome: 'human_replied', reason: 'sentiment_handoff' },
+  },
+  {
+    name: 'budget.exhausted', version: 1, sources: ['baileys'],
+    description: 'An agent-initiated send was held because the number exhausted its outbound budget for a rolling window; it resumes when the window refills. Metadata only: window, usage, budget and refill time.',
+    fields: [
+      { name: 'accountKey', type: 'string', required: true },
+      { name: 'window', type: 'string', required: true, values: ['minute', 'hour', 'day'] },
+      { name: 'used', type: 'number' },
+      { name: 'budget', type: 'number' },
+      { name: 'retryAt', type: 'number' },
+    ],
+    sample: { accountKey: 'baileys:default', window: 'day', used: 1000, budget: 1000, retryAt: 1700086400000 },
+  },
+  {
+    name: 'outbound.paused', version: 1, sources: ['baileys'],
+    description: 'Proactive (agent-initiated) sends on the number paused, manually or automatically on a ban-risk signal. Customer replies keep flowing; the owner resumes explicitly.',
+    fields: [
+      { name: 'accountKey', type: 'string', required: true },
+      { name: 'reason', type: 'string', required: true, values: ['manual', 'opt_out_spike', 'disconnect_spike', 'restriction', 'low_reply_rate'] },
+      { name: 'pausedBy', type: 'string' },
+      { name: 'pausedAt', type: 'number' },
+    ],
+    sample: { accountKey: 'baileys:default', reason: 'opt_out_spike', pausedBy: 'auto', pausedAt: 1700000000000 },
+  },
+  {
+    name: 'outbound.resumed', version: 1, sources: ['baileys'],
+    description: 'A paused number resumed proactive sends; held initiated sends dispatch again.',
+    fields: [
+      { name: 'accountKey', type: 'string', required: true },
+      { name: 'resumedBy', type: 'string' },
+      { name: 'resumedAt', type: 'number' },
+    ],
+    sample: { accountKey: 'baileys:default', resumedBy: 'owner', resumedAt: 1700003600000 },
+  },
+  {
+    name: 'contact.verification_updated', version: 1, sources: ['baileys', 'crm'],
+    description: 'A contact onWhatsApp verification verdict was recorded or flipped (registration status only, never message content).',
+    fields: [
+      chat,
+      { name: 'status', type: 'string', required: true, values: ['on_whatsapp', 'not_on_whatsapp'] },
+      { name: 'previousStatus', type: 'string', values: ['on_whatsapp', 'not_on_whatsapp'] },
+      { name: 'source', type: 'string', required: true, values: ['onwhatsapp', 'inbound', 'send_accepted', 'send_receipt', 'manual'] },
+      { name: 'lidJid', type: 'string' },
+      { name: 'checkedAt', type: 'number' },
+      { name: 'expiresAt', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', status: 'not_on_whatsapp', previousStatus: 'on_whatsapp', source: 'onwhatsapp', checkedAt: 1700000000000, expiresAt: 1700604800000 },
+  },
+  {
+    name: 'status.scheduled', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp Status post was created or rescheduled for a contact segment (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+      { name: 'scheduledAt', type: 'number' },
+    ],
+    sample: { postId: 'status-sample', kind: 'text', scheduledAt: 1700000000000 },
+  },
+  {
+    name: 'status.posted', version: 1, sources: ['baileys'],
+    description: 'A WhatsApp Status post landed for its resolved audience (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+      { name: 'audienceCount', type: 'number' },
+      { name: 'expiresAt', type: 'number' },
+    ],
+    sample: { postId: 'status-sample', kind: 'image', audienceCount: 42, expiresAt: 1700086400000 },
+  },
+  {
+    name: 'status.expired', version: 1, sources: ['baileys'],
+    description: 'A WhatsApp Status post reached the end of its 24-hour visibility window (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+    ],
+    sample: { postId: 'status-sample', kind: 'text' },
+  },
+  {
+    name: 'status.deleted', version: 1, sources: ['baileys', 'crm'],
+    description: 'A live WhatsApp Status post was deleted by the operator (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+    ],
+    sample: { postId: 'status-sample', kind: 'video' },
+  },
+  {
+    name: 'status.failed', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp Status post failed terminally before or during dispatch; reason is a stable failure code (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+      { name: 'reason', type: 'string' },
+    ],
+    sample: { postId: 'status-sample', kind: 'text', reason: 'empty_audience' },
   },
 ] as const satisfies readonly CatalogEntry[];
 
@@ -934,6 +1107,69 @@ export function mapInteractiveSelection(
   return { event: 'interactive.selection_rejected', data: { ...data, status: selection.status } };
 }
 
+// --- Poll mappers (#497 lifecycle) ---------------------------------------
+
+export function mapPollCreated(input: {
+  chatId: string;
+  pollMessageId: string;
+  pollIntentId?: string;
+  question: string;
+  optionCount: number;
+  selectableCount: number;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'poll.created',
+    data: {
+      chatId: input.chatId, pollMessageId: input.pollMessageId,
+      ...(input.pollIntentId ? { pollIntentId: input.pollIntentId } : {}),
+      question: input.question, optionCount: input.optionCount,
+      selectableCount: input.selectableCount, state: input.state,
+    },
+  };
+}
+
+export interface PollVoteLike {
+  pollMessageId: string;
+  voterJid: string;
+  selectedOptions: string[];
+  selectedIndexes: number[];
+  previousIndexes: number[];
+  totalVoters: number;
+  tallies: Array<{ index: number; votes: number }>;
+  votedAtMs: number;
+}
+
+export function mapPollVoted(chatId: string, vote: PollVoteLike): CatalogEmission {
+  return {
+    event: 'poll.voted',
+    data: {
+      chatId, pollMessageId: vote.pollMessageId, voterJid: vote.voterJid,
+      selectedOptions: vote.selectedOptions, selectedIndexes: vote.selectedIndexes,
+      previousIndexes: vote.previousIndexes, totalVoters: vote.totalVoters,
+      tallies: vote.tallies, votedAtMs: vote.votedAtMs,
+    },
+  };
+}
+
+export function mapPollClosed(input: {
+  chatId: string;
+  pollMessageId: string;
+  reason: 'owner' | 'expired';
+  totalVoters: number;
+  tallies: Array<{ index: number; votes: number }>;
+  closedAt?: number;
+}): CatalogEmission {
+  return {
+    event: 'poll.closed',
+    data: {
+      chatId: input.chatId, pollMessageId: input.pollMessageId, reason: input.reason,
+      totalVoters: input.totalVoters, tallies: input.tallies,
+      ...(input.closedAt !== undefined ? { closedAt: input.closedAt } : {}),
+    },
+  };
+}
+
 // --- Meta mappers --------------------------------------------------------
 
 export interface MetaStatusLike {
@@ -980,6 +1216,53 @@ export interface MetaTemplateLike {
   providerTemplateId?: string;
   qualityScore?: string;
   previousQualityScore?: string;
+}
+
+// --- Label mappers (#502) -------------------------------------------------
+
+export function mapLabelCreated(input: { labelId: string; name: string; tagId?: string }): CatalogEmission {
+  return {
+    event: 'label.created',
+    data: { labelId: input.labelId, name: input.name, ...(input.tagId ? { tagId: input.tagId } : {}) },
+  };
+}
+
+export function mapLabelUpdated(input: {
+  labelId: string;
+  name?: string;
+  previousName?: string;
+  change: 'renamed' | 'recolored' | 'deleted';
+  tagId?: string;
+}): CatalogEmission {
+  return {
+    event: 'label.updated',
+    data: {
+      labelId: input.labelId,
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.previousName ? { previousName: input.previousName } : {}),
+      change: input.change,
+      ...(input.tagId ? { tagId: input.tagId } : {}),
+    },
+  };
+}
+
+export function mapLabelAssociationChanged(input: {
+  chatId: string;
+  labelId: string;
+  name?: string;
+  change: 'added' | 'removed';
+  tagId?: string;
+}): CatalogEmission {
+  return {
+    event: 'label.association_changed',
+    data: {
+      chatId: input.chatId,
+      labelId: input.labelId,
+      ...(input.name ? { name: input.name } : {}),
+      change: input.change,
+      ...(input.tagId ? { tagId: input.tagId } : {}),
+    },
+  };
 }
 
 // --- Radar alert mappers (#465 remainder) --------------------------------
@@ -1081,6 +1364,41 @@ export function mapConsensusDeadline(input: ConsensusDeadlineLike): CatalogEmiss
       proposalId: input.proposalId,
       stage: input.stage,
       deadlineAt: input.deadlineAt,
+    },
+  };
+}
+/** #257: outbound-budget lifecycle events carry account metadata only — never message text or phone numbers. */
+export function mapOutboundBudgetEvent(
+  event: 'budget.exhausted' | 'outbound.paused' | 'outbound.resumed',
+  data: Record<string, unknown>,
+): CatalogEmission {
+  return { event, data: { ...data } };
+}
+
+// --- Verification mapper (#493) -------------------------------------------
+
+export interface VerificationUpdatedLike {
+  chatId: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp';
+  previousStatus?: 'on_whatsapp' | 'not_on_whatsapp';
+  source: 'onwhatsapp' | 'inbound' | 'send_accepted' | 'send_receipt' | 'manual';
+  lidJid?: string;
+  checkedAt: number;
+  expiresAt: number;
+}
+
+/** Verification transitions carry registration metadata only — never message content. */
+export function mapVerificationUpdated(input: VerificationUpdatedLike): CatalogEmission {
+  return {
+    event: 'contact.verification_updated',
+    data: {
+      chatId: input.chatId,
+      status: input.status,
+      ...(input.previousStatus ? { previousStatus: input.previousStatus } : {}),
+      source: input.source,
+      ...(input.lidJid ? { lidJid: input.lidJid } : {}),
+      checkedAt: input.checkedAt,
+      expiresAt: input.expiresAt,
     },
   };
 }

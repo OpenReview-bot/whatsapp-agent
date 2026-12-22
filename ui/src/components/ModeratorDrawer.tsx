@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
+import { BarChart3, BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
 import { ModelIcon } from '@lobehub/icons';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
-import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, DossierFactRecord, ModeratorPersona } from '../api/types';
+import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, DossierFactRecord, ModeratorPersona, PollResults } from '../api/types';
 import { api } from '../api/client';
+import { pollPercent } from '../lib/poll-composer';
 import { RuleTraceNote } from './RuleTraceNote';
 import { ClaimGateNote } from './ClaimGateNote';
 import { useLocale } from '../locale-context';
@@ -124,6 +125,11 @@ export function ModeratorDrawer({
   const [memoryState, setMemoryState] = useState<{ key: string; failed: boolean } | null>(null);
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [memoryBusy, setMemoryBusy] = useState(false);
+  const [polls, setPolls] = useState<PollResults[]>([]);
+  const [pollState, setPollState] = useState<{ key: string; failed: boolean } | null>(null);
+  const [pollRevision, setPollRevision] = useState(0);
+  const [closingPollId, setClosingPollId] = useState<string | null>(null);
+  const pollReadRevision = useRef(0);
   const memoryLock = useRef(false);
   const draftLock = useRef(false);
   const readRevision = useRef(0);
@@ -145,6 +151,9 @@ export function ModeratorDrawer({
   const memoryKey = selectedChatId && memoryVisible ? `${selectedChatId}:${memoryRevision}:${contactThought?.messageId ?? ''}` : null;
   const memoryLoading = Boolean(memoryKey && memoryState?.key !== memoryKey);
   const memoryFailed = Boolean(memoryKey && memoryState?.key === memoryKey && memoryState.failed);
+  const pollKey = selectedChatId && memoryVisible ? `${selectedChatId}:${pollRevision}` : null;
+  const pollsLoading = Boolean(pollKey && pollState?.key !== pollKey);
+  const pollsFailed = Boolean(pollKey && pollState?.key === pollKey && pollState.failed);
   useEffect(() => {
     if (!selectedChatId || !memoryVisible || !memoryKey) return undefined;
     let active = true;
@@ -166,6 +175,24 @@ export function ModeratorDrawer({
     });
     return () => { active = false; };
   }, [selectedChatId, memoryVisible, memoryKey]);
+
+  // #497: poll results are part of the contact view; the store's tally is the
+  // only tally, refreshed on demand rather than guessed from message text.
+  useEffect(() => {
+    if (!selectedChatId || !memoryVisible || !pollKey) return undefined;
+    let active = true;
+    const revision = ++pollReadRevision.current;
+    void api.listPolls(selectedChatId, 10).then((response) => {
+      if (!active || revision !== pollReadRevision.current) return null;
+      setPolls(response.polls);
+      setPollState({ key: pollKey, failed: false });
+      return null;
+    }, () => {
+      if (active && revision === pollReadRevision.current) setPollState({ key: pollKey, failed: true });
+      return null;
+    });
+    return () => { active = false; };
+  }, [selectedChatId, memoryVisible, pollKey]);
 
   async function runMemoryAction(action: () => Promise<void>) {
     if (memoryLock.current || memoryLoading || memoryFailed) return;
@@ -233,6 +260,20 @@ export function ModeratorDrawer({
       if (!response.success) throw new Error(tr('تعذّرت إعادة الاستخراج', 'Re-extraction failed'));
       setDossier(response.dossier);
     });
+  };
+
+  const closePoll = async (poll: PollResults) => {
+    if (!selectedChatId || closingPollId === poll.pollMessageId) return;
+    setClosingPollId(poll.pollMessageId);
+    setError('');
+    try {
+      const response = await api.closePoll(selectedChatId, poll.pollMessageId);
+      setPolls((previous) => previous.map((item) => (item.pollMessageId === poll.pollMessageId ? response.poll : item)));
+    } catch {
+      setError(tr('تعذّر قفل الاستطلاع', 'Could not close the poll'));
+    } finally {
+      setClosingPollId(null);
+    }
   };
 
   const performDraftAction = async (draft: AgentDraft, action: 'approve' | 'voice' | 'reject') => {
@@ -307,6 +348,18 @@ export function ModeratorDrawer({
                   </label>
                 ) : (
                   <ReplyBubbles text={draft.proposedReply} />
+                )}
+                {draft.poll && (
+                  <div className="wa-draft-poll">
+                    <strong>{tr('استطلاع مقترح', 'Proposed poll')}</strong>
+                    <p dir="auto">{draft.poll.question}</p>
+                    <div className="wa-draft-poll-options">
+                      {draft.poll.options.map((option) => <span key={option} dir="auto">{option}</span>)}
+                    </div>
+                    {draft.poll.selectableCount > 1 && (
+                      <small>{tr(`اختر لحد ${draft.poll.selectableCount}`, `Choose up to ${draft.poll.selectableCount}`)}</small>
+                    )}
+                  </div>
                 )}
                 {draft.hold && (
                   <div className="wa-tool-approval-note">
@@ -501,6 +554,78 @@ export function ModeratorDrawer({
                 </div>
               </>
             )}
+          </section>
+        )}
+      {showMemory && (
+          <section className="wa-agent-section wa-polls-section">
+            <div className="wa-agent-section-heading">
+              <h3><BarChart3 size={17} /> {tr('الاستطلاعات', 'Polls')}</h3>
+              {selectedChatId && (
+                <button type="button" className="wa-memory-refresh" disabled={pollsLoading} onClick={() => setPollRevision((value) => value + 1)}>
+                  {tr('تحديث', 'Refresh')}
+                </button>
+              )}
+            </div>
+            {!selectedChatId ? (
+              <p className="wa-agent-hint">{tr('اختار محادثة لعرض الاستطلاعات', 'Select a chat to view polls')}</p>
+            ) : pollsLoading ? (
+              <output className="wa-agent-hint">{tr('جارٍ تحميل الاستطلاعات…', 'Loading polls…')}</output>
+            ) : pollsFailed ? (
+              <div className="wa-memory-load-error" role="alert">
+                <p>{tr('تعذّر تحميل الاستطلاعات', 'Could not load polls')}</p>
+                <button type="button" className="wa-secondary-button" onClick={() => setPollRevision((value) => value + 1)}>{tr('إعادة المحاولة', 'Retry')}</button>
+              </div>
+            ) : polls.length === 0 ? (
+              <p className="wa-agent-hint">{tr('مافيش استطلاعات في المحادثة دي', 'No polls in this conversation')}</p>
+            ) : polls.map((poll) => (
+              <article className="wa-contact-poll" key={poll.pollMessageId}>
+                <div className="wa-poll-header">
+                  <strong dir="auto">{poll.question}</strong>
+                  <span className={'wa-poll-state is-' + poll.state}>
+                    {poll.state === 'open' ? tr('مفتوح', 'Open') : poll.state === 'closed' ? tr('مقفول', 'Closed') : tr('منتهي', 'Expired')}
+                  </span>
+                </div>
+                <div className="wa-poll-meta">
+                  <span>{tr(`${poll.totalVoters} مصوّت`, `${poll.totalVoters} voters`)}</span>
+                  {poll.selectableCount > 1 && <span>{tr(`اختر لحد ${poll.selectableCount}`, `Choose up to ${poll.selectableCount}`)}</span>}
+                  {poll.undecryptableVotes + poll.invalidVotes > 0 && (
+                    <span>{tr(`${poll.undecryptableVotes + poll.invalidVotes} صوت غير محسوب`, `${poll.undecryptableVotes + poll.invalidVotes} uncounted votes`)}</span>
+                  )}
+                </div>
+                <div className="wa-poll-options">
+                  {poll.options.map((option) => {
+                    const percent = pollPercent(option.votes, poll.totalVoters);
+                    return (
+                      <div className="wa-poll-option" key={option.index}>
+                        <span className="wa-poll-fill" style={{ width: `${percent}%` }} aria-hidden="true" />
+                        <span className="wa-poll-option-name" dir="auto">{option.name}</span>
+                        <span className="wa-poll-option-count"><bdi dir="ltr">{option.votes}</bdi> · <bdi dir="ltr">{percent}%</bdi></span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {poll.options.some((option) => option.voters.length > 0) && (
+                  <div className="wa-contact-poll-voters">
+                    {poll.options.filter((option) => option.voters.length > 0).map((option) => (
+                      <p key={option.index} dir="auto">
+                        <strong>{option.name}:</strong>{' '}
+                        {option.voters.map((voter) => contactLabel(voter, contacts)?.name ?? tr('مصوّت', 'Voter')).join(' · ')}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {poll.state === 'open' && (
+                  <button
+                    type="button"
+                    className="wa-poll-close"
+                    disabled={closingPollId === poll.pollMessageId}
+                    onClick={() => void closePoll(poll)}
+                  >
+                    {closingPollId === poll.pollMessageId ? tr('جاري القفل', 'Closing') : tr('قفل الاستطلاع', 'Close poll')}
+                  </button>
+                )}
+              </article>
+            ))}
           </section>
         )}
     </>

@@ -18,6 +18,8 @@ import { messageSearchTools } from './message-search';
 import { contactRetrievalTools } from './contact-retrieval';
 import { mediaTools } from './media';
 import { historyTools } from './history';
+import { verificationTools } from './verification';
+import { statusPostTools } from './status-posts';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -39,6 +41,8 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...contactRetrievalTools,
   ...mediaTools,
   ...historyTools,
+  ...verificationTools,
+  ...statusPostTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

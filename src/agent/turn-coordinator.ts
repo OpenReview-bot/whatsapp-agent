@@ -219,6 +219,7 @@ export class AgentTurnCoordinator {
       incomingMessageId: message.id,
       incomingText: message.text ?? '',
       proposedReply: decision.replyText ?? '',
+      ...(decision.poll ? { poll: decision.poll } : {}),
       reasoning: decision.reasoning,
       confidence: decision.confidence,
       status: 'pending',

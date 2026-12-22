@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import { validatePollPayload } from '../domain/poll-message';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import {
   classifyWebhookFailure,
@@ -60,6 +61,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
 
+/**
+ * #502: one durable link between a WhatsApp label and a CRM tag. The names
+ * are the last-synced snapshots: when both sides rename away from the
+ * snapshot, the sync can tell a genuine divergence (CRM wins) from a
+ * one-sided rename it should simply follow.
+ */
+export interface LabelLink {
+  labelId: string;
+  tagId: string;
+  labelName: string;
+  tagName: string;
+  updatedAt: number;
+}
+
+export class TagRenameError extends Error {
+  readonly code: 'not_found' | 'conflict' | 'invalid';
+  constructor(code: 'not_found' | 'conflict' | 'invalid', message: string) {
+    super(message);
+    this.name = 'TagRenameError';
+    this.code = code;
+  }
+}
+
+/**
+ * #502: every tag write the store commits, described once so the label sync
+ * service can propagate CRM intent to the phone without each route,
+ * automation, and MCP tool re-implementing the push.
+ */
+export type TagMutation =
+  | { type: 'tag_created'; tag: CrmTag }
+  | { type: 'tag_renamed'; tag: CrmTag; previousName: string }
+  | { type: 'tag_deleted'; tagId: string; name: string; labelId?: string }
+  | { type: 'contact_tag_added'; chatId: string; tag: CrmTag }
+  | { type: 'contact_tag_removed'; chatId: string; tagId: string; tagName: string }
+  | { type: 'contact_tags_set'; chatId: string; tags: CrmTag[]; addedTagIds: string[]; removedTagIds: string[] };
+
 function decodeTrigger(raw: string | null | undefined): AutomationTrigger {
   const parsed = parseJsonUnknown(raw);
   if (!isRecord(parsed)) return { type: 'new_contact' };
@@ -88,6 +125,24 @@ function decodeTrigger(raw: string | null | undefined): AutomationTrigger {
       : undefined;
     return { type: 'interactive_selection', ...(selectionIds?.length ? { selectionIds } : {}) };
   }
+  if (parsed.type === 'poll_vote' || parsed.type === 'poll_closed') {
+    // #497: option indexes are bounded by the poll caps (max 12 options).
+    const optionIndexes = Array.isArray(parsed.optionIndexes)
+      ? [...new Set(parsed.optionIndexes.filter((index): index is number =>
+          typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < 12))]
+      : undefined;
+    if (parsed.type === 'poll_closed') {
+      return { type: 'poll_closed', ...(optionIndexes?.length ? { optionIndexes } : {}) };
+    }
+    const minVotes = typeof parsed.minVotes === 'number' && Number.isInteger(parsed.minVotes) && parsed.minVotes >= 1
+      ? parsed.minVotes
+      : undefined;
+    return {
+      type: 'poll_vote',
+      ...(optionIndexes?.length ? { optionIndexes } : {}),
+      ...(minVotes !== undefined ? { minVotes } : {}),
+    };
+  }
   return { type: 'new_contact' };
 }
 
@@ -105,6 +160,10 @@ function decodeActions(raw: string | null | undefined): AutomationAction[] {
       // A stored prompt that no longer validates is dropped, never sent as-is.
       const validated = validateInteractivePayload(item.interactive);
       if (validated.ok) out.push({ type: 'send_interactive', interactive: validated.value });
+    } else if (item.type === 'send_poll') {
+      // #497: a stored poll that no longer validates is dropped, never sent as-is.
+      const validated = validatePollPayload(item.poll);
+      if (validated.ok) out.push({ type: 'send_poll', poll: validated.value });
     } else if (item.type === 'add_tag' && typeof item.tagName === 'string') {
       out.push({ type: 'add_tag', tagName: item.tagName });
     } else if (item.type === 'set_stage') {
@@ -204,6 +263,48 @@ export class CrmStore {
    */
   onCatalogEvent: ((envelope: CatalogEnvelope) => void) | undefined;
 
+  /**
+   * #502: sink for committed tag mutations, deferred to a microtask like
+   * `onCatalogEvent` so a mutation inside a transaction never announces
+   * before commit. The label sync service is the one subscriber.
+   */
+  onTagMutation: ((mutation: TagMutation) => void) | undefined;
+  private tagMutationSuppression = 0;
+
+  private emitTagMutation(mutation: TagMutation): void {
+    if (this.tagMutationSuppression > 0 || !this.onTagMutation) return;
+    const sink = this.onTagMutation;
+    queueMicrotask(() => {
+      try {
+        sink(mutation);
+      } catch (error) {
+        logEvent('warn', 'tag_mutation_sink_failed', { error: error instanceof Error ? error.message : String(error) });
+      }
+    });
+  }
+
+  /**
+   * #502: run writes the label sync itself is applying (pull/push batches)
+   * without re-announcing them as fresh CRM intent — the service already
+   * knows, and re-pushing its own writes would loop.
+   */
+  withTagMutationsSuppressed<T>(fn: () => Promise<T>): Promise<T>;
+  withTagMutationsSuppressed<T>(fn: () => T): T;
+  withTagMutationsSuppressed<T>(fn: () => T | Promise<T>): T | Promise<T> {
+    this.tagMutationSuppression += 1;
+    try {
+      const result = fn();
+      if (result instanceof Promise) {
+        return result.finally(() => { this.tagMutationSuppression -= 1; });
+      }
+      this.tagMutationSuppression -= 1;
+      return result;
+    } catch (error) {
+      this.tagMutationSuppression -= 1;
+      throw error;
+    }
+  }
+
   constructor(
     private readonly db: Database,
     private readonly brandId = 'default',
@@ -230,6 +331,21 @@ export class CrmStore {
             ON crm_contact_merges(brand_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
           CREATE INDEX IF NOT EXISTS idx_crm_contact_merges_pair
             ON crm_contact_merges(brand_id, source_chat_id, survivor_chat_id, created_at DESC);
+        `);
+      } },
+      { version: 4, name: 'label-links', up: (migrationDb) => {
+        migrationDb.run(`
+          CREATE TABLE IF NOT EXISTS crm_label_links (
+            brand_id TEXT NOT NULL,
+            label_id TEXT NOT NULL,
+            tag_id TEXT NOT NULL,
+            label_name TEXT NOT NULL,
+            tag_name TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY(brand_id, label_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_crm_label_links_tag
+            ON crm_label_links(brand_id, tag_id);
         `);
       } },
     ]);
@@ -523,16 +639,72 @@ export class CrmStore {
     this.db
       .query(`INSERT INTO crm_tags(id, brand_id, name, color, created_at) VALUES(?, ?, ?, ?, ?)`)
       .run(id, this.brandId, clean, color, now);
-    return { id, name: clean, color, createdAt: now };
+    const created = { id, name: clean, color, createdAt: now };
+    this.emitTagMutation({ type: 'tag_created', tag: created });
+    return created;
+  }
+
+  /**
+   * #502: rename a tag in place (associations keep the tag id). A rename
+   * onto another tag's name is a conflict, never a silent merge — merging
+   * is the contact-merge flow's job, with its own audit.
+   */
+  renameTag(id: string, newName: string): { tag: CrmTag; previousName: string } {
+    const clean = newName.trim();
+    if (!clean) throw new TagRenameError('invalid', 'Tag name is required');
+    const existing = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT id, name, color, created_at FROM crm_tags WHERE brand_id = ? AND id = ? LIMIT 1`,
+      )
+      .get(this.brandId, id);
+    if (!existing) throw new TagRenameError('not_found', 'Tag not found');
+    const previousName = String(existing.name);
+    if (previousName !== clean) {
+      const collision = this.db
+        .query<Record<string, unknown>, [string, string, string]>(
+          `SELECT id FROM crm_tags WHERE brand_id = ? AND lower(name) = lower(?) AND id <> ? LIMIT 1`,
+        )
+        .get(this.brandId, clean, id);
+      if (collision) throw new TagRenameError('conflict', `A tag named "${clean}" already exists`);
+      this.db
+        .query(`UPDATE crm_tags SET name = ? WHERE brand_id = ? AND id = ?`)
+        .run(clean, this.brandId, id);
+    }
+    const tag: CrmTag = {
+      id: String(existing.id),
+      name: clean,
+      color: String(existing.color),
+      createdAt: Number(existing.created_at),
+    };
+    if (previousName !== clean) this.emitTagMutation({ type: 'tag_renamed', tag, previousName });
+    return { tag, previousName };
   }
 
   deleteTag(id: string): boolean {
+    const existing = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT name FROM crm_tags WHERE brand_id = ? AND id = ? LIMIT 1`,
+      )
+      .get(this.brandId, id);
+    // Captured before the link row goes: the mutation carries it so the
+    // label sync can delete the phone label after the link is gone.
+    const link = this.getLabelLinkByTag(id);
     const tx = this.db.transaction(() => {
       this.db.query(`DELETE FROM crm_contact_tags WHERE brand_id = ? AND tag_id = ?`).run(this.brandId, id);
+      this.db.query(`DELETE FROM crm_label_links WHERE brand_id = ? AND tag_id = ?`).run(this.brandId, id);
       const res = this.db.query(`DELETE FROM crm_tags WHERE brand_id = ? AND id = ?`).run(this.brandId, id);
       return res.changes > 0;
     });
-    return tx();
+    const deleted = tx();
+    if (deleted && existing) {
+      this.emitTagMutation({
+        type: 'tag_deleted',
+        tagId: id,
+        name: String(existing.name),
+        ...(link ? { labelId: link.labelId } : {}),
+      });
+    }
+    return deleted;
   }
 
   getContactTags(chatId: string): CrmTag[] {
@@ -599,32 +771,57 @@ export class CrmStore {
 
   addTagToContact(chatId: string, tagName: string, color?: string): CrmTag {
     const tag = this.findOrCreateTag(tagName, color);
-    this.db
+    const res = this.db
       .query(
         `INSERT OR IGNORE INTO crm_contact_tags(brand_id, chat_id, tag_id, created_at) VALUES(?, ?, ?, ?)`,
       )
       .run(this.brandId, chatId, tag.id, Date.now());
+    if (res.changes > 0) this.emitTagMutation({ type: 'contact_tag_added', chatId, tag });
     return tag;
   }
 
   setContactTags(chatId: string, tagNames: readonly string[]): CrmTag[] {
-    const tx = this.db.transaction(() => {
-      this.db.query(`DELETE FROM crm_contact_tags WHERE brand_id = ? AND chat_id = ?`).run(this.brandId, chatId);
-      const result: CrmTag[] = [];
-      for (const name of tagNames) {
-        const clean = name.trim();
-        if (!clean) continue;
-        result.push(this.addTagToContact(chatId, clean));
-      }
-      return result;
+    const before = this.getContactTags(chatId);
+    // The set announces itself once, with the exact diff; the per-add
+    // emissions inside would re-announce tags the contact already had.
+    const result: CrmTag[] = this.withTagMutationsSuppressed(() => {
+      const tx = this.db.transaction(() => {
+        this.db.query(`DELETE FROM crm_contact_tags WHERE brand_id = ? AND chat_id = ?`).run(this.brandId, chatId);
+        const tags: CrmTag[] = [];
+        for (const name of tagNames) {
+          const clean = name.trim();
+          if (!clean) continue;
+          tags.push(this.addTagToContact(chatId, clean));
+        }
+        return tags;
+      });
+      return tx();
     });
-    return tx();
+    const beforeIds = new Set(before.map((tag) => tag.id));
+    const keptIds = new Set(result.map((tag) => tag.id));
+    const addedTagIds = result.filter((tag) => !beforeIds.has(tag.id)).map((tag) => tag.id);
+    const removedTagIds = before.filter((tag) => !keptIds.has(tag.id)).map((tag) => tag.id);
+    this.emitTagMutation({ type: 'contact_tags_set', chatId, tags: result, addedTagIds, removedTagIds });
+    return result;
   }
 
   removeTagFromContact(chatId: string, tagId: string): boolean {
+    const existing = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT name FROM crm_tags WHERE brand_id = ? AND id = ? LIMIT 1`,
+      )
+      .get(this.brandId, tagId);
     const res = this.db
       .query(`DELETE FROM crm_contact_tags WHERE brand_id = ? AND chat_id = ? AND tag_id = ?`)
       .run(this.brandId, chatId, tagId);
+    if (res.changes > 0) {
+      this.emitTagMutation({
+        type: 'contact_tag_removed',
+        chatId,
+        tagId,
+        tagName: existing ? String(existing.name) : '',
+      });
+    }
     return res.changes > 0;
   }
 
@@ -639,6 +836,53 @@ export class CrmStore {
       )
       .all(this.brandId, tagNameOrId, tagNameOrId);
     return rows.map((r) => r.chat_id);
+  }
+
+  // --- WhatsApp label links (#502) ---
+
+  listLabelLinks(): LabelLink[] {
+    const rows = this.db
+      .query<Record<string, unknown>, [string]>(
+        `SELECT label_id, tag_id, label_name, tag_name, updated_at FROM crm_label_links
+         WHERE brand_id = ? ORDER BY label_id ASC LIMIT 500`,
+      )
+      .all(this.brandId);
+    return rows.map((r) => ({
+      labelId: String(r.label_id),
+      tagId: String(r.tag_id),
+      labelName: String(r.label_name),
+      tagName: String(r.tag_name),
+      updatedAt: Number(r.updated_at),
+    }));
+  }
+
+  getLabelLinkByLabel(labelId: string): LabelLink | undefined {
+    return this.listLabelLinks().find((link) => link.labelId === labelId);
+  }
+
+  getLabelLinkByTag(tagId: string): LabelLink | undefined {
+    return this.listLabelLinks().find((link) => link.tagId === tagId);
+  }
+
+  upsertLabelLink(link: { labelId: string; tagId: string; labelName: string; tagName: string }): LabelLink {
+    const now = Date.now();
+    this.db
+      .query(
+        `INSERT INTO crm_label_links(brand_id, label_id, tag_id, label_name, tag_name, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?)
+         ON CONFLICT(brand_id, label_id) DO UPDATE SET
+           tag_id = excluded.tag_id, label_name = excluded.label_name,
+           tag_name = excluded.tag_name, updated_at = excluded.updated_at`,
+      )
+      .run(this.brandId, link.labelId, link.tagId, link.labelName, link.tagName, now);
+    return { ...link, updatedAt: now };
+  }
+
+  deleteLabelLink(labelId: string): boolean {
+    const res = this.db
+      .query(`DELETE FROM crm_label_links WHERE brand_id = ? AND label_id = ?`)
+      .run(this.brandId, labelId);
+    return res.changes > 0;
   }
 
   // --- Automations ---

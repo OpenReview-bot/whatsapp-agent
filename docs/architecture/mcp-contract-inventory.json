@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 179,
-      "toolListJsonBytes": 102542,
+      "count": 200,
+      "toolListJsonBytes": 114508,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -27,6 +27,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -65,6 +66,7 @@
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
+        "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
         "whatsapp_get_conversation_metrics",
@@ -80,8 +82,10 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -91,6 +95,7 @@
         "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
+        "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
@@ -112,6 +117,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -130,6 +136,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -139,17 +146,22 @@
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
         "whatsapp_order_timeline",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -163,6 +175,7 @@
         "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
@@ -171,6 +184,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
@@ -197,8 +218,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 90,
-      "toolListJsonBytes": 45726,
+      "count": 99,
+      "toolListJsonBytes": 49596,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -220,6 +241,7 @@
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
+        "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
         "whatsapp_get_conversation_metrics",
@@ -235,8 +257,10 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -246,6 +270,7 @@
         "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
+        "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
@@ -253,6 +278,7 @@
         "whatsapp_group_join_policy_get",
         "whatsapp_group_join_requests",
         "whatsapp_group_metadata",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -271,6 +297,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_memory_history",
@@ -289,6 +316,9 @@
         "whatsapp_search_messages",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
         "whatsapp_store_event_log"
       ]
     },
@@ -319,8 +349,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 180,
-      "toolListJsonBytes": 103346,
+      "count": 201,
+      "toolListJsonBytes": 115312,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -339,6 +369,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -378,6 +409,7 @@
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
+        "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
         "whatsapp_get_conversation_metrics",
@@ -393,8 +425,10 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -404,6 +438,7 @@
         "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
+        "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
@@ -425,6 +460,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -443,6 +479,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -452,17 +489,22 @@
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
         "whatsapp_order_timeline",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -476,6 +518,7 @@
         "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
@@ -484,6 +527,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
@@ -512,8 +563,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 180,
-      "toolListJsonBytes": 103346,
+      "count": 201,
+      "toolListJsonBytes": 115312,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -532,6 +583,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -571,6 +623,7 @@
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
+        "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
         "whatsapp_get_conversation_metrics",
@@ -586,8 +639,10 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -597,6 +652,7 @@
         "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
+        "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
@@ -618,6 +674,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -636,6 +693,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -645,17 +703,22 @@
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
         "whatsapp_order_timeline",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -669,6 +732,7 @@
         "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
@@ -677,6 +741,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
@@ -703,8 +775,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 179,
-      "toolListJsonBytes": 102542,
+      "count": 200,
+      "toolListJsonBytes": 114508,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -723,6 +795,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -761,6 +834,7 @@
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
+        "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
         "whatsapp_get_conversation_metrics",
@@ -776,8 +850,10 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -787,6 +863,7 @@
         "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
+        "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
@@ -808,6 +885,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -826,6 +904,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -835,17 +914,22 @@
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
         "whatsapp_order_timeline",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -859,6 +943,7 @@
         "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
@@ -867,6 +952,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
@@ -893,8 +986,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 179,
-      "toolListJsonBytes": 102542,
+      "count": 200,
+      "toolListJsonBytes": 114508,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -913,6 +1006,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -951,6 +1045,7 @@
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
+        "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
         "whatsapp_get_conversation_metrics",
@@ -966,8 +1061,10 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_message_context",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -977,6 +1074,7 @@
         "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
+        "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
@@ -998,6 +1096,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -1016,6 +1115,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -1025,17 +1125,22 @@
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
         "whatsapp_order_timeline",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -1049,6 +1154,7 @@
         "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
@@ -1057,6 +1163,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
@@ -1858,6 +1972,52 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_close_poll",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore",
+          "sse",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_close_poll",
+        "description": "Close a poll now: the tally freezes, poll.closed fires, and later votes are never counted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID the poll was sent to"
+            },
+            "pollMessageId": {
+              "type": "string",
+              "description": "Native message ID of the poll creation message"
+            }
+          },
+          "required": [
+            "chatId",
+            "pollMessageId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_compact_learning",
       "source": {
         "path": "src/mcp/tools/learning.ts",
@@ -2603,6 +2763,9 @@
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
+                  "poll.created",
+                  "poll.voted",
+                  "poll.closed",
                   "presence.updated",
                   "call.received",
                   "group.metadata_changed",
@@ -2619,6 +2782,9 @@
                   "group.join_request_rejected",
                   "group.join_policy_changed",
                   "history.coverage_updated",
+                  "label.created",
+                  "label.updated",
+                  "label.association_changed",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -2633,7 +2799,16 @@
                   "flywheel.lesson_reverted",
                   "flywheel.lesson_regression_flagged",
                   "flywheel.handoff_recorded",
-                  "flywheel.handoff_resolved"
+                  "flywheel.handoff_resolved",
+                  "budget.exhausted",
+                  "outbound.paused",
+                  "outbound.resumed",
+                  "contact.verification_updated",
+                  "status.scheduled",
+                  "status.posted",
+                  "status.expired",
+                  "status.deleted",
+                  "status.failed"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -3696,6 +3871,46 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_contact_verification",
+      "source": {
+        "path": "src/mcp/tools/verification.ts",
+        "directContextReferences": [
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_contact_verification",
+        "description": "The cached onWhatsApp verdict for one contact (status on_whatsapp or not_on_whatsapp, source, checked/expiry times, captured LID, failure streak) without triggering a live check. A null record means the number was never verified.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "Contact chat id (e.g. 201001234567@s.whatsapp.net)"
+            },
+            "phone": {
+              "type": "string",
+              "description": "Phone number in any format, when no chat id is known"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_context_status",
       "source": {
         "path": "src/mcp/server.ts",
@@ -4334,6 +4549,35 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_outbound_health",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_outbound_health",
+        "description": "Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_persona_settings",
       "source": {
         "path": "src/mcp/tools/settings.ts",
@@ -4388,6 +4632,52 @@
         },
         "annotations": {
           "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_poll_results",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_poll_results",
+        "description": "Read a poll's live results: per-option tallies with voters, total voters, lifecycle state (open/closed/expired), and undecryptable/invalid vote counts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID the poll was sent to"
+            },
+            "pollMessageId": {
+              "type": "string",
+              "description": "Native message ID of the poll creation message"
+            }
+          },
+          "required": [
+            "chatId",
+            "pollMessageId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
         }
       },
       "observedModes": [
@@ -4736,6 +5026,37 @@
         "annotations": {
           "readOnlyHint": true,
           "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_verification_stats",
+      "source": {
+        "path": "src/mcp/tools/verification.ts",
+        "directContextReferences": [
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_verification_stats",
+        "description": "OnWhatsApp verification cache health: whether the transport supports registration checks (Baileys yes, Meta Cloud no), whether the gate is enabled, cached verdict counts (on WhatsApp / not on WhatsApp / fresh / stale / with captured LID), and runtime counters (live checks, batches, cache hits, unknowns, probe failures, circuit-breaker state).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       "observedModes": [
@@ -5713,6 +6034,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_label_sync_status",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "labelSync"
+        ],
+        "explicitlyRequiredServices": [
+          "labelSync"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_label_sync_status",
+        "description": "Report WhatsApp label ↔ CRM tag sync state: transport support, labels with their linked tags and member counts, last reconcile summary, and recent conflicts the policy refused to guess at.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_agent_tools",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -6440,6 +6794,58 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_verification_records",
+      "source": {
+        "path": "src/mcp/tools/verification.ts",
+        "directContextReferences": [
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_verification_records",
+        "description": "List cached onWhatsApp verification records (newest checks first), optionally filtered by status (on_whatsapp / not_on_whatsapp) or to stale entries only. Page with limit (1-200, default 50) and offset.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "on_whatsapp",
+                "not_on_whatsapp"
+              ],
+              "description": "Only records with this verdict"
+            },
+            "staleOnly": {
+              "type": "boolean",
+              "description": "Only records past their expiry"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Page size, 1-200 (default 50)"
+            },
+            "offset": {
+              "type": "number",
+              "description": "Page offset (default 0)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_webhook_alerts",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -6878,6 +7284,35 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_pause_outbound",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_pause_outbound",
+        "description": "Pause agent-initiated (proactive) sends on the Baileys number. Customer replies keep flowing; held initiated sends resume when outbound is resumed. Returns the updated number health.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_plan_catalog_feed",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -7052,6 +7487,46 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_recheck_whatsapp_number",
+      "source": {
+        "path": "src/mcp/tools/verification.ts",
+        "directContextReferences": [
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_recheck_whatsapp_number",
+        "description": "Run one live onWhatsApp registration check for a number, bypassing the cache (still rate-guarded and batched). Returns on_whatsapp, not_on_whatsapp, or unknown when the check itself failed — unknown never blocks sends. Use before a first send or broadcast to a number whose verdict is stale or missing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "Contact chat id (e.g. 201001234567@s.whatsapp.net)"
+            },
+            "phone": {
+              "type": "string",
+              "description": "Phone number in any format, when no chat id is known"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_recompute_predictive_scores",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -7084,6 +7559,48 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_reconcile_labels",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "labelSync"
+        ],
+        "explicitlyRequiredServices": [
+          "labelSync"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_reconcile_labels",
+        "description": "Run the two-way WhatsApp label ↔ CRM tag reconciliation (pull phone labels into tags, push CRM tags onto labels; CRM wins renames, associations union). Pass dryRun to preview both directions without writing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "dryRun": {
+              "type": "boolean",
+              "description": "Preview only: report what would change and write nothing"
+            },
+            "direction": {
+              "type": "string",
+              "description": "two-way (default), pull, or push"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7163,6 +7680,50 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_rename_tag",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_rename_tag",
+        "description": "Rename a CRM tag in place (contact associations keep the tag). The linked WhatsApp label follows the new name (CRM wins on rename). Renaming onto another tag name fails instead of merging.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "tagId": {
+              "type": "string",
+              "description": "Tag ID to rename"
+            },
+            "name": {
+              "type": "string",
+              "description": "New tag name"
+            }
+          },
+          "required": [
+            "tagId",
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7348,6 +7909,37 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_resume_outbound",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_resume_outbound",
+        "description": "Resume agent-initiated sends on the Baileys number after a manual or automatic pause, and dispatch held sends that are due. Returns the updated number health.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -8155,6 +8747,79 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_poll",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_poll",
+        "description": "Send a native WhatsApp poll (Baileys transport; Meta Cloud has no poll message type). Votes are decrypted and aggregated durably; read them with whatsapp_get_poll_results. Applied votes emit poll.voted and can fire poll_vote automations.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID (direct phone or group @g.us)"
+            },
+            "poll": {
+              "type": "object",
+              "description": "Poll: {question (≤255 chars), options (2-12 unique strings ≤100 chars), selectableCount? (1..options, default 1), durationMs? (60000..2592000000)}",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "selectableCount": {
+                  "type": "number"
+                },
+                "durationMs": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "question",
+                "options"
+              ]
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "poll"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_reaction",
       "source": {
         "path": "src/mcp/server.ts",
@@ -8564,6 +9229,363 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_status_cancel",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_cancel",
+        "description": "Cancel a scheduled WhatsApp Status post before it posts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_create",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_create",
+        "description": "Create a WhatsApp Status post (text, image, or video) for a contact segment, now or scheduled. Baileys only; Meta Cloud has no Status endpoint.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "text",
+                "image",
+                "video"
+              ],
+              "description": "Post kind"
+            },
+            "text": {
+              "type": "string",
+              "description": "Text body, or caption for image/video"
+            },
+            "mediaUrl": {
+              "type": "string",
+              "description": "Public https media URL (image/video posts)"
+            },
+            "backgroundColor": {
+              "type": "string",
+              "description": "Text status background as #RRGGBB"
+            },
+            "font": {
+              "type": "number",
+              "description": "Text status font index 0-5"
+            },
+            "audienceFilter": {
+              "type": "object",
+              "description": "BroadcastAudienceFilter segment (opt-outs always excluded)"
+            },
+            "scheduledAt": {
+              "type": "number",
+              "description": "Unix ms to post at; omit or past time posts immediately"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_delete",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_delete",
+        "description": "Delete a live WhatsApp Status post (a still-scheduled post is cancelled instead).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_get",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_get",
+        "description": "Get one WhatsApp Status post with delivery/view stats and per-viewer receipts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_list",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_list",
+        "description": "List WhatsApp Status posts with lifecycle state and delivery/view stats.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Maximum posts to return (default 50)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_preview_audience",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_preview_audience",
+        "description": "Preview the segment a Status post would reach (opted-out contacts are always excluded).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "object",
+              "description": "Structured BroadcastAudienceFilter object"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_repost",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_repost",
+        "description": "Repost a Status post whose dispatch outcome is uncertain, as a fresh revision.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            },
+            "scheduledAt": {
+              "type": "number",
+              "description": "Unix ms to repost at (default now)"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_reschedule",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_reschedule",
+        "description": "Move a scheduled WhatsApp Status post to a new time.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            },
+            "scheduledAt": {
+              "type": "number",
+              "description": "New Unix ms posting time"
+            }
+          },
+          "required": [
+            "id",
+            "scheduledAt"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_store_event_log",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -8856,6 +9878,9 @@
                 "interactive.prompt_sent",
                 "interactive.selection_matched",
                 "interactive.selection_rejected",
+                "poll.created",
+                "poll.voted",
+                "poll.closed",
                 "presence.updated",
                 "call.received",
                 "group.metadata_changed",
@@ -8872,6 +9897,9 @@
                 "group.join_request_rejected",
                 "group.join_policy_changed",
                 "history.coverage_updated",
+                "label.created",
+                "label.updated",
+                "label.association_changed",
                 "deal.at_risk",
                 "deal.risk_resolved",
                 "team.consensus_escalated",
@@ -8886,7 +9914,16 @@
                 "flywheel.lesson_reverted",
                 "flywheel.lesson_regression_flagged",
                 "flywheel.handoff_recorded",
-                "flywheel.handoff_resolved"
+                "flywheel.handoff_resolved",
+                "budget.exhausted",
+                "outbound.paused",
+                "outbound.resumed",
+                "contact.verification_updated",
+                "status.scheduled",
+                "status.posted",
+                "status.expired",
+                "status.deleted",
+                "status.failed"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -9179,7 +10216,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), flywheelEnabled: boolean (live flywheel judge over completed turns, read-only proposals), flywheelSamplingRate: 0-1 fraction of turns judged, flywheelMaxJudgeCallsPerRun: 0-1000, flywheelMaxJudgeCallsPerDay: 0-10000, policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), flywheelEnabled: boolean (live flywheel judge over completed turns, read-only proposals), flywheelSamplingRate: 0-1 fraction of turns judged, flywheelMaxJudgeCallsPerRun: 0-1000, flywheelMaxJudgeCallsPerDay: 0-10000, outboundGateEnabled: boolean (account-level outbound budget gate for the Baileys number), outboundPerMinute/outboundPerHour/outboundPerDay: initiated-send budgets per rolling window, outboundWarmupEnabled/outboundWarmupDays (1-90)/outboundWarmupStartPercent (0-100): new-number warm-up ramp, outboundAllowColdOutreach: boolean (false requires prior inbound or opt-in for initiated sends), outboundAutoPauseEnabled: boolean, outboundOptOutSpikeThreshold, outboundDisconnectThreshold, outboundLowReplyMinSample, outboundLowReplyRatePercent (0-100), whatsappVerificationEnabled: boolean (verify numbers are on WhatsApp before first send/broadcast/import; fail-safe, only proven not-on-WhatsApp blocks), whatsappVerificationPositiveTtlDays: 1-365 days a positive verdict stays fresh, whatsappVerificationNegativeTtlDays: 1-90 days a negative verdict stays fresh, policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9505,6 +10542,9 @@
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
+                  "poll.created",
+                  "poll.voted",
+                  "poll.closed",
                   "presence.updated",
                   "call.received",
                   "group.metadata_changed",
@@ -9521,6 +10561,9 @@
                   "group.join_request_rejected",
                   "group.join_policy_changed",
                   "history.coverage_updated",
+                  "label.created",
+                  "label.updated",
+                  "label.association_changed",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -9535,7 +10578,16 @@
                   "flywheel.lesson_reverted",
                   "flywheel.lesson_regression_flagged",
                   "flywheel.handoff_recorded",
-                  "flywheel.handoff_resolved"
+                  "flywheel.handoff_resolved",
+                  "budget.exhausted",
+                  "outbound.paused",
+                  "outbound.resumed",
+                  "contact.verification_updated",
+                  "status.scheduled",
+                  "status.posted",
+                  "status.expired",
+                  "status.deleted",
+                  "status.failed"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -9667,6 +10719,7 @@
       "whatsapp_claim_backfill_status",
       "whatsapp_clean_workspace",
       "whatsapp_clear_chat_messages",
+      "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
       "whatsapp_connect_google_sheets",
@@ -9706,6 +10759,7 @@
       "whatsapp_get_chat_history_coverage",
       "whatsapp_get_contact_chats",
       "whatsapp_get_contact_dossier",
+      "whatsapp_get_contact_verification",
       "whatsapp_get_context_status",
       "whatsapp_get_conversation_lifecycle",
       "whatsapp_get_conversation_metrics",
@@ -9721,8 +10775,10 @@
       "whatsapp_get_memory_graph",
       "whatsapp_get_message_context",
       "whatsapp_get_messages",
+      "whatsapp_get_outbound_health",
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",
+      "whatsapp_get_poll_results",
       "whatsapp_get_predictive_scores",
       "whatsapp_get_radar_alerts",
       "whatsapp_get_rsi_status",
@@ -9732,6 +10788,7 @@
       "whatsapp_get_shadow_calibration",
       "whatsapp_get_status",
       "whatsapp_get_usage_summary",
+      "whatsapp_get_verification_stats",
       "whatsapp_get_webhook_deliveries",
       "whatsapp_get_workspace_stats",
       "whatsapp_group_audit",
@@ -9753,6 +10810,7 @@
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
+      "whatsapp_label_sync_status",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
       "whatsapp_list_automations",
@@ -9771,6 +10829,7 @@
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
       "whatsapp_list_tags",
+      "whatsapp_list_verification_records",
       "whatsapp_list_webhook_alerts",
       "whatsapp_list_webhooks",
       "whatsapp_manage_contact_tags",
@@ -9780,17 +10839,22 @@
       "whatsapp_memory_search_federated",
       "whatsapp_memory_smart_search",
       "whatsapp_order_timeline",
+      "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
       "whatsapp_plan_retrieval",
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
+      "whatsapp_recheck_whatsapp_number",
       "whatsapp_recompute_predictive_scores",
+      "whatsapp_reconcile_labels",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_rename_tag",
       "whatsapp_render_quick_reply",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
       "whatsapp_resolve_contact",
+      "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
@@ -9804,6 +10868,7 @@
       "whatsapp_send_file",
       "whatsapp_send_interactive",
       "whatsapp_send_message",
+      "whatsapp_send_poll",
       "whatsapp_send_reaction",
       "whatsapp_send_voice_note",
       "whatsapp_set_chat_mode",
@@ -9812,6 +10877,14 @@
       "whatsapp_set_fast_decision_state",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
+      "whatsapp_status_cancel",
+      "whatsapp_status_create",
+      "whatsapp_status_delete",
+      "whatsapp_status_get",
+      "whatsapp_status_list",
+      "whatsapp_status_preview_audience",
+      "whatsapp_status_repost",
+      "whatsapp_status_reschedule",
       "whatsapp_store_event_log",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
@@ -9840,6 +10913,7 @@
       "whatsapp_assign_conversation",
       "whatsapp_backfill_claim_traces",
       "whatsapp_clean_workspace",
+      "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
       "whatsapp_connect_google_sheets",
@@ -9860,11 +10934,14 @@
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
+      "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
+      "whatsapp_recheck_whatsapp_number",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
       "whatsapp_reset_funnel_circuit_breaker",
+      "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",
@@ -9873,6 +10950,10 @@
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_status_cancel",
+      "whatsapp_status_create",
+      "whatsapp_status_repost",
+      "whatsapp_status_reschedule",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
@@ -10991,6 +12072,48 @@
         ]
       },
       {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "standalone-none",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "full-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
         "tool": "whatsapp_list_agent_tools",
         "mode": "standalone-managed",
         "absentServices": [
@@ -11387,6 +12510,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "full-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "labelSync"
         ]
       },
       {
@@ -11639,6 +12797,307 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "standalone-none",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "standalone-none",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "standalone-none",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
         ]
       },
       {

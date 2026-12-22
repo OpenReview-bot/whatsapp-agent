@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { consultCustomerGrounding, type CustomerGroundingStore, customerFactEvidence } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS, VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS } from '../domain/whatsapp-verification';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, resolveContinuousWindows, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type ContinuousWindow, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
@@ -128,9 +129,33 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   // #500: calls keep ringing until the owner opts in; the fallback text is prefilled so enabling reject is one switch.
   callAutoReject: false,
   callFallbackText: CALL_FALLBACK_DEFAULT_TEXT,
-  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES
+  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+  // #508: no reply delay until the owner sets a range; presence-aware turn
+  // taking (#496) is on, bounded, and only ever reads live typing state.
+  replyDelayMinSeconds: 0,
+  replyDelayMaxSeconds: 0,
+  presenceAwareTurnTaking: true,
+  presenceMode: 'always_online',
+  // #257: the outbound budget gate stays off until the owner turns it on;
+  // the defaults below are the conservative starting point once enabled.
+  outboundGateEnabled: false,
+  outboundPerMinute: 30,
+  outboundPerHour: 300,
+  outboundPerDay: 1000,
+  outboundWarmupEnabled: true,
+  outboundWarmupDays: 14,
+  outboundWarmupStartPercent: 10,
+  outboundAllowColdOutreach: false,
+  outboundAutoPauseEnabled: true,
+  outboundOptOutSpikeThreshold: 5,
+  outboundDisconnectThreshold: 4,
+  outboundLowReplyMinSample: 20,
+  outboundLowReplyRatePercent: 10,
+  // #493: verification is fail-safe (only a proven not-on-WhatsApp blocks), so it defaults on.
+  whatsappVerificationEnabled: true,
+  whatsappVerificationPositiveTtlDays: VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS,
+  whatsappVerificationNegativeTtlDays: VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS
 };
-
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
 export const DEFAULT_POLICY_CONFIG: PolicyConfig = {
   version: 1,
@@ -1023,6 +1048,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   "replyText": "الرد البشري الطبيعي الذي سيتم إرساله أو تسجيله صوتياً",
   "sendAsVoiceNote": false, // اجعلها true إذا طلب المتصل رسالة صوتية/فويس نوت صراحة
   "interactive": null, // أو كائن اختيارات عندما يناسب عرض خيارات قابلة للضغط: {"kind":"buttons","body":"نص السؤال","buttons":[{"id":"confirm","title":"تأكيد"}]} بحد أقصى 3 أزرار وعنوان الزر 20 حرفاً، أو {"kind":"list","body":"نص السؤال","buttonLabel":"اختر","sections":[{"rows":[{"id":"slot_9","title":"09:00"}]}]} بحد أقصى 10 صفوف. عند استخدامها اجعل replyText نفس نص body
+  "poll": null, // أو استطلاع واتساب أصلي عندما يناسب سؤال باختيارات متعددة أو تصويت مجموعة: {"question":"نص السؤال","options":["اختيار 1","اختيار 2"],"selectableCount":1} من 2 إلى 12 اختياراً، وselectableCount أكبر من 1 يسمح باختيارات متعددة. عند استخدامه اجعل replyText نفس نص question، ولا تجمعه مع interactive في نفس الرد
   "reasoning": "سبب اختيار هذا الرد والتصرف في جملة واحدة",
   "confidence": 0.95,
   "reaction": { "emoji": "👍", "fit": "clear", "reason": "العميل شكر على الخدمة" }, // أو null. الإيموجي من دول بس: ${DEFAULT_ALLOWED_REACTIONS.join(' ')}. fit تبقى "clear" لو الريأكشن مناسب تماماً لكلام العميل ومزاجه، و"unsure" لو عندك أي شك (ساعتها مش هيتبعت). ممنوع الضحك أو الاستغراب على شكوى أو مشكلة دفع أو طلب متأخر أو مكسور أو خبر حزين
@@ -1534,6 +1560,11 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.replyText = parsedDecision.interactive.body;
       parsedDecision.sendAsVoiceNote = false;
     }
+    // #497: an offered poll carries its question as the reply text and is never a voice note.
+    if (parsedDecision.poll) {
+      parsedDecision.replyText = parsedDecision.poll.question;
+      parsedDecision.sendAsVoiceNote = false;
+    }
 
     // #294: the model's reading, corrected downwards by the signed evidence in the same message, then
     // recorded, so the history the direction is read from holds the corrected reading and not the raw one.
@@ -1789,6 +1820,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         proposedReply: parsedDecision.replyText || '',
         sendAsVoiceNote: parsedDecision.sendAsVoiceNote,
         ...(parsedDecision.interactive ? { interactive: parsedDecision.interactive } : {}),
+        ...(parsedDecision.poll ? { poll: parsedDecision.poll } : {}),
         reasoning: parsedDecision.reasoning,
         confidence: parsedDecision.confidence,
         status: 'pending',
@@ -2162,6 +2194,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       contactStage: output.contactStage,
       groupIntervention: output.groupIntervention,
       ...(output.interactive ? { interactive: output.interactive } : {}),
+      ...(output.poll ? { poll: output.poll } : {}),
       checks: output.checks,
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls,

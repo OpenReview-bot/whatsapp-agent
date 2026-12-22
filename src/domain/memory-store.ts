@@ -670,6 +670,15 @@ export class MemoryStore {
     return this.sqlite.getSendLedger();
   }
 
+  getOutboundBudgetStore() {
+    return this.sqlite.getOutboundBudgetStore();
+  }
+
+  /** #497: durable native polls (definitions, secrets, votes). */
+  getPollStore() {
+    return this.sqlite.getPollStore();
+  }
+
   getWebhookArchive() {
     return this.sqlite.getWebhookArchive();
   }
@@ -704,6 +713,11 @@ export class MemoryStore {
 
   getBroadcastStore() {
     return this.sqlite.getBroadcastStore();
+  }
+
+  /** #499: durable WhatsApp Status posts. */
+  getStatusStore() {
+    return this.sqlite.getStatusStore();
   }
 
   getMetaTemplateStore() {
@@ -744,6 +758,16 @@ export class MemoryStore {
   /** #579/#495: a deleted message's media becomes unretrievable. */
   revokeMediaDescriptor(chatId: string, messageId: string) {
     this.sqlite.revokeMediaDescriptor(chatId, messageId);
+  }
+
+  /** #493: durable onWhatsApp verification cache. */
+  getWhatsAppVerificationStore() {
+    return this.sqlite.getWhatsAppVerificationStore();
+  }
+
+  /** #493: whether this chat ever produced a stored inbound message. */
+  hasInboundMessage(chatId: string): boolean {
+    return this.sqlite.hasInboundMessage(chatId);
   }
 
   /**

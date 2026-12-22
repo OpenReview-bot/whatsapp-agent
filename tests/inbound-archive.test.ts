@@ -570,7 +570,8 @@ describe('baileys drop archiving', () => {
     const dropped = await client.replayArchivedMessage(JSON.stringify({
       key: { id: 'MSG2B', remoteJid: '201112223333@s.whatsapp.net', fromMe: false },
       messageTimestamp: 1785000000,
-      message: { pollCreationMessage: { name: 'Lunch?', options: [{ optionName: 'A' }, { optionName: 'B' }] } },
+      // Stickers (#579) and polls (#497) both parse now; a live location still has no handler.
+      message: { liveLocationMessage: { degreesLatitude: 30.04, degreesLongitude: 31.24 } },
     }));
     expect(dropped.message).toBeUndefined();
     expect(dropped.dropReason).toBe('unsupported_message_type');

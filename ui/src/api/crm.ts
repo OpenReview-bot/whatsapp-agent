@@ -15,6 +15,52 @@ export interface CrmContactDto extends ContactDossier {
   tags: string[];
 }
 
+/** #502: one WhatsApp label as the sync status reports it. */
+export interface LabelSyncLabelDto {
+  labelId: string;
+  name: string;
+  color?: string;
+  tagId?: string;
+  tagName?: string;
+  memberCount: number;
+}
+
+export interface LabelSyncConflictDto {
+  code: string;
+  detail: string;
+  at: number;
+}
+
+export interface LabelSyncStatusDto {
+  supported: boolean;
+  transport: 'baileys' | 'meta-cloud';
+  hydrated: boolean;
+  labels: LabelSyncLabelDto[];
+  unlinkedTags: number;
+  lastReconcile?: {
+    at: number;
+    dryRun: boolean;
+    direction: string;
+    tagsCreated: number;
+    labelsCreated: number;
+    labelsRenamed: number;
+    associationsAdded: number;
+    conflictCount: number;
+  };
+  recentConflicts: LabelSyncConflictDto[];
+  lastError?: string;
+  reason?: string;
+}
+
+export interface LabelSyncReconcileDto {
+  supported: boolean;
+  dryRun: boolean;
+  direction: string;
+  pull?: { tagsCreated: number; associationsAdded: number; renamesAdopted: number; labelsRead: number; membershipsRead: number };
+  push?: { labelsCreated?: number; labelsRenamed?: number; associationsAdded?: number; unsupported?: boolean };
+  conflicts: LabelSyncConflictDto[];
+}
+
 export interface QuickReplyDto {
   id: string;
   title: string;
@@ -326,6 +372,30 @@ export const crmApi = {
       `/api/crm/contacts/${encodeURIComponent(chatId)}/tags`,
       (v): v is { tags: CrmTagDto[] } => hasArrayProp(v, 'tags'),
       { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
+
+  renameTag: (tagId: string, name: string) =>
+    crmJson(
+      `/api/crm/tags/${encodeURIComponent(tagId)}`,
+      (v): v is { tag: CrmTagDto; previousName: string } =>
+        hasObjectProp(v, 'tag') && record(v) && typeof v.previousName === 'string',
+      { method: 'PATCH', body: JSON.stringify({ name }) },
+    ),
+
+  getLabelSyncStatus: () =>
+    crmJson(
+      '/api/crm/labels/status',
+      (v): v is LabelSyncStatusDto =>
+        record(v) && typeof v.supported === 'boolean' && typeof v.hydrated === 'boolean' &&
+        Array.isArray(v.labels) && Array.isArray(v.recentConflicts),
+    ),
+
+  reconcileLabels: (dryRun: boolean) =>
+    crmJson(
+      '/api/crm/labels/reconcile',
+      (v): v is LabelSyncReconcileDto =>
+        record(v) && typeof v.supported === 'boolean' && typeof v.dryRun === 'boolean' && Array.isArray(v.conflicts),
+      { method: 'POST', body: JSON.stringify({ dryRun }) },
     ),
 
   listQuickReplies: () =>

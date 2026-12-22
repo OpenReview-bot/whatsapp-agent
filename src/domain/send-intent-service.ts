@@ -1,5 +1,7 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
-import { mapInteractivePromptSent, mapMediaMessageSent } from './event-catalog';
+import { commercialClaimGate, type ClaimEvidence } from './commercial-claims';
+import { renderPollSummary, validatePollPayload, type PollPayload } from './poll-message';
+import { mapInteractivePromptSent, mapMediaMessageSent, mapPollCreated } from './event-catalog';
 import type { MediaDescriptor, PreparedMediaSend } from '../media/media-store';
 import { oggOpusDurationSeconds } from '../media/ogg-opus';
 import { decodeStickerBase64 } from '../agent/media-bounds';
@@ -13,8 +15,10 @@ import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
 import { canonicalizeParticipantJid, phoneVariantChatIds } from '../crm/phone';
-import { describeError, logEvent } from '../observability/safe-log';
+import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 import type { LinkPreviewOutcome, ResolvedLinkPreview } from '../agent/link-preview';
+import { classifySendClass, outboundAccountKey, type OutboundGate } from './outbound-budget';
+import type { WhatsAppVerificationService } from './whatsapp-verification';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
 
@@ -37,6 +41,10 @@ export interface SendResult {
   interactiveDelivery?: 'interactive' | 'text_fallback';
   /** #584: metadata of the media this send carried, when it carried any. */
   media?: SentMediaMetadata;
+  /** #499: contacts the status branch resolved at network time (accepted status sends). */
+  statusAudienceCount?: number;
+  /** #497: poll delivery detail for accepted poll sends. */
+  pollDelivery?: { deliveryMode: 'native'; pollMessageId?: string };
 }
 
 export interface SentMediaMetadata {
@@ -46,6 +54,45 @@ export interface SentMediaMetadata {
   sizeBytes: number;
   durationSeconds?: number;
   waveformPresent: boolean;
+}
+
+/** #499: fresh segment resolution for a status dispatch, at network time. */
+export type StatusAudienceResolution =
+  | { ok: true; jids: string[] }
+  | { ok: false; reason: string };
+
+/** #499: everything the transport needs for one status post. */
+export interface StatusSendRequest {
+  postId: string;
+  kind: 'text' | 'image' | 'video';
+  text: string;
+  media?: PreparedImage;
+  backgroundColor?: string;
+  font?: number;
+  statusJidList: string[];
+}
+
+/**
+ * #499: the outbound-budget seam. Status posts classify as initiated
+ * sends on the Baileys account; the runtime wires the #257 gate's
+ * admission/record here so the check resolves at network time with the
+ * audience and claim gate, and only a landed post is recorded.
+ */
+export interface StatusBudgetRequest {
+  classification: 'initiated';
+  accountId: string;
+  postId: string;
+  /** #497: present on poll sends — native delivery mode plus the durable poll id. */
+  pollDelivery?: { deliveryMode: 'native'; pollMessageId?: string };
+}
+
+/** #497: structured refusal when no poll-capable transport is configured (Meta-only deployments). */
+export class PollUnavailableError extends Error {
+  readonly code = 'POLL_TRANSPORT_UNAVAILABLE';
+  constructor(message = 'Native polls require the Baileys transport; Meta Cloud API has no poll message type') {
+    super(message);
+    this.name = 'PollUnavailableError';
+  }
 }
 
 type SendText = (
@@ -194,8 +241,25 @@ export class SendIntentService {
       accountId: string;
       send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
     };
+    /** #497: Baileys native poll send; returns the poll's decryption secret for durable storage. */
+    pollTransport?: {
+      send: (chatId: string, payload: PollPayload) => Promise<{ messageId: string; messageSecret?: Uint8Array; creatorJid?: string }>;
+    };
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
+    /**
+     * #499: status dispatch wiring. Absent on Meta Cloud (no Status
+     * endpoint), which makes every status intent fail terminally and
+     * honestly instead of pretending to post.
+     */
+    statusDispatch?: {
+      resolveAudience: (postId: string) => StatusAudienceResolution;
+      prepareMedia?: (mediaUrl: string, kind: 'image' | 'video') => Promise<PreparedImage>;
+      send: (request: StatusSendRequest) => Promise<{ messageId: string }>;
+      checkBudget?: (request: StatusBudgetRequest) => { ok: true } | { ok: false; reason: string };
+      recordBudget?: (request: StatusBudgetRequest) => void;
+      claimEvidence?: () => ClaimEvidence | undefined;
+    };
     verifyTeamDelivery?: TeamDeliveryVerifier;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
     brandId?: string;
@@ -205,7 +269,13 @@ export class SendIntentService {
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
+    /** #257: account-level outbound budget gate; absent keeps dispatch unchanged. */
+    outboundGate?: OutboundGate;
+    /** #493: onWhatsApp verification gate; absent keeps dispatch unchanged. */
+    verification?: WhatsAppVerificationService;
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
+    /** #496: live customer-typing probe (Baileys presence); absent on transports without presence. */
+    customerTyping?: (chatId: string) => boolean;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
     this.maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? 3));
@@ -345,6 +415,86 @@ export class SendIntentService {
     return this.dispatch(intent.id);
   }
 
+  /**
+   * #499: one status post through the ledger. No recipient capture: a
+   * status addresses status@broadcast and its audience resolves fresh
+   * inside dispatch, so there is no single recipient to bind. The
+   * onIntentCreated hook lets the caller record dispatch start against
+   * the durable intent before any network call.
+   */
+  async sendStatus(
+    input: SendIntentInput,
+    onIntentCreated?: (intent: SendIntent) => void,
+  ): Promise<SendResult> {
+    if (input.actionKind !== 'status' || (input.sourceKind !== 'ui' && input.sourceKind !== 'mcp')) {
+      throw new Error('Status delivery requires a ui/mcp status intent');
+    }
+    const ledger = this.options.memoryStore.getSendLedger();
+    const { intent, created } = ledger.createIntentWithStatus(input);
+    if (created) this.observeCreated(intent);
+    onIntentCreated?.(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get pollAvailable(): boolean {
+    return Boolean(this.options.pollTransport);
+  }
+
+  async sendPoll(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'poll' || !input.poll) {
+      throw new Error('Poll delivery requires a poll payload');
+    }
+    const validated = validatePollPayload(input.poll);
+    if (!validated.ok) throw new Error('Invalid poll payload');
+    if (!this.options.pollTransport) throw new PollUnavailableError();
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input,
+      text: validated.value.question,
+      poll: validated.value,
+    }));
+    if (created) this.observeCreated(intent);
+    const res = await this.dispatch(intent.id);
+    return {
+      ...res,
+      pollDelivery: { deliveryMode: 'native', ...(res.intent.nativeMessageId ? { pollMessageId: res.intent.nativeMessageId } : {}) },
+    };
+  }
+
+  async sendOwnerPoll(input: { chatId: string; sourceId: string; payload: PollPayload }): Promise<SendResult> {
+    if (!this.options.pollTransport) throw new PollUnavailableError();
+    const validated = validatePollPayload(input.payload);
+    if (!validated.ok) throw new Error('Invalid poll payload');
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      sourceKind: 'ui', sourceId: input.sourceId, sourceRevision: 1, actionKind: 'poll',
+      text: validated.value.question, chatId: input.chatId, poll: validated.value, policyRevision: 1
+    }));
+    if (created) this.observeCreated(intent);
+    const res = await this.dispatch(intent.id);
+    return {
+      ...res,
+      pollDelivery: { deliveryMode: 'native', ...(res.intent.nativeMessageId ? { pollMessageId: res.intent.nativeMessageId } : {}) },
+    };
+  }
+
+  private emitPollCreated(accepted: SendIntent): void {
+    if (!accepted.poll || !accepted.nativeMessageId) return;
+    try {
+      const emission = mapPollCreated({
+        chatId: accepted.chatId,
+        pollMessageId: accepted.nativeMessageId,
+        pollIntentId: accepted.id,
+        question: accepted.poll.question,
+        optionCount: accepted.poll.options.length,
+        selectableCount: accepted.poll.selectableCount,
+        state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'poll.created', error: describeError(err) });
+    }
+  }
+
   private emitPromptSent(
     accepted: SendIntent,
     deliveryMode: 'native' | 'numbered',
@@ -396,6 +546,9 @@ export class SendIntentService {
     const canonicalInput = canonicalChatId === input.chatId ? input : { ...input, chatId: canonicalChatId };
     const directory = this.options.recipientDirectory;
     if (!directory) return canonicalInput;
+    // #497: group chats have no direct-recipient binding to capture; the
+    // group JID itself is the destination fence for poll sends.
+    if (canonicalInput.chatId.endsWith('@g.us')) return canonicalInput;
     if (!this.options.brandId) {
       throw new Error('brandId is required when recipientDirectory is configured');
     }
@@ -416,6 +569,9 @@ export class SendIntentService {
       if (intent.actionKind === 'template' || intent.sourceKind === 'team') throw new RecipientBindingChangedError();
       return intent.chatId;
     }
+    // #497: group destinations are fenced by the group JID itself; direct
+    // recipient bindings do not exist for groups.
+    if (intent.chatId.endsWith('@g.us')) return intent.chatId;
     if (!intent.recipientBinding || intent.recipientBinding.brandId !== this.options.brandId ||
         intent.recipientBinding.jid !== intent.chatId) throw new RecipientBindingChangedError();
     const jid = directory.revalidateRecipient(intent.recipientBinding);
@@ -578,7 +734,39 @@ export class SendIntentService {
     return intent.answeredIngress !== undefined && jobs.latestIngress(intent.chatId) > intent.answeredIngress;
   }
 
+  /**
+   * #508: a reply still waiting out its sampled delay has not started
+   * composing, so #332's "the first bubble is never withdrawn" does not
+   * protect it yet: a newer inbound message withdraws it and the new turn
+   * re-plans (and re-samples) with both messages in view. Once the reply is
+   * due and composing begins, the #332 rule takes over.
+   */
+  private pendingReplyWithdrawable(intent: SendIntent, now: number): boolean {
+    if (intent.sourceKind !== 'autopilot' || intent.answeredIngress === undefined ||
+        this.options.cancelOnNewMessage?.() === 'never') return false;
+    if (intent.nextAttemptAt <= now) return false;
+    const jobs = this.options.memoryStore.getInboundJobLedger();
+    return jobs.latestIngress(intent.chatId) > intent.answeredIngress;
+  }
+
+  /**
+   * #508: the owner answered the chat by hand, so queued autopilot replies
+   * for it are stale. Claimed intents are already on the wire and stay.
+   */
+  cancelPendingAutopilot(chatId: string, reason: string, now = Date.now()): SendIntent[] {
+    const superseded = this.options.memoryStore.getSendLedger()
+      .supersedeQueuedAutopilotForChat(chatId, reason, now);
+    for (const intent of superseded) this.notify(intent);
+    return superseded;
+  }
+
   async dispatch(id: string, now = Date.now()): Promise<SendResult> {
+    const dispatchStartedReal = Date.now();
+    // One clock for the whole dispatch: the caller's `now` advanced by the
+    // real time spent preparing and sending. Production passes the real
+    // clock, so this is the real time; pinned-clock tests stay consistent
+    // across claim, fence, and acceptance.
+    const clockNow = () => now + Math.max(0, Date.now() - dispatchStartedReal);
     const ledger = this.options.memoryStore.getSendLedger();
     const current = ledger.getIntent(id);
     if (!current) throw new Error('Send intent does not exist');
@@ -617,6 +805,26 @@ export class SendIntentService {
       }
     }
 
+    // #508: a reply still waiting out its delay is withdrawn when the
+    // customer writes again; the new turn re-plans with both messages.
+    if (this.pendingReplyWithdrawable(current, now)) {
+      const stopped = ledger.supersede(id, 'superseded_by_newer_inbound', now);
+      if (stopped) this.notify(stopped);
+      return this.result(stopped ?? this.requireIntent(id));
+    }
+
+    // #464/#508: chained media follows its text. It waits while the text is
+    // in flight and is withdrawn with it, never arriving on its own.
+    if (current.afterIntentId) {
+      const anchor = ledger.getIntent(current.afterIntentId);
+      if (!anchor || anchor.state === 'superseded' || anchor.state === 'failed') {
+        const stopped = ledger.supersede(id, 'predecessor_not_sent', now);
+        if (stopped) this.notify(stopped);
+        return this.result(stopped ?? this.requireIntent(id));
+      }
+      if (!SENT_RESULT_STATES.has(anchor.state)) return this.result(current);
+    }
+
     if (current.actionKind !== 'template' && current.sourceKind === 'autopilot' && this.options.memoryStore.getChat(current.chatId)?.agentMode !== 'autopilot') {
       const stopped = ledger.failQueued(id, 'chat_mode_revoked', now);
       if (stopped) this.notify(stopped);
@@ -628,15 +836,82 @@ export class SendIntentService {
       if (stopped) this.notify(stopped);
       return this.result(stopped ?? this.requireIntent(id));
     }
+    // #493: the onWhatsApp verification gate runs first — a proven
+    // not-on-WhatsApp verdict is permanent, so it must not consume
+    // budget-window holds or presence deferrals. Only a proven verdict
+    // fails the intent, with the reason surfaced in its ledger events;
+    // unknown (check failure, unsupported transport, rate-guard cooldown)
+    // always proceeds. Status intents skip it: a post has no single
+    // recipient to verify (its segment audience resolves fresh inside
+    // the status branch, from contacts with prior interaction).
+    const verification = this.options.verification;
+    if (verification && current.actionKind !== 'status') {
+      const decision = await verification.check(current.chatId);
+      if (decision.status === 'not_on_whatsapp') {
+        const stopped = ledger.failQueued(id, 'not_on_whatsapp', now);
+        if (stopped) this.notify(stopped);
+        return this.result(stopped ?? this.requireIntent(id));
+      }
+      if (decision.status === 'unknown' && decision.source === 'fail_safe') {
+        logEvent('warn', 'whatsapp_verification_unknown_send_proceeds', {
+          chat: hashChatId(current.chatId),
+          ...(decision.previousStatus ? { previousStatus: decision.previousStatus } : {}),
+        });
+      }
+    }
+    // #496: hold composition while the customer is typing. The deferral may
+    // spend the sampled budget first and extend past the deadline by at most
+    // the persisted cap, so a stuck presence can never stall the reply; the
+    // spent deferral is durable, so the bound holds across restarts.
+    const pacing = current.pacing ??
+      (current.batchId ? ledger.batchFirst(current.id)?.pacing : undefined);
+    if (pacing && pacing.presenceCapMs > 0 && current.nextAttemptAt <= now &&
+        now < pacing.deadlineAt + pacing.presenceCapMs && this.options.customerTyping?.(current.chatId)) {
+      const until = Math.min(now + 1_000, pacing.deadlineAt + pacing.presenceCapMs);
+      const deferred = ledger.deferQueued(id, until, pacing.deferralUsedMs + (until - now), now);
+      if (deferred) {
+        this.notify(deferred);
+        return this.result(deferred);
+      }
+    }
+    // #257: the account-level budget gate. A hold keeps the intent queued
+    // (the retry scanner resumes it when the window refills or the owner
+    // resumes a pause); an eligibility refusal fails it with the reason
+    // recorded. Team sends ride their own delivery policy and stay exempt.
+    // Status intents enforce through their own seam at network time
+    // (#499): a scheduled post that misses its window fails with the
+    // budget reason recorded instead of landing stale hours later.
+    const gate = this.options.outboundGate;
+    if (gate && current.sourceKind !== 'team' && current.actionKind !== 'status') {
+      const admission = gate.admit({
+        accountKey: outboundAccountKey(current),
+        intentKey: current.id,
+        chatId: current.chatId,
+        sendClass: classifySendClass(current),
+        optedIn: Boolean(current.templateEligibility),
+        now,
+      });
+      if (admission.decision === 'hold') {
+        const held = ledger.holdQueued(id, admission.reason, admission.retryAt, now);
+        if (held) this.notify(held);
+        return this.result(held ?? this.requireIntent(id));
+      }
+      if (admission.decision === 'refuse') {
+        const stopped = ledger.failQueued(id, admission.reason, now);
+        if (stopped) this.notify(stopped);
+        return this.result(stopped ?? this.requireIntent(id));
+      }
+    }
     const claimed = ledger.claim(id, this.workerId, now, this.claimLeaseMs);
     if (!claimed) return this.result(this.requireIntent(id));
     const { intent, attempt } = claimed;
     this.notify(intent);
     let whatsappCallMayHaveStarted = false;
     let sentMedia: SentMediaMetadata | undefined;
+    let statusAudienceCount: number | undefined;
     try {
       // Voice synthesis is deliberately finished before a WhatsApp network attempt starts.
-      let sent: { messageId: string };
+      let sent: { messageId: string; messageSecret?: Uint8Array; creatorJid?: string };
       if (intent.actionKind === 'voice') {
         if (!this.options.sendVoice) {
           throw new Error('Voice adapter is not configured');
@@ -667,7 +942,7 @@ export class SendIntentService {
           };
         }
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
@@ -718,7 +993,7 @@ export class SendIntentService {
         }
         const prepared = await this.options.prepareImage(intent.mediaUrl, intent.chatId);
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
@@ -733,14 +1008,14 @@ export class SendIntentService {
         const bytes = decodeStickerBase64(intent.stickerBase64);
         if (!bytes || !this.options.sendSticker) throw new Error('Sticker adapter or payload unavailable');
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendSticker(destination, bytes, { replyToMessageId: intent.replyToMessageId });
       } else if (intent.actionKind === 'reaction') {
         if (!this.options.sendReaction || !intent.replyToMessageId) throw new Error('Reaction adapter or target unavailable');
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
@@ -752,15 +1027,27 @@ export class SendIntentService {
           return this.result(failed ?? this.requireIntent(intent.id));
         }
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await transport.send(destination, intent.interactive);
+      } else if (intent.actionKind === 'poll') {
+        const transport = this.options.pollTransport;
+        if (!transport || !intent.poll) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'poll_adapter_unavailable');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await transport.send(destination, intent.poll);
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
         if (!this.options.sendTemplate || !intent.template) throw new Error('Template adapter unavailable');
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
@@ -770,6 +1057,62 @@ export class SendIntentService {
           template: intent.template,
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
+      } else if (intent.actionKind === 'status') {
+        // #499: audience, claim gate, and budget all resolve fresh at
+        // network time, before the fence. Every refusal here is terminal
+        // and pre-network: nothing was sent, and retrying the same post
+        // revision against the same segment/claims/budget cannot pass.
+        const statusDispatch = this.options.statusDispatch;
+        if (!statusDispatch || !intent.status) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'status_adapter_unavailable');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const audience = statusDispatch.resolveAudience(intent.sourceId);
+        if (!audience.ok) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, audience.reason);
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const claimGate = commercialClaimGate(intent.text, statusDispatch.claimEvidence?.());
+        if (claimGate.unverified.length > 0) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'commercial_claim_unverified');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const budgetRequest: StatusBudgetRequest = {
+          classification: 'initiated', accountId: 'baileys:default', postId: intent.sourceId,
+        };
+        const budget = statusDispatch.checkBudget?.(budgetRequest);
+        if (budget && !budget.ok) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, budget.reason);
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        // Media bytes are fetched under the SSRF guard before the fence,
+        // like image sends; a fetch failure is a bounded pre-send retry.
+        let media: PreparedImage | undefined;
+        if (intent.status.kind !== 'text') {
+          if (!statusDispatch.prepareMedia || !intent.status.mediaUrl) {
+            throw new Error('Status media adapter is not configured');
+          }
+          media = await statusDispatch.prepareMedia(intent.status.mediaUrl, intent.status.kind);
+        }
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+          return this.result(this.requireIntent(intent.id));
+        }
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await statusDispatch.send({
+          postId: intent.sourceId,
+          kind: intent.status.kind,
+          text: intent.text,
+          ...(media ? { media } : {}),
+          ...(intent.status.backgroundColor !== undefined ? { backgroundColor: intent.status.backgroundColor } : {}),
+          ...(intent.status.font !== undefined ? { font: intent.status.font } : {}),
+          statusJidList: audience.jids,
+        });
+        statusAudienceCount = audience.jids.length;
       } else {
         const inboundId = intent.sourceKind === 'autopilot' && intent.batchId
           ? ledger.batchFirst(intent.id)?.replyToMessageId : undefined;
@@ -788,7 +1131,7 @@ export class SendIntentService {
           return this.result(stopped ?? this.requireIntent(intent.id));
         }
         const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         if (intent.sourceKind !== 'team') this.observeStage(intent, 'sending', 'ok');
@@ -801,9 +1144,70 @@ export class SendIntentService {
         });
       }
       if (!sent.messageId) throw new Error('Transport acceptance did not include a native message ID');
-      const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId);
+      // Acceptance time on the dispatch clock: the caller's `now` plus the
+      // real time this dispatch spent preparing and sending, so pinned-clock
+      // tests and production agree on what "actual latency" means.
+      const acceptedAt = clockNow();
+      const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId, acceptedAt);
       if (!accepted) throw new Error('Send attempt state changed before acceptance could be persisted');
       this.observeStage(accepted, 'accepted', 'ok');
+      // #508/#331: close the durable timeline — measure the first bubble's
+      // receipt-to-send latency against its sample, and make the persisted
+      // inter-bubble gap the successor's due instant. The timeline lives on
+      // the batch's first intent; later bubbles read it from there.
+      const timeline = accepted.pacing ??
+        (accepted.batchId ? ledger.batchFirst(accepted.id)?.pacing : undefined);
+      if (timeline) {
+        if (accepted.batchOrdinal === undefined || accepted.batchOrdinal === 0) {
+          ledger.recordPacingActual(accepted.id, acceptedAt - timeline.burstCloseAt);
+          if (timeline.sampledDelayMs > 0) {
+            logEvent('info', 'reply_delay_measured', {
+              sampledMs: timeline.sampledDelayMs,
+              actualMs: Math.max(0, acceptedAt - timeline.burstCloseAt),
+              deferralUsedMs: timeline.deferralUsedMs
+            });
+          }
+        }
+        const gapMs = accepted.batchOrdinal === undefined
+          ? 0 : timeline.bubbles[accepted.batchOrdinal]?.gapMs ?? 0;
+        if (gapMs > 0) ledger.scheduleBatchSuccessor(accepted.id, acceptedAt + gapMs, acceptedAt);
+      }
+      // #257: count the send exactly once at transport acceptance; the
+      // budget store's per-intent uniqueness makes retries idempotent.
+      // Status posts record through their seam below (one authority).
+      if (accepted.actionKind !== 'status') {
+        this.options.outboundGate?.recordDispatch({
+          accountKey: outboundAccountKey(accepted),
+          intentKey: accepted.id,
+          chatId: accepted.chatId,
+          sendClass: classifySendClass(accepted),
+          now,
+        });
+      }
+      // #493: transport acceptance proves the number is reachable; refresh
+      // the verification cache so later sends skip the live check.
+      this.options.verification?.recordSendAccepted(accepted.chatId);
+      // #497: an accepted poll becomes durable before anything can vote on
+      // it — the store keeps the definition + decryption secret so votes
+      // survive restarts. Registration failure never un-sends the poll; it
+      // degrades to undecryptable-vote accounting with a loud log line.
+      if (accepted.actionKind === 'poll' && accepted.poll && accepted.nativeMessageId) {
+        try {
+          this.options.memoryStore.getPollStore().registerPoll({
+            chatId: accepted.chatId,
+            pollMessageId: accepted.nativeMessageId,
+            creatorJid: sent.creatorJid ?? 'me',
+            payload: accepted.poll,
+            ...(sent.messageSecret ? { messageSecret: sent.messageSecret } : {}),
+            source: 'outbound',
+            intentId: accepted.id,
+            createdAt: accepted.updatedAt,
+          });
+        } catch (err) {
+          logEvent('warn', 'poll_registration_failed', { error: describeError(err) });
+        }
+        this.emitPollCreated(accepted);
+      }
       // #492: an accepted interactive prompt (native or numbered fallback)
       // is a catalog lifecycle event, emitted once at acceptance.
       if (accepted.actionKind === 'interactive' && accepted.interactive) {
@@ -818,8 +1222,17 @@ export class SendIntentService {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
         this.options.publish?.('message_reaction', { chatId: accepted.chatId, messageId: accepted.replyToMessageId, emoji: accepted.text });
       }
+      if (accepted.actionKind === 'status') {
+        // #608 seam: only a post that actually landed counts against the budget.
+        this.options.statusDispatch?.recordBudget?.({
+          classification: 'initiated', accountId: 'baileys:default', postId: accepted.sourceId,
+        });
+      }
       this.notify(accepted);
-      return this.result(accepted, sentMedia);
+      return {
+        ...this.result(accepted, sentMedia),
+        ...(statusAudienceCount !== undefined ? { statusAudienceCount } : {}),
+      };
     } catch (error) {
       // Only a failure before the WhatsApp call, or an explicit transport error that
       // proves nothing was sent (no socket, or a Meta media upload that failed before
@@ -921,9 +1334,22 @@ export class SendIntentService {
     }
   }
 
+  /** #257: the configured outbound budget gate, for status/operator surfaces. */
+  outboundGateRef(): OutboundGate | undefined {
+    return this.options.outboundGate;
+  }
+
+  /** #493: the configured verification service, for status/operator surfaces. */
+  verificationRef(): WhatsAppVerificationService | undefined {
+    return this.options.verification;
+  }
+
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {
     const ledger = this.options.memoryStore.getSendLedger();
     ledger.recoverInterrupted(now);
+    // #257: each retry sweep re-evaluates ban-risk signals (low reply rate
+    // has no event of its own) before held sends are reconsidered.
+    this.options.outboundGate?.evaluateSignals('baileys:default', now);
     const pending = ledger.due(now, limit);
     const results: SendResult[] = [];
     for (const intent of pending) {
@@ -979,6 +1405,28 @@ export class SendIntentService {
       jid: draft.chatId
     });
     const replyText = text?.trim() || draft.proposedReply;
+    // #497: a held poll draft approves into a native poll send. The intent
+    // is idempotent per draft, and dispatch marks the draft sent on
+    // acceptance like every draft-sourced send.
+    if (draft.poll && !text?.trim() && !asVoice) {
+      if (!this.options.pollTransport) throw new PollUnavailableError();
+      const validated = validatePollPayload(draft.poll);
+      if (!validated.ok) return { created: false };
+      const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+        sourceKind: 'draft', sourceId: draft.id, sourceRevision: 1, actionKind: 'poll',
+        text: validated.value.question, chatId: draft.chatId, poll: validated.value,
+        replyToMessageId: draft.incomingMessageId, policyRevision
+      }));
+      if (created) this.observeCreated(intent);
+      const result = await this.dispatch(intent.id);
+      return {
+        created,
+        result: {
+          ...result,
+          pollDelivery: { deliveryMode: 'native', ...(result.intent.nativeMessageId ? { pollMessageId: result.intent.nativeMessageId } : {}) },
+        },
+      };
+    }
     const requiredBriefing = draft.executive?.requiredBriefing;
     if (requiredBriefing !== undefined &&
         (!requiredBriefing || asVoice || replyText.length > 4096 || !replyText.endsWith(`\n\n${requiredBriefing}`))) {
@@ -1015,6 +1463,9 @@ export class SendIntentService {
       throw new Error('Only uncertain intents can be retried explicitly');
     }
     if (original.actionKind === 'template') throw new Error('Ambiguous template intent cannot be manually replayed');
+    // #499: an uncertain status post reposts through StatusService as a new
+    // post revision, so the post row and its intent never diverge.
+    if (original.actionKind === 'status') throw new Error('Ambiguous status intent reposts through the status service');
     if (!mutationId.trim()) throw new Error('Retry mutation ID required');
     const request: SendIntentInput = {
       sourceKind: 'ui',
@@ -1029,7 +1480,8 @@ export class SendIntentService {
       media: original.media,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
-      recipientBinding: original.recipientBinding
+      recipientBinding: original.recipientBinding,
+      ...(original.poll ? { poll: original.poll } : {})
     };
     const { intent: retry, created } = this.options.memoryStore.getSendLedger().createRetryIntentWithStatus(request);
     if (created) this.observeCreated(retry);
@@ -1075,6 +1527,7 @@ export class SendIntentService {
             ? (intent.text || `📄 [ملف: ${intent.media?.fileName ?? 'مستند'}]`)
             : intent.actionKind === 'template'
               ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
+              : intent.poll ? renderPollSummary(intent.poll)
               : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
         transcription: intent.actionKind === 'voice' && !intent.media ? intent.text : undefined,
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
@@ -1088,7 +1541,8 @@ export class SendIntentService {
         isFromMe: true,
         type: intent.actionKind === 'voice' || mediaKind === 'audio' ? 'audio'
           : intent.actionKind === 'image' || mediaKind === 'image' ? 'image'
-            : intent.actionKind === 'document' ? 'document' : 'text',
+            : intent.actionKind === 'document' ? 'document'
+              : intent.actionKind === 'poll' ? 'poll' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });
