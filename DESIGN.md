@@ -77,6 +77,7 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 - Toast vs Modal: Toasts (Layer 60) render at top-center/top-end above all active modal shells.
 
 ### Overlay Portal Policy & Context Audit
+
 - All floating popovers, drawers, and modal dialogs render through the portal root (document.body) using native HTML dialog or React portals.
 - Stacking context audit: Ancestor elements on parent wrappers avoid rogue transform, opacity < 1, filter, isolation, or contain values that would trap child overlays inside clipped stacking contexts.
 
