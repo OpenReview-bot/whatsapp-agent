@@ -112,6 +112,7 @@ import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { RetentionScheduler, type RetentionSweepReport } from '../persistence/retention-sweep';
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import { registerFablePatchRoutes } from './fable-patch-routes';
+import { registerFlywheelRoutes, type FlywheelRouteDeps } from './flywheel-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
 
 // #501 slice 1: group route helpers. The invite code is a bearer credential:
@@ -280,6 +281,8 @@ export interface ApiDependencies {
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
   reflectionEngine?: ReflectionEngine;
+  /** #458: live flywheel judge surface (Evolution gaps + proposal review queue). */
+  flywheel?: FlywheelRouteDeps;
   rsiLedger?: RsiLedger;
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
@@ -3472,6 +3475,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       getDelivery,
       idempotency,
       ownerScope,
+      // #458 slice 3: owner stage moves feed flywheel stage accounting.
+      onStageTransition: deps.flywheel
+        ? (input) => deps.flywheel?.store.recordTurnEvent({
+          brandId: deps.flywheel?.brandId ?? 'default', kind: 'stage_transition', ...input,
+        })
+        : undefined,
     });
   }
 
@@ -3503,6 +3512,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
   });
   registerFounderRoutes(app);
+  if (deps.flywheel) registerFlywheelRoutes(app, {
+    ...deps.flywheel,
+    // #458 slice 3: route-quality cost joins the usage ledger's per-model totals.
+    costByModel: () => usageLedger.summary().byModel,
+  });
   registerFablePatchRoutes(app, {
     moderatorAgent: deps.moderatorAgent,
     dualMemoryManager: deps.dualMemoryManager,
@@ -3527,6 +3541,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     dualMemoryManager: deps.dualMemoryManager,
     reflectionWorker: deps.reflectionWorker,
     reflectionEngine: deps.reflectionEngine,
+    flywheelStore: deps.flywheel?.store,
+    flywheelBrandId: deps.flywheel?.brandId,
+    flywheelApply: deps.flywheel?.apply,
     rsiLedger: deps.rsiLedger,
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,

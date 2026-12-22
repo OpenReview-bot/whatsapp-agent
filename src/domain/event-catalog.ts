@@ -476,6 +476,83 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', taskKey: 'command:ceo:1', cause: 'contract_overdue', nudgeCount: 0, criticality: 'high', revision: 2 },
   },
+  {
+    name: 'flywheel.verdict_recorded', version: 1, sources: ['crm'],
+    description: 'The live flywheel judge recorded a verdict on a completed turn (#458). Metadata only: dimension and verdict, never customer text.',
+    fields: [
+      { name: 'verdictId', type: 'string', required: true },
+      { name: 'dimension', type: 'string', required: true, values: ['memory_hygiene', 'grounding', 'tone', 'claim_safety', 'handoff_quality'] },
+      { name: 'verdict', type: 'string', required: true, values: ['yes', 'no', 'unknown'] },
+    ],
+    sample: { verdictId: 'verdict-sample', dimension: 'grounding', verdict: 'no' },
+  },
+  {
+    name: 'flywheel.proposal_created', version: 1, sources: ['crm'],
+    description: 'The flywheel distiller created a scoped improvement proposal from judged failures (#458). Proposals never apply themselves; slice 2 is human-gated.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.proposal_reviewed', version: 1, sources: ['crm'],
+    description: 'The owner reviewed a flywheel proposal in the Evolution panel (#458): marked reviewed or rejected.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'state', type: 'string', required: true, values: ['reviewed', 'rejected'] },
+    ],
+    sample: { proposalId: 'proposal-sample', state: 'reviewed' },
+  },
+  {
+    name: 'flywheel.proposal_applied', version: 1, sources: ['crm'],
+    description: 'The owner approved a flywheel proposal into a live surface (#458 slice 2): a new prompt version, a workbook rule, a brand-knowledge entry, or a router tier preference. Metadata only, never customer text.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'mechanism', type: 'string', required: true, values: ['prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'] },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', mechanism: 'prompt_version', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.lesson_reverted', version: 1, sources: ['crm'],
+    description: 'The owner reverted an applied flywheel lesson (#458 slice 2): prompt pointer moved back, workbook rule removed, knowledge source retired, or router tier preference deactivated.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'mechanism', type: 'string', required: true, values: ['prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'] },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', mechanism: 'workbook_rule' },
+  },
+  {
+    name: 'flywheel.lesson_regression_flagged', version: 1, sources: ['crm'],
+    description: 'The flywheel judge flagged an applied lesson whose failure-class rate worsened after apply (#458 slice 2). Flag only: rollback stays the owner decision.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.handoff_recorded', version: 1, sources: ['crm'],
+    description: 'A turn handed the conversation to a human and the flywheel recorded it for handoff-quality judging (#458 slice 3). Metadata only: the handoff reason, never customer text.',
+    fields: [
+      { name: 'reason', type: 'string', required: true },
+    ],
+    sample: { reason: 'sentiment_handoff' },
+  },
+  {
+    name: 'flywheel.handoff_resolved', version: 1, sources: ['crm'],
+    description: 'A recorded handoff resolved from later chat activity (#458 slice 3): the human replied or the agent resumed.',
+    fields: [
+      { name: 'handoffId', type: 'string', required: true },
+      { name: 'outcome', type: 'string', required: true, values: ['human_replied', 'agent_resumed', 'abandoned'] },
+      { name: 'reason', type: 'string', required: true },
+    ],
+    sample: { handoffId: 'handoff-sample', outcome: 'human_replied', reason: 'sentiment_handoff' },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];

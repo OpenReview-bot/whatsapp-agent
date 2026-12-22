@@ -7,13 +7,14 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 162,
-      "toolListJsonBytes": 86664,
+      "count": 167,
+      "toolListJsonBytes": 90854,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -64,6 +65,9 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -138,6 +142,7 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -180,8 +185,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 77,
-      "toolListJsonBytes": 35004,
+      "count": 80,
+      "toolListJsonBytes": 36400,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -205,6 +210,9 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -285,13 +293,14 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 163,
-      "toolListJsonBytes": 87468,
+      "count": 168,
+      "toolListJsonBytes": 91658,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -343,6 +352,9 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -417,6 +429,7 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -461,13 +474,14 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 163,
-      "toolListJsonBytes": 87468,
+      "count": 168,
+      "toolListJsonBytes": 91658,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -519,6 +533,9 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -593,6 +610,7 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -635,13 +653,14 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 162,
-      "toolListJsonBytes": 86664,
+      "count": 167,
+      "toolListJsonBytes": 90854,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -692,6 +711,9 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -766,6 +788,7 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -808,13 +831,14 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 162,
-      "toolListJsonBytes": 86664,
+      "count": 167,
+      "toolListJsonBytes": 90854,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -865,6 +889,9 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -939,6 +966,7 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -1171,6 +1199,67 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_apply_flywheel_proposal",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelApply"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelApply"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_apply_flywheel_proposal",
+        "description": "Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, ingests a knowledge entry, or activates a router tier preference after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "proposalId": {
+              "type": "string",
+              "description": "Flywheel proposal id from whatsapp_get_flywheel_gaps"
+            },
+            "editedBullet": {
+              "type": "string",
+              "description": "Optional owner-edited lesson bullet (max 280 chars, no PII)"
+            },
+            "reviewByDays": {
+              "type": "number",
+              "description": "Days until the lesson review date (default 30)"
+            },
+            "overrideGate": {
+              "type": "boolean",
+              "description": "Override a blocking evaluation gate (requires overrideReason)"
+            },
+            "overrideReason": {
+              "type": "string",
+              "description": "Why the gate verdict is being overridden (min 10 chars, audit-logged)"
+            },
+            "acknowledgeConflicts": {
+              "type": "boolean",
+              "description": "Acknowledge contradicting/same-class active lessons; same-class lessons are superseded"
+            }
+          },
+          "required": [
+            "proposalId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -2380,7 +2469,15 @@
                   "team.consensus_dissent",
                   "team.consensus_deadline",
                   "executive.contract_updated",
-                  "executive.task_escalated"
+                  "executive.task_escalated",
+                  "flywheel.verdict_recorded",
+                  "flywheel.proposal_created",
+                  "flywheel.proposal_reviewed",
+                  "flywheel.proposal_applied",
+                  "flywheel.lesson_reverted",
+                  "flywheel.lesson_regression_flagged",
+                  "flywheel.handoff_recorded",
+                  "flywheel.handoff_resolved"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -3460,6 +3557,118 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_flywheel_gaps",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelApply",
+          "flywheelBrandId",
+          "flywheelStore",
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_flywheel_gaps",
+        "description": "Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, applied lessons with regression/review flags, and judge budget settings. Read-only; proposals apply only through the owner-gated apply tool.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_flywheel_routes",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelBrandId",
+          "flywheelStore"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_flywheel_routes",
+        "description": "Get flywheel route accounting (#458 slice 3): per-route (tier + model) judged failure rates, turn latency, router coverage stats, handoff outcomes by reason, and stage-transition counts. Read-only metadata; never customer text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_grounding_trace",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelBrandId",
+          "flywheelStore"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_grounding_trace",
+        "description": "Get the historical grounding trace for a past reply (#458 slice 3): consult state, knowledge sources, durable-fact references (hashes only), lessons active at reply time, route, and stage — reconstructed as of the reply time with missing sources declared. Accepts the reply message id or the inbound message id. Read-only; never returns message text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "turnId": {
+              "type": "string",
+              "description": "Reply message id or inbound message id of the turn"
+            }
+          },
+          "required": [
+            "turnId"
+          ]
         },
         "annotations": {
           "readOnlyHint": true
@@ -6686,6 +6895,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_revert_flywheel_lesson",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelApply"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelApply"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_revert_flywheel_lesson",
+        "description": "Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, the knowledge source is retired, or the router tier preference is deactivated. Audit-logged.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "lessonId": {
+              "type": "string",
+              "description": "Applied lesson id from whatsapp_get_flywheel_gaps"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional revert reason (audit-logged)"
+            }
+          },
+          "required": [
+            "lessonId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_rollback_rsi_generation",
       "source": {
         "path": "src/mcp/tools/learning.ts",
@@ -7908,7 +8162,15 @@
                 "team.consensus_dissent",
                 "team.consensus_deadline",
                 "executive.contract_updated",
-                "executive.task_escalated"
+                "executive.task_escalated",
+                "flywheel.verdict_recorded",
+                "flywheel.proposal_created",
+                "flywheel.proposal_reviewed",
+                "flywheel.proposal_applied",
+                "flywheel.lesson_reverted",
+                "flywheel.lesson_regression_flagged",
+                "flywheel.handoff_recorded",
+                "flywheel.handoff_resolved"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -8195,7 +8457,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), flywheelEnabled: boolean (live flywheel judge over completed turns, read-only proposals), flywheelSamplingRate: 0-1 fraction of turns judged, flywheelMaxJudgeCallsPerRun: 0-1000, flywheelMaxJudgeCallsPerDay: 0-10000, policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8540,7 +8802,15 @@
                   "team.consensus_dissent",
                   "team.consensus_deadline",
                   "executive.contract_updated",
-                  "executive.task_escalated"
+                  "executive.task_escalated",
+                  "flywheel.verdict_recorded",
+                  "flywheel.proposal_created",
+                  "flywheel.proposal_reviewed",
+                  "flywheel.proposal_applied",
+                  "flywheel.lesson_reverted",
+                  "flywheel.lesson_regression_flagged",
+                  "flywheel.handoff_recorded",
+                  "flywheel.handoff_resolved"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -8659,6 +8929,7 @@
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_apply_catalog_feed",
+      "whatsapp_apply_flywheel_proposal",
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_audit_key_transparency",
@@ -8710,6 +8981,9 @@
       "whatsapp_get_crm_overview",
       "whatsapp_get_current_time",
       "whatsapp_get_fast_decision_tasks",
+      "whatsapp_get_flywheel_gaps",
+      "whatsapp_get_flywheel_routes",
+      "whatsapp_get_grounding_trace",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
@@ -8784,6 +9058,7 @@
       "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
+      "whatsapp_revert_flywheel_lesson",
       "whatsapp_rollback_rsi_generation",
       "whatsapp_run_agent_plan",
       "whatsapp_search_chat_memory",
@@ -8984,6 +9259,41 @@
         ]
       },
       {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
         "tool": "whatsapp_call_external_mcp_tool",
         "mode": "standalone-managed",
         "absentServices": [
@@ -9471,6 +9781,132 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ceoSettings"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
         ]
       },
       {
@@ -10191,6 +10627,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
         ]
       },
       {

@@ -47,6 +47,7 @@ whose denial is exercised by a test.
 | execution-queue | queue | partial | medium | blocked |
 | decision-queues | queue | partial | medium | blocked |
 | reflection-worker | worker | proven | medium | ready |
+| flywheel | store | partial | medium | blocked |
 | proactive-workers | worker | partial | high | blocked |
 | team-coordinator | store | partial | medium | blocked |
 | owner-credentials | credential | partial | high | blocked |
@@ -199,6 +200,13 @@ whose denial is exercised by a test.
 - Scope key today: Per-chat activity map; brandId defaults to 'default'; writes go through scoped memory consolidation.
 - Migration risk: medium — Worker instances are per-process; multiplexing needs one worker (or account-stamped activity) per account so cold-thread reflection never crosses accounts.
 - Proof: proven — negative test: `tests/reflection-isolation.test.ts :: a foreign chatId in customerInsights never writes another customer profile, while valid same-chat facts still land`
+
+### flywheel
+
+- Owner: `src/flywheel/flywheel-store.ts`, `src/flywheel/worker.ts`, `src/flywheel/apply.ts`
+- Scope key today: brand_id on flywheel verdicts, proposals, lessons, lesson audit, route records, turn events, grounding traces, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.
+- Migration risk: medium — Brand keying is complete in the store, but proposals, lessons, apply actions, and judge budgets must bind to the owning account before two accounts share a brand.
+- Proof: partial — no negative test yet; blocks multiplexing
 
 ### proactive-workers
 

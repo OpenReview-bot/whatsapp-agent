@@ -54,6 +54,14 @@ import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer, type ApiDependencies } from './server/api';
+import { FlywheelApplyService } from './flywheel/apply';
+import { FlywheelStore } from './flywheel/flywheel-store';
+import { createLabLessonGate } from './flywheel/lesson-gate';
+import { FlywheelWorker, buildJudgeTurns, resolveOpenHandoffs } from './flywheel/worker';
+import { resolveActiveRouterPreferences } from './flywheel/router-preferences';
+import { PromptVersionStore } from './prompts/prompt-versions';
+import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
+import { resolveFlywheelSettings } from './flywheel/types';
 import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
@@ -338,10 +346,54 @@ export async function createFableWhatsAppAgent(options: {
   // enables the capability so CORE_MINIMAL boots with no reflection timers or workers.
   let reflectionEngine: ReflectionEngine | undefined;
   let reflectionWorker: ReflectionWorker | undefined;
+  // #458: live flywheel judge — offline verdicts + proposals on completed
+  // turns, riding the reflection sweep. Settings read the owner persona at
+  // run time, so the provider is a lazy closure over moderatorAgent below.
+  let flywheelStore: FlywheelStore | undefined;
+  let flywheelWorker: FlywheelWorker | undefined;
+  let flywheelApply: FlywheelApplyService | undefined;
+  let flywheelPromptVersions: PromptVersionStore | undefined;
+  const moderatorAgentRef: { current?: ModeratorAgent } = {};
   if (runtimeProfile.reflectionEnabled) {
     reflectionEngine = new ReflectionEngine(geminiClient, dualMemoryManager, {
       rsiOrchestrator,
       brandId: learningBrandId
+    });
+    flywheelStore = new FlywheelStore();
+    capabilities.knowledge.setObservationSink((observation) => flywheelStore?.recordRetrievalObservation(observation));
+    // #458 slice 2: owner-gated apply. Prompt lessons publish tenant
+    // versions through the #570 store; the lab gate replays critical
+    // fixtures under the candidate persona before any pointer moves.
+    flywheelPromptVersions = new PromptVersionStore();
+    flywheelApply = new FlywheelApplyService({
+      store: flywheelStore,
+      brandId: learningBrandId,
+      promptVersions: flywheelPromptVersions,
+      workbook: dualMemoryManager,
+      knowledge: capabilities.knowledge,
+      persona: () => {
+        const persona = moderatorAgentRef.current?.getPersona();
+        return { systemPrompt: persona?.systemPrompt ?? '', rules: persona?.rules ?? [] };
+      },
+      gate: createLabLessonGate(),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    });
+    flywheelWorker = new FlywheelWorker({
+      store: flywheelStore,
+      brandId: learningBrandId,
+      settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
+      model: createGeminiJudgeModel(geminiClient),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+      evaluateLessons: () => flywheelApply?.evaluateLessons(),
+      // #458 slice 3: handoff outcomes resolve from later chat activity.
+      resolveHandoffs: () => {
+        if (flywheelStore) {
+          resolveOpenHandoffs({
+            store: flywheelStore, memoryStore, brandId: learningBrandId,
+            emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+          });
+        }
+      },
     });
     reflectionWorker = new ReflectionWorker({
       memoryStore,
@@ -349,7 +401,15 @@ export async function createFableWhatsAppAgent(options: {
       reflectionEngine,
       persistenceStore: postgresLearningStore,
       brandId: learningBrandId,
-      idleThresholdMs: 15 * 60 * 1000 // 15 mins cold thread threshold
+      idleThresholdMs: 15 * 60 * 1000, // 15 mins cold thread threshold
+      flywheelRun: async () => {
+        await flywheelWorker?.runOnce(buildJudgeTurns({
+          memoryStore,
+          customers: capabilities.customers,
+          brandId: learningBrandId,
+          flywheelStore,
+        }));
+      },
     });
     reflectionWorker.startPeriodicSweep(60_000);
   }
@@ -361,6 +421,7 @@ export async function createFableWhatsAppAgent(options: {
   const promptUsageLedger = new AiUsageLedger();
 
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
+
     requirePersonaSetup: true,
     dualMemoryManager,
     worldModel: jepaWorldModel,
@@ -376,7 +437,26 @@ export async function createFableWhatsAppAgent(options: {
       providerConfigured: geminiClient.isConfigured(),
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
     }),
+    // #458 slice 3: route accounting, grounding traces, handoff/stage
+    // producers, and owner-approved router tier preferences.
+    flywheel: flywheelStore ? {
+      onRouteDecision: (record) => flywheelStore?.recordRouteDecision(record),
+      onGroundingTrace: (trace) => flywheelStore?.recordGroundingTrace(trace),
+      onHandoff: (input) => {
+        flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'handoff_started', ...input });
+        emitCatalog({ event: 'flywheel.handoff_recorded', data: { reason: input.reason } }, 'crm');
+      },
+      onStageTransition: (input) => flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'stage_transition', ...input }),
+      routerPreferences: () => resolveActiveRouterPreferences(
+        (flywheelStore?.listLessons({ brandId: learningBrandId, state: 'active' }) ?? [])
+          .flatMap((lesson) => (lesson.routerPreference ? [lesson.routerPreference] : [])),
+      ),
+      activeLessonIds: () => (flywheelStore?.listLessons({ brandId: learningBrandId, state: 'active' }) ?? []).map((lesson) => lesson.id),
+      promptVersionId: () => capabilities.promptVersions?.pointedVersion(learningBrandId, 'tenant')?.id ?? flywheelPromptVersions?.pointedVersion(learningBrandId, 'tenant')?.id,
+    } : undefined,
   });
+
+  moderatorAgentRef.current = moderatorAgent;
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
@@ -530,6 +610,10 @@ export async function createFableWhatsAppAgent(options: {
           const autoResult = await runInboundAutomations({
             crmStore,
             memoryStore,
+            // #458 slice 3: automation stage moves feed flywheel stage accounting.
+            onStageTransition: flywheelStore
+              ? (input) => flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'stage_transition', ...input })
+              : undefined,
             chatId: fusedMsg.chatId,
             text: fusedMsg.text ?? '',
             isNewContact,
@@ -2090,6 +2174,15 @@ export async function createFableWhatsAppAgent(options: {
     dualMemoryManager,
     reflectionWorker,
     reflectionEngine,
+    flywheel: flywheelStore && flywheelWorker ? {
+      store: flywheelStore,
+      brandId: learningBrandId,
+      settings: () => resolveFlywheelSettings(moderatorAgent.getPersona()),
+      worker: flywheelWorker,
+      buildTurns: () => buildJudgeTurns({ memoryStore, customers: capabilities.customers, brandId: learningBrandId, flywheelStore }),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+      apply: flywheelApply,
+    } : undefined,
     rsiLedger,
     rsiOrchestrator,
     jepaWorldModel,

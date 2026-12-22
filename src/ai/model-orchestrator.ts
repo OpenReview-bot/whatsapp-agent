@@ -209,6 +209,21 @@ function classifyTurn(input: OrchestrationInput, personaModel: string): Orchestr
 }
 
 /** Converts an OrchestrationDecision into the standard ModelRoutingTrace persisted on decisions/drafts. */
+/**
+ * #458 slice 3: apply an owner-approved router tier preference to a
+ * routing decision. Only the tier (and its thinking level) moves; the
+ * Settings model and fallback chain stay exactly as orchestrated.
+ */
+export function withRouterTier(decision: OrchestrationDecision, tier: OrchestratorTier): OrchestrationDecision {
+  if (decision.tier === tier) return decision;
+  return {
+    ...decision,
+    tier,
+    thinkingLevel: mapThinkingLevel(decision.selectedModel, tier),
+    reason: `${decision.reason}; tier set to ${tier} by an owner-approved router lesson`,
+  };
+}
+
 export function toRoutingTrace(decision: OrchestrationDecision): ModelRoutingTrace {
   return {
     selectedModel: decision.selectedModel,

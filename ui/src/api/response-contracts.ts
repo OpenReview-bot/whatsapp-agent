@@ -45,6 +45,8 @@ export const boolean: ResponseContract<boolean> = (value): value is boolean => t
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
 const stringRecord: ResponseContract<Record<string, string>> = (value): value is Record<string, string> =>
   record(value) && Object.values(value).every((entry) => typeof entry === 'string');
+const numberRecord: ResponseContract<Record<string, number>> = (value): value is Record<string, number> =>
+  record(value) && Object.values(value).every((entry) => typeof entry === 'number' && Number.isFinite(entry));
 const strings = array(string);
 const optionalString = optional(string);
 const optionalNumber = optional(number);
@@ -449,6 +451,135 @@ export const responseContracts = {
   brandResolution: fields({status:oneOf('answered','clarification','waiting_provider'),reply:string,workflowId:string,evidence:array(fields({kind:oneOf('brand','provider','web'),source:string,versionId:optionalString,observedAt:optionalNumber}))}),
   dashboardStatus: fields({ required: boolean, authenticated: boolean }),
   learningCompaction: fields({ pendingCompaction: nullable(compactionProposal) }),
+  flywheelOverview: fields({
+    settings: fields({
+      enabled: boolean, samplingRate: number, maxJudgeCallsPerRun: number, maxJudgeCallsPerDay: number,
+      dimensions: strings,
+    }),
+    verdictCounts: fields({
+      total: number,
+      byDimension: array(fields({ dimension: string, yes: number, no: number, unknown: number })),
+    }),
+    gaps: array(fields({
+      kind: string, count: number, rate: optionalNumber, detail: string, suggestedAction: string, sourceComplete: boolean,
+    })),
+    proposals: array(fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    })),
+    lessons: array(fields({
+      id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
+      state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
+      promptVersionId: optionalString,
+      baseline: fields({ judged: number, failures: number }),
+      gate: fields({
+        outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string, overridden: boolean,
+      }),
+      regressionSuspectedAt: optionalNumber, reviewDueAt: optionalNumber,
+    })),
+    audit: array(fields({
+      id: string, proposalId: string, lessonId: optionalString, action: string, actor: string, detail: string, at: number,
+    })),
+    applyEnabled: boolean,
+    applyDisabledReason: string,
+    routeQuality: array(fields({
+      tier: string, selectedModel: string, turns: number, judged: number, failures: number,
+      failureRate: optionalNumber, avgTurnLatencyMs: number, avgCostMicroUsd: optionalNumber,
+    })),
+    routerStats: fields({ matched: number, noMatch: number, failed: number }),
+    handoffStats: fields({
+      handoffs: number, resolved: number, open: number,
+      byOutcome: numberRecord, byReason: numberRecord,
+    }),
+    recentHandoffs: array(fields({
+      id: string, chatId: string, kind: string, reason: optionalString,
+      outcome: optionalString, inboundMessageId: optionalString, at: number,
+    })),
+    stageStats: fields({ transitions: number, byToStage: numberRecord }),
+  }),
+  flywheelTrace: fields({
+    trace: fields({
+      completeness: oneOf('recorded', 'reconstructed'),
+      chatId: string,
+      inboundMessageId: optionalString,
+      replyMessageId: optionalString,
+      replyTimestamp: number,
+      consultState: optionalString,
+      consultHits: optionalNumber,
+      knowledgeSourceIds: strings,
+      factRefs: array(fields({ key: string, valueHash: string })),
+      lessonIds: strings,
+      promptVersionId: optionalString,
+      replyHash: optionalString,
+      route: optional(fields({
+        tier: string, selectedModel: string, source: string, confidence: number,
+        outcome: string, preferenceApplied: boolean,
+      })),
+      stageAtReply: optionalString,
+      handoff: optional(fields({ reason: string, outcome: optionalString })),
+      missingSources: strings,
+    }),
+  }),
+  flywheelReview: fields({
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    }),
+  }),
+  flywheelApply: fields({
+    outcome: oneOf('applied', 'manual'),
+    lesson: optional(fields({
+      id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
+      state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
+      promptVersionId: optionalString,
+      baseline: fields({ judged: number, failures: number }),
+      gate: fields({
+        outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string, overridden: boolean,
+      }),
+      regressionSuspectedAt: optionalNumber, reviewDueAt: optionalNumber,
+    })),
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    }),
+    detail: optionalString,
+  }),
+  flywheelGateBlocked: fields({
+    error: string,
+    gate: fields({
+      outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string,
+    }),
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    }),
+  }),
+  flywheelConflict: fields({
+    error: string,
+    detail: string,
+    conflicts: array(fields({
+      lessonId: optionalString, source: string, text: string, kind: string,
+    })),
+  }),
+  flywheelRevert: fields({
+    lesson: fields({
+      id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
+      state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
+      promptVersionId: optionalString,
+      baseline: fields({ judged: number, failures: number }),
+      gate: fields({
+        outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string, overridden: boolean,
+      }),
+      regressionSuspectedAt: optionalNumber, reviewDueAt: optionalNumber,
+    }),
+  }),
   compactionResolution: fields({ status: oneOf('applied', 'rejected', 'stale', 'blocked', 'not_found') }),
   systemStatus,
   dossier: fields({ dossier }),
