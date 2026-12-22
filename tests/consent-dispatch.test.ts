@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
+import { sendOperationView } from '../src/domain/send-operation';
 import { fairSelect, type SendIntentInput } from '../src/domain/send-ledger';
 import { isQuietHour, quietHoursEnd, quietHoursFromEnv, type QuietHours } from '../src/domain/quiet-hours';
 
@@ -210,5 +211,32 @@ describe('#211 fair batch selection', () => {
     const firstChatTexts = ledger.due(now + 1, 100).filter((intent) => intent.chatId === CHAT).map((intent) => intent.text);
     expect(firstChatTexts[0]).toBe('part 4');
     expect(firstChatTexts.length).toBe(26);
+  });
+});
+
+describe('#211 verdict on the operation view', () => {
+  test('a quiet-hours hold reads as held until the window end; a revoked opt-out reads as stopped', async () => {
+    const now = Date.now() + 1000;
+    const quiet = windowAround(now);
+    const held = setup(() => 'clear', quiet);
+    const parked = held.ledger.createIntent(input());
+    await held.service.dispatch(parked.id, now);
+    const end = quietHoursEnd(now, 'UTC', quiet.to);
+    expect(sendOperationView(held.ledger, parked.id, now)?.verdict).toEqual({ kind: 'held', reason: 'quiet_hours', until: end });
+    // Once the window has passed the hold no longer applies.
+    expect(sendOperationView(held.ledger, parked.id, end + 1)?.verdict).toBeUndefined();
+
+    const revoked = setup(() => 'suppressed');
+    const stopped = revoked.ledger.createIntent(input());
+    await revoked.service.dispatch(stopped.id, now);
+    expect(sendOperationView(revoked.ledger, stopped.id, now)?.verdict).toEqual({ kind: 'stopped', reason: 'consent_revoked' });
+  });
+
+  test('a fresh queued operation and a sent one carry no verdict', async () => {
+    const { service, ledger } = setup(() => 'clear');
+    const fresh = ledger.createIntent(input());
+    expect(sendOperationView(ledger, fresh.id)?.verdict).toBeUndefined();
+    await service.dispatch(fresh.id, Date.now() + 1000);
+    expect(sendOperationView(ledger, fresh.id)?.verdict).toBeUndefined();
   });
 });

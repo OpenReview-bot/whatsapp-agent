@@ -255,7 +255,7 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_operation',
-    description: 'Durable handle for one send operation (send intent): state, terminal flag, whether it can still be cancelled, last attempt and recent state history. Payload-free: message text and media are never returned.',
+    description: 'Durable handle for one send operation (send intent): state, terminal flag, whether it can still be cancelled, last attempt, recent state history, and a verdict saying why it is held (with the time it resumes) or stopped. Payload-free: message text and media are never returned.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
