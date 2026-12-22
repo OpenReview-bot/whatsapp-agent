@@ -27,6 +27,7 @@ export type {
 } from './meta-error';
 export { diffPhoneHealth, metaNextActionText, metaRetryDecision } from './meta-error';
 import type { MetaProviderTemplate } from '../domain/meta-template-lifecycle';
+import { ChatLaneScheduler } from './chat-lanes';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -734,7 +735,7 @@ export class MetaCloudApi {
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
   private readonly recentlyHandled = new Map<string, true>();
-  private dispatchTail: Promise<void> = Promise.resolve();
+  private readonly dispatchLanes = new ChatLaneScheduler();
 
   constructor(private readonly options: {
     config: MetaCloudApiConfig;
@@ -1292,26 +1293,36 @@ export class MetaCloudApi {
     return verifyMetaWebhookSignature(bytes, provided, this.options.config.appSecret);
   }
 
-  /** Serialized dispatch so simultaneous retries cannot process an event twice. */
+  /**
+   * #448 L7: events for one chat run in order through that chat's lane, so a
+   * redelivered event meets the dedupe set only after the first copy
+   * finished; different chats run in parallel up to the lane cap. Account
+   * events (templates) share one lane. The first failure is rethrown after
+   * every lane settles, so the archive retry ladder still owns the batch.
+   */
   private async dispatchEvents(events: MetaCloudWebhookEvent[], source: MetaCloudDeliverySource): Promise<void> {
-    const previous = this.dispatchTail;
-    let release!: () => void;
-    this.dispatchTail = new Promise<void>(resolve => { release = resolve; });
-    await previous;
-    try {
-      for (const event of events) {
-        const key = signedEventKey(event);
-        if (this.recentlyHandled.has(key)) continue;
-        await this.options.onEvent?.(event, source);
-        this.recentlyHandled.set(key, true);
-        if (this.recentlyHandled.size > MAX_RECENT_EVENTS) {
-          const oldestKey = this.recentlyHandled.keys().next().value;
-          if (oldestKey) this.recentlyHandled.delete(oldestKey);
-        }
-      }
-    } finally {
-      release();
+    const lanes = new Map<string, MetaCloudWebhookEvent[]>();
+    for (const event of events) {
+      const lane = 'chatId' in event ? `chat:${event.chatId}` : 'account';
+      const queued = lanes.get(lane);
+      if (queued) queued.push(event);
+      else lanes.set(lane, [event]);
     }
+    const settled = await Promise.allSettled([...lanes].map(([lane, laneEvents]) =>
+      this.dispatchLanes.run(lane, async () => {
+        for (const event of laneEvents) {
+          const key = signedEventKey(event);
+          if (this.recentlyHandled.has(key)) continue;
+          await this.options.onEvent?.(event, source);
+          this.recentlyHandled.set(key, true);
+          if (this.recentlyHandled.size > MAX_RECENT_EVENTS) {
+            const oldestKey = this.recentlyHandled.keys().next().value;
+            if (oldestKey) this.recentlyHandled.delete(oldestKey);
+          }
+        }
+      })));
+    const failed = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   private dropReasonCode(drops: MetaWebhookDrop[]): string {

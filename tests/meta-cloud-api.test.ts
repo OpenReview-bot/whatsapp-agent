@@ -773,3 +773,46 @@ describe('interactive reply transport boundary', () => {
       tap: {tapKind: 'button_reply', selectedId: 'one', selectedTitle: 'One'}});
   });
 });
+
+describe('per-chat webhook dispatch (#448 L7)', () => {
+  test('a slow handler on one chat does not delay another chat', async () => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const seen: string[] = [];
+    const transport = client({ onEvent: async (event) => {
+      if (!('chatId' in event)) return;
+      if (event.chatId.startsWith('201000000001')) await blocked;
+      seen.push(event.chatId);
+    } });
+    const slowPayload = envelope({ messages: [
+      { id: 'wamid.SLOW', from: '201000000001', type: 'text', text: { body: 'hi' }, timestamp: String(Math.floor(fixedNow / 1000)) },
+    ] });
+    const fastPayload = envelope({ messages: [
+      { id: 'wamid.FAST', from: '201000000002', type: 'text', text: { body: 'hi' }, timestamp: String(Math.floor(fixedNow / 1000)) },
+    ] });
+    const slow = transport.handleWebhookPost(signedWebhook(slowPayload));
+    expect((await transport.handleWebhookPost(signedWebhook(fastPayload))).status).toBe(200);
+    expect(seen).toEqual(['201000000002@s.whatsapp.net']);
+    release();
+    expect((await slow).status).toBe(200);
+    expect(seen).toEqual(['201000000002@s.whatsapp.net', '201000000001@s.whatsapp.net']);
+  });
+
+  test('keeps same-chat order and still processes a duplicate once', async () => {
+    const seen: string[] = [];
+    const transport = client({ onEvent: async (event) => {
+      await Promise.resolve();
+      if ('nativeMessageId' in event) seen.push(event.nativeMessageId);
+    } });
+    const ts = String(Math.floor(fixedNow / 1000));
+    const payload = envelope({ messages: [
+      { id: 'wamid.ONE', from: '201000000003', type: 'text', text: { body: '1' }, timestamp: ts },
+      { id: 'wamid.TWO', from: '201000000003', type: 'text', text: { body: '2' }, timestamp: ts },
+    ] });
+    await Promise.all([
+      transport.handleWebhookPost(signedWebhook(payload)),
+      transport.handleWebhookPost(signedWebhook(payload)),
+    ]);
+    expect(seen).toEqual(['wamid.ONE', 'wamid.TWO']);
+  });
+});
