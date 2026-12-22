@@ -7,6 +7,7 @@ import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
 import { resolveHostPinningConfig } from './server/host-pinning';
+import { resolveMediaS3Config } from './domain/media-object-store';
 import {
   describeEgressProxy,
   resolveEgressProxyConfig,
@@ -312,6 +313,16 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
   const doctorTransport = probes.env.WHATSAPP_TRANSPORT ?? 'baileys';
   if (doctorTransport === 'baileys' && egressProxy.kind === 'invalid') {
     add({ id: 'egress-proxy', section: 'preflight', level: 'fail', label: 'Egress proxy configuration is invalid', detail: `${egressProxy.error}. Fix WA_EGRESS_PROXY_URL or unset it; while a proxy is configured the socket never connects directly.` });
+  }
+
+  // #506: media object storage. Off is the default and healthy; a
+  // half-set MEDIA_S3_* config fails because media would silently stay
+  // local while the owner believes it is offloaded. Never echoes keys.
+  const mediaS3 = resolveMediaS3Config(probes.env);
+  if (mediaS3.status === 'invalid') {
+    add({ id: 'media-storage', section: 'preflight', level: 'fail', label: 'Media object storage configuration is invalid', detail: `${mediaS3.reason}. Fix the MEDIA_S3_* variables or unset MEDIA_S3_BUCKET to keep media local.` });
+  } else if (mediaS3.status === 'on') {
+    add({ id: 'media-storage', section: 'preflight', level: 'pass', label: `Media mirrored to S3-compatible bucket "${mediaS3.config.bucket}"`, detail: 'Local cache stays the hot tier; evicted media restores from the bucket and downloads use 5-minute signed URLs.' });
   }
 
   if (!options.preflightOnly) {

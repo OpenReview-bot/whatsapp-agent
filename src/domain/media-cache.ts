@@ -6,8 +6,10 @@
  * reference can traverse outside the cache directory. Writes are
  * atomic (temp file + rename) and a stream that crosses its cap or
  * fails its integrity check leaves no servable file behind. The cache
- * is storage-agnostic behind this class: #506 (S3 offload) plugs in by
- * replacing the byte backend, descriptors do not change.
+ * is storage-agnostic behind this class: #506 (S3 offload) adds an
+ * optional durable tier. Every committed object is mirrored to it; the
+ * budget sweep can then evict the local copy only, a miss restores from
+ * it with the hash re-verified, and an erasure removes both copies.
  */
 
 import { createHash } from 'node:crypto';
@@ -15,6 +17,8 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { MediaRetrievalError } from './media-descriptor';
+import { mediaObjectStoreFromEnv, type MediaObjectStore } from './media-object-store';
+import { logEvent } from '../observability/safe-log';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -27,9 +31,74 @@ export interface CachedMediaFile {
 
 export class MediaCache {
   readonly dir: string;
+  /** #506: durable tier, or undefined for local-only installs. */
+  readonly remote: MediaObjectStore | undefined;
+  private readonly uploads = new Set<Promise<void>>();
 
-  constructor(dir: string) {
+  /** `remote` undefined reads MEDIA_S3_* from the environment; null forces local-only. */
+  constructor(dir: string, remote?: MediaObjectStore | null) {
     this.dir = dir;
+    this.remote = remote === null ? undefined : (remote ?? mediaObjectStoreFromEnv());
+  }
+
+  /** #506: write-through to the durable tier. A failed upload never fails the local write. */
+  private mirror(sha256: string): void {
+    const remote = this.remote;
+    if (!remote) return;
+    const upload = (async () => {
+      try {
+        if (!(await remote.has(sha256))) await remote.put(sha256, this.pathFor(sha256));
+      } catch (error) {
+        logEvent('warn', 'media_remote_upload_failed', { error: error instanceof Error ? error.name : 'unknown' });
+      }
+    })();
+    this.uploads.add(upload);
+    void upload.finally(() => this.uploads.delete(upload));
+  }
+
+  /** Waits for in-flight durable-tier uploads (shutdown and tests). */
+  async flushUploads(): Promise<void> {
+    await Promise.all(this.uploads);
+  }
+
+  /**
+   * #506: brings an object back from the durable tier into the local
+   * cache. The bytes are re-hashed; a mismatch is never served.
+   */
+  async restore(sha256: string, capBytes: number): Promise<CachedMediaFile | undefined> {
+    const remote = this.remote;
+    if (!remote || !SHA256_HEX.test(sha256)) return undefined;
+    try {
+      if (!(await remote.has(sha256))) return undefined;
+      const bytes = await remote.read(sha256);
+      if (bytes.length > capBytes) return undefined;
+      if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+        logEvent('warn', 'media_remote_integrity_failed', { bytes: bytes.length });
+        return undefined;
+      }
+      this.ensureDir();
+      const path = this.pathFor(sha256);
+      if (!this.has(sha256)) {
+        const temp = `${path}.part-${process.pid}-${Date.now()}`;
+        writeFileSync(temp, bytes);
+        renameSync(temp, path);
+      }
+      return { sha256, path, bytes: bytes.length, modifiedAt: Date.now() };
+    } catch (error) {
+      logEvent('warn', 'media_remote_restore_failed', { error: error instanceof Error ? error.name : 'unknown' });
+      return undefined;
+    }
+  }
+
+  /** #506: a short-lived signed GET for an object held by the durable tier. */
+  async remoteUrl(sha256: string, options: { expiresInSeconds: number; contentType?: string }): Promise<string | undefined> {
+    const remote = this.remote;
+    if (!remote || !SHA256_HEX.test(sha256)) return undefined;
+    try {
+      return (await remote.has(sha256)) ? remote.signedUrl(sha256, options) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Cache path for a content hash; anything but a bare sha256 hex is refused. */
@@ -61,6 +130,7 @@ export class MediaCache {
       writeFileSync(temp, bytes);
       renameSync(temp, path);
     }
+    this.mirror(sha256);
     return { sha256, path, bytes: bytes.length, modifiedAt: Date.now() };
   }
 
@@ -108,6 +178,7 @@ export class MediaCache {
     } else {
       renameSync(temp, path);
     }
+    this.mirror(sha256);
     return { sha256, path, bytes: total, modifiedAt: Date.now() };
   }
 
@@ -120,7 +191,8 @@ export class MediaCache {
     return readFileSync(this.pathFor(sha256));
   }
 
-  remove(sha256: string): boolean {
+  /** #506: drops the local copy only; the durable tier keeps the bytes. */
+  evictLocal(sha256: string): boolean {
     if (!SHA256_HEX.test(sha256)) return false;
     try {
       rmSync(this.pathFor(sha256), { force: true });
@@ -128,6 +200,20 @@ export class MediaCache {
     } catch {
       return false;
     }
+  }
+
+  /** Erases an object everywhere: the local copy and, with #506, the durable copy. */
+  remove(sha256: string): boolean {
+    const removed = this.evictLocal(sha256);
+    const remote = this.remote;
+    if (removed && remote) {
+      const deletion = remote.remove(sha256).catch((error: unknown) => {
+        logEvent('warn', 'media_remote_delete_failed', { error: error instanceof Error ? error.name : 'unknown' });
+      });
+      this.uploads.add(deletion);
+      void deletion.finally(() => this.uploads.delete(deletion));
+    }
+    return removed;
   }
 
   /** Every servable cache file (temp `.part` files are never listed). */

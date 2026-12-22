@@ -2397,7 +2397,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return c.json({ error: 'Invalid media reference' }, 403);
     }
     try {
-      const result = await deps.mediaRetrieval.downloadMessageMedia(claims.chatId, claims.messageId);
+      const result = await deps.mediaRetrieval.downloadMessageMedia(claims.chatId, claims.messageId, { allowRemoteUrl: true });
+      // #506: bytes held only by the durable tier go out as a short-lived signed URL.
+      if (result.remoteUrl) {
+        return new Response(null, { status: 302, headers: { location: result.remoteUrl, 'cache-control': 'private, no-store' } });
+      }
       const fileName = safeMediaFileName(result.descriptor.fileName, result.descriptor.kind, result.descriptor.mimetype);
       const contentType = result.descriptor.mimetype?.split(';')[0] ?? 'application/octet-stream';
       const headers = new Headers({
