@@ -7,7 +7,6 @@ import { readSchemaVersions } from '../src/persistence/sqlite/migrations';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { TeamCoordinatorRepository } from '../src/agent/team-coordinator/repository';
 import { TeamPolicyStore } from '../src/agent/team-coordinator/policy-store';
-import { CheckpointScheduler } from '../src/agent/team-coordinator/scheduler';
 import { TeamInboundRouter } from '../src/agent/team-coordinator/routing';
 import { TeamDraftRequestReceipts } from '../src/agent/team-coordinator/draft-request-receipts';
 import { TeamOwnerChallengeStore } from '../src/agent/team-coordinator/executive/owner-challenge';
@@ -40,7 +39,6 @@ function coordinatorDb() {
 }
 
 const MODULES: Array<[string, (f: ReturnType<typeof coordinatorDb>) => unknown]> = [
-  ['team_coordinator.scheduler', (f) => new CheckpointScheduler(f.db, f.workspaceId)],
   ['team_coordinator.routing', (f) => new TeamInboundRouter(f.db, f.policy, f.directory)],
   ['team_coordinator.draft_requests', (f) => new TeamDraftRequestReceipts(f.db, { workspaceId: f.workspaceId, actorId: f.authority.ownerId }, () => true)],
   ['team_coordinator.owner_challenge', (f) => new TeamOwnerChallengeStore(f.db, () => undefined)],

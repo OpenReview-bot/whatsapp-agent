@@ -15,9 +15,6 @@ const EXPERIMENTAL_PROJECT_MODULES = [
   'src/agent/team-coordinator/dependency-contracts.ts',
   'src/agent/team-coordinator/dependency-schema.ts',
   'src/agent/team-coordinator/dependency.ts',
-  'src/agent/team-coordinator/dialogue-interpretation.ts',
-  'src/agent/team-coordinator/dialogue.ts',
-  'src/agent/team-coordinator/eval-runner.ts',
   'src/agent/team-coordinator/learning/evaluator.ts',
   'src/agent/team-coordinator/learning/memory-policy.ts',
   'src/agent/team-coordinator/learning/reflection.ts',
@@ -27,8 +24,8 @@ const EXPERIMENTAL_PROJECT_MODULES = [
   'src/agent/team-coordinator/playbooks/distiller.ts',
   'src/agent/team-coordinator/playbooks/runner.ts',
   'src/agent/team-coordinator/playbooks/triggers.ts',
-  'src/agent/team-coordinator/scheduler-calendar.ts',
-  'src/agent/team-coordinator/scheduler.ts',
+  // #260 slice 4 keep/drop review: dialogue.ts, dialogue-interpretation.ts, scheduler.ts,
+  // scheduler-calendar.ts and eval-runner.ts were removed; the live executive path covers them.
   // vertex-draft-adapter.ts left this inventory in #258 slice 4: the draft
   // implementation moved to src/ai/providers/vertex-draft.ts and is
   // production-reachable through the draft slot mount.

@@ -318,7 +318,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
       'src/agent/team-coordinator/approval-schema.ts', 'src/agent/team-coordinator/dependency-schema.ts',
       'src/agent/team-coordinator/draft-request-receipts.ts', 'src/agent/team-coordinator/draft-assignee-assignments.ts',
       'src/agent/team-coordinator/routing.ts', 'src/agent/team-coordinator/runtime-facts.ts',
-      'src/agent/team-coordinator/scheduler.ts', 'src/agent/team-coordinator/production-host.ts',
+      'src/agent/team-coordinator/production-host.ts',
       'src/agent/team-coordinator/production-participant-authorization.ts',
       'src/agent/team-coordinator/executive/ceo-priorities.ts', 'src/agent/team-coordinator/executive/ceo-reminders.ts',
       'src/agent/team-coordinator/executive/ceo-settings.ts', 'src/agent/team-coordinator/executive/enrollment.ts',

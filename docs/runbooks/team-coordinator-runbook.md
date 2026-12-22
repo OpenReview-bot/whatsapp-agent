@@ -18,7 +18,7 @@
 ## 4. Transport Disconnected / Baileys Release Gate
 
 - Keep `copilot`/`autopilot` disabled on Baileys unless compliance sign-off is explicitly recorded.
-- On reconnect, `scheduler.ts` collapses stale checkpoints and avoids missed-reminder floods.
+- On reconnect, the executive follow-up autopilot reschedules from stored state; failed nudges retry under the same logical id, so a reconnect never floods reminders.
 
 ## 5. Backup & Restore Drill
 
