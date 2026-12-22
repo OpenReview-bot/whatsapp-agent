@@ -112,6 +112,25 @@ describe('#463 funnel capture wiring: pending click to conversation binding', ()
     }
   });
 
+  test('a UTM-only funnel click fills the UTMs of an organic touch the chat already had', () => {
+    const s = store();
+    try {
+      s.recordTouch({ brandId: BRAND, chatId: CHAT, platform: 'organic', capturedAt: 600 });
+      const captured = captureFunnelClick(s, {
+        brandId: BRAND, surface: 'lp', capturedAt: 700, params: { utm_source: 'instagram', utm_campaign: 'ramadan' },
+      });
+      const bound = bindFunnelRef(s, { brandId: BRAND, chatId: CHAT, text: funnelRefLine(mustToken(captured)), now: 800 });
+      expect(bound.bound).toBe(true);
+      const touches = s.listTouches(BRAND, CHAT);
+      expect(touches).toHaveLength(1);
+      expect(touches[0]).toMatchObject({ platform: 'organic', utmSource: 'instagram', utmCampaign: 'ramadan' });
+      // The re-signed row still verifies.
+      expect(touches[0] ? s.verifyProof(touches[0]) : false).toBe(true);
+    } finally {
+      s.close();
+    }
+  });
+
   test('a UTM-only funnel click binds as an organic origin carrying its UTMs', () => {
     const s = store();
     try {
@@ -297,6 +316,43 @@ describe('#463 funnel capture wiring: public capture route', () => {
         brandId: BRAND, chatId: CHAT, text: funnelRefLine(token), now: Date.now(),
       }).bound).toBe(true);
       expect(s.getOrigin(BRAND, CHAT)).toMatchObject({ platform: 'google', clickId: 'g-cookie' });
+    } finally {
+      s.close();
+    }
+  });
+
+  test('a rotated X-Forwarded-For from an untrusted peer buys no fresh allowance', async () => {
+    const { app, s } = appWithCapture();
+    try {
+      const statuses: number[] = [];
+      for (let index = 0; index < 35; index += 1) {
+        const res = await app.request('/api/attribution/funnel-capture', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${index}` },
+          body: JSON.stringify({ surface: 'lp', params: { gclid: `g-${index}` } }),
+        });
+        statuses.push(res.status);
+      }
+      expect(statuses.filter((status) => status === 429).length).toBeGreaterThan(0);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('landing GETs share the capture limiter and keep serving the page when throttled', async () => {
+    const { app, s } = appWithCapture();
+    try {
+      app.get('/lp/:vertical', (c) => c.text('landing'));
+      let cookies = 0;
+      for (let index = 0; index < 40; index += 1) {
+        const res = await app.request(`/lp/clinics?gclid=g-flood-${index}`);
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe('landing');
+        if ((res.headers.get('set-cookie') ?? '').includes('wa_attr_ref=')) cookies += 1;
+      }
+      // The window allows 30 capture writes; the rest serve the page without writing a row.
+      expect(cookies).toBe(30);
+      expect(s.pendingClickCounts(BRAND).pending).toBe(30);
     } finally {
       s.close();
     }

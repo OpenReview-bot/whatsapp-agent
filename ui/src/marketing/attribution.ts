@@ -21,34 +21,44 @@ function readCookie(name: string): string | undefined {
   return undefined;
 }
 
-function readStoredRef(): string | undefined {
+/** The pending click behind a stored token expires with the server's 30-day bind window. */
+const REF_STORAGE_TTL_MS = 30 * 86_400_000;
+
+/** Reads the session fallback token, discarding one older than the bind window (or unstamped). */
+function readStoredRef(now = Date.now()): string | undefined {
   try {
-    return window.sessionStorage.getItem(REF_STORAGE_KEY) ?? undefined;
+    const raw = window.sessionStorage.getItem(REF_STORAGE_KEY);
+    if (!raw) return undefined;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed && typeof parsed === 'object' && 'token' in parsed && 'expiresAt' in parsed &&
+        typeof parsed.token === 'string' && typeof parsed.expiresAt === 'number' && now < parsed.expiresAt) {
+      return parsed.token;
+    }
+    window.sessionStorage.removeItem(REF_STORAGE_KEY);
+    return undefined;
   } catch {
     return undefined;
   }
 }
 
-function storeRef(token: string): void {
+function storeRef(token: string, now = Date.now()): void {
   try {
-    window.sessionStorage.setItem(REF_STORAGE_KEY, token);
+    window.sessionStorage.setItem(REF_STORAGE_KEY, JSON.stringify({ token, expiresAt: now + REF_STORAGE_TTL_MS }));
   } catch {
     // Private-mode storage failures only lose the SPA-navigation fallback.
   }
 }
 
-/** The ref token for this visit, capturing the click first when needed. */
-export async function resolveFunnelRef(): Promise<string | undefined> {
-  if (typeof window === 'undefined') return undefined;
-  const existing = readCookie(REF_COOKIE) ?? readStoredRef();
-  if (existing) return existing;
-  const search = new URLSearchParams(window.location.search);
-  const params: Record<string, string> = {};
-  for (const key of CLICK_PARAMS) {
-    const value = search.get(key);
-    if (value) params[key] = value;
-  }
-  if (!Object.keys(params).length) return undefined;
+// The landing page and its embedded funnel both resolve on mount; they share one capture
+// request so one click never produces two pending tokens. A failed request clears the slot.
+let inFlight: Promise<string | undefined> | null = null;
+
+async function captureClick(params: Record<string, string>): Promise<string | undefined> {
   try {
     const response = await fetch('/api/attribution/funnel-capture', {
       method: 'POST',
@@ -68,6 +78,26 @@ export async function resolveFunnelRef(): Promise<string | undefined> {
     // Capture must never break the page or its WhatsApp handoff.
   }
   return undefined;
+}
+
+/** The ref token for this visit, capturing the click first when needed. */
+export async function resolveFunnelRef(): Promise<string | undefined> {
+  if (typeof window === 'undefined') return undefined;
+  const existing = readCookie(REF_COOKIE) ?? readStoredRef();
+  if (existing) return existing;
+  const search = new URLSearchParams(window.location.search);
+  const params: Record<string, string> = {};
+  for (const key of CLICK_PARAMS) {
+    const value = search.get(key);
+    if (value) params[key] = value;
+  }
+  if (!Object.keys(params).length) return undefined;
+  if (inFlight) return inFlight;
+  const request = captureClick(params);
+  inFlight = request;
+  const token = await request;
+  if (!token && inFlight === request) inFlight = null;
+  return token;
 }
 
 /** Appends the ref line the backend binds on first inbound. */

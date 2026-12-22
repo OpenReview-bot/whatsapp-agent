@@ -25,7 +25,8 @@ const BASE_BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 interface LoginFailures { count: number; lastFailure: number; blockedUntil: number }
 
-function loginPeer(c: Context): string {
+/** The adjacent TCP peer of the request, never a client-supplied header. */
+export function requestTransportPeer(c: Context): string {
   try {
     return getConnInfo(c).remote.address ?? 'unknown';
   } catch {
@@ -203,7 +204,7 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
   app.post('/api/auth/session', async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!token) return c.json({ authenticated: true });
-    const peer = dashboardLoginPeer(loginPeer(c), c.req.header('x-forwarded-for'), trustedLoginProxies);
+    const peer = dashboardLoginPeer(requestTransportPeer(c), c.req.header('x-forwarded-for'), trustedLoginProxies);
     const throttled = (seconds: number) => {
       c.header('Retry-After', String(seconds));
       return c.json({ error: 'Too many login attempts. Try again later.' }, 429);

@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import type { FunnelCaptureResult } from '../attribution/funnel-capture';
 import type { FunnelEntrySurface } from '../attribution/types';
+import { dashboardLoginPeer, readTrustedLoginProxies, requestTransportPeer } from './dashboard-auth';
 
 /**
  * #463 slice b: the public funnel-capture surface. Landing pages (/start, /lp/*)
@@ -17,6 +18,11 @@ export interface FunnelCaptureDeps {
     params: unknown;
     capturedAt: number;
   }) => FunnelCaptureResult;
+  /**
+   * Proxies allowed to name the client in X-Forwarded-For (same policy as the dashboard login,
+   * AGENT_DASHBOARD_TRUSTED_PROXY). Without one, the limiter keys on the transport peer only.
+   */
+  trustedProxies?: ReadonlySet<string>;
 }
 
 const CAPTURE_MAX_BODY_BYTES = 4_096;
@@ -34,10 +40,12 @@ function surfaceOf(value: unknown): FunnelEntrySurface {
   return value === 'start' || value === 'lp' || value === 'api' ? value : 'api';
 }
 
-function clientKey(c: Context): string {
-  const forwarded = c.req.header('x-forwarded-for');
-  const first = forwarded?.split(',')[0]?.trim();
-  return first || 'local';
+/**
+ * The rate-limit key: the transport peer, or the address a trusted proxy appended. A client-set
+ * X-Forwarded-For from an untrusted peer is ignored, so rotating it buys no fresh allowance.
+ */
+function clientKey(c: Context, trustedProxies: ReadonlySet<string>): string {
+  return dashboardLoginPeer(requestTransportPeer(c), c.req.header('x-forwarded-for'), trustedProxies);
 }
 
 /** Fixed-window per-client limiter with bounded memory (O(1) eviction). */
@@ -82,11 +90,17 @@ function setRefCookie(c: Context, token: string): void {
  * query string is captured even if the page script never runs. An existing ref
  * cookie wins — first touch keeps the origin, so a later click never overwrites it.
  */
-export function funnelCaptureMiddleware(deps: FunnelCaptureDeps, surface: FunnelEntrySurface) {
+export function funnelCaptureMiddleware(
+  deps: FunnelCaptureDeps,
+  surface: FunnelEntrySurface,
+  limiter: FunnelCaptureRateLimiter = new FunnelCaptureRateLimiter(),
+  trustedProxies: ReadonlySet<string> = deps.trustedProxies ?? new Set<string>(),
+) {
   return async (c: Context, next: () => Promise<void>): Promise<void> => {
     if (c.req.method === 'GET' && !refCookieValue(c)) {
       const query = c.req.query();
-      if (query.gclid || query.fbclid || query.ctwa_clid || query.utm_source) {
+      // Throttled capture skips the write but still serves the page: the landing never breaks.
+      if ((query.gclid || query.fbclid || query.ctwa_clid || query.utm_source) && limiter.allow(clientKey(c, trustedProxies))) {
         try {
           const result = deps.capture({ surface, params: query, capturedAt: Date.now() });
           if (result.token) setRefCookie(c, result.token);
@@ -100,14 +114,16 @@ export function funnelCaptureMiddleware(deps: FunnelCaptureDeps, surface: Funnel
 }
 
 export function registerFunnelCaptureRoutes(app: Hono, deps: FunnelCaptureDeps): void {
+  // One limiter for every capture write, landing GETs and the POST alike.
   const limiter = new FunnelCaptureRateLimiter();
+  const trustedProxies = deps.trustedProxies ?? readTrustedLoginProxies(process.env.AGENT_DASHBOARD_TRUSTED_PROXY);
 
-  app.use('/start*', funnelCaptureMiddleware(deps, 'start'));
-  app.use('/lp/*', funnelCaptureMiddleware(deps, 'lp'));
+  app.use('/start*', funnelCaptureMiddleware(deps, 'start', limiter, trustedProxies));
+  app.use('/lp/*', funnelCaptureMiddleware(deps, 'lp', limiter, trustedProxies));
 
   app.post('/api/attribution/funnel-capture', async (c) => {
     c.header('Cache-Control', 'no-store');
-    if (!limiter.allow(clientKey(c))) return c.json({ captured: false }, 429);
+    if (!limiter.allow(clientKey(c, trustedProxies))) return c.json({ captured: false }, 429);
     let body: unknown;
     try {
       body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, CAPTURE_MAX_BODY_BYTES));

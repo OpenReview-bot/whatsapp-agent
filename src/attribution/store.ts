@@ -344,21 +344,59 @@ export class AttributionStore {
         const value = rec[key];
         return typeof value === 'string' && value ? value : undefined;
       };
-      const { claimedOrigin } = this.recordTouch({
-        brandId, chatId, platform, capturedAt,
-        ...(text('click_id') ? { clickId: text('click_id') } : {}),
+      const utms = {
         ...(text('utm_source') ? { utmSource: text('utm_source') } : {}),
         ...(text('utm_medium') ? { utmMedium: text('utm_medium') } : {}),
         ...(text('utm_campaign') ? { utmCampaign: text('utm_campaign') } : {}),
         ...(text('utm_term') ? { utmTerm: text('utm_term') } : {}),
         ...(text('utm_content') ? { utmContent: text('utm_content') } : {}),
+      };
+      const { claimedOrigin, created, touch } = this.recordTouch({
+        brandId, chatId, platform, capturedAt,
+        ...(text('click_id') ? { clickId: text('click_id') } : {}),
+        ...utms,
       });
+      // A UTM-only click lands on an organic touch the chat may already have from an ordinary
+      // message. Fill that touch's missing campaign fields (never overwriting what it already
+      // holds, and never touching a paid origin) so the funnel click is not silently lost.
+      if (!created && platform === 'organic') this.fillMissingUtms(touch, utms);
       this.db.run(
         'UPDATE attribution_pending_clicks SET bound_chat_id = ?, bound_at = ? WHERE token_hash = ?',
         [chatId, now, tokenHash]
       );
       return { bound: true, claimedOrigin };
     });
+  }
+
+  /** Completes an organic touch's empty UTM fields and re-signs it, inside the caller's transaction. */
+  private fillMissingUtms(
+    touch: AttributionTouch,
+    utms: Pick<AttributionTouchInput, 'utmSource' | 'utmMedium' | 'utmCampaign' | 'utmTerm' | 'utmContent'>,
+  ): void {
+    if (touch.platform !== 'organic' || touch.clickId) return;
+    const merged: AttributionTouch = {
+      ...touch,
+      utmSource: touch.utmSource ?? utms.utmSource,
+      utmMedium: touch.utmMedium ?? utms.utmMedium,
+      utmCampaign: touch.utmCampaign ?? utms.utmCampaign,
+      utmTerm: touch.utmTerm ?? utms.utmTerm,
+      utmContent: touch.utmContent ?? utms.utmContent,
+    };
+    const changed = (['utmSource', 'utmMedium', 'utmCampaign', 'utmTerm', 'utmContent'] as const)
+      .some((key) => merged[key] !== touch[key]);
+    if (!changed) return;
+    for (const key of ['utmSource', 'utmMedium', 'utmCampaign', 'utmTerm', 'utmContent'] as const) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    this.db.run(
+      `UPDATE attribution_touches
+         SET utm_source = ?, utm_medium = ?, utm_campaign = ?, utm_term = ?, utm_content = ?, proof_hash = ?
+       WHERE id = ?`,
+      [
+        merged.utmSource ?? null, merged.utmMedium ?? null, merged.utmCampaign ?? null,
+        merged.utmTerm ?? null, merged.utmContent ?? null, this.hash(merged), touch.id,
+      ]
+    );
   }
 
   /** Funnel capture counts for the owner report: aggregates only, never ids or tokens. */

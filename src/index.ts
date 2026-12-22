@@ -1336,7 +1336,7 @@ export async function createFableWhatsAppAgent(options: {
       }
       if (funnelCaptureBrandId && event.text) {
         const bound = bindFunnelRef(attributionStore, {
-          brandId, chatId: event.chatId, text: event.text, now: event.timestampMs,
+          brandId, chatId: event.chatId, text: event.text, now,
         });
         captured = captured || bound.bound;
       }
