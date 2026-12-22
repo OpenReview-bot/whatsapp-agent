@@ -34,7 +34,7 @@ import { sqliteTransaction } from '../domain/sqlite-values';
 
 export type AccountTransport = 'baileys' | 'meta-cloud';
 export type AccountStatus = 'active' | 'suspended' | 'pending_delete' | 'deleted';
-export type AccountAuditAction = 'created' | 'suspended' | 'resumed' | 'delete_requested' | 'deleted' | 'renamed' | 'default_set' | 'pairing_started';
+export type AccountAuditAction = 'created' | 'suspended' | 'resumed' | 'delete_requested' | 'deleted' | 'renamed' | 'default_set' | 'pairing_started' | 'pairing_approved';
 
 export interface AccountRecord {
   id: string;
@@ -74,7 +74,7 @@ export interface NewAccount {
 
 export type AccountRefusal =
   | 'invalid_input' | 'account_not_found' | 'directory_in_use' | 'directory_overlap'
-  | 'not_active' | 'not_suspended' | 'not_pending_delete' | 'deleted' | 'alias_taken' | 'pairing_in_progress';
+  | 'not_active' | 'not_suspended' | 'not_pending_delete' | 'deleted' | 'alias_taken' | 'pairing_in_progress' | 'pairing_not_approved';
 
 export type AccountResult<T> = { ok: true; value: T } | { ok: false; refusal: AccountRefusal; detail?: string };
 
@@ -99,12 +99,31 @@ const MAX_REASON = 500;
 const MAX_PATH = 1024;
 const TRANSPORTS: readonly AccountTransport[] = ['baileys', 'meta-cloud'];
 const STATUSES: readonly AccountStatus[] = ['active', 'suspended', 'pending_delete', 'deleted'];
-const ACTIONS: readonly AccountAuditAction[] = ['created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started'];
+const ACTIONS: readonly AccountAuditAction[] = ['created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started', 'pairing_approved'];
+const MAX_GRANT_TTL_MS = 60 * 60_000;
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$/;
 const HOLDER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const MAX_PAIRING_TTL_MS = 15 * 60_000;
 const DEFAULT_KEY = 'default_account_id';
-const ACTION_CHECK = "action IN ('created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started')";
+const ACTION_CHECK_V2 = "action IN ('created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started')";
+const ACTION_CHECK_V3 = "action IN ('created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started', 'pairing_approved')";
+
+/** Rebuild the append-only audit under a new action check, keeping every row in order. */
+function rebuildAudit(db: Database, actionCheck: string): void {
+  db.run(`CREATE TABLE account_audit_v2 (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL, action TEXT NOT NULL CHECK (${actionCheck}),
+    actor TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL)`);
+  db.run('INSERT INTO account_audit_v2 (id, account_id, action, actor, detail, at) SELECT id, account_id, action, actor, detail, at FROM account_audit ORDER BY rowid');
+  db.run('DROP TRIGGER IF EXISTS account_audit_no_update');
+  db.run('DROP TRIGGER IF EXISTS account_audit_no_delete');
+  db.run('DROP TABLE account_audit');
+  db.run('ALTER TABLE account_audit_v2 RENAME TO account_audit');
+  db.run('CREATE INDEX IF NOT EXISTS idx_account_audit_account ON account_audit(account_id, at)');
+  db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_update BEFORE UPDATE ON account_audit
+    BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+  db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_delete BEFORE DELETE ON account_audit
+    BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+}
 
 export const isAccountId = (value: unknown): value is string => typeof value === 'string' && ACCOUNT_ID.test(value);
 const isTransport = (value: unknown): value is AccountTransport => TRANSPORTS.some(t => t === value);
@@ -215,22 +234,15 @@ export class AccountRegistry {
       db.run(`CREATE TABLE IF NOT EXISTS account_pairing_leases (
         account_id TEXT PRIMARY KEY, holder TEXT NOT NULL, started_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`);
       // The audit keeps every row, in order, under a check that also allows the new actions.
-      db.run(`CREATE TABLE account_audit_v2 (
-        id TEXT PRIMARY KEY, account_id TEXT NOT NULL, action TEXT NOT NULL CHECK (${ACTION_CHECK}),
-        actor TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL)`);
-      db.run('INSERT INTO account_audit_v2 (id, account_id, action, actor, detail, at) SELECT id, account_id, action, actor, detail, at FROM account_audit ORDER BY rowid');
-      db.run('DROP TRIGGER IF EXISTS account_audit_no_update');
-      db.run('DROP TRIGGER IF EXISTS account_audit_no_delete');
-      db.run('DROP TABLE account_audit');
-      db.run('ALTER TABLE account_audit_v2 RENAME TO account_audit');
-      db.run('CREATE INDEX IF NOT EXISTS idx_account_audit_account ON account_audit(account_id, at)');
-      db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_update BEFORE UPDATE ON account_audit
-        BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
-      db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_delete BEFORE DELETE ON account_audit
-        BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+      rebuildAudit(db, ACTION_CHECK_V2);
       // A single existing account becomes the explicit default, so its behaviour does not change.
       const live = db.query<{ id: string }, []>("SELECT id FROM account_instances WHERE status <> 'deleted'").all();
       if (live.length === 1 && live[0]) db.query('INSERT OR IGNORE INTO account_registry_settings (key, value) VALUES (?, ?)').run(DEFAULT_KEY, live[0].id);
+    } }, { version: 3, name: 'pairing-grants', up: () => {
+      // #220: live pairing needs an owner-approved, expiring grant for that account.
+      db.run(`CREATE TABLE IF NOT EXISTS account_pairing_grants (
+        account_id TEXT PRIMARY KEY, approved_by TEXT NOT NULL, approved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`);
+      rebuildAudit(db, ACTION_CHECK_V3);
     } }]);
   }
 
@@ -300,6 +312,7 @@ export class AccountRegistry {
     return this.transition(id, actor, now, ['pending_delete'], 'not_pending_delete', 'deleted', null, 'deleted', (record) => {
       if (this.defaultAccountId() === id) this.db.query('DELETE FROM account_registry_settings WHERE key = ?').run(DEFAULT_KEY);
       this.db.query('DELETE FROM account_pairing_leases WHERE account_id = ?').run(id);
+      this.db.query('DELETE FROM account_pairing_grants WHERE account_id = ?').run(id);
       if (record.alias) this.retireAlias(record.alias, id, now);
     });
   }
@@ -381,11 +394,35 @@ export class AccountRegistry {
       if (!decision.allowed) return refuse<{ accountId: string; holder: string; expiresAt: number }>(decision.reason === 'unknown_account' ? 'account_not_found' : decision.reason === 'deleted' ? 'deleted' : 'not_active');
       const lease = this.db.query<{ holder: string; expires_at: number }, [string]>('SELECT holder, expires_at FROM account_pairing_leases WHERE account_id = ?').get(id);
       if (lease && lease.holder !== holder && lease.expires_at > now) return refuse<{ accountId: string; holder: string; expiresAt: number }>('pairing_in_progress');
+      const renewing = lease !== null && lease.holder === holder && lease.expires_at > now;
+      // #220: a new pairing needs the owner's unexpired grant, and one grant starts one pairing.
+      if (!renewing) {
+        const grant = this.db.query<{ expires_at: number }, [string]>('SELECT expires_at FROM account_pairing_grants WHERE account_id = ?').get(id);
+        if (!grant || grant.expires_at <= now) return refuse<{ accountId: string; holder: string; expiresAt: number }>('pairing_not_approved');
+        this.db.query('DELETE FROM account_pairing_grants WHERE account_id = ?').run(id);
+      }
       const expiresAt = now + ttlMs;
       this.db.query(`INSERT INTO account_pairing_leases (account_id, holder, started_at, expires_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(account_id) DO UPDATE SET holder = excluded.holder, started_at = excluded.started_at, expires_at = excluded.expires_at`).run(id, holder, now, expiresAt);
-      if (!lease || lease.holder !== holder || lease.expires_at <= now) this.audit(id, 'pairing_started', 'owner', holder, now);
+      if (!renewing) this.audit(id, 'pairing_started', 'owner', holder, now);
       return ok({ accountId: id, holder, expiresAt });
+    });
+  }
+
+  /**
+   * #220: the owner approves one live pairing for an active account, valid until it expires. The
+   * approval is audited; pairing without one is refused.
+   */
+  grantPairing(id: string, actor: string, now: number, ttlMs: number): AccountResult<{ accountId: string; expiresAt: number }> {
+    if (!ACTOR.test(actor) || !Number.isSafeInteger(now) || !Number.isSafeInteger(ttlMs) || ttlMs < 60_000 || ttlMs > MAX_GRANT_TTL_MS) return refuse('invalid_input');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const decision = this.resolveForAttach(id);
+      if (!decision.allowed) return refuse<{ accountId: string; expiresAt: number }>(decision.reason === 'unknown_account' ? 'account_not_found' : decision.reason === 'deleted' ? 'deleted' : 'not_active');
+      const expiresAt = now + ttlMs;
+      this.db.query(`INSERT INTO account_pairing_grants (account_id, approved_by, approved_at, expires_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET approved_by = excluded.approved_by, approved_at = excluded.approved_at, expires_at = excluded.expires_at`).run(id, actor, now, expiresAt);
+      this.audit(id, 'pairing_approved', actor, `until ${expiresAt}`, now);
+      return ok({ accountId: id, expiresAt });
     });
   }
 

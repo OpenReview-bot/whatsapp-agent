@@ -142,6 +142,8 @@ function boundAccount() {
   const accountRegistry = new AccountRegistry(new Database(':memory:'));
   const created = accountRegistry.create({ label: 'Sales', transport: 'baileys', brandId: 'default', dataDir: join(root, 'sales'), sessionDir: join(root, 'sales', 'session') }, 'owner', 1);
   if (!created.ok) throw new Error(created.refusal);
+  // #220: the owner approves the live pairing these tests start.
+  accountRegistry.grantPairing(created.value.id, 'owner', Date.now(), 60 * 60_000);
   return { accountRegistry, accountId: created.value.id };
 }
 
@@ -187,6 +189,7 @@ describe('API connect & disconnect endpoints session management', () => {
     client.start = async (...args) => { calls.push(args); };
     const app = createSessionApi(client, account);
     account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000);
+    account.accountRegistry.grantPairing(account.accountId, 'owner', Date.now(), 60 * 60_000);
     const res = await app.request('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'PAIRING_IN_PROGRESS' });
@@ -204,7 +207,8 @@ describe('API connect & disconnect endpoints session management', () => {
     await app.request('/api/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     await app.request('/api/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clearSession: true }) });
     expect(calls).toEqual([[false], [true]]);
-    // Disconnect released this process's pairing lease, so another process may pair now.
+    // Disconnect released this process's pairing lease, so another process may pair now (with a new grant).
+    account.accountRegistry.grantPairing(account.accountId, 'owner', Date.now(), 60 * 60_000);
     expect(account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000).ok).toBe(true);
   });
 
@@ -217,6 +221,21 @@ describe('API connect & disconnect endpoints session management', () => {
     const app = createSessionApi(client, account);
     expect((await app.request('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(200);
     await new Promise(resolve => setTimeout(resolve, 0));
+    account.accountRegistry.grantPairing(account.accountId, 'owner', Date.now(), 60 * 60_000);
     expect(account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000).ok).toBe(true);
+  });
+
+  it('a bound account refuses /api/connect without the owner\'s pairing grant (#220)', async () => {
+    const account = boundAccount();
+    account.accountRegistry.beginPairing(account.accountId, 'consume-grant', Date.now(), 60_000);
+    account.accountRegistry.endPairing(account.accountId, 'consume-grant');
+    const calls: Array<Parameters<WhatsAppSocketClient['start']>> = [];
+    const client = new WhatsAppSocketClient({ sessionDir: makeTempSessionDir() });
+    client.start = async (...args) => { calls.push(args); };
+    const app = createSessionApi(client, account);
+    const res = await app.request('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'PAIRING_NOT_APPROVED' });
+    expect(calls).toEqual([]);
   });
 });

@@ -21,7 +21,7 @@ const MAX_BODY = 4096;
 
 const REFUSAL_STATUS: Record<AccountRefusal, 400 | 404 | 409> = {
   invalid_input: 400, account_not_found: 404, directory_in_use: 409, directory_overlap: 409,
-  not_active: 409, not_suspended: 409, not_pending_delete: 409, deleted: 409, alias_taken: 409, pairing_in_progress: 409,
+  not_active: 409, not_suspended: 409, not_pending_delete: 409, deleted: 409, alias_taken: 409, pairing_in_progress: 409, pairing_not_approved: 409,
 };
 
 export interface AccountRouteDeps {
@@ -149,6 +149,20 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     const alias = record(body) ? text(body.alias) : '';
     if (!alias) return c.json({ error: 'ALIAS_REQUIRED' }, 400);
     return answer(c, registry.rename(id, alias, 'owner', now()));
+  });
+
+  // #220: the owner approves one live pairing for this account, for up to an hour (default 15 minutes).
+  app.post(`${BASE}/:id/pairing-grant`, async (c) => {
+    const registry = guard(c);
+    if (registry instanceof Response) return registry;
+    const id = idOf(c);
+    if (!id) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
+    const minutes = record(body) && body.minutes !== undefined ? body.minutes : 15;
+    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 60) return c.json({ error: 'INVALID_INPUT' }, 400);
+    const result = registry.grantPairing(id, 'owner', now(), minutes * 60_000);
+    return result.ok ? c.json({ grant: result.value }) : answer(c, result);
   });
 
   app.post(`${BASE}/:id/default`, (c) => {

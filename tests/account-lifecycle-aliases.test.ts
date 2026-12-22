@@ -129,23 +129,45 @@ describe('per-account pairing lease (#218)', () => {
     const { registry, make } = setup();
     const sales = make('sales');
     const support = make('support');
+    registry.grantPairing(sales.id, 'owner', 500, 3_600_000);
+    registry.grantPairing(support.id, 'owner', 500, 3_600_000);
     expect(registry.beginPairing(sales.id, 'process-a', 1_000, 60_000)).toMatchObject({ ok: true });
     expect(registry.beginPairing(sales.id, 'process-b', 2_000, 60_000)).toEqual({ ok: false, refusal: 'pairing_in_progress' });
     expect(registry.beginPairing(support.id, 'process-b', 2_000, 60_000)).toMatchObject({ ok: true });
     expect(registry.beginPairing(sales.id, 'process-a', 3_000, 60_000)).toMatchObject({ ok: true });
     expect(registry.beginPairing(sales.id, 'process-b', 62_000, 60_000)).toEqual({ ok: false, refusal: 'pairing_in_progress' });
+    registry.grantPairing(sales.id, 'owner', 63_000, 3_600_000);
     expect(registry.beginPairing(sales.id, 'process-b', 64_000, 60_000)).toMatchObject({ ok: true });
   });
 
   it('frees the lease when its holder ends pairing, and refuses a suspended account', () => {
     const { registry, make } = setup();
     const sales = make('sales');
+    registry.grantPairing(sales.id, 'owner', 500, 3_600_000);
     registry.beginPairing(sales.id, 'process-a', 1_000, 60_000);
     expect(registry.endPairing(sales.id, 'process-b')).toBe(false);
     expect(registry.endPairing(sales.id, 'process-a')).toBe(true);
+    expect(registry.beginPairing(sales.id, 'process-b', 2_000, 60_000)).toEqual({ ok: false, refusal: 'pairing_not_approved' });
+    registry.grantPairing(sales.id, 'owner', 2_000, 3_600_000);
     expect(registry.beginPairing(sales.id, 'process-b', 2_000, 60_000).ok).toBe(true);
     registry.suspend(sales.id, 'owner', 'paused', 3_000);
     expect(registry.beginPairing(sales.id, 'process-b', 4_000, 60_000)).toEqual({ ok: false, refusal: 'not_active' });
+  });
+
+  it('a live pairing needs the owner\'s unexpired grant, and one grant starts one pairing (#220 AC-25)', () => {
+    const { registry, make } = setup();
+    const sales = make('sales');
+    expect(registry.beginPairing(sales.id, 'process-a', 1_000, 60_000)).toEqual({ ok: false, refusal: 'pairing_not_approved' });
+    expect(registry.grantPairing(sales.id, 'owner', 1_000, 10_000)).toEqual({ ok: false, refusal: 'invalid_input' });
+    expect(registry.grantPairing(sales.id, 'owner', 1_000, 60_000)).toMatchObject({ ok: true, value: { expiresAt: 61_000 } });
+    expect(registry.beginPairing(sales.id, 'process-a', 62_000, 60_000)).toEqual({ ok: false, refusal: 'pairing_not_approved' });
+    registry.grantPairing(sales.id, 'owner', 63_000, 60_000);
+    expect(registry.beginPairing(sales.id, 'process-a', 64_000, 60_000).ok).toBe(true);
+    registry.endPairing(sales.id, 'process-a');
+    expect(registry.beginPairing(sales.id, 'process-a', 65_000, 60_000)).toEqual({ ok: false, refusal: 'pairing_not_approved' });
+    expect(registry.auditTrail(sales.id).filter(entry => entry.action === 'pairing_approved')).toHaveLength(2);
+    registry.suspend(sales.id, 'owner', 'paused', 66_000);
+    expect(registry.grantPairing(sales.id, 'owner', 67_000, 60_000)).toEqual({ ok: false, refusal: 'not_active' });
   });
 
   it('the connect paths pass through untouched when unbound and are gated when bound', () => {
@@ -153,12 +175,17 @@ describe('per-account pairing lease (#218)', () => {
     const sales = make('sales');
     expect(takePairingLease(undefined, undefined)).toEqual({ ok: true });
     expect(takePairingLease(registry, undefined)).toEqual({ ok: true });
+    expect(takePairingLease(registry, sales.id, 1_000)).toEqual({ ok: false, error: 'PAIRING_NOT_APPROVED' });
+    registry.grantPairing(sales.id, 'owner', 1_000, 3_600_000);
     expect(takePairingLease(registry, sales.id, 1_000)).toEqual({ ok: true });
+    registry.grantPairing(sales.id, 'owner', 2_000 + PAIRING_LEASE_MS, 3_600_000);
     registry.beginPairing(sales.id, 'someone-else', 2_000 + PAIRING_LEASE_MS, 60_000);
     expect(takePairingLease(registry, sales.id, 3_000 + PAIRING_LEASE_MS)).toEqual({ ok: false, error: 'PAIRING_IN_PROGRESS' });
     registry.endPairing(sales.id, 'someone-else');
+    registry.grantPairing(sales.id, 'owner', 4_000 + PAIRING_LEASE_MS, 3_600_000);
     expect(takePairingLease(registry, sales.id, 4_000 + PAIRING_LEASE_MS)).toEqual({ ok: true });
     releasePairingLease(registry, sales.id);
+    registry.grantPairing(sales.id, 'owner', 5_000 + PAIRING_LEASE_MS, 3_600_000);
     expect(registry.beginPairing(sales.id, 'someone-else', 5_000 + PAIRING_LEASE_MS, 60_000).ok).toBe(true);
     expect(processPairingHolder()).toBe(processPairingHolder());
   });
