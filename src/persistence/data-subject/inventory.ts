@@ -239,6 +239,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   send_intent_events: none('state changes of a send; the text lives on the send intent'),
   send_receipt_buffer: { kind: 'contact', columns: cols('chat_id') },
   decision_envelopes: { kind: 'contact', columns: cols('chat_id') },
+  ai_usage_records: none('model usage and cost per workspace (#215); no chat id, message text or contact'),
+  budget_policies: none('owner budget limits per workspace (#215); no contact data'),
+  budget_incidents: none('budget threshold incidents per workspace (#215); no contact data'),
   // fable_whatsapp.db: memory
   enterprise_memories: { kind: 'contact', columns: cols('scope_id') },
   enterprise_memory_events: {

@@ -41,7 +41,6 @@ import type { LlmProvider } from './ai/providers/llm-provider';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
-import { AiUsageLedger } from './ai/usage-ledger';
 import { DossierReextractionService } from './domain/dossier-reextract';
 import { applyReplyCorrection } from './domain/reply-correction';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
@@ -537,7 +536,10 @@ export async function createFableWhatsAppAgent(options: {
   await mcpClientManager.initialize();
 
   // #459: one usage ledger shared by moderator turns (prompt-stamped) and the ops surface.
-  const promptUsageLedger = new AiUsageLedger();
+  // #215: durable, so spend survives restarts; budget policies share the same database and
+  // the same store backs both moderator admission and the owner budget routes.
+  const promptUsageLedger = memoryStore.getUsageLedger();
+  const budgetPolicies = memoryStore.getBudgetPolicyStore();
 
   const moderatorAgent = new ModeratorAgent(llmProvider, memoryStore, {
     requirePersonaSetup: true,
@@ -551,6 +553,7 @@ export async function createFableWhatsAppAgent(options: {
     // #459: persona text lives in immutable versions; turns pin published versions.
     promptVersions: capabilities.promptVersions,
     usageLedger: promptUsageLedger,
+    budgetPolicies,
     promptGateContext: () => ({
       providerConfigured: llmProvider.isConfigured?.() ?? true,
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
@@ -3880,6 +3883,7 @@ export async function createFableWhatsAppAgent(options: {
     },
     funnelEngine,
     usageLedger: promptUsageLedger,
+    budgetPolicies,
     // #459: operator surface for prompt versions, sharing the one store.
     ownerPromptReport: {
       store: capabilities.promptVersions,

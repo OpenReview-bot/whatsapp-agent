@@ -1,3 +1,7 @@
+import type { Database } from 'bun:sqlite';
+import { runMigrations } from '../persistence/sqlite/migrations';
+import { isRecord } from '../domain/sqlite-values';
+
 const MAX_USAGE_RECORDS = 10_000;
 
 const MODEL_PRICE_PER_1M_MICRO_USD: Readonly<Record<string, { input: number; output: number }>> = {
@@ -111,13 +115,98 @@ export interface BudgetAdmissionResult {
  * Bounded micro-USD token and cost ledger with per-account budget enforcement,
  * billing-type attribution, and decoupled accounting retry markers.
  */
+const isBillingType = (value: unknown): value is BillingType => value === 'api' || value === 'subscription' || value === 'local';
+const isAccountingStatus = (value: unknown): value is AccountingStatus => value === 'recorded' || value === 'pending' || value === 'failed';
+const isTokenUsage = (value: unknown): value is TokenUsageStatus => value === 'reported' || value === 'partial' || value === 'unknown';
+
+function usageFromRow(row: unknown): AiUsageRecord | undefined {
+  if (!isRecord(row)) return undefined;
+  const { id, account_id: accountId, provider, model, billing_type: billingType, prompt_tokens: promptTokens,
+    completion_tokens: completionTokens, token_usage: tokenUsage, cost_micro_usd: cost, accounting_status: accountingStatus,
+    accounting_attempts: attempts, accounting_last_error: lastError, execution_delivery_id: deliveryId, created_at: createdAt,
+    prompt_hash: promptHash, prompt_version_ids: versionIds } = row;
+  if (typeof id !== 'string' || typeof accountId !== 'string' || typeof provider !== 'string' || typeof model !== 'string' ||
+      !isBillingType(billingType) || !isTokenUsage(tokenUsage) || typeof cost !== 'number' || !isAccountingStatus(accountingStatus) ||
+      typeof attempts !== 'number' || typeof createdAt !== 'number') return undefined;
+  let promptVersionIds: string[] | undefined;
+  if (typeof versionIds === 'string') {
+    const parsed: unknown = JSON.parse(versionIds);
+    if (Array.isArray(parsed)) promptVersionIds = parsed.filter((entry): entry is string => typeof entry === 'string');
+  }
+  return {
+    id, accountId, provider, model, billingType,
+    promptTokens: typeof promptTokens === 'number' ? promptTokens : null,
+    completionTokens: typeof completionTokens === 'number' ? completionTokens : null,
+    tokenUsage, costMicroUsd: cost, accountingStatus, accountingAttempts: attempts, createdAt,
+    ...(typeof lastError === 'string' ? { accountingLastError: lastError } : {}),
+    ...(typeof deliveryId === 'string' ? { executionDeliveryId: deliveryId } : {}),
+    ...(typeof promptHash === 'string' ? { promptHash } : {}),
+    ...(promptVersionIds ? { promptVersionIds } : {}),
+  };
+}
+
 export class AiUsageLedger {
   private readonly records: AiUsageRecord[] = [];
   private readonly deliveryIds = new Set<string>();
   private readonly maxRecords: number;
+  private readonly db?: Database;
 
-  constructor(maxRecords: number = MAX_USAGE_RECORDS) {
+  /**
+   * #215: with a database every record persists and every read comes from it, so a restart or the
+   * in-memory bound can never lower recorded spend. Without one the ledger stays bounded in memory.
+   */
+  constructor(maxRecords: number = MAX_USAGE_RECORDS, options: { db?: Database } = {}) {
     this.maxRecords = Math.max(10, maxRecords);
+    this.db = options.db;
+    const db = this.db;
+    if (!db) return;
+    runMigrations(db, 'ai.usage_ledger', [
+      { version: 1, name: 'baseline', up: () => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS ai_usage_records (
+            id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            billing_type TEXT NOT NULL,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            token_usage TEXT NOT NULL,
+            cost_micro_usd INTEGER NOT NULL,
+            accounting_status TEXT NOT NULL,
+            accounting_attempts INTEGER NOT NULL,
+            accounting_last_error TEXT,
+            execution_delivery_id TEXT UNIQUE,
+            created_at INTEGER NOT NULL,
+            prompt_hash TEXT,
+            prompt_version_ids TEXT
+          )
+        `);
+        db.run('CREATE INDEX IF NOT EXISTS idx_ai_usage_account_time ON ai_usage_records(account_id, created_at)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_ai_usage_accounting ON ai_usage_records(accounting_status)');
+      } },
+    ]);
+  }
+
+  /** True when records persist across restarts. */
+  isDurable(): boolean {
+    return this.db !== undefined;
+  }
+
+  private rows(where: string, params: Array<string | number>, suffix = ''): AiUsageRecord[] {
+    if (!this.db) return [];
+    return this.db.query(`SELECT * FROM ai_usage_records ${where} ${suffix}`).all(...params)
+      .flatMap((row) => { const record = usageFromRow(row); return record ? [record] : []; });
+  }
+
+  private persist(rec: AiUsageRecord): void {
+    this.db?.query(`
+      INSERT INTO ai_usage_records (id, account_id, provider, model, billing_type, prompt_tokens, completion_tokens, token_usage,
+        cost_micro_usd, accounting_status, accounting_attempts, accounting_last_error, execution_delivery_id, created_at, prompt_hash, prompt_version_ids)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(rec.id, rec.accountId, rec.provider, rec.model, rec.billingType, rec.promptTokens, rec.completionTokens, rec.tokenUsage,
+      rec.costMicroUsd, rec.accountingStatus, rec.accountingAttempts, rec.accountingLastError ?? null, rec.executionDeliveryId ?? null,
+      rec.createdAt, rec.promptHash ?? null, rec.promptVersionIds ? JSON.stringify(rec.promptVersionIds) : null);
   }
 
   isModelPriced(model: string): boolean {
@@ -149,6 +238,10 @@ export class AiUsageLedger {
     },
     now: number = Date.now(),
   ): AiUsageRecord {
+    if (this.db && input.executionDeliveryId) {
+      const existing = this.rows('WHERE execution_delivery_id = ?', [input.executionDeliveryId], 'LIMIT 1')[0];
+      if (existing) return existing;
+    }
     if (input.executionDeliveryId && this.deliveryIds.has(input.executionDeliveryId)) {
       const existing = this.records.find((r) => r.executionDeliveryId === input.executionDeliveryId);
       if (existing) return existing;
@@ -187,6 +280,10 @@ export class AiUsageLedger {
       ...(input.promptHash ? { promptHash: input.promptHash } : {}),
       ...(input.promptVersionIds ? { promptVersionIds: [...input.promptVersionIds] } : {}),
     };
+    if (this.db) {
+      this.persist(rec);
+      return rec;
+    }
     if (this.records.length >= this.maxRecords) {
       const evicted = this.records.shift();
       if (evicted?.executionDeliveryId) {
@@ -205,6 +302,12 @@ export class AiUsageLedger {
     status: AccountingStatus,
     errorMessage?: string,
   ): AiUsageRecord | undefined {
+    if (this.db) {
+      const changed = this.db.query(`
+        UPDATE ai_usage_records SET accounting_status = ?, accounting_attempts = accounting_attempts + 1, accounting_last_error = ? WHERE id = ?
+      `).run(status, status === 'failed' ? (errorMessage ?? null) : null, recordId);
+      return changed.changes === 1 ? this.rows('WHERE id = ?', [recordId])[0] : undefined;
+    }
     const rec = this.records.find((r) => r.id === recordId);
     if (!rec) return undefined;
     rec.accountingStatus = status;
@@ -214,16 +317,26 @@ export class AiUsageLedger {
   }
 
   listPendingAccounting(): AiUsageRecord[] {
+    if (this.db) return this.rows("WHERE accounting_status IN ('pending', 'failed')", [], 'ORDER BY created_at ASC LIMIT 1000');
     return this.records.filter(
       (r) => r.accountingStatus === 'pending' || r.accountingStatus === 'failed',
     );
   }
 
-  getAccountSpendMicroUsd(accountId: string, options?: { billedOnly?: boolean }): number {
+  /** Recorded spend for one account; `since` limits it to records at or after that time (a budget window). */
+  getAccountSpendMicroUsd(accountId: string, options?: { billedOnly?: boolean; since?: number }): number {
     const billedOnly = options?.billedOnly ?? false;
+    const since = options?.since ?? 0;
+    if (this.db) {
+      const row: unknown = this.db.query(`
+        SELECT COALESCE(SUM(cost_micro_usd), 0) AS total FROM ai_usage_records
+        WHERE account_id = ? AND created_at >= ? ${billedOnly ? "AND billing_type = 'api'" : ''}
+      `).get(accountId, since);
+      return isRecord(row) && typeof row.total === 'number' ? row.total : 0;
+    }
     let total = 0;
     for (const r of this.records) {
-      if (r.accountId !== accountId) continue;
+      if (r.accountId !== accountId || r.createdAt < since) continue;
       if (billedOnly && r.billingType !== 'api') continue;
       total += r.costMicroUsd;
     }
@@ -258,6 +371,7 @@ export class AiUsageLedger {
   }
 
   summary(accountId?: string): AiUsageSummary {
+    if (this.db) return this.durableSummary(accountId);
     const filtered = accountId
       ? this.records.filter((r) => r.accountId === accountId)
       : this.records;
@@ -303,8 +417,58 @@ export class AiUsageLedger {
     };
   }
 
+  /** The same summary computed in SQL, so a long history is never loaded into memory. */
+  private durableSummary(accountId?: string): AiUsageSummary {
+    const byModel: AiUsageSummary['byModel'] = {};
+    const byBillingType: AiUsageSummary['byBillingType'] = {
+      api: { requests: 0, microUsd: 0 },
+      subscription: { requests: 0, microUsd: 0 },
+      local: { requests: 0, microUsd: 0 },
+    };
+    let totalRequests = 0;
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let unknownUsageRequests = 0;
+    let partialUsageRequests = 0;
+    let totalMicroUsd = 0;
+    const groups = this.db?.query(`
+      SELECT model, billing_type, token_usage, COUNT(*) AS requests, COALESCE(SUM(cost_micro_usd), 0) AS cost,
+        COALESCE(SUM(prompt_tokens), 0) AS prompt, COALESCE(SUM(completion_tokens), 0) AS completion
+      FROM ai_usage_records ${accountId ? 'WHERE account_id = ?' : ''}
+      GROUP BY model, billing_type, token_usage
+    `).all(...(accountId ? [accountId] : [])) ?? [];
+    for (const group of groups) {
+      if (!isRecord(group)) continue;
+      const { model, billing_type: billingType, token_usage: tokenUsage, requests, cost, prompt, completion } = group;
+      if (typeof model !== 'string' || !isBillingType(billingType) || !isTokenUsage(tokenUsage) || typeof requests !== 'number' ||
+          typeof cost !== 'number' || typeof prompt !== 'number' || typeof completion !== 'number') continue;
+      totalRequests += requests;
+      totalPromptTokens += prompt;
+      totalCompletionTokens += completion;
+      totalMicroUsd += cost;
+      if (tokenUsage === 'unknown') unknownUsageRequests += requests;
+      if (tokenUsage === 'partial') partialUsageRequests += requests;
+      const bucket = byModel[model] ?? { requests: 0, microUsd: 0, unknownUsageRequests: 0 };
+      bucket.requests += requests;
+      bucket.microUsd += cost;
+      if (tokenUsage !== 'reported') bucket.unknownUsageRequests += requests;
+      byModel[model] = bucket;
+      byBillingType[billingType].requests += requests;
+      byBillingType[billingType].microUsd += cost;
+    }
+    return {
+      totalRequests, totalPromptTokens, totalCompletionTokens, unknownUsageRequests, partialUsageRequests,
+      totalMicroUsd, totalUsd: (totalMicroUsd / 1_000_000).toFixed(6), byModel, byBillingType,
+    };
+  }
+
   listRecent(limit: number = 50, accountId?: string): AiUsageRecord[] {
     const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+    if (this.db) {
+      return accountId
+        ? this.rows('WHERE account_id = ?', [accountId, safeLimit], 'ORDER BY created_at DESC, rowid DESC LIMIT ?')
+        : this.rows('', [safeLimit], 'ORDER BY created_at DESC, rowid DESC LIMIT ?');
+    }
     const filtered = accountId
       ? this.records.filter((r) => r.accountId === accountId)
       : this.records;

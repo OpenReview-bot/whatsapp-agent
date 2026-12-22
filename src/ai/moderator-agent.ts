@@ -28,7 +28,7 @@ import { autoDecisionKey } from '../domain/draft-outcomes';
 import { detectPromptInjection, isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { sanitizeInventedHostLinks } from '../security/invented-host-links';
 import type { AutonomousRunBrake } from '../agent/run-brake';
-import type { BudgetPolicyStore } from './budget-policy-store';
+import { budgetWindowStart, type BudgetPolicyStore } from './budget-policy-store';
 import { aggregateTokenUsage, type AggregatedTokenUsage, type AiUsageLedger, type ProviderTokenUsage } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
@@ -1449,7 +1449,10 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     let budgetReservationId: string | undefined;
     if (this.budgetPolicies) {
       const workspaceId = this.brandId ?? 'default';
-      const observedSpendMicroUsd = this.usageLedger?.getAccountSpendMicroUsd(workspaceId, { billedOnly: true }) ?? 0;
+      // #215: only spend inside the policy's window counts, so a daily limit resets each day.
+      const observedSpendMicroUsd = this.usageLedger?.getAccountSpendMicroUsd(workspaceId, {
+        billedOnly: true, since: budgetWindowStart('daily', this.now()),
+      }) ?? 0;
       const isModelPriced = this.usageLedger ? this.usageLedger.isModelPriced(orchestration.selectedModel) : true;
       const reservation = this.budgetPolicies.reserve(
         {

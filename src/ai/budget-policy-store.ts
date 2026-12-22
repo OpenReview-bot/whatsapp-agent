@@ -1,3 +1,6 @@
+import type { Database } from 'bun:sqlite';
+import { runMigrations } from '../persistence/sqlite/migrations';
+import { isRecord } from '../domain/sqlite-values';
 import type { UnpricedUsagePolicy } from './usage-ledger';
 
 export type BudgetScopeType = 'workspace' | 'account' | 'channel';
@@ -44,6 +47,52 @@ export interface BudgetReservationOutcome {
 const MAX_INCIDENTS = 1_000;
 
 /**
+ * #215: the start of the budget window containing `now`, in UTC. A daily policy counts spend since
+ * midnight UTC and a monthly one since the first of the month, so a daily limit resets each day
+ * instead of behaving as a lifetime cap.
+ */
+export function budgetWindowStart(windowKind: BudgetWindowKind, now: number): number {
+  const at = new Date(now);
+  return windowKind === 'daily'
+    ? Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())
+    : Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1);
+}
+
+const isScopeType = (value: unknown): value is BudgetScopeType => value === 'workspace' || value === 'account' || value === 'channel';
+const isWindowKind = (value: unknown): value is BudgetWindowKind => value === 'daily' || value === 'monthly';
+const isThreshold = (value: unknown): value is BudgetThresholdType => value === 'warn' || value === 'hard_stop' || value === 'unpriced_model';
+const isStatus = (value: unknown): value is BudgetIncidentStatus => value === 'open' || value === 'acknowledged' || value === 'resolved';
+
+function policyFromRow(row: unknown): BudgetPolicy | undefined {
+  if (!isRecord(row)) return undefined;
+  const { id, workspace_id: workspaceId, scope_type: scopeType, scope_id: scopeId, window_kind: windowKind,
+    limit_micro_usd: limit, warn_percent: warn, hard_stop: hardStop, unpriced_policy: unpriced, is_active: active, updated_at: updatedAt } = row;
+  if (typeof id !== 'string' || typeof workspaceId !== 'string' || !isScopeType(scopeType) ||
+      typeof scopeId !== 'string' || !isWindowKind(windowKind) || typeof limit !== 'number' ||
+      typeof warn !== 'number' || typeof hardStop !== 'number' || (unpriced !== 'warn' && unpriced !== 'block') ||
+      typeof active !== 'number' || typeof updatedAt !== 'number') return undefined;
+  return {
+    id, workspaceId, scopeType, scopeId, windowKind,
+    limitMicroUsd: limit, reservedMicroUsd: 0, warnPercent: warn, hardStopEnabled: hardStop === 1,
+    unpricedPolicy: unpriced, isActive: active === 1, updatedAt,
+  };
+}
+
+function incidentFromRow(row: unknown): BudgetIncident | undefined {
+  if (!isRecord(row)) return undefined;
+  const { id, workspace_id: workspaceId, policy_id: policyId, threshold_type: threshold, limit_micro_usd: limit,
+    observed_micro_usd: observed, status, decision_item_id: decisionItemId, resolution_note: note, created_at: createdAt, resolved_at: resolvedAt } = row;
+  if (typeof id !== 'string' || typeof workspaceId !== 'string' || typeof policyId !== 'string' || !isThreshold(threshold) || typeof limit !== 'number' || typeof observed !== 'number' || !isStatus(status) || typeof createdAt !== 'number') return undefined;
+  return {
+    id, workspaceId, policyId, thresholdType: threshold, limitMicroUsd: limit, observedMicroUsd: observed,
+    status, createdAt,
+    ...(typeof decisionItemId === 'string' ? { decisionItemId } : {}),
+    ...(typeof note === 'string' ? { resolutionNote: note } : {}),
+    ...(typeof resolvedAt === 'number' ? { resolvedAt } : {}),
+  };
+}
+
+/**
  * Policy + reservation + incident store mirroring wa_agent.budget_policies /
  * wa_agent.budget_incidents. Fails closed on unpriced models when configured
  * with `unpricedPolicy: 'block'` and creates auditable incidents on warn/hard_stop.
@@ -52,6 +101,82 @@ export class BudgetPolicyStore {
   private readonly policies = new Map<string, BudgetPolicy>();
   private readonly incidents: BudgetIncident[] = [];
   private readonly activeReservations = new Map<string, { policyId: string; amountMicroUsd: number }>();
+  private readonly db?: Database;
+
+  /**
+   * #215: with a database, policies and incidents persist and reload on restart. Reservations stay
+   * in memory on purpose: they belong to turns in flight, which a restart has already ended.
+   */
+  constructor(options: { db?: Database } = {}) {
+    this.db = options.db;
+    const db = this.db;
+    if (!db) return;
+    runMigrations(db, 'ai.budget_policies', [
+      { version: 1, name: 'baseline', up: () => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS budget_policies (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            scope_type TEXT NOT NULL,
+            scope_id TEXT NOT NULL,
+            window_kind TEXT NOT NULL,
+            limit_micro_usd INTEGER NOT NULL,
+            warn_percent INTEGER NOT NULL,
+            hard_stop INTEGER NOT NULL,
+            unpriced_policy TEXT NOT NULL,
+            is_active INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE (workspace_id, scope_type, scope_id, window_kind)
+          )
+        `);
+        db.run(`
+          CREATE TABLE IF NOT EXISTS budget_incidents (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            policy_id TEXT NOT NULL,
+            threshold_type TEXT NOT NULL,
+            limit_micro_usd INTEGER NOT NULL,
+            observed_micro_usd INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            decision_item_id TEXT,
+            resolution_note TEXT,
+            created_at INTEGER NOT NULL,
+            resolved_at INTEGER
+          )
+        `);
+        db.run('CREATE INDEX IF NOT EXISTS idx_budget_incidents_created ON budget_incidents(workspace_id, created_at)');
+      } },
+    ]);
+    for (const row of db.query('SELECT * FROM budget_policies').all()) {
+      const policy = policyFromRow(row);
+      if (policy) this.policies.set(this.policyKey(policy.workspaceId, policy.scopeType, policy.scopeId, policy.windowKind), policy);
+    }
+    const recent = db.query('SELECT * FROM budget_incidents ORDER BY created_at DESC, rowid DESC LIMIT ?').all(MAX_INCIDENTS);
+    for (const row of recent.toReversed()) {
+      const incident = incidentFromRow(row);
+      if (incident) this.incidents.push(incident);
+    }
+  }
+
+  private persistPolicy(policy: BudgetPolicy): void {
+    this.db?.query(`
+      INSERT INTO budget_policies (id, workspace_id, scope_type, scope_id, window_kind, limit_micro_usd, warn_percent, hard_stop, unpriced_policy, is_active, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd, warn_percent=excluded.warn_percent,
+        hard_stop=excluded.hard_stop, unpriced_policy=excluded.unpriced_policy, is_active=excluded.is_active, updated_at=excluded.updated_at
+    `).run(policy.id, policy.workspaceId, policy.scopeType, policy.scopeId, policy.windowKind, policy.limitMicroUsd, policy.warnPercent,
+      policy.hardStopEnabled ? 1 : 0, policy.unpricedPolicy, policy.isActive ? 1 : 0, policy.updatedAt);
+  }
+
+  private persistIncident(incident: BudgetIncident): void {
+    this.db?.query(`
+      INSERT INTO budget_incidents (id, workspace_id, policy_id, threshold_type, limit_micro_usd, observed_micro_usd, status, decision_item_id, resolution_note, created_at, resolved_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET observed_micro_usd=excluded.observed_micro_usd, status=excluded.status,
+        resolution_note=excluded.resolution_note, resolved_at=excluded.resolved_at
+    `).run(incident.id, incident.workspaceId, incident.policyId, incident.thresholdType, incident.limitMicroUsd, incident.observedMicroUsd,
+      incident.status, incident.decisionItemId ?? null, incident.resolutionNote ?? null, incident.createdAt, incident.resolvedAt ?? null);
+  }
 
   private policyKey(workspaceId: string, scopeType: BudgetScopeType, scopeId: string, windowKind: BudgetWindowKind): string {
     return `${workspaceId}:${scopeType}:${scopeId}:${windowKind}`;
@@ -89,6 +214,7 @@ export class BudgetPolicyStore {
       isActive: input.isActive ?? true,
       updatedAt: now,
     };
+    this.persistPolicy(policy);
     this.policies.set(key, policy);
     return { ...policy };
   }
@@ -112,6 +238,7 @@ export class BudgetPolicyStore {
     );
     if (existing) {
       existing.observedMicroUsd = Math.max(existing.observedMicroUsd, observedMicroUsd);
+      this.persistIncident(existing);
       return { ...existing };
     }
     const incident: BudgetIncident = {
@@ -127,6 +254,7 @@ export class BudgetPolicyStore {
     if (this.incidents.length >= MAX_INCIDENTS) {
       this.incidents.shift();
     }
+    this.persistIncident(incident);
     this.incidents.push(incident);
     return { ...incident };
   }
@@ -215,6 +343,7 @@ export class BudgetPolicyStore {
     incident.status = 'resolved';
     incident.resolutionNote = note;
     incident.resolvedAt = now;
+    this.persistIncident(incident);
     return { ...incident };
   }
 }

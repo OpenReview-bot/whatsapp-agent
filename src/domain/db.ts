@@ -13,6 +13,8 @@ import { SendLedger } from './send-ledger';
 import { OutboundBudgetStore } from './outbound-budget';
 import { FastDecisionStore } from '../ai/fast-decision/observation-store';
 import { DecisionEnvelopeStore } from '../ai/decision-envelope';
+import { AiUsageLedger } from '../ai/usage-ledger';
+import { BudgetPolicyStore } from '../ai/budget-policy-store';
 import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
@@ -903,6 +905,8 @@ export class SqliteStore {
   private chatwootStore: ChatwootStore;
   private fastDecisionStore: FastDecisionStore;
   private decisionEnvelopeStore: DecisionEnvelopeStore;
+  private usageLedger: AiUsageLedger;
+  private budgetPolicyStore: BudgetPolicyStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
   private groupStore: GroupStore;
@@ -947,6 +951,8 @@ export class SqliteStore {
       this.chatwootStore = new ChatwootStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.decisionEnvelopeStore = new DecisionEnvelopeStore(this.db);
+      this.usageLedger = new AiUsageLedger(undefined, { db: this.db });
+      this.budgetPolicyStore = new BudgetPolicyStore({ db: this.db });
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
       this.groupStore = new GroupStore(this.db);
@@ -4192,6 +4198,16 @@ export class SqliteStore {
   /** #214: insert-only decision envelopes captured at decision time. */
   getDecisionEnvelopeStore(): DecisionEnvelopeStore {
     return this.decisionEnvelopeStore;
+  }
+
+  /** #215: the durable AI usage ledger; spend survives restarts and is never evicted. */
+  getUsageLedger(): AiUsageLedger {
+    return this.usageLedger;
+  }
+
+  /** #215: durable budget policies and incidents, shared by admission and the owner routes. */
+  getBudgetPolicyStore(): BudgetPolicyStore {
+    return this.budgetPolicyStore;
   }
 
   getIdempotencyReceipts(): IdempotencyReceiptStore {

@@ -700,6 +700,16 @@ export class MemoryStore {
     return this.sqlite.getDecisionEnvelopeStore();
   }
 
+  /** #215: durable usage ledger. */
+  getUsageLedger() {
+    return this.sqlite.getUsageLedger();
+  }
+
+  /** #215: durable budget policies and incidents. */
+  getBudgetPolicyStore() {
+    return this.sqlite.getBudgetPolicyStore();
+  }
+
   getTransportHealthStore() {
     return this.sqlite.getTransportHealthStore();
   }

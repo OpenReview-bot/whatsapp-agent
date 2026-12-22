@@ -99,4 +99,38 @@ describe('ModeratorAgent control-plane guards', () => {
     expect(res.shouldSendImmediately).toBe(false);
     expect(budgetPolicies.listIncidents('default', 'open')).toHaveLength(1);
   });
+
+  it('#215: a daily budget counts only today\'s spend, so yesterday\'s spend no longer blocks a turn', async () => {
+    const DAY = 86_400_000;
+    const now = Date.UTC(2026, 11, 22, 12, 0);
+    const run = async (spendAt: number) => {
+      const memory = new MemoryStore({ dbPath: ':memory:' });
+      stores.push(memory);
+      let modelCalls = 0;
+      const gemini: Pick<GeminiClient, 'generateContent'> = {
+        generateContent: async () => {
+          modelCalls += 1;
+          return { text: JSON.stringify({ action: 'reply', intent: 'casual_chat', replyText: 'ok', reasoning: 'r', confidence: 0.9 }) };
+        },
+      };
+      const budgetPolicies = memory.getBudgetPolicyStore();
+      budgetPolicies.upsertPolicy({ workspaceId: 'default', scopeType: 'workspace', scopeId: 'default', windowKind: 'daily', limitMicroUsd: 100_000, unpricedPolicy: 'warn' });
+      const usageLedger = memory.getUsageLedger();
+      usageLedger.record({ accountId: 'default', provider: 'google', model: 'gemini-2.5-flash', promptTokens: 1_000_000, completionTokens: 0 }, spendAt);
+      const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, {
+        brandId: 'default', budgetPolicies, usageLedger, now: () => now, persona: { language: 'ar-EG', model: 'gemini-2.5-flash' },
+      });
+      const msg = makeMessage(`msg-window-${spendAt}`, 'عايز أعرف تفاصيل الباقة');
+      memory.addMessage(msg);
+      memory.setChatMode(msg.chatId, 'autopilot');
+      const res = await agent.processInboundMessage(msg);
+      return { intent: res.decision.intent, modelCalls };
+    };
+    // 150,000 micro-USD spent today is over the 100,000 daily limit.
+    expect(await run(now - 60_000)).toEqual({ intent: 'budget_hold', modelCalls: 0 });
+    // The same spend yesterday belongs to an earlier window.
+    const yesterday = await run(now - DAY);
+    expect(yesterday.intent).not.toBe('budget_hold');
+    expect(yesterday.modelCalls).toBeGreaterThan(0);
+  });
 });
