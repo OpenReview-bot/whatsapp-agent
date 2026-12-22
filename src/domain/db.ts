@@ -23,6 +23,7 @@ import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
+import { GroupStore } from './group-store';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import {
@@ -511,6 +512,7 @@ export class SqliteStore {
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
+  private groupStore: GroupStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -544,6 +546,7 @@ export class SqliteStore {
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
+      this.groupStore = new GroupStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -2229,6 +2232,11 @@ export class SqliteStore {
   /** #500: durable inbound call log. */
   getCallLogStore(): CallLogStore {
     return this.callLogStore;
+  }
+
+  /** #501: durable group metadata + invite lifecycle store. */
+  getGroupStore(): GroupStore {
+    return this.groupStore;
   }
 
   /**

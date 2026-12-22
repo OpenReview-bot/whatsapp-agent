@@ -56,6 +56,7 @@ whose denial is exercised by a test.
 | transport-health | store | partial | low | blocked |
 | media-store | store | partial | medium | blocked |
 | auxiliary-stores | store | partial | medium | blocked |
+| group-store | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -268,6 +269,13 @@ whose denial is exercised by a test.
 - Scope key today: Drills run only on throwaway directories created per run; no account identity enters, and the clean-install drill refuses a directory that already holds data.
 - Migration risk: low — Drill directories are disposable and never join a live runtime; multiplexing is unaffected because drills open no operator store.
 - Proof: proven — negative test: `tests/install-drills.test.ts :: clean-install drill refuses a directory that already holds data`
+
+### group-store
+
+- Owner: `src/domain/group-store.ts`
+- Scope key today: Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.
+- Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.
+- Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend
 

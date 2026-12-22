@@ -62,6 +62,7 @@ import {
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { CallHandler } from './agent/call-handler';
+import { GroupAdminService } from './agent/group-admin-service';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
@@ -397,6 +398,7 @@ export async function createFableWhatsAppAgent(options: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
+    groupAdmin?: GroupAdminService;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -1056,6 +1058,17 @@ export async function createFableWhatsAppAgent(options: {
         if (wasNewContact) {
           emitCatalog({ event: 'contact.created', data: { chatId: msg.chatId } }, catalogSource);
         }
+        // #501: live group traffic keeps the durable group snapshot fresh;
+        // the service TTL-gates the fetch, so this is one store read while
+        // the snapshot is current and a drift check once it ages out.
+        if (msg.chatId.endsWith('@g.us')) {
+          void deferredServices.groupAdmin?.getMetadata(msg.chatId).catch((error: unknown) => {
+            logEvent('warn', 'group_metadata_inbound_refresh_failed', {
+              chat: hashChatId(msg.chatId),
+              error: describeError(error),
+            });
+          });
+        }
       }
       // #463 slice b: Baileys inbound carries no ctwa referral, so the funnel ref
       // token in the message text is the click evidence. Meta Cloud events record
@@ -1254,6 +1267,17 @@ export async function createFableWhatsAppAgent(options: {
           message: result.message, historical: metadata?.historical === true, sender: event.sender,
         });
       }
+    },
+    // #501 slice 3: join-request events feed the durable queue; the service
+    // is constructed after the client, so route through deferredServices
+    // like the group-metadata inbound refresh does.
+    onGroupJoinRequest: (event) => {
+      void deferredServices.groupAdmin?.ingestJoinRequestEvent(event).catch((error: unknown) => {
+        logEvent('warn', 'group_join_request_ingest_failed', {
+          chat: hashChatId(event.groupId),
+          error: describeError(error),
+        });
+      });
     },
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
@@ -1811,6 +1835,21 @@ export async function createFableWhatsAppAgent(options: {
     });
   }
 
+  // #501 slice 1: group metadata + invite lifecycle. Baileys-only like call
+  // handling — Meta Cloud has no group administration (group-admin capability
+  // row), so no service exists there and the surfaces say so honestly.
+  const groupAdmin = whatsappClient
+    ? new GroupAdminService({
+        transport: whatsappClient,
+        store: memoryStore.getGroupStore(),
+        sendInviteText: (input) => sendIntents.sendText(input),
+        isOptedOut: (chatId) => memoryStore.getBroadcastStore().isOptedOut(chatId),
+        policyRevision: () => moderatorAgent.getPolicy().version,
+        emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
+      })
+    : undefined;
+  deferredServices.groupAdmin = groupAdmin;
+
   const resolvedProactiveEligibility = options.proactiveEligibility ?? (
     process.env.AGENT_PROACTIVE_AUTOPILOT_ENABLED === '1'
       ? createDefaultProactiveEligibility({
@@ -2022,6 +2061,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     moderatorAgent,
     sendIntents,
+    groupAdmin,
     diagnostics,
     retention: retentionScheduler,
     sse,

@@ -117,6 +117,22 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_usage_summary': { tier: 'read' },
   'whatsapp_get_webhook_deliveries': { tier: 'read' },
   'whatsapp_get_workspace_stats': { tier: 'read' },
+  'whatsapp_group_audit': { tier: 'read' },
+  'whatsapp_group_create': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_invite_get': { tier: 'read' },
+  'whatsapp_group_invite_revoke': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_invite_send': { tier: 'exfil' },
+  'whatsapp_group_join_policy_get': { tier: 'read' },
+  'whatsapp_group_join_policy_update': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_join_request_decide': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_join_requests': { tier: 'read' },
+  'whatsapp_group_leave': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_metadata': { tier: 'read' },
+  'whatsapp_group_participants_update': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_update_description': { tier: 'mutate' },
+  'whatsapp_group_update_picture': { tier: 'mutate' },
+  'whatsapp_group_update_settings': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_update_subject': { tier: 'mutate' },
   'whatsapp_inbound_archive_requeue': { tier: 'mutate' },
   'whatsapp_inbound_archive_status': { tier: 'read' },
   'whatsapp_inbound_job_requeue': { tier: 'mutate' },
@@ -284,13 +300,15 @@ const SEND_TOOLS = new Set([
   'whatsapp_chat_initiate',
   'whatsapp_send_poll',
   'whatsapp_send_file',
-  'whatsapp_send_voice_note'
+  'whatsapp_send_voice_note',
+  'whatsapp_group_invite_send'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
   const parts: string[] = [];
   if (typeof args.text === 'string') parts.push(args.text);
   if (typeof args.caption === 'string') parts.push(args.caption);
+  if (typeof args.message === 'string') parts.push(args.message);
   if (isRecord(args.interactive)) {
     if (typeof args.interactive.body === 'string') parts.push(args.interactive.body);
     if (Array.isArray(args.interactive.buttons)) {

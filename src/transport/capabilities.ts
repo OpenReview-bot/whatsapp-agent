@@ -12,6 +12,7 @@ export type TransportFeature =
   | 'voice-notes'
   | 'inbound-media'
   | 'group-messaging'
+  | 'group-admin'
   | 'interactive'
   | 'call-handling'
   | 'message-edit-awareness';
@@ -31,6 +32,7 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'voice-notes', supported: true, reason: 'Baileys voice-note upload pipeline with real Ogg duration and waveform on the wire' },
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
+  { feature: 'group-admin', supported: true, reason: 'Baileys group metadata, invite lifecycle, participant and settings management, the join-request approval queue, and owner-configured join auto-policies (groupMetadata, groupCreate, groupParticipantsUpdate, groupSettingUpdate, groupLeave, groupRequestParticipantsList, groupRequestParticipantsUpdate)' },
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
   { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
   { feature: 'message-edit-awareness', supported: true, reason: 'Baileys MESSAGE_EDIT and REVOKE protocol events correct stored history and replan replies' }
@@ -45,6 +47,7 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'voice-notes', supported: true, reason: 'synthesized OGG/Opus uploaded to the Meta media endpoint and sent by media ID; Meta audio messages carry no PTT waveform/seconds on the wire, so fidelity metadata is recorded locally only' },
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' },
+  { feature: 'group-admin', supported: false, reason: 'Meta transport addresses verified direct phone numbers only; the Cloud API has no group administration' },
   { feature: 'interactive', supported: true, reason: 'Owner reply buttons and lists for bound direct chats in the 24-hour service window' },
   { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },
   { feature: 'message-edit-awareness', supported: false, reason: 'Meta Cloud API delivers no edit or delete webhooks for customer messages, so corrections cannot be observed' }

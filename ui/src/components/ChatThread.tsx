@@ -4,6 +4,7 @@ import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { RuleTraceNote } from './RuleTraceNote';
 import { InteractiveComposer } from './InteractiveComposer';
+import { GroupMetadataCard } from './GroupMetadataCard';
 import { canComposeInteractive } from '../lib/interactive-composer';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
@@ -441,6 +442,8 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           <button type="button" className="wa-thread-agent wa-icon-button" onClick={onOpenInspector} aria-label={tr('عرض المساعد الذكي', 'Show AI assistant')} title={tr('عرض المساعد الذكي', 'Show AI assistant')}><Gemini.Color size={21} /></button>
         </div>
       </header>
+
+      {chat.isGroup && <GroupMetadataCard key={chat.id} groupId={chat.id} />}
 
       <div className="wa-message-canvas">
         <div className="wa-message-stream">

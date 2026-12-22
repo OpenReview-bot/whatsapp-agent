@@ -47,6 +47,7 @@ import type { ChatMessage } from '../domain/types';
 import { prepareMediaForSend, resolveMediaRoots } from '../media/media-store';
 import { sharedAudioPrep } from '../media/audio-prep';
 import { selectVoiceProfile } from '../ai/voice-synthesizer';
+import { GroupAdminService, type GroupTransportPort } from '../agent/group-admin-service';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -207,8 +208,56 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;
+  // #501: group admin composes here when the transport carries group
+  // operations (Baileys); a transport without them leaves the tools to fail
+  // honestly as unconfigured. The main runtime passes its own service so
+  // catalog emission keeps SSE parity.
+  const groupTransport: GroupTransportPort | undefined =
+    connection.getGroupMetadata && connection.getGroupInviteCode && connection.revokeGroupInvite
+    && connection.selfJids && connection.createGroup && connection.updateGroupParticipants
+    && connection.updateGroupSubject && connection.updateGroupDescription && connection.updateGroupPicture
+    && connection.setGroupAnnouncement && connection.setGroupLocked && connection.setGroupMemberAddMode
+    && connection.setGroupJoinApprovalMode && connection.setGroupEphemeral && connection.leaveGroup
+    && connection.listGroupJoinRequests && connection.updateGroupJoinRequests
+      ? {
+          getGroupMetadata: connection.getGroupMetadata.bind(connection),
+          getGroupInviteCode: connection.getGroupInviteCode.bind(connection),
+          revokeGroupInvite: connection.revokeGroupInvite.bind(connection),
+          selfJids: connection.selfJids.bind(connection),
+          createGroup: connection.createGroup.bind(connection),
+          updateGroupParticipants: connection.updateGroupParticipants.bind(connection),
+          updateGroupSubject: connection.updateGroupSubject.bind(connection),
+          updateGroupDescription: connection.updateGroupDescription.bind(connection),
+          updateGroupPicture: connection.updateGroupPicture.bind(connection),
+          setGroupAnnouncement: connection.setGroupAnnouncement.bind(connection),
+          setGroupLocked: connection.setGroupLocked.bind(connection),
+          setGroupMemberAddMode: connection.setGroupMemberAddMode.bind(connection),
+          setGroupJoinApprovalMode: connection.setGroupJoinApprovalMode.bind(connection),
+          setGroupEphemeral: connection.setGroupEphemeral.bind(connection),
+          leaveGroup: connection.leaveGroup.bind(connection),
+          listGroupJoinRequests: connection.listGroupJoinRequests.bind(connection),
+          updateGroupJoinRequests: connection.updateGroupJoinRequests.bind(connection),
+        }
+      : undefined;
+  const groupAdmin = deps.groupAdmin ?? (groupTransport
+    ? new GroupAdminService({
+        transport: groupTransport,
+        store: deps.memoryStore.getGroupStore(),
+        sendInviteText: (input) => getDelivery().sendText(input),
+        isOptedOut: (chatId) => deps.memoryStore.getBroadcastStore().isOptedOut(chatId),
+        policyRevision: () => deps.moderatorAgent.getPolicy().version,
+        emitCatalog: (emission) => {
+          try {
+            deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+          } catch (error) {
+            logEvent('warn', 'group_catalog_emit_failed', { event: emission.event, error: describeErrorDetail(error) });
+          }
+        },
+      })
+    : undefined);
   const toolCtx: McpToolContext = {
     ...deps,
+    ...(groupAdmin ? { groupAdmin } : {}),
     whatsappClient: {
       getState: () => connection.getState(),
       canonicalizeJid: connection.canonicalizeJid?.bind(connection),

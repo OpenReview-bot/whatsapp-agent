@@ -461,6 +461,105 @@ export const responseContracts = {
     hasMore: optional(boolean),
     sortBy: optional(oneOf('last_active', 'name', 'unread')),
   }),
+  groupMetadata: fields({
+    group: fields({
+      groupId: string, subject: string, description: optionalString, ownerJid: optionalString,
+      announce: boolean, restrict: boolean, memberAddMode: boolean, joinApprovalMode: boolean,
+      ephemeralDuration: optionalNumber, participantCount: number,
+      participants: array(fields({ jid: string, role: oneOf('superadmin', 'admin', 'member') })),
+      selfRole: oneOf('superadmin', 'admin', 'member', 'not_participant'),
+      inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
+    }),
+    refreshed: boolean, changedFields: strings,
+  }),
+  // #501 slice 2: mutation responses share the group shape; destructive calls
+  // may instead carry a confirmation token (all fields optional covers both).
+  groupMutation: fields({
+    group: optional(fields({
+      groupId: string, subject: string, description: optionalString, ownerJid: optionalString,
+      announce: boolean, restrict: boolean, memberAddMode: boolean, joinApprovalMode: boolean,
+      ephemeralDuration: optionalNumber, participantCount: number,
+      participants: array(fields({ jid: string, role: oneOf('superadmin', 'admin', 'member') })),
+      selfRole: oneOf('superadmin', 'admin', 'member', 'not_participant'),
+      inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
+    })),
+    refreshed: optional(boolean), changedFields: optional(strings),
+    results: optional(array(fields({
+      jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
+    }))),
+    added: optional(strings),
+    refused: optional(array(fields({ jid: string, reason: string }))),
+    left: optional(boolean),
+    confirmationRequired: optional(boolean),
+    confirmationToken: optionalString,
+    expiresAt: optionalNumber,
+    summary: optional(fields({
+      action: string, groupId: string, targets: strings, destructiveReasons: strings,
+    })),
+  }),
+  groupAudit: fields({
+    audit: array(fields({
+      id: number, groupId: string, action: string, outcome: string,
+      targets: strings, detail: string, createdAt: number,
+    })),
+  }),
+  // #501 slice 3: the join-request queue and its decision outcomes.
+  groupJoinRequests: fields({
+    requests: array(fields({
+      groupId: string, jid: string, participantLid: optionalString,
+      method: optional(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      status: oneOf('pending', 'approved', 'rejected', 'revoked', 'resolved_external'),
+      source: oneOf('poll', 'event'), generation: number,
+      requestedAt: number, firstSeenAt: number, lastSeenAt: number,
+      decidedAt: optionalNumber,
+      decisionAction: optional(oneOf('approve', 'reject')), decidedBy: optional(oneOf('owner', 'policy')),
+      lastError: optionalString,
+      claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
+    })),
+    pendingCount: number, refreshed: boolean, newCount: number, resolvedCount: number,
+    autoApproved: number, autoRejected: number,
+  }),
+  // #501 slice 4: the join-request auto-policy and its save outcome.
+  groupJoinPolicy: fields({
+    policy: fields({
+      groupId: string, enabled: boolean,
+      autoApprove: oneOf('none', 'allowlist', 'all'),
+      autoRejectDenylist: boolean,
+      allowlist: strings, denylist: strings,
+      approveMethods: array(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      maxAutoDecisionsPerHour: number, autoApproveDelayMs: number,
+      revision: number, updatedAt: number, updatedBy: optionalString,
+    }),
+  }),
+  groupJoinPolicyUpdate: fields({
+    policy: fields({
+      groupId: string, enabled: boolean,
+      autoApprove: oneOf('none', 'allowlist', 'all'),
+      autoRejectDenylist: boolean,
+      allowlist: strings, denylist: strings,
+      approveMethods: array(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      maxAutoDecisionsPerHour: number, autoApproveDelayMs: number,
+      revision: number, updatedAt: number, updatedBy: optionalString,
+    }),
+    changedFields: strings, autoApproved: number, autoRejected: number, pendingCount: number,
+  }),
+  groupJoinDecision: fields({
+    results: array(fields({
+      jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
+    })),
+    requests: array(fields({
+      groupId: string, jid: string, participantLid: optionalString,
+      method: optional(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      status: oneOf('pending', 'approved', 'rejected', 'revoked', 'resolved_external'),
+      source: oneOf('poll', 'event'), generation: number,
+      requestedAt: number, firstSeenAt: number, lastSeenAt: number,
+      decidedAt: optionalNumber,
+      decisionAction: optional(oneOf('approve', 'reject')), decidedBy: optional(oneOf('owner', 'policy')),
+      lastError: optionalString,
+      claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
+    })),
+    pendingCount: number,
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

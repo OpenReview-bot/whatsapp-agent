@@ -247,6 +247,152 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', callId: 'call-sample', isVideo: false },
   },
   {
+    name: 'group.metadata_changed', version: 1, sources: ['baileys'],
+    description: 'A group metadata refresh found drift against the stored snapshot (subject, settings, roster, self role). The invite code itself is never event data.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'subject', type: 'string' },
+      { name: 'participantCount', type: 'number' },
+      { name: 'selfRole', type: 'string', values: ['superadmin', 'admin', 'member', 'not_participant'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['subject'], subject: 'Shop team', participantCount: 12, selfRole: 'admin' },
+  },
+  {
+    name: 'group.invite_revoked', version: 1, sources: ['baileys'],
+    description: 'A group invite link was revoked and rotated; the previous link no longer admits anyone. Carries the new invite generation, never the code.',
+    fields: [
+      chat,
+      { name: 'inviteGeneration', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', inviteGeneration: 2, actor: 'owner' },
+  },
+  {
+    name: 'group.created', version: 1, sources: ['baileys'],
+    description: 'A WhatsApp group was created through the group-admin surface. Carries the subject and roster size, never the invite code.',
+    fields: [
+      chat,
+      { name: 'subject', type: 'string' },
+      { name: 'participantCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000002@g.us', subject: 'New customers', participantCount: 3, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_added', version: 1, sources: ['baileys'],
+    description: 'Participants were added to a group through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 2, succeeded: 1, failed: 1, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_removed', version: 1, sources: ['baileys'],
+    description: 'Participants were removed from a group through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_promoted', version: 1, sources: ['baileys'],
+    description: 'Participants were promoted to group admin through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_demoted', version: 1, sources: ['baileys'],
+    description: 'Participants were demoted from group admin through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.settings_changed', version: 1, sources: ['baileys'],
+    description: 'Group subject, description, picture, or settings changed through the group-admin surface. Field names only.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['announce'], actor: 'owner' },
+  },
+  {
+    name: 'group.left', version: 1, sources: ['baileys'],
+    description: 'This number left a WhatsApp group through the group-admin surface after owner confirmation.',
+    fields: [
+      chat,
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', actor: 'owner' },
+  },
+  {
+    name: 'group.join_request_received', version: 1, sources: ['baileys'],
+    description: 'New pending join requests entered a group approval queue (poll or Baileys join-request event). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'newCount', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number', required: true },
+    ],
+    sample: { chatId: '120363000000000001@g.us', newCount: 1, pendingCount: 3 },
+  },
+  {
+    name: 'group.join_request_approved', version: 1, sources: ['baileys'],
+    description: 'Pending join requests were approved through the group-admin queue, manually by the owner or by an owner-configured auto-policy (actor policy). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external', 'policy'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 2, succeeded: 2, failed: 0, pendingCount: 1, actor: 'owner' },
+  },
+  {
+    name: 'group.join_request_rejected', version: 1, sources: ['baileys'],
+    description: 'Pending join requests were rejected through the group-admin queue, manually by the owner or by an owner-configured auto-policy (actor policy). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external', 'policy'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, pendingCount: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.join_policy_changed', version: 1, sources: ['baileys'],
+    description: 'A group join-request auto-policy was saved by the owner. Changed field names and the new policy revision only — allowlist and denylist JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'revision', type: 'number', required: true },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['enabled', 'allowlist'], revision: 3 },
+  },
+  {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
     description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
     fields: [
@@ -365,7 +511,7 @@ export function catalogSampleData(name: CatalogEventName): Record<string, unknow
   return { ...catalogEntry(name).sample };
 }
 
-const SECRET_KEY = /token|secret|passw|authorization|api[-_]?key|qrdataurl|pairingcode|appsecret|credential/i;
+const SECRET_KEY = /token|secret|passw|authorization|api[-_]?key|qrdataurl|pairingcode|appsecret|credential|invite[-_]?code/i;
 
 function sanitizeValue(value: unknown, depth: number): unknown {
   if (depth > 4) return undefined;
@@ -842,6 +988,191 @@ export function mapMetaTemplateEvent(event: MetaTemplateLike, normalizedStatus?:
       ...(event.providerStatus ? { providerStatus: event.providerStatus } : {}),
       ...(normalizedStatus ? { status: normalizedStatus } : {}),
       ...(event.providerTemplateId ? { providerTemplateId: event.providerTemplateId } : {}),
+    },
+  };
+}
+
+export interface GroupMetadataChangedLike {
+  groupId: string;
+  changedFields: readonly string[];
+  subject?: string;
+  participantCount?: number;
+  selfRole?: string;
+}
+
+/** #501: group drift carries field names and counts only — never roster JIDs or the invite code. */
+export function mapGroupMetadataChanged(input: GroupMetadataChangedLike): CatalogEmission {
+  return {
+    event: 'group.metadata_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: [...input.changedFields],
+      ...(input.subject !== undefined ? { subject: input.subject } : {}),
+      ...(input.participantCount !== undefined ? { participantCount: input.participantCount } : {}),
+      ...(input.selfRole !== undefined ? { selfRole: input.selfRole } : {}),
+    },
+  };
+}
+
+export interface GroupInviteRevokedLike {
+  groupId: string;
+  inviteGeneration: number;
+  actor: 'owner' | 'external';
+}
+
+/** #501: a rotation announces the generation, never the code that died or replaced it. */
+export function mapGroupInviteRevoked(input: GroupInviteRevokedLike): CatalogEmission {
+  return {
+    event: 'group.invite_revoked',
+    data: {
+      chatId: input.groupId,
+      inviteGeneration: input.inviteGeneration,
+      actor: input.actor,
+    },
+  };
+}
+
+export interface GroupCreatedLike {
+  groupId: string;
+  subject?: string;
+  participantCount?: number;
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 2: creation announces subject and roster size, never the invite code. */
+export function mapGroupCreated(input: GroupCreatedLike): CatalogEmission {
+  return {
+    event: 'group.created',
+    data: {
+      chatId: input.groupId,
+      ...(input.subject !== undefined ? { subject: input.subject } : {}),
+      ...(input.participantCount !== undefined ? { participantCount: input.participantCount } : {}),
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupParticipantsChangedLike {
+  groupId: string;
+  action: 'add' | 'remove' | 'promote' | 'demote';
+  requested: number;
+  succeeded: number;
+  failed: number;
+  actor?: 'owner' | 'external';
+}
+
+const PARTICIPANT_EVENTS = {
+  add: 'group.participant_added',
+  remove: 'group.participant_removed',
+  promote: 'group.participant_promoted',
+  demote: 'group.participant_demoted',
+} as const;
+
+/** #501 slice 2: participant mutations announce counts only — JIDs stay in the audit store. */
+export function mapGroupParticipantsChanged(input: GroupParticipantsChangedLike): CatalogEmission {
+  return {
+    event: PARTICIPANT_EVENTS[input.action],
+    data: {
+      chatId: input.groupId,
+      requested: input.requested,
+      succeeded: input.succeeded,
+      failed: input.failed,
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupSettingsChangedLike {
+  groupId: string;
+  changedFields: readonly string[];
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 2: settings changes announce field names only. */
+export function mapGroupSettingsChanged(input: GroupSettingsChangedLike): CatalogEmission {
+  return {
+    event: 'group.settings_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: [...input.changedFields],
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupLeftLike {
+  groupId: string;
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 2: leaving is announced once the transport confirms it. */
+export function mapGroupLeft(input: GroupLeftLike): CatalogEmission {
+  return {
+    event: 'group.left',
+    data: {
+      chatId: input.groupId,
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupJoinRequestReceivedLike {
+  groupId: string;
+  newCount: number;
+  pendingCount: number;
+}
+
+/** #501 slice 3: queue arrivals announce counts only — requester JIDs stay in the queue store. */
+export function mapGroupJoinRequestReceived(input: GroupJoinRequestReceivedLike): CatalogEmission {
+  return {
+    event: 'group.join_request_received',
+    data: {
+      chatId: input.groupId,
+      newCount: input.newCount,
+      pendingCount: input.pendingCount,
+    },
+  };
+}
+
+export interface GroupJoinRequestDecidedLike {
+  groupId: string;
+  action: 'approve' | 'reject';
+  requested: number;
+  succeeded: number;
+  failed: number;
+  pendingCount?: number;
+  actor?: 'owner' | 'external' | 'policy';
+}
+
+/** #501 slice 3: decisions announce counts only, like participant mutations. */
+export function mapGroupJoinRequestDecided(input: GroupJoinRequestDecidedLike): CatalogEmission {
+  return {
+    event: input.action === 'approve' ? 'group.join_request_approved' : 'group.join_request_rejected',
+    data: {
+      chatId: input.groupId,
+      requested: input.requested,
+      succeeded: input.succeeded,
+      failed: input.failed,
+      ...(input.pendingCount !== undefined ? { pendingCount: input.pendingCount } : {}),
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupJoinPolicyChangedLike {
+  groupId: string;
+  changedFields: string[];
+  revision: number;
+}
+
+/** #501 slice 4: policy saves announce field names + revision only — list JIDs stay in the policy store. */
+export function mapGroupJoinPolicyChanged(input: GroupJoinPolicyChangedLike): CatalogEmission {
+  return {
+    event: 'group.join_policy_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: input.changedFields,
+      revision: input.revision,
     },
   };
 }

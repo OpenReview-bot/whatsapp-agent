@@ -110,6 +110,36 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.
   message_edits: { kind: 'contact', columns: cols('chat_id', 'actor') },
+  // #501: a group snapshot is about its owner contact; member JIDs inside the
+  // roster JSON are scrubbed by the roster step in data-subject.ts.
+  group_metadata: { kind: 'contact', columns: cols('group_id', 'owner_jid') },
+  // #501: invite audit rows name the invite recipient and ride their group.
+  group_invite_audit: {
+    kind: 'contact',
+    columns: cols('target_chat_id'),
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 2: admin audit rows ride their group; target JIDs inside
+  // targets_json are scrubbed by the JSON step in data-subject.ts.
+  group_admin_audit: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 2: pending confirmations ride their group and expire in
+  // minutes; participant JIDs inside payload_json are scrubbed the same way.
+  group_action_approvals: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 3: a join-request row is about its requester; erasure deletes
+  // the row outright (the queue entry is the contact's own request).
+  group_join_requests: { kind: 'contact', columns: cols('participant_jid', 'participant_lid') },
+  // #501 slice 4: a policy rides its group; allowlist/denylist JIDs inside
+  // the JSON lists are scrubbed by the JSON step in data-subject.ts.
+  group_join_policies: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

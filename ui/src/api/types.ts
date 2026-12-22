@@ -437,6 +437,118 @@ export interface CallRecord {
   fallbackAt?: number;
 }
 
+/** #501 slice 2: one participant mutation outcome as the cockpit reads it. */
+export interface GroupParticipantOutcomeDto {
+  jid: string;
+  outcome: 'ok' | 'failed' | 'refused';
+  reason?: string;
+  status?: string;
+}
+
+/** #501 slice 2: a destructive group action waiting on owner confirmation. */
+export interface GroupConfirmationDto {
+  confirmationRequired: true;
+  confirmationToken: string;
+  expiresAt: number;
+  summary: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
+}
+
+/** #501 slice 3: one queued join request as the cockpit reads it. */
+export interface GroupJoinRequestDto {
+  groupId: string;
+  jid: string;
+  participantLid?: string;
+  method?: 'invite_link' | 'linked_group_join' | 'non_admin_add';
+  status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'resolved_external';
+  source: 'poll' | 'event';
+  generation: number;
+  requestedAt: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  decidedAt?: number;
+  decisionAction?: 'approve' | 'reject';
+  decidedBy?: 'owner' | 'policy';
+  lastError?: string;
+}
+
+export interface GroupJoinRequestsDto {
+  requests: GroupJoinRequestDto[];
+  pendingCount: number;
+  refreshed: boolean;
+  newCount: number;
+  resolvedCount: number;
+  autoApproved: number;
+  autoRejected: number;
+}
+
+/** #501 slice 4: the owner-configured join-request auto-policy. */
+export interface GroupJoinPolicyDto {
+  groupId: string;
+  enabled: boolean;
+  autoApprove: 'none' | 'allowlist' | 'all';
+  autoRejectDenylist: boolean;
+  allowlist: string[];
+  denylist: string[];
+  approveMethods: Array<'invite_link' | 'linked_group_join' | 'non_admin_add'>;
+  maxAutoDecisionsPerHour: number;
+  autoApproveDelayMs: number;
+  revision: number;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+export interface GroupJoinPolicyUpdateDto {
+  policy: GroupJoinPolicyDto;
+  changedFields: string[];
+  autoApproved: number;
+  autoRejected: number;
+  pendingCount: number;
+}
+
+export interface GroupJoinDecisionDto {
+  results: GroupParticipantOutcomeDto[];
+  requests: GroupJoinRequestDto[];
+  pendingCount: number;
+}
+
+export interface GroupAuditDto {
+  id: number;
+  groupId: string;
+  action: string;
+  outcome: string;
+  targets: string[];
+  detail: string;
+  createdAt: number;
+}
+
+export interface GroupSettingsPatchDto {
+  announce?: boolean;
+  restrict?: boolean;
+  memberAddMode?: boolean;
+  joinApprovalMode?: boolean;
+  ephemeralDuration?: number;
+}
+
+/** #501 slice 1: durable group snapshot as the cockpit reads it (invite code never rides this shape). */
+export interface GroupMetadataDto {
+  groupId: string;
+  subject: string;
+  description?: string;
+  ownerJid?: string;
+  announce: boolean;
+  restrict: boolean;
+  memberAddMode: boolean;
+  joinApprovalMode: boolean;
+  ephemeralDuration?: number;
+  participantCount: number;
+  participants: Array<{ jid: string; role: 'superadmin' | 'admin' | 'member' }>;
+  selfRole: 'superadmin' | 'admin' | 'member' | 'not_participant';
+  inviteGeneration: number;
+  inviteUpdatedAt?: number;
+  fetchedAt: number;
+  updatedAt: number;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;

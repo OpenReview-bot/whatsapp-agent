@@ -12,6 +12,7 @@ import { workspaceAndOpsTools } from './workspace-and-ops';
 import { fastDecisionTools } from './fast-decisions';
 import { callsTools } from './calls';
 import { mediaSendTools } from './media-sends';
+import { groupTools } from './groups';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -27,6 +28,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...fastDecisionTools,
   ...callsTools,
   ...mediaSendTools,
+  ...groupTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(
