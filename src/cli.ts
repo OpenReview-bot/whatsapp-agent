@@ -39,6 +39,8 @@ import { localOwnerAddress, pairRefusal, probeOwner } from './observability/owne
 import { tailEvents } from './observability/event-tail';
 import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
+import { openAccountRegistry } from './accounts/account-binding';
+import { planAccountMigration, runAccountMigration } from './accounts/account-migration';
 import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
 import { FastDecisionRunner } from './ai/fast-decision/runner';
@@ -971,7 +973,50 @@ async function drillsCommand(flags: string[]) {
   if (failed) process.exitCode = 1;
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'templates', 'simulate', 'pair', 'db', 'events']);
+const MIGRATE_USAGE = 'Usage: bun run cli migrate-account <account id> --work <folder> [--apply]';
+
+/**
+ * #220: move this DATA_DIR into a registered account's folder. Without --apply it only prints the
+ * plan and writes nothing; with --apply it runs the journaled phases, and rerunning with the same
+ * --work folder resumes after an interruption.
+ */
+function migrateAccountCommand(flags: string[]) {
+  const accountId = flags.find((flag) => !flag.startsWith('--'));
+  const workIndex = flags.indexOf('--work');
+  const workDir = workIndex >= 0 ? flags[workIndex + 1] : undefined;
+  const registryDir = process.env.WA_ACCOUNT_REGISTRY_DIR?.trim();
+  if (!accountId || !workDir || workDir.startsWith('--')) {
+    console.log(MIGRATE_USAGE);
+    process.exitCode = 1;
+    return;
+  }
+  if (!registryDir) {
+    console.error('migrate-account needs WA_ACCOUNT_REGISTRY_DIR, the shared account registry');
+    process.exitCode = 1;
+    return;
+  }
+  const registry = openAccountRegistry(registryDir);
+  const sourceDataDir = resolveDataDir();
+  if (!flags.includes('--apply')) {
+    const plan = planAccountMigration({ registry, accountId, sourceDataDir });
+    console.log(JSON.stringify(plan, null, 2));
+    console.log(plan.blockers.length === 0 ? 'Dry run only; nothing was written. Stop the agent, then rerun with --apply.' : `Blocked: ${plan.blockers.join(', ')}`);
+    if (plan.blockers.length > 0) process.exitCode = 1;
+    return;
+  }
+  const outcome = runAccountMigration({
+    registry, accountId, sourceDataDir, workDir: resolve(workDir), appVersion: appVersion(), supportedVersions: supportedSchemaVersions, now: () => Date.now(),
+  });
+  if (outcome.ok) {
+    console.log(outcome.ranPhases.length === 0 ? 'This migration was already complete.' : `Ran: ${outcome.ranPhases.join(', ')}`);
+    console.log(`Start the account process with DATA_DIR=${outcome.journal.targetDataDir} and WA_ACCOUNT_ID=${accountId}. The old folder is untouched for rollback.`);
+    return;
+  }
+  console.error(outcome.reason === 'blocked' ? `Blocked: ${outcome.blockers.join(', ')}` : `${outcome.reason}: ${outcome.detail}`);
+  process.exitCode = 1;
+}
+
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -1043,6 +1088,14 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       process.exitCode = 1;
     }
     break;
+  case 'migrate-account':
+    try {
+      migrateAccountCommand(args);
+    } catch (error) {
+      console.error(`migrate-account failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'templates':
     try {
       await metaTemplatesCommand(args);
@@ -1094,6 +1147,8 @@ Usage:
   bun run cli restore <folder>       Restore a backup into an empty data directory
   bun run cli drills [clean-install|upgrade|rollback|crash|mode-rollback|all] [--keep]
                                      Prove install, upgrade, rollback, crash recovery and mode rollback on throwaway data
+  bun run cli migrate-account <id> --work <folder> [--apply]
+                                     Plan (or with --apply, run) moving this data directory into a registered account
   bun run cli contact export <phone> [--out <file>]
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes
