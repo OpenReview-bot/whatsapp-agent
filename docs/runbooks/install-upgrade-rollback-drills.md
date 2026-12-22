@@ -1,4 +1,4 @@
-# Install, upgrade and rollback drills runbook (#226)
+# Install, upgrade, rollback and crash drills runbook (#226, #202)
 
 The backup, migration and doctor surfaces each prove their own half. The
 drills prove the operator story end to end: a fresh install boots, an older
@@ -9,8 +9,8 @@ directories and never touch the live `DATA_DIR`.
 ## Run them
 
 ```bash
-bun run cli drills            # all three drills
-bun run cli drills rollback   # one drill: clean-install | upgrade | rollback
+bun run cli drills            # all four drills
+bun run cli drills rollback   # one drill: clean-install | upgrade | rollback | crash
 bun run cli drills --keep     # keep the throwaway directories for inspection
 ```
 
@@ -40,6 +40,14 @@ Exit code is 1 when any drill fails, so the drills can gate a release.
   schema and content digests must equal the pre-upgrade fingerprint, the
   seeded rows must be readable, the doctor preflight must be green, and the
   full runtime must boot on the restored directory.
+- **crash** (#202) — a stand-in owner process takes the session lock and
+  starts one send (past its network-start marker, the point of no return
+  for a real provider call). A second owner must be refused while it runs.
+  The drill then kills it with SIGKILL: the kernel must release the session
+  lock with no cleanup, restart recovery must mark the interrupted send
+  `uncertain`, nothing may schedule it for an automatic resend, and the main
+  database must pass `PRAGMA integrity_check`. No socket is opened and no
+  provider is contacted.
 
 Every drill plants dynamically built canary secrets in the session
 credentials and scans its own outputs — the report, the doctor text, the
@@ -82,6 +90,17 @@ drill and names the surface and canary index, never the secret value.
    `bun run cli db status`; serve only when both are clean.
 6. If the backup had no session (`--no-session`), pair again with
    `bun run cli pair`.
+
+## Crash recovery (real crashes)
+
+1. Restart the agent. A crashed owner holds nothing: the session lock is
+   released by the kernel, so no lock file needs deleting.
+2. Run `bun run cli doctor`; the agent check should report the channel as
+   ready once the socket reconnects.
+3. Sends that were in flight when the process died are marked uncertain.
+   The agent never resends them on its own, because the message may already
+   have reached the customer. Check the chat on the phone, then retry from
+   the dashboard only if it did not arrive.
 
 ## Manual clean-host checklist
 
