@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Repository Overview & Philosophy
-Autonomous engineering agent constitution for `whatsapp-agent`: a production WhatsApp conversational AI copilot with SSE streaming, Supabase PostgreSQL persistence (with local SQLite cache), multi-model fallback, and a React + Lobe UI cockpit. Keep `AGENTS.md` strictly `< 24 KB` ([FL-054](./failure-lessons/054-agents-md-rule-truncation-and-scoped-splitting.md))—use 1-sentence briefs here and full post-mortems in [`failure-lessons/`](./failure-lessons/README.md).
+Autonomous engineering agent constitution for `whatsapp-agent`: a production WhatsApp conversational AI copilot with SSE streaming, Supabase PostgreSQL persistence (with local SQLite cache), multi-model fallback, and a React + Tailwind/Radix cockpit. Keep `AGENTS.md` strictly `< 24 KB` ([FL-054](./failure-lessons/054-agents-md-rule-truncation-and-scoped-splitting.md))—use 1-sentence briefs here and full post-mortems in [`failure-lessons/`](./failure-lessons/README.md).
 
 ## Engineering Mandates
 
@@ -19,13 +19,14 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 ### 3. Harness & Tooling Governance
 
 - **Agent harness inventory**: Required for code changes: the vendored preflight, native Git hooks, and repository tests; for UI runtime faults, inspect the React error boundary and consider React Doctor when available. For large migrations or refactors, consider repository graph review and a duplication scan using configured tools; skip these for narrow documentation edits. Verify versions, trust, and permissions before installation.
-- Only install required skills; prioritize `unslop-preflight`, `lobe-icons`, `lobe-ui` for UI work and `test-guard`, `clean-code-guard` for quality.
+- Only install required skills; prioritize `unslop-preflight` for UI work and `test-guard`, `clean-code-guard` for quality.
 - **Vendored Skills Priority**: Invoke locally vendored skills in `.agents/plugins/gate0-preflight/` and `.agents/skills/` directly rather than speculative `npx skills use` network downloads ([FL-045](./failure-lessons/045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md)).
 
 ### 4. React, UI & Anti-Slop Standards
-- Wrap React trees with `react-error-boundary` and `<ConfigProvider motion={motion}>` / `<MotionProvider motion={motion}>` ([FL-032](./failure-lessons/032-runtime-motion-provider-boundary.md)).
+
+- Wrap React trees with `react-error-boundary`; since #263 no motion or Lobe provider wraps the app ([FL-032](./failure-lessons/032-runtime-motion-provider-boundary.md) is history).
 - **Permissive Inbound Controller**: Accept both `editedText` and `replyText` on human-revision REST endpoints ([FL-005](./failure-lessons/005-api-controller-payload-desynchronization.md)).
-- **Intentional Vector UI & Accessible Modals**: Use `@lobehub/icons`, `@lobehub/ui/icons`, or `lucide-react` (no decorative stars/magic wands); modals must declare `role="dialog"`, `aria-modal="true"`, focus trap, Escape dismiss, and `overflow-y-auto` within `max-height: min(90dvh, 720px)`.
+- **Intentional Vector UI & Accessible Modals**: Use `lucide-react` icons (no decorative stars/magic wands; `@lobehub/*` was removed in #263); modals must declare `role="dialog"`, `aria-modal="true"`, focus trap, Escape dismiss, and `overflow-y-auto` within `max-height: min(90dvh, 720px)`.
 - **Impeccable UI/UX & Accessibility**: Use flat unboxed pill rows (no nested cards), text `>= 11px` (`>= 12px` body), WCAG AA contrast `>= 4.5:1`, composite-only animations (no layout-property transitions), `overflow: clip` on shells, and light `color-scheme` grounding ([FL-039](./failure-lessons/039-impeccable-ui-ux-design-quality-and-accessibility-remediation.md)).
 - **Auth Gate Network Resilience**: When frontend access gates encounter upstream connectivity drops to `/api/auth/status`, render an explicit reconnecting/retry state rather than prompting for unconfigured token logins ([FL-056](./failure-lessons/056-owner-access-gate-connectivity-fallback.md)).
 - **Zero-Unused-Locals (TS6133)**: Verify UI refactors with `cd ui && bun run build` ([FL-035](./failure-lessons/035-strict-unused-identifier-build-enforcement.md)).

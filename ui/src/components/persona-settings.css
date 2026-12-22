@@ -318,6 +318,7 @@
 .wa-ps-presets strong,.wa-ps-presets span,.wa-ps-status-line,.wa-ps-detail-row,.wa-ps-detail-row strong,.wa-ps-range { font-size: 13px; }
 .wa-ps-identity-preview { display:flex; align-items:center; gap:12px; padding:12px 0 16px; margin-bottom:16px; border-bottom:1px solid var(--ps-line); }
 .wa-ps-identity-preview > div { min-width:0; overflow-wrap:anywhere; }
+.wa-ps-identity-avatar { display:inline-grid; place-items:center; flex:none; min-width:48px; height:48px; padding:0 14px; border-radius:24px; color:var(--fy-on-primary); background:var(--fy-primary-fill); font-size:18px; font-weight:600; }
 .wa-ps-identity-name { display:block; color:var(--ps-ink); font-size:16px; }
 .wa-ps-identity-tone { color:var(--ps-muted); font-size:13px; }
 .wa-ps-context-column > .wa-ps-card { box-shadow:none; }

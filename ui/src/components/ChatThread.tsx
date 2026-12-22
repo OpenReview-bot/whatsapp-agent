@@ -1,6 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
 import { AlertCircle, ArrowRight, Bot, CalendarPlus, Check, CheckCheck, ChevronDown, Clock3, ContactRound, FileText, Image, Layers, MapPin, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
-import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { MediaAttachment } from './MediaAttachment';
 import { RuleTraceNote } from './RuleTraceNote';
@@ -515,7 +514,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           {onBookAppointment && chat && !chat.isGroup && (
             <button type="button" className="wa-icon-button" onClick={() => onBookAppointment(chat.id)} aria-label={tr('حجز موعد', 'Book appointment')} title={tr('حجز موعد', 'Book appointment')}><CalendarPlus size={20} /></button>
           )}
-          <button type="button" className="wa-thread-agent wa-icon-button" onClick={onOpenInspector} aria-label={tr('عرض المساعد الذكي', 'Show AI assistant')} title={tr('عرض المساعد الذكي', 'Show AI assistant')}><Gemini.Color size={21} /></button>
+          <button type="button" className="wa-thread-agent wa-icon-button" onClick={onOpenInspector} aria-label={tr('عرض المساعد الذكي', 'Show AI assistant')} title={tr('عرض المساعد الذكي', 'Show AI assistant')}><Bot size={20} className="wa-ai-mark" aria-hidden="true" /></button>
         </div>
       </header>
 

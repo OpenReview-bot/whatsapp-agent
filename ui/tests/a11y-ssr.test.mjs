@@ -84,12 +84,17 @@ await test('decorative model icons are hidden from assistive technology', () => 
     globalThis.window = previousWindow;
   }
 
-  for (const [name, html] of [['ModeratorDrawer', moderator], ['PersonaSettingsPage', settings]]) {
-    assert.match(
-      html,
-      /<span[^>]*aria-hidden="true"[^>]*>[\s\S]*?(?:role="img"|<svg|<img)[\s\S]*?<\/span>/,
-      `${name}: decorative model icon must be enclosed in aria-hidden="true"`
-    );
+  // #263: the model icons are lucide <svg>s (Cpu for the model or provider, Bot for the AI mark); each one must be hidden.
+  const surfaces = [
+    { name: 'ModeratorDrawer', html: moderator, marks: ['lucide-cpu'] },
+    { name: 'PersonaSettingsPage', html: settings, marks: ['lucide-cpu', 'wa-ai-mark'] },
+  ];
+  for (const { name, html, marks } of surfaces) {
+    for (const mark of marks) {
+      const icons = html.match(new RegExp(`<svg[^>]*class="[^"]*${mark}[^"]*"[^>]*>`, 'g')) || [];
+      assert.ok(icons.length > 0, `${name}: expected a ${mark} model icon`);
+      for (const icon of icons) assert.match(icon, /aria-hidden="true"/, `${name}: ${mark} icon must be aria-hidden="true"`);
+    }
   }
 
   const unhidden = (moderator + settings).replace(/<span[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/span>/gi, '');
