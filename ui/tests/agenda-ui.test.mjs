@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel } =
+const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel, AgendaMessageSettingsPanel, AgendaDeliveryBadge } =
   await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const { personFilterPersonsFromText, reminderLeadsFromText } = await vite.ssrLoadModule('/src/api/agenda.ts');
 const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView, PublicWaitlistStatusView } =
@@ -286,4 +286,32 @@ await test('#461 public booking routes parse outside the owner gate', () => {
   assert.equal(parsePublicRoute('/book/'), null);
   assert.equal(parsePublicRoute('/book/a/b'), null);
   assert.equal(parsePublicRoute('/'), null);
+});
+
+await test('#461 offer message settings panel renders the offer template and held delivery reasons in ar/en', () => {
+  const settings = {
+    offerTemplate: { name: 'agenda_offer', language: 'ar', variables: ['name', 'service', 'link'] },
+  };
+  const renderOfferPanel = (language) => renderToStaticMarkup(
+    React.createElement(LocaleProvider, { initial: language },
+      React.createElement(AgendaMessageSettingsPanel, { settings, onSave: () => undefined })));
+  const en = renderOfferPanel('en');
+  assert.match(en, /Waitlist offer messages/);
+  assert.doesNotMatch(en, /Booking reminder template/);
+  assert.match(en, /agenda_offer/);
+  assert.match(en, /Waitlist offer template/);
+  const ar = renderOfferPanel('ar');
+  assert.match(ar, /رسائل عروض قائمة الانتظار/);
+  const held = renderToStaticMarkup(
+    React.createElement(LocaleProvider, { initial: 'en' },
+      React.createElement(AgendaDeliveryBadge, {
+        state: 'held', route: 'template',
+        holdReason: 'template_not_configured: the 24-hour window is closed',
+      })));
+  assert.match(held, /Held/);
+  assert.match(held, /template_not_configured/);
+  const sent = renderToStaticMarkup(
+    React.createElement(LocaleProvider, { initial: 'ar' },
+      React.createElement(AgendaDeliveryBadge, { state: 'sent', route: 'template', holdReason: null })));
+  assert.match(sent, /أُرسل بقالب معتمد/);
 });

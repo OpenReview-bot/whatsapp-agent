@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 238,
-      "toolListJsonBytes": 148615,
+      "count": 240,
+      "toolListJsonBytes": 150270,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -67,6 +67,7 @@
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -212,6 +213,7 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -256,8 +258,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 110,
-      "toolListJsonBytes": 57095,
+      "count": 111,
+      "toolListJsonBytes": 57702,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -273,6 +275,7 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -398,8 +401,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 239,
-      "toolListJsonBytes": 149419,
+      "count": 241,
+      "toolListJsonBytes": 151074,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -459,6 +462,7 @@
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -604,6 +608,7 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -650,8 +655,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 239,
-      "toolListJsonBytes": 149419,
+      "count": 241,
+      "toolListJsonBytes": 151074,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -711,6 +716,7 @@
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -856,6 +862,7 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -900,8 +907,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 238,
-      "toolListJsonBytes": 148615,
+      "count": 240,
+      "toolListJsonBytes": 150270,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -960,6 +967,7 @@
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -1105,6 +1113,7 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -1149,8 +1158,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 238,
-      "toolListJsonBytes": 148615,
+      "count": 240,
+      "toolListJsonBytes": 150270,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1209,6 +1218,7 @@
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -1354,6 +1364,7 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -4200,6 +4211,39 @@
         "full-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_agenda_message_settings",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_agenda_message_settings",
+        "description": "Read the agenda message settings (#461): the approved Meta template used when an internal waitlist offer falls outside the 24-hour customer-service window (template name, language, ordered variable bindings from name/service/provider/start/link/minutes_left). Out-of-window offers with no usable template hold with an owner-visible reason instead of dropping. Booking reminder templates live in the reminder channel settings (whatsapp_get_reminder_channels).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -10797,6 +10841,68 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_set_agenda_message_settings",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_agenda_message_settings",
+        "description": "Save agenda message settings (#461). offerTemplate is {name, language, variables} or null; variables bind the template body {{1}}..{{n}} in order to agenda values (name, service, provider, start, link, minutes_left). Saving validates against the synced Meta template registry and refuses unapproved, missing, header-media, or mis-bound templates with the reason. Booking reminders are configured with whatsapp_set_reminder_channels.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "offerTemplate": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Template for out-of-window waitlist offers, or null",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Approved Meta template name"
+                },
+                "language": {
+                  "type": "string",
+                  "description": "Template language code, e.g. en_US or ar"
+                },
+                "variables": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Ordered bindings: name, service, provider, start, link, minutes_left"
+                }
+              },
+              "required": [
+                "name",
+                "language",
+                "variables"
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_set_booking_payments",
       "source": {
         "path": "src/mcp/tools/agenda.ts",
@@ -12827,6 +12933,7 @@
       "whatsapp_fetch_older_history",
       "whatsapp_find_free_slots",
       "whatsapp_funnel_scatter_gather",
+      "whatsapp_get_agenda_message_settings",
       "whatsapp_get_ai_traffic",
       "whatsapp_get_booking_payments",
       "whatsapp_get_brand_quality",
@@ -12972,6 +13079,7 @@
       "whatsapp_send_shareable_contact",
       "whatsapp_send_shareable_location",
       "whatsapp_send_voice_note",
+      "whatsapp_set_agenda_message_settings",
       "whatsapp_set_booking_payments",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
@@ -13062,6 +13170,7 @@
       "whatsapp_revoke_designed_voice_consent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_reaction",
+      "whatsapp_set_agenda_message_settings",
       "whatsapp_set_booking_payments",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
@@ -13864,6 +13973,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_get_ai_traffic",
         "mode": "standalone-managed",
         "absentServices": [
@@ -15561,6 +15712,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "dualMemoryManager"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

@@ -4324,6 +4324,11 @@ export class SqliteStore {
       if (chatId === undefined) this.db.run('DELETE FROM agenda_public_offer_deliveries');
       else this.db.run('DELETE FROM agenda_public_offer_deliveries WHERE chat_id=?', [chatId]);
     }
+    // #461 template fallback: outbound reminder/offer rows key on chat id.
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_outbound'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_outbound');
+      else this.db.run('DELETE FROM agenda_outbound WHERE chat_id=?', [chatId]);
+    }
     return true;
   }
 

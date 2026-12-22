@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 239 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 241 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -22,7 +22,7 @@ Outbound connections to operator-configured external MCP servers pass four bound
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (86 tools)
+### Core Messaging, Connection & System (88 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -114,6 +114,8 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_list_public_waitlist` | List public waitlist entries (#461): visitors who joined from a public booking page when no slot was free, with their name, phone/email, queue status (waiting/offered/accepted/expired/left), urgency tier, requested window, live offer slot, and missed-offer count. Promotion is urgency-first, then FIFO; offers are delivered to the visitor over WhatsApp with a signed claim link. Public urgency starts at 0 and is owner-controlled. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_remove_public_waitlist_entry` | Remove a public waitlist entry by entryId. If the entry currently holds a promotion offer, the hold is released and the next visitor in line is offered the slot. | **entryId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_public_waitlist_urgency` | Set the urgency tier (0-3) of a waiting public waitlist entry. Higher tiers are offered freed slots first; within a tier the queue is FIFO. Visitors cannot set their own urgency — this is the owner control. | **entryId***, **urgency*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_agenda_message_settings` | Read the agenda message settings (#461): the approved Meta template used when an internal waitlist offer falls outside the 24-hour customer-service window (template name, language, ordered variable bindings from name/service/provider/start/link/minutes_left). Out-of-window offers with no usable template hold with an owner-visible reason instead of dropping. Booking reminder templates live in the reminder channel settings (whatsapp_get_reminder_channels). | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_set_agenda_message_settings` | Save agenda message settings (#461). offerTemplate is {name, language, variables} or null; variables bind the template body {{1}}..{{n}} in order to agenda values (name, service, provider, start, link, minutes_left). Saving validates against the synced Meta template registry and refuses unapproved, missing, header-media, or mis-bound templates with the reason. Booking reminders are configured with whatsapp_set_reminder_channels. | offerTemplate | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Chat Threads, Media & History (17 tools)
 
@@ -356,9 +358,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (109 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (110 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (27 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
-- **mutate** (103 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **mutate** (104 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

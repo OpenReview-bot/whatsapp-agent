@@ -47,6 +47,12 @@ import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { deliverBubbles } from './domain/bubble-delivery';
+import type { OwnerAgenda } from './agenda/owner-agenda';
+import {
+  AGENDA_TEMPLATE_WORKFLOW_ID, verifyAgendaTemplateAuthorization as verifyAgendaOfferTemplateAuthorization,
+  type AgendaDeliveryOutcome, type AgendaOutboundMessage,
+} from './agenda/message-delivery';
+import { RecipientBindingChangedError } from './identity/contact-directory';
 import type { DecisionResult } from './agent/turn-coordinator';
 import { planReplyBubbles } from './domain/reply-pacing';
 import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from './domain/pacing-plan';
@@ -2505,11 +2511,11 @@ export async function createFableWhatsAppAgent(options: {
     }
     const context = agenda.reminderDispatchContext(intent.sourceId);
     if (!context) throw new Error('Agenda reminder delivery no longer exists');
-    const { delivery, reservation } = context;
+    const { delivery, reservation, chatId: reminderChatId } = context;
     const configured = agenda.reminderTransports().whatsappTemplate;
     const record = memoryStore.getMetaTemplateStore().getTemplate(intent.template.name, intent.template.languageCode);
     if (delivery.kind !== 'reminder' || delivery.channel !== 'whatsapp' ||
-        delivery.contactId !== intent.chatId ||
+        reminderChatId !== intent.chatId ||
         reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs ||
         reservation.startMs <= now ||
         !configured || configured.name !== intent.template.name ||
@@ -2530,6 +2536,22 @@ export async function createFableWhatsAppAgent(options: {
       relevanceExpiresAtMs: Math.min(reservation.startMs, now + 5 * 60_000),
       quietHours: { from: 0, to: 0, timeZone: 'UTC' },
     };
+  };
+
+  // Late-bound agenda handle: the template verifier is wired before the
+  // agenda exists, and fails closed until it does.
+  const agendaRef: { current?: OwnerAgenda } = {};
+
+  // Maps a ledger outcome to the agenda delivery vocabulary (#461): a
+  // dispatch-time template/identity refusal holds the delivery with its
+  // reason for the owner; anything else is a bounded transport failure.
+  const agendaOutcomeFromIntent = (state: string, intentId: string): AgendaDeliveryOutcome => {
+    if (state === 'accepted' || state === 'delivered' || state === 'read') return { state: 'sent' };
+    const reason = memoryStore.getSendLedger().getEvents(intentId).at(-1)?.reason ?? '';
+    if (/template|authorization|identity|binding/i.test(reason)) {
+      return { state: 'held', holdReason: `dispatch_blocked: ${reason.slice(0, 400)}` };
+    }
+    return { state: 'failed' };
   };
 
   // The template ledger rechecks fresh owner evidence after the durable intent is claimed.
@@ -2692,10 +2714,27 @@ export async function createFableWhatsAppAgent(options: {
         statusJidList: request.statusJidList,
       }),
     } : undefined,
+    // One dispatch-time template gate: proactive (A08) intents keep their
+    // trigger verifier; agenda intents (#461) verify against live agenda
+    // consent/relevance evidence and the synced template lifecycle.
     verifyTemplateEligibility: metaClient
-      ? (intent, now) => intent.sourceId.startsWith('rem:')
-        ? verifyAgendaTemplateAuthorization(intent, now)
-        : verifyProactiveTemplateAuthorization(intent, now)
+      ? async (intent, now) => {
+        if (intent.sourceId.startsWith('rem:')) return verifyAgendaTemplateAuthorization(intent, now);
+        // Internal waitlist offers (#461) verify against live offer evidence.
+        if (intent.sourceId.startsWith('agenda-offer:')) {
+          const agenda = agendaRef.current;
+          if (!agenda) throw new Error('Agenda template authorization is unavailable');
+          return verifyAgendaOfferTemplateAuthorization(intent, now, {
+            settings: () => agenda.messageSettings(),
+            registry: (name, language) => ({
+              record: memoryStore.getMetaTemplateStore().getTemplate(name, language),
+              syncState: memoryStore.getMetaTemplateStore().getSyncState(),
+            }),
+            evidence: (candidate, atMs) => agenda.templateEvidence(candidate.sourceId, atMs),
+          });
+        }
+        return verifyProactiveTemplateAuthorization(intent, now);
+      }
       : undefined,
     prepareText: async (intent, inboundId) => {
       const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
@@ -3350,24 +3389,76 @@ export async function createFableWhatsAppAgent(options: {
         return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
       },
       contactName: (jid) => memoryStore.getChat(jid)?.name?.trim() || null,
-      // #461 public waitlist offers: delivered over WhatsApp through the
-      // send ledger (FL-064) under a deterministic intent id (FL-067), so
-      // tick retries can never double-send one offer. The claim link is
-      // absolutized only when the operator configures a public base URL.
-      deliverPublicOffer: async (delivery) => {
+      // #461 agenda messages (public and internal waitlist offers): the
+      // agenda plans text vs approved-template vs held from the Meta 24h
+      // window; delivery rides the send ledger (FL-064) under deterministic
+      // intent ids (FL-067), so tick retries can never double-send. Links
+      // are absolutized only when the operator configures a public base URL.
+      deliveryContext: (chatId) => ({
+        transport: metaClient ? 'meta-cloud' : 'baileys',
+        lastInboundAtMs: lastInboundAtMs(chatId),
+      }),
+      templateRegistry: (name, language) => ({
+        record: memoryStore.getMetaTemplateStore().getTemplate(name, language),
+        syncState: memoryStore.getMetaTemplateStore().getSyncState(),
+      }),
+      deliverAgendaMessage: async (message: AgendaOutboundMessage): Promise<AgendaDeliveryOutcome> => {
         const base = publicBookingBaseUrl();
-        const text = base ? delivery.text.replace(delivery.claimPath, `${base}${delivery.claimPath}`) : delivery.text;
-        const sent = await sendIntents.sendText({
-          sourceKind: 'autopilot',
-          sourceId: `waitlist-offer:${delivery.entryId}:${delivery.appointmentId}`,
-          sourceRevision: 1,
-          actionKind: 'text',
-          chatId: delivery.chatId,
-          text,
-          policyRevision: moderatorAgent.getPolicy().version,
-          expiresAt: delivery.expiresAtMs,
-        });
-        return sent.intent.state === 'accepted' || sent.intent.state === 'delivered' || sent.intent.state === 'read';
+        const absolutize = (value: string) =>
+          base && message.linkPath ? value.replace(message.linkPath, `${base}${message.linkPath}`) : value;
+        try {
+          if (message.route === 'template' && message.template) {
+            const sent = await sendIntents.sendTemplate({
+              sourceKind: 'autopilot',
+              sourceId: message.sourceId,
+              sourceRevision: 1,
+              actionKind: 'template',
+              chatId: message.chatId,
+              text: '',
+              policyRevision: moderatorAgent.getPolicy().version,
+              expiresAt: message.expiresAtMs,
+              template: {
+                name: message.template.name,
+                languageCode: message.template.languageCode,
+                ...(message.template.parameters.length
+                  ? {
+                    components: [{
+                      type: 'body' as const,
+                      parameters: message.template.parameters.map(text => ({ type: 'text' as const, text: absolutize(text) })),
+                    }],
+                  }
+                  : {}),
+              },
+              templateEligibility: {
+                consentRef: message.consentRef,
+                optedInAtMs: message.optedInAtMs,
+                sourceWorkflowId: AGENDA_TEMPLATE_WORKFLOW_ID,
+                relevanceVerifiedAtMs: Date.now(),
+                quietHours: { from: 0, to: 0, timeZone: 'UTC' },
+              },
+            });
+            return agendaOutcomeFromIntent(sent.intent.state, sent.intent.id);
+          }
+          const sent = await sendIntents.sendText({
+            sourceKind: 'autopilot',
+            sourceId: message.sourceId,
+            sourceRevision: 1,
+            actionKind: 'text',
+            chatId: message.chatId,
+            text: absolutize(message.text),
+            policyRevision: moderatorAgent.getPolicy().version,
+            expiresAt: message.expiresAtMs,
+          });
+          return agendaOutcomeFromIntent(sent.intent.state, sent.intent.id);
+        } catch (error) {
+          if (error instanceof RecipientBindingChangedError) {
+            return {
+              state: 'held',
+              holdReason: 'recipient_identity_unbound: this WhatsApp number has no verified contact identity yet; it can receive agenda messages after messaging the business once',
+            };
+          }
+          throw error;
+        }
       },
       onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
         type: event.type, appointmentId: event.appointment.id,
@@ -3376,6 +3467,7 @@ export async function createFableWhatsAppAgent(options: {
       }),
     })
     : undefined;
+  agendaRef.current = ownerAgenda;
   // #461: hold expiry, waitlist promotion, no-show marking and calendar
   // write-back retries run on a 60s tick instead of lazy on-access expiry.
   let agendaTickTimer: ReturnType<typeof setInterval> | undefined;
