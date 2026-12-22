@@ -120,6 +120,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'media-object-store',
+    category: 'store',
+    ownerPaths: ['src/domain/media-object-store.ts'],
+    scopeKey: 'Optional S3-compatible mirror of the media cache (#506): one bucket and MEDIA_S3_PREFIX per deployment; objects are keyed by content sha256 with no account component.',
+    migrationRisk: 'medium',
+    migrationNote: 'Content addressing dedupes identical bytes across accounts, so deletion must stay reference-aware; per-account prefixes (or per-account buckets) are needed before one bucket serves several accounts so erasure in one cannot remove another account\'s copy.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'media-store',
     category: 'store',
     ownerPaths: ['src/media/media-store.ts'],

@@ -34,6 +34,7 @@ whose denial is exercised by a test.
 | postgres-store | store | partial | high | blocked |
 | send-ledger | queue | proven | medium | ready |
 | inbound-jobs | queue | partial | medium | blocked |
+| media-object-store | store | partial | medium | blocked |
 | media-store | store | partial | medium | blocked |
 | broadcast | store | partial | medium | blocked |
 | enterprise-memory | store | proven | medium | ready |
@@ -111,6 +112,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/inbound-job-ledger.ts`
 - Scope key today: Jobs keyed by chat JID; the receiving account is implied by the single transport.
 - Migration risk: medium — Job rows need the receiving account stamped at ingest so workers never process another account's inbound work.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### media-object-store
+
+- Owner: `src/domain/media-object-store.ts`
+- Scope key today: Optional S3-compatible mirror of the media cache (#506): one bucket and `MEDIA_S3_PREFIX` per deployment; objects are keyed by content sha256 with no account component.
+- Migration risk: medium — Content addressing dedupes identical bytes across accounts, so deletion must stay reference-aware; per-account prefixes (or per-account buckets) are needed before one bucket serves several accounts so erasure in one cannot remove another account's copy.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### media-store
