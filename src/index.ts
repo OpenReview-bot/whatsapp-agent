@@ -76,6 +76,7 @@ import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
 import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
 import { sharedAudioPrep } from './media/audio-prep';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
+import { campaignReplyRatesFor } from './domain/broadcast-store';
 import { createOutboundPauseAlerter } from './domain/outbound-pause-alert';
 import { createWhatsAppVerificationService, type WhatsAppVerificationService } from './domain/whatsapp-verification';
 import { WebhookReplayService } from './domain/webhook-archive';
@@ -2773,6 +2774,7 @@ export async function createFableWhatsAppAgent(options: {
       alertOwnerOfPause(event, data);
     },
     exemptChat: (chatId) => chatId === ownerChatId(),
+    campaignReplyRates: campaignReplyRatesFor(memoryStore.getBroadcastStore()),
   });
   deferredServices.outboundGate = outboundGate;
   // #493: one verification service for the send gate, broadcast/import

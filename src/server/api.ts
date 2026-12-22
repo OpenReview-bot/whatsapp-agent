@@ -59,6 +59,7 @@ import { renderPollSummary, validatePollPayload, type PollResults } from '../dom
 import { mapPollClosed } from '../domain/event-catalog';
 import { PollUnavailableError, ReconcileRefusal } from '../domain/send-intent-service';
 import { SendIntentService } from '../domain/send-intent-service';
+import { campaignReplyRatesFor } from '../domain/broadcast-store';
 import { BAILEYS_ACCOUNT_KEY, metaAccountKey, OutboundGate, outboundPolicyFromPersona, type OutboundMetaTierInput } from '../domain/outbound-budget';
 import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { registerVerificationRoutes } from './verification-routes';
@@ -1246,6 +1247,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     store: deps.memoryStore.getOutboundBudgetStore(),
     policy: () => outboundPolicyFromPersona(deps.moderatorAgent.getPersona()),
     hasPriorInbound: (chatId) => deps.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+    campaignReplyRates: campaignReplyRatesFor(deps.memoryStore.getBroadcastStore()),
   });
 
   // #719: on Meta Cloud the number health is the Meta number's: its recorded sends beside the

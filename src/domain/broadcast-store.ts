@@ -274,6 +274,19 @@ function resolveBroadcastName(label: string, history: BroadcastHistoryEntry[]): 
   return { name: 'Unknown', nameSource: 'unknown' };
 }
 
+/** #719: the outbound gate's per-account view of campaign reply rates (Meta keys read Meta sends). */
+export function campaignReplyRatesFor(store: BroadcastStore) {
+  return (accountKey: string, since: number, now: number): CampaignReplyRate[] =>
+    store.campaignReplyRates(accountKey.startsWith('meta:') ? 'meta-cloud' : 'baileys', since, now);
+}
+
+export interface CampaignReplyRate {
+  campaignId: string;
+  name: string;
+  initiatedChats: number;
+  repliedChats: number;
+}
+
 export class BroadcastStore {
   constructor(private readonly db: Database, private readonly brandId = 'default') {
     runMigrations(this.db, 'memory.broadcasts', [{ version: 1, name: 'baseline', up: () => this.init() }]);
@@ -959,6 +972,25 @@ export class BroadcastStore {
       LIMIT ?
     `).all(now, limit);
     return rows.map((row) => this.mapRecipient(row));
+  }
+
+  /**
+   * #719: per-campaign reply rates over a window, for the outbound low-reply rule. A recipient
+   * counts as started when its message went out on the given transport inside the window, and as
+   * replied when the reply came after that send. Lowest rate first.
+   */
+  campaignReplyRates(transport: 'baileys' | 'meta-cloud', since: number, now: number, limit = 5): CampaignReplyRate[] {
+    const rows = this.db.query<{ campaign_id: string; name: string; initiated: number; replied: number }, [number, number, string, number]>(`
+      SELECT r.campaign_id AS campaign_id, c.name AS name,
+        COUNT(DISTINCT r.chat_id) AS initiated,
+        COUNT(DISTINCT CASE WHEN r.replied_at IS NOT NULL AND r.replied_at >= r.sent_at AND r.replied_at <= ?1 THEN r.chat_id END) AS replied
+      FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id = r.campaign_id
+      WHERE r.sent_at IS NOT NULL AND r.sent_at > ?2 AND r.sent_at <= ?1 AND r.transport_used = ?3
+      GROUP BY r.campaign_id, c.name
+      ORDER BY CAST(replied AS REAL) / initiated ASC, initiated DESC, r.campaign_id ASC
+      LIMIT ?4
+    `).all(now, since, transport, Math.max(1, Math.min(limit, 20)));
+    return rows.map((row) => ({ campaignId: row.campaign_id, name: row.name, initiatedChats: row.initiated, repliedChats: row.replied }));
   }
 
   getCampaignStats(campaignId: string): BroadcastCampaignStats {
