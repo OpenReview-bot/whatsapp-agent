@@ -110,8 +110,10 @@ export const MODAL_INVENTORY = [
       'components/team-coordinator/CeoRemindersPanel.tsx',
       'components/team-coordinator/DecisionQueue.tsx',
       'components/team-coordinator/EnrollmentRequests.tsx',
+      'components/team-coordinator/FollowUpTaskLink.tsx',
       'components/team-coordinator/ProjectGrantAvailability.tsx',
-      'components/team-coordinator/ProjectLibraries.tsx'
+      'components/team-coordinator/ProjectLibraries.tsx',
+      'components/team-coordinator/TeamRuntimeControlsPanel.tsx'
     ],
     notes: 'Renders ConfirmAction one request at a time; the host is client-only (server snapshot is empty), so SSR asserts the source contract and the queue semantics stay with confirm-dialog.test.ts.'
   },
