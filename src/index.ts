@@ -2744,6 +2744,8 @@ export async function createFableWhatsAppAgent(options: {
 
   const sendIntents = new SendIntentService({
     memoryStore,
+    // #211: the same opt-out records conversions honour, rechecked at dispatch.
+    consent: (chatId) => conversionSuppression(brandId ?? 'default', chatId),
     diagnostics,
     outboundGate,
     verification,
