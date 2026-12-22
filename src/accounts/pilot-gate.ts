@@ -77,7 +77,7 @@ function throwawayAccount(root: string): { registry: AccountRegistry; accountId:
   seedSource(source);
   const registry = new AccountRegistry(new Database(':memory:'));
   const created = registry.create({
-    label: 'Pilot', transport: 'baileys', brandId: 'default', dataDir: join(root, 'account'), sessionDir: join(root, 'account', 'session'),
+    label: 'Pilot', transport: 'baileys', brandId: 'default', dataDir: join(root, 'account'), sessionDir: join(root, 'account', DATA_DIRECTORIES.session.dir),
   }, 'pilot-gate', 1_000);
   if (!created.ok) throw new Error(`could not register the throwaway account: ${created.refusal}`);
   return { registry, accountId: created.value.id, source };
