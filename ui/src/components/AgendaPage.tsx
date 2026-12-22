@@ -34,6 +34,7 @@ import {
   type AgendaMessageSettingsDto,
   type AgendaTemplateDto,
   type AgendaConsentAliasDto,
+  type AgendaBookingOfferDto,
 } from '../api/agenda';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -1145,6 +1146,52 @@ export function AgendaConsentAliasesPanel(props: {
 }
 
 /**
+ * Booking offers (#461 moderator booking lane): the verified slot offers
+ * the moderator sent in chat and how each settled — held, confirmed, or
+ * lapsed. Read-only audit; offers are created by the lane or the owner API.
+ */
+export function AgendaBookingOffersPanel(props: { offers: AgendaBookingOfferDto[] }) {
+  const { tr, language } = useLocale();
+  const stateLabel = (state: AgendaBookingOfferDto['state']): string => {
+    switch (state) {
+      case 'offered': return tr('بانتظار الاختيار', 'Awaiting pick');
+      case 'held': return tr('محجوز مؤقتًا', 'Held');
+      case 'confirmed': return tr('تم الحجز', 'Booked');
+      case 'lapsed': return tr('انتهى', 'Lapsed');
+      case 'superseded': return tr('استُبدل', 'Superseded');
+      case 'cancelled': return tr('أُلغي', 'Cancelled');
+      default: return state;
+    }
+  };
+  const startLabel = (offer: AgendaBookingOfferDto): string => {
+    const startMs = offer.claimedStartMs ?? offer.slots[0]?.startMs;
+    if (startMs === undefined) return '';
+    return new Intl.DateTimeFormat(language === 'ar' ? 'ar-EG' : 'en-GB', {
+      weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(new Date(startMs));
+  };
+  return (
+    <section className="wa-agenda-panel" aria-label={tr('عروض الحجز', 'Booking offers')}>
+      <h3>{tr('عروض الحجز داخل المحادثة', 'In-chat booking offers')}</h3>
+      <p className="wa-agent-hint">
+        {tr('عندما يطلب عميل حجزًا يعرض المساعد مواعيد متحققًا منها كاختيارات قابلة للضغط؛ الضغطة تحجز الموعد مؤقتًا ثم تؤكده. لا تُعرض أبدًا مواعيد غير متحقق منها.',
+          'When a customer asks to book, the assistant offers verified times as tappable choices; a tap holds the slot and a confirm tap books it. Unverified times are never offered.')}
+      </p>
+      {props.offers.length === 0 && (
+        <p className="wa-agent-hint">{tr('لا توجد عروض حجز بعد.', 'No booking offers yet.')}</p>
+      )}
+      {props.offers.slice(0, 20).map(offer => (
+        <div key={offer.id} className="wa-agenda-row">
+          <span dir="ltr">{offer.chatId.replace('@s.whatsapp.net', '')}</span>
+          <span>{offer.serviceId} · {startLabel(offer)}</span>
+          <span className="wa-agenda-delivery">{stateLabel(offer.state)}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/**
  * Message settings (#461): the approved Meta template for out-of-window
  * waitlist offers. Booking reminder templates live in the reminder
  * channel settings above. Saving is registry-validated
@@ -1182,7 +1229,7 @@ export function AgendaMessageSettingsPanel(props: {
 }
 
 export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => void; initialContactId?: string }) {
-  const { tr } = useLocale();
+  const { tr, language } = useLocale();
   const [status, setStatus] = useState<AgendaStatusDto | null>(null);
   const [schedules, setSchedules] = useState<AgendaScheduleDto[]>([]);
   const [selected, setSelected] = useState<string>('');
@@ -1215,6 +1262,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [publicWaitlist, setPublicWaitlist] = useState<AgendaPublicWaitlistDto[]>([]);
   const [messageSettings, setMessageSettings] = useState<AgendaMessageSettingsDto | null>(null);
   const [consentAliases, setConsentAliases] = useState<AgendaConsentAliasDto[]>([]);
+  const [bookingOffers, setBookingOffers] = useState<AgendaBookingOfferDto[]>([]);
   const [pageForm, setPageForm] = useState({ slug: '', title: '', description: '', enabled: false });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -1281,13 +1329,15 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     let active = true;
     const load = async () => {
       try {
-        const [statusResult, schedulesResult, settingsResult, aliasesResult] = await Promise.all([
+        const [statusResult, schedulesResult, settingsResult, aliasesResult, offersResult] = await Promise.all([
           agendaApi.status(), agendaApi.schedules(), agendaApi.messageSettings(), agendaApi.consentAliases(),
+          agendaApi.bookingOffers(),
         ]);
         if (!active) return;
         setStatus(statusResult);
         setMessageSettings(settingsResult.settings);
         setConsentAliases(aliasesResult.aliases);
+        setBookingOffers(offersResult.offers);
         setSchedules(schedulesResult.schedules);
         const first = schedulesResult.schedules[0];
         if (first) {
@@ -1474,6 +1524,22 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                 dir="ltr"
               />
             </label>
+            <button
+              type="button"
+              className="wa-secondary-button"
+              disabled={!contactId.trim()}
+              onClick={() => void agendaApi.sendBookingOffer({
+                chatId: contactId.trim(), serviceId: schedule.serviceId, providerId: schedule.providerId,
+                locale: language === 'en' ? 'en' : 'ar',
+              }).then(result => {
+                setNotice(result.delivered
+                  ? tr('أُرسل عرض الحجز بمواعيد متحقق منها.', 'Booking offer sent with verified times.')
+                  : tr('سُجّل العرض لكن تعذّر إرساله الآن.', 'Offer recorded but could not be sent yet.'));
+                return agendaApi.bookingOffers().then(offers => setBookingOffers(offers.offers));
+              }).catch(err => setError(describeError(err)))}
+            >
+              {tr('إرسال عرض حجز', 'Send booking offer')}
+            </button>
           </div>
 
           <AgendaWeekGrid
@@ -1678,6 +1744,8 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                 )}
               </form>
             </section>
+
+            <AgendaBookingOffersPanel offers={bookingOffers} />
 
             <AgendaConsentAliasesPanel
               aliases={consentAliases}

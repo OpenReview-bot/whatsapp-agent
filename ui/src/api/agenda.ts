@@ -383,6 +383,20 @@ export interface AgendaConsentAliasDto {
   revokedAtMs: number | null;
 }
 
+export interface AgendaBookingOfferDto {
+  id: string;
+  chatId: string;
+  serviceId: string;
+  providerId: string;
+  mode: 'book' | 'reschedule';
+  appointmentId: string | null;
+  claimedStartMs: number | null;
+  slots: Array<{ startMs: number; endMs: number }>;
+  state: 'offered' | 'held' | 'confirmed' | 'lapsed' | 'superseded' | 'cancelled';
+  expiresMs: number;
+  createdAtMs: number;
+}
+
 export interface AgendaMessageSettingsDto {
   offerTemplate: AgendaTemplateDto | null;
 }
@@ -467,6 +481,14 @@ export const agendaApi = {
     agendaJson<{ revoked: boolean }>('/api/agenda/consent-aliases/revoke',
       (v): v is { revoked: boolean } => isRecordOf(v) && typeof v.revoked === 'boolean',
       post({ jid })),
+  bookingOffers: () =>
+    agendaJson<{ offers: AgendaBookingOfferDto[] }>('/api/agenda/booking-offers',
+      (v): v is { offers: AgendaBookingOfferDto[] } => isRecordOf(v) && Array.isArray(v.offers)),
+  sendBookingOffer: (input: { chatId: string; serviceId: string; providerId: string; locale: 'ar' | 'en' }) =>
+    agendaJson<{ offer: AgendaBookingOfferDto; delivered: boolean }>('/api/agenda/booking-offers',
+      (v): v is { offer: AgendaBookingOfferDto; delivered: boolean } =>
+        isRecordOf(v) && isRecordOf(v.offer) && typeof v.delivered === 'boolean',
+      post(input)),
   saveBinding: (binding: {
     providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string;
     writeEnabled: boolean; meetingEnabled: boolean;

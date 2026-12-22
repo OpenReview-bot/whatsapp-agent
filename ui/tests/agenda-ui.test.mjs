@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel, AgendaMessageSettingsPanel, AgendaDeliveryBadge, AgendaConsentAliasesPanel } =
+const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel, AgendaMessageSettingsPanel, AgendaDeliveryBadge, AgendaConsentAliasesPanel, AgendaBookingOffersPanel } =
   await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const { personFilterPersonsFromText, reminderLeadsFromText } = await vite.ssrLoadModule('/src/api/agenda.ts');
 const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView, PublicWaitlistStatusView } =
@@ -334,4 +334,33 @@ await test('#461 consent aliases panel renders active/revoked identities in ar/e
   assert.match(ar, /هويات الزوار بموافقتهم/);
   assert.match(ar, /مفعّلة/);
   assert.match(ar, /ملغاة/);
+});
+
+await test('#461 booking offers panel renders offer states in ar/en', () => {
+  const offers = [
+    {
+      id: 'offer-1', chatId: '201012345678@s.whatsapp.net', serviceId: 'consult', providerId: 'p1',
+      mode: 'book', appointmentId: 'appt-1', claimedStartMs: SLOT,
+      slots: [{ startMs: SLOT, endMs: SLOT + 30 * 60_000 }], state: 'confirmed',
+      expiresMs: SLOT, createdAtMs: SLOT,
+    },
+    {
+      id: 'offer-2', chatId: '201099988877@s.whatsapp.net', serviceId: 'consult', providerId: 'p1',
+      mode: 'book', appointmentId: null, claimedStartMs: null,
+      slots: [{ startMs: SLOT, endMs: SLOT + 30 * 60_000 }], state: 'offered',
+      expiresMs: SLOT, createdAtMs: SLOT,
+    },
+  ];
+  const renderOffersPanel = (language) => renderToStaticMarkup(
+    React.createElement(LocaleProvider, { initial: language },
+      React.createElement(AgendaBookingOffersPanel, { offers })));
+  const en = renderOffersPanel('en');
+  assert.match(en, /In-chat booking offers/);
+  assert.match(en, /201012345678/);
+  assert.match(en, /Booked/);
+  assert.match(en, /Awaiting pick/);
+  const ar = renderOffersPanel('ar');
+  assert.match(ar, /عروض الحجز داخل المحادثة/);
+  assert.match(ar, /تم الحجز/);
+  assert.match(ar, /بانتظار الاختيار/);
 });

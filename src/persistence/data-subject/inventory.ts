@@ -123,6 +123,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // rows name the WhatsApp chat each reminder/offer is owed to.
   agenda_message_settings: none('Owner-configured waitlist offer template; no customer identifiers'),
   agenda_outbound: { kind: 'contact', columns: cols('chat_id') },
+  // #461 booking lane: in-chat offers name the WhatsApp chat they were sent to.
+  agenda_booking_offers: { kind: 'contact', columns: cols('chat_id') },
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #578: the FTS5 index over message text. Rows carry chat_id so erasure can

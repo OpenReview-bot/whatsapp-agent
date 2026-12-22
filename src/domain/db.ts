@@ -1,6 +1,6 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
-import { isNativeChoiceReceipt } from './interactive-message';
+import { isInteractiveSelection, isNativeChoiceReceipt } from './interactive-message';
 import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
 import { parseShareSelection } from './shareable-sources';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimBackfillRunRecord, type ClaimGateTrace } from './types';
@@ -4282,6 +4282,11 @@ export class SqliteStore {
       const message = this.getMessage(msg.chatId, msg.id);
       if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
       if (!options.createJob || message.nativeChoice) return { message, created: false, isNew: !existing, ...lifecycle };
+      // #461: a booking tap's selection is not a stored column; carry it into
+      // the job payload so a recovered job still resolves deterministically.
+      if (msg.interactiveSelection && isInteractiveSelection(msg.interactiveSelection)) {
+        message.interactiveSelection = msg.interactiveSelection;
+      }
       const { job, created } = this.inboundJobLedger.createJobInTransaction(message, now, options.provenance);
       return { message, job, created, isNew: !existing, ...lifecycle };
     };
@@ -4328,6 +4333,11 @@ export class SqliteStore {
     if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_outbound'").get()) {
       if (chatId === undefined) this.db.run('DELETE FROM agenda_outbound');
       else this.db.run('DELETE FROM agenda_outbound WHERE chat_id=?', [chatId]);
+    }
+    // #461 booking lane: in-chat booking offers key on chat id.
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_booking_offers'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_booking_offers');
+      else this.db.run('DELETE FROM agenda_booking_offers WHERE chat_id=?', [chatId]);
     }
     return true;
   }

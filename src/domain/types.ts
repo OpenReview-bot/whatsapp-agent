@@ -2,6 +2,7 @@ import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } fr
 import type { PollPayload, PollSnapshot } from './poll-message';
 import type { ContactCardPayload, LiveLocationPayload, LocationPayload } from './location-contact-message';
 import type { BusinessLocationSource, ShareSelection, ShareableContactCardSource } from './shareable-sources';
+import type { BookingTrace } from './booking-lane';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
@@ -452,6 +453,10 @@ export interface AgentDecision {
   interactiveSelection?: InteractiveSelection;
   /** #622: owner-configured location/card this turn sends, selected by id only. */
   shareSelection?: ShareSelection;
+  /** #461: set when the booking lane answered this turn (offer, hold, confirm, …). */
+  booking?: BookingTrace;
+  /** #461: the bookable service the model named by id, before the lane resolves it. */
+  bookingSelection?: { serviceId: string; providerId: string };
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */

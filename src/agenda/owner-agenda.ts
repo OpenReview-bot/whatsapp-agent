@@ -129,6 +129,13 @@ import {
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { getConnInfo } from 'hono/bun';
 import type { DnsLookup, GuardedSender } from '../security/ssrf-guard';
+import { AgendaBookingOffers, type BookingOffer } from './booking-offers';
+import { buildSlotOfferPayload, MAX_OFFER_SLOTS, type BookingLocale } from './booking-intent';
+import type {
+  BookableService, BookingClaimResult, BookingConfirmResult, BookingOfferResult, BookingOfferView,
+  NextAppointment,
+} from '../domain/booking-lane';
+import type { InteractivePayload } from '../domain/interactive-message';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -258,6 +265,12 @@ export interface OwnerAgendaDeps {
     getDeal: (brandId: string, chatId: string) => SalesDealState | null;
     upsertDeal: (deal: DealWriteInput, opts?: { actor?: string; reason?: string }) => SalesDealState;
   };
+  /**
+   * Owner-sent booking offers (#461): the runtime delivers the interactive
+   * slot prompt through the send ledger (native Meta choices, numbered
+   * text on Baileys). Absent delivery leaves the offer recorded but unsent.
+   */
+  deliverBookingOffer?: (chatId: string, payload: InteractivePayload, offerId: string) => Promise<boolean>;
 }
 
 export type VerifiedResult =
@@ -273,6 +286,7 @@ export interface VerifiedSlots extends SlotSearchResult {
 export interface AgendaTickSummary {
   holdsExpired: number;
   offersLapsed: number;
+  bookingOffersLapsed: number;
   promoted: number;
   noShows: number;
   syncRetried: number;
@@ -385,6 +399,8 @@ export class OwnerAgenda {
   private readonly reminders: ReminderStore;
   private readonly payments: BookingPaymentStore;
   private readonly messages: AgendaMessageStore;
+  private readonly bookingOffers: AgendaBookingOffers;
+  private bookingOfferDelivery: OwnerAgendaDeps['deliverBookingOffer'];
   private readonly calendarFactory: CalendarFactory;
   private readonly listingCaches = new Map<string, CalendarListingCache>();
   private acquisition: OAuthAcquisition | null = null;
@@ -404,6 +420,8 @@ export class OwnerAgenda {
     this.reminders = new ReminderStore(db);
     this.payments = new BookingPaymentStore(db);
     this.messages = new AgendaMessageStore(db, brandId);
+    this.bookingOffers = new AgendaBookingOffers(db);
+    this.bookingOfferDelivery = deps.deliverBookingOffer;
     this.calendarFactory = deps.calendarFactory ?? defaultCalendarFactory();
     // Public-booking tables exist from the agenda's first run so the
     // PostgreSQL importer never meets a half-created agenda schema.
@@ -1257,6 +1275,206 @@ export class OwnerAgenda {
     }, this.now());
   }
 
+  /** Services the moderator may offer in chat (#461): configured schedules only. */
+  bookableServices(): BookableService[] {
+    return this.listSchedules().map(s => ({
+      serviceId: s.serviceId, providerId: s.providerId, durationMin: s.durationMin, timeZone: s.timeZone,
+    }));
+  }
+
+  /**
+   * Offers verified slots to a chat (#461 moderator booking lane). Only the
+   * verified slot search feeds an offer: a stale calendar reads sync_stale
+   * and no slot is ever invented. `persist: false` previews without
+   * recording an offer (moderator dry runs).
+   */
+  async offerBookingSlots(input: {
+    chatId: string; serviceId: string; providerId: string;
+    mode?: 'book' | 'reschedule'; appointmentId?: string; persist?: boolean;
+  }): Promise<BookingOfferResult> {
+    if (!DIRECT_CHAT.test(input.chatId) || !this.isKnownContact(input.chatId)) return { status: 'unavailable' };
+    const config = this.readSchedule(input.serviceId, input.providerId);
+    if (!config) return { status: 'no_hours' };
+    const mode = input.mode ?? 'book';
+    if (mode === 'reschedule') {
+      const current = input.appointmentId ? this.reservations.get(this.brandId, input.appointmentId) : undefined;
+      if (!current || current.contactId !== input.chatId || current.status !== 'confirmed') return { status: 'unavailable' };
+    }
+    const now = this.now();
+    const search = await this.slotsVerified(input.serviceId, input.providerId, now, now + 7 * DAY);
+    if (search.status === 'sync_stale') return { status: 'sync_stale' };
+    if (search.status === 'no_hours_published') return { status: 'no_hours' };
+    const slots = search.slots.slice(0, MAX_OFFER_SLOTS).map(s => ({ startMs: s.startMs, endMs: s.endMs }));
+    if (slots.length === 0) return { status: 'no_slots' };
+    if (input.persist === false) {
+      return { status: 'offered', offerId: 'preview', slots, timeZone: config.timeZone };
+    }
+    const offer = this.bookingOffers.create({
+      id: randomUUID(), brandId: this.brandId, chatId: input.chatId,
+      serviceId: input.serviceId, providerId: input.providerId, mode,
+      appointmentId: mode === 'reschedule' ? input.appointmentId : undefined,
+      slots, expiresMs: now + 2 * 60 * MIN,
+    }, now);
+    return { status: 'offered', offerId: offer.id, slots, timeZone: config.timeZone };
+  }
+
+  /** The chat's live booking offer in moderator-port shape. */
+  liveBookingOffer(chatId: string): BookingOfferView | undefined {
+    const offer = this.bookingOffers.live(this.brandId, chatId, this.now());
+    if (!offer) return undefined;
+    const config = this.readSchedule(offer.serviceId, offer.providerId);
+    return {
+      id: offer.id, chatId: offer.chatId, serviceId: offer.serviceId, providerId: offer.providerId,
+      mode: offer.mode, state: offer.state === 'held' ? 'held' : 'offered',
+      slots: offer.slots, timeZone: config?.timeZone ?? 'UTC', expiresMs: offer.expiresMs,
+      ...(offer.appointmentId ? { appointmentId: offer.appointmentId } : {}),
+      ...(offer.claimedStartMs !== null ? { claimedStartMs: offer.claimedStartMs } : {}),
+    };
+  }
+
+  /**
+   * Claims one offered slot (#461): the offer row transitions atomically,
+   * then the verified hold (or verified reschedule) re-checks availability
+   * against a fresh calendar read. A slot taken in between reads
+   * slot_taken; an unverifiable calendar returns the offer to 'offered'.
+   */
+  async claimBookingSlot(input: { offerId: string; chatId: string; startMs: number }): Promise<BookingClaimResult> {
+    const now = this.now();
+    const claimed = this.bookingOffers.claim(this.brandId, input.offerId, input.chatId, input.startMs, now);
+    if (!claimed) return { status: 'stale' };
+    const config = this.readSchedule(claimed.serviceId, claimed.providerId);
+    const timeZone = config?.timeZone ?? 'UTC';
+    if (claimed.mode === 'reschedule') {
+      if (!claimed.appointmentId) {
+        this.bookingOffers.settle(this.brandId, claimed.id, 'lapsed', this.now());
+        return { status: 'stale' };
+      }
+      const moved = await this.rescheduleVerified(claimed.appointmentId, input.startMs);
+      if (moved.error === 'calendar_unverified') {
+        this.bookingOffers.revertToOffered(this.brandId, claimed.id, now + 2 * 60 * MIN, this.now());
+        return { status: 'calendar_unverified' };
+      }
+      if (!moved.appointment) {
+        this.bookingOffers.settle(this.brandId, claimed.id, 'lapsed', this.now());
+        return { status: 'slot_taken' };
+      }
+      this.bookingOffers.settle(this.brandId, claimed.id, 'confirmed', this.now());
+      return { status: 'rescheduled', appointmentId: moved.appointment.id, startMs: moved.appointment.startMs, timeZone };
+    }
+    const held = await this.holdVerified({
+      serviceId: claimed.serviceId, providerId: claimed.providerId, contactId: input.chatId, startMs: input.startMs,
+    });
+    if (held.error === 'calendar_unverified') {
+      this.bookingOffers.revertToOffered(this.brandId, claimed.id, now + 2 * 60 * MIN, this.now());
+      return { status: 'calendar_unverified' };
+    }
+    if (!held.appointment) {
+      this.bookingOffers.settle(this.brandId, claimed.id, 'lapsed', this.now());
+      return { status: 'slot_taken' };
+    }
+    this.bookingOffers.attachAppointment(
+      this.brandId, claimed.id, held.appointment.id, held.appointment.holdExpiresAtMs, this.now());
+    return {
+      status: 'held', appointmentId: held.appointment.id,
+      holdExpiresAtMs: held.appointment.holdExpiresAtMs, startMs: held.appointment.startMs, timeZone,
+    };
+  }
+
+  /** Confirms a claimed hold through the verified confirm path. */
+  async confirmBookingHold(input: { offerId: string; chatId: string }): Promise<BookingConfirmResult> {
+    const offer = this.bookingOffers.get(this.brandId, input.offerId);
+    if (!offer || offer.chatId !== input.chatId || offer.state !== 'held' || !offer.appointmentId) {
+      return { status: 'stale' };
+    }
+    const config = this.readSchedule(offer.serviceId, offer.providerId);
+    const result = await this.confirmVerified(offer.appointmentId);
+    if (result.error === 'calendar_unverified') return { status: 'calendar_unverified' };
+    if (!result.appointment) {
+      this.bookingOffers.settle(this.brandId, offer.id, 'lapsed', this.now());
+      return { status: 'stale' };
+    }
+    this.bookingOffers.settle(this.brandId, offer.id, 'confirmed', this.now());
+    return {
+      status: 'confirmed', startMs: result.appointment.startMs, timeZone: config?.timeZone ?? 'UTC',
+      ...(result.appointment.meetingUrl ? { meetingUrl: result.appointment.meetingUrl } : {}),
+    };
+  }
+
+  /** Releases a claimed hold, cancelling its reservation. */
+  async releaseBookingHold(input: { offerId: string; chatId: string }): Promise<{ status: 'released' | 'stale' }> {
+    const offer = this.bookingOffers.get(this.brandId, input.offerId);
+    if (!offer || offer.chatId !== input.chatId || offer.state !== 'held') return { status: 'stale' };
+    if (offer.appointmentId) await this.cancelVerified(offer.appointmentId);
+    this.bookingOffers.settle(this.brandId, offer.id, 'cancelled', this.now());
+    return { status: 'released' };
+  }
+
+  /** Waitlist join from a booking tap: the tap itself is the consent literal. */
+  joinBookingWaitlist(input: { chatId: string; serviceId: string; providerId: string }): { status: 'joined' | 'stale' } {
+    const now = this.now();
+    const entry = this.joinWaitlist({
+      serviceId: input.serviceId, providerId: input.providerId, contactId: input.chatId,
+      earliestMs: now, latestMs: now + 7 * DAY, consent: true,
+    });
+    return entry ? { status: 'joined' } : { status: 'stale' };
+  }
+
+  /** The chat's next confirmed appointment, for manage/cancel/reschedule. */
+  nextAppointmentForChat(chatId: string): NextAppointment | undefined {
+    const now = this.now();
+    const next = this.reservations.listRange(this.brandId, now, now + 62 * DAY, 500)
+      .filter(a => a.contactId === chatId && a.status === 'confirmed' && a.startMs > now)
+      .toSorted((a, b) => a.startMs - b.startMs)[0];
+    if (!next) return undefined;
+    const config = this.readSchedule(next.serviceId, next.providerId);
+    return {
+      appointmentId: next.id, startMs: next.startMs, timeZone: config?.timeZone ?? 'UTC',
+      serviceId: next.serviceId, providerId: next.providerId,
+    };
+  }
+
+  /** Cancels the chat's own appointment through the verified cancel path. */
+  async cancelBookingAppointment(input: { chatId: string; appointmentId: string }):
+    Promise<{ status: 'cancelled' | 'calendar_unverified' | 'stale' }> {
+    const current = this.reservations.get(this.brandId, input.appointmentId);
+    if (!current || current.contactId !== input.chatId || current.status !== 'confirmed') return { status: 'stale' };
+    const result = await this.cancelVerified(input.appointmentId);
+    if (result.error === 'calendar_unverified') return { status: 'calendar_unverified' };
+    return result.appointment ? { status: 'cancelled' } : { status: 'stale' };
+  }
+
+  /** Booking offers for the owner audit surfaces. */
+  listBookingOffers(limit = 100): BookingOffer[] {
+    return this.bookingOffers.list(this.brandId, limit);
+  }
+
+  /** Wires owner-sent offer delivery after the send service exists. */
+  setBookingOfferDelivery(delivery: OwnerAgendaDeps['deliverBookingOffer']): void {
+    this.bookingOfferDelivery = delivery;
+  }
+
+  /**
+   * Owner-sent offer: records the offer and delivers the interactive slot
+   * prompt through the runtime's ledger path.
+   */
+  async sendBookingOffer(input: { chatId: string; serviceId: string; providerId: string; locale?: BookingLocale }):
+    Promise<{ offer: BookingOffer; delivered: boolean } | { error: string }> {
+    const offered = await this.offerBookingSlots(input);
+    if (offered.status !== 'offered') return { error: offered.status };
+    const offer = this.bookingOffers.get(this.brandId, offered.offerId);
+    if (!offer) return { error: 'unavailable' };
+    const payload = buildSlotOfferPayload({
+      offerId: offer.id, slots: offered.slots, timeZone: offered.timeZone, locale: input.locale ?? 'ar',
+    });
+    let delivered = false;
+    try {
+      delivered = await (this.bookingOfferDelivery?.(input.chatId, payload, offer.id) ?? Promise.resolve(false));
+    } catch {
+      delivered = false;
+    }
+    return { offer, delivered };
+  }
+
   setWaitlistUrgency(entryId: string, urgency: number): boolean {
     return this.waitlist.setUrgency(this.brandId, entryId, urgency, this.now());
   }
@@ -1601,8 +1819,9 @@ export class OwnerAgenda {
     for (const row of this.messages.due(nowMs)) {
       if (await this.deliverOutbound(row) === 'held') messagesHeld++;
     }
+    const bookingOffersLapsed = this.bookingOffers.lapseExpired(this.brandId, nowMs);
     return {
-      holdsExpired: expired.length, offersLapsed: lapsed.length, promoted,
+      holdsExpired: expired.length, offersLapsed: lapsed.length, bookingOffersLapsed, promoted,
       paymentsExpired, paymentsConfirmed, checkoutsMinted,
       balancesOverdue, balanceCheckoutsMinted,
       noShows, syncRetried, syncStillFailing, ...reminderCounts, messagesHeld,
@@ -2329,6 +2548,8 @@ export class OwnerAgenda {
         syncPending: this.reservations.listSyncPending(this.brandId, MAX_SYNC_ATTEMPTS, 50).length,
         consentAliasesActive: this.consentAliases().filter(a => a.state === 'active').length,
         consentAliasesRevoked: this.consentAliases().filter(a => a.state === 'revoked').length,
+        bookingOffersLive: this.bookingOffers.counts(this.brandId, now).live,
+        bookingOffersHeld: this.bookingOffers.counts(this.brandId, now).held,
         ...this.messages.counts(),
       },
     };
@@ -2717,6 +2938,23 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   });
   registerReminderOptoutRoutes(app, agenda);
   registerBookingPaymentRoutes(app, agenda);
+  app.get('/api/agenda/booking-offers', (c) => c.json({ offers: agenda.listBookingOffers() }));
+  app.post('/api/agenda/booking-offers', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['chatId', 'serviceId', 'providerId', 'locale']) ||
+        typeof body.chatId !== 'string' || !/^\d{5,20}@s\.whatsapp\.net$/.test(body.chatId) ||
+        !id(body.serviceId) || !id(body.providerId) ||
+        (body.locale !== undefined && body.locale !== 'ar' && body.locale !== 'en')) {
+      return c.json({ error: 'Invalid booking offer request' }, 400);
+    }
+    const result = await agenda.sendBookingOffer({
+      chatId: body.chatId, serviceId: body.serviceId, providerId: body.providerId,
+      locale: body.locale === 'en' ? 'en' : 'ar',
+    });
+    return 'offer' in result
+      ? c.json({ offer: result.offer, delivered: result.delivered }, 201)
+      : c.json({ error: `Booking offer refused: ${result.error}` }, 409);
+  });
   if (publicBooking) registerPublicBookingOwnerRoutes(app, publicBooking);
 }
 

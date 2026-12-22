@@ -137,7 +137,8 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { toNativeChoiceReceipt } from './domain/interactive-message';
+import { renderInteractiveFallbackText, toNativeChoiceReceipt, type InteractiveSelection } from './domain/interactive-message';
+import { isBookingSelectionId } from './domain/booking-lane';
 import { AttributionStore, agentVisibleOrigin, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createConversionSenderRouter, createGraphLeadFetcher, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, processLeadAdsWebhook, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
@@ -2205,10 +2206,28 @@ export async function createFableWhatsAppAgent(options: {
       if (alias?.kind !== 'direct' || memoryStore.getMessage(event.chatId, event.nativeMessageId)) return;
       const recipient = recipientDirectory.bindRecipient({ brandId, jid: event.chatId });
       let message: ChatMessage | undefined;
+      let bookingJob: { id: string } | undefined;
+      // #461: a booking tap must reach the moderator to hold/confirm through
+      // the agenda, so it persists with an inbound job carrying the
+      // selection; every other tap keeps the advisory native-choice record.
+      const persistBookingTap = (selection: InteractiveSelection): void => {
+        const persisted = memoryStore.saveInboundMessageWithJob({
+          id: event.nativeMessageId, chatId: event.chatId, sender: event.chatId, text: selection.selectedTitle,
+          timestamp: event.timestampMs, isFromMe: false, type: 'text', replyToId: event.quotedMessageId,
+          interactiveSelection: selection,
+        }, { createJob: true });
+        if (!persisted.isNew || !persisted.message) throw new Error('Interactive selection could not be persisted');
+        message = persisted.message;
+        bookingJob = persisted.job;
+      };
       memoryStore.getSendLedger().consumeInteractiveReply({
         recipient, transportAccountId: metaConfig.phoneNumberId, nativePromptId: event.quotedMessageId,
         providerTimestamp: event.timestampMs, receivedAt: Date.now(), tap: event.tap
       }, (selection) => {
+        if (isBookingSelectionId(selection.selectedId)) {
+          persistBookingTap(selection);
+          return;
+        }
         const nativeChoice = toNativeChoiceReceipt(selection);
         if (!nativeChoice) throw new Error('Invalid native choice receipt');
         const persisted = memoryStore.saveInboundMessageWithJob({
@@ -2230,9 +2249,18 @@ export async function createFableWhatsAppAgent(options: {
             },
           }, 'meta-cloud');
         }
+        // #461: a stale or expired booking tap still reaches the moderator,
+        // which re-offers fresh verified slots instead of booking blind.
+        if (!message && isBookingSelectionId(selection.selectedId) &&
+            (selection.status === 'stale_prompt' || selection.status === 'expired_prompt')) {
+          persistBookingTap(selection);
+        }
       });
-      // Advisory conversation history only: do not trigger broadcast, CRM or agent work.
       if (message) sse.broadcast('new_message', message);
+      if (bookingJob && message) {
+        const claimed = memoryStore.getInboundJobLedger().claim(bookingJob.id, inboundOwner);
+        if (claimed) burstAccumulator.push(message);
+      }
       return;
     }
     if (event.kind === 'inbound_reaction') {
@@ -3477,6 +3505,38 @@ export async function createFableWhatsAppAgent(options: {
     })
     : undefined;
   agendaRef.current = ownerAgenda;
+  // #461 moderator booking lane: the agenda owns verified availability and
+  // holds; the moderator detects intent and drives taps. Opt-out parity
+  // reads the broadcast store, so an opted-out chat gets no booking offers.
+  if (ownerAgenda) {
+    moderatorAgent.setBookingLane({
+      services: () => ownerAgenda.bookableServices(),
+      offerSlots: (input) => ownerAgenda.offerBookingSlots(input),
+      liveOffer: (chatId) => ownerAgenda.liveBookingOffer(chatId),
+      claimSlot: (input) => ownerAgenda.claimBookingSlot(input),
+      confirmHold: (input) => ownerAgenda.confirmBookingHold(input),
+      releaseHold: (input) => ownerAgenda.releaseBookingHold(input),
+      joinWaitlist: async (input) => ownerAgenda.joinBookingWaitlist(input),
+      nextAppointment: (chatId) => ownerAgenda.nextAppointmentForChat(chatId),
+      cancelAppointment: (input) => ownerAgenda.cancelBookingAppointment(input),
+      isOptedOut: (chatId) => broadcastStore.isOptedOut(chatId),
+    });
+    // Owner-sent offers ride the ledger: native choices on Meta, the
+    // numbered-text fallback on Baileys (sendOwnerInteractive is Meta-only).
+    ownerAgenda.setBookingOfferDelivery(async (chatId, payload, offerId) => {
+      try {
+        const sent = await sendIntents.sendOwnerInteractive({ chatId, sourceId: `booking-offer:${offerId}`, payload });
+        return sent.intent.state !== 'failed';
+      } catch {
+        const sent = await sendIntents.sendText({
+          sourceKind: 'ui', sourceId: `booking-offer:${offerId}`, sourceRevision: 1,
+          actionKind: 'text', chatId, text: renderInteractiveFallbackText(payload),
+          policyRevision: moderatorAgent.getPolicy().version,
+        });
+        return sent.intent.state !== 'failed';
+      }
+    });
+  }
   // #461: hold expiry, waitlist promotion, no-show marking and calendar
   // write-back retries run on a 60s tick instead of lazy on-access expiry.
   let agendaTickTimer: ReturnType<typeof setInterval> | undefined;
