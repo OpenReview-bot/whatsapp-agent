@@ -553,7 +553,7 @@ describe('#417 slice 2: API, MCP and doctor parity', () => {
 
   test('doctor warns about never-synced and non-sendable Meta templates', async () => {
     const base = {
-      bunVersion: '1.3.0',
+      bunVersion: '1.4.4',
       env: {
         WHATSAPP_TRANSPORT: 'meta-cloud', META_CLOUD_GRAPH_VERSION: 'v21.0',
         META_CLOUD_PHONE_NUMBER_ID: '1', META_CLOUD_BUSINESS_ACCOUNT_ID: '2',

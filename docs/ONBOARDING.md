@@ -4,7 +4,7 @@ This guide takes a new operator from a clean checkout to a running agent. It des
 
 ## 1. Before you start
 
-- Bun 1.3.0 or later.
+- Bun 1.4.4 or later.
 - A model credential: either `GEMINI_API_KEY`, or the Google Cloud CLI signed in (`gcloud auth login`) with a project set.
 - A WhatsApp number to link. Pick one transport (section 4):
   - `baileys` (default): links a personal or business account as a companion device. Unofficial; the account can be restricted by WhatsApp.

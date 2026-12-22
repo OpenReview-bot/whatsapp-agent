@@ -68,15 +68,19 @@ export interface AutomationRule {
   updatedAt: number;
 }
 
+/**
+ * #448 L2: only scopes that a v1 route checks. `contacts:read` returns
+ * identity and tags; `contacts:read:dossier` adds facts, commitments, notes
+ * and tone. The unwired manage scopes were removed: stored keys that carry
+ * them simply lose a grant that never granted anything.
+ */
 export const API_SCOPES = [
   'contacts:read',
+  'contacts:read:dossier',
   'contacts:write',
   'conversations:read',
   'messages:read',
   'messages:send',
-  'quick_replies:manage',
-  'automations:manage',
-  'webhooks:manage',
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];

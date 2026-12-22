@@ -242,6 +242,23 @@ describe('meta accept-before-ack with archive', () => {
     expect(rows[0]?.rawBody).toBe(body);
   });
 
+  test('a transient lane failure keeps the row on the retry ladder over a permanent one (#448 L7)', async () => {
+    const store = archiveStore();
+    const client = archivedClient(store, (event) => {
+      if (!('chatId' in event)) return;
+      if (event.chatId.startsWith('201112223333')) throw new Error('schema validation failed');
+      throw new Error('database is locked');
+    });
+    const body = JSON.stringify(envelope({ messages: [
+      textMessage('wamid.PERMANENT'),
+      { ...textMessage('wamid.TRANSIENT'), from: '201112224444' },
+    ] }));
+    expect((await client.handleWebhookPost(signedRequest(body))).status).toBe(200);
+    const row = must(store.list(10)[0], 'archived row');
+    expect(row.status).not.toBe('error');
+    expect(row.lastError).toContain('database is locked');
+  });
+
   test('distinguishes a live delivery from an archive retry for transport liveness', async () => {
     const store = archiveStore();
     const body = JSON.stringify(envelope({ messages: [textMessage()] }));

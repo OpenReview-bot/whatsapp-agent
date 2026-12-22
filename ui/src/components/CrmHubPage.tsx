@@ -31,7 +31,7 @@ const STAGE_LABELS: Record<ContactStage, { ar: string; en: string }> = {
   vip: { ar: 'VIP', en: 'VIP' },
   archived: { ar: 'مؤرشف', en: 'Archived' },
 };
-const AVAILABLE_SCOPES = ['contacts:read', 'contacts:write', 'conversations:read', 'messages:read', 'messages:send', 'quick_replies:manage', 'automations:manage', 'webhooks:manage'];
+const AVAILABLE_SCOPES = ['contacts:read', 'contacts:read:dossier', 'contacts:write', 'conversations:read', 'messages:read', 'messages:send'];
 /** #492 fallback mirror of the server catalog (used until the list loads); Arabic descriptions live here, names/descriptions come from the API when present. */
 const EVENT_DESCRIPTIONS_AR: Record<string, string> = {
   'message.received': 'رسالة واردة جديدة من عميل',

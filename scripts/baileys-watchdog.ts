@@ -128,7 +128,7 @@ export function determineUpdateKind(localVer: string, upstreamVer: string, commi
  */
 export function readLocalRepoConfig(repoRoot: string): { pinnedVersion: string; pinnedFamilyRegex: string } {
   const pkgPath = join(repoRoot, 'package.json');
-  let pinnedVersion = '7.2.4';
+  let pinnedVersion = '7.3.0';
   try {
     const raw: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
     if (isRecord(raw) && isRecord(raw.dependencies) && typeof raw.dependencies['@whiskeysockets/baileys'] === 'string') {
@@ -178,7 +178,7 @@ export async function fetchNpmMetadata(): Promise<BaileysNpmMetadata> {
     if (typeof val === 'string') distTags[key] = val;
   }
 
-  const latestVersion = distTags.latest ?? '7.2.4';
+  const latestVersion = distTags.latest ?? '7.3.0';
   const modifiedAt = isRecord(data.time) && typeof data.time.modified === 'string'
     ? data.time.modified
     : new Date().toISOString();

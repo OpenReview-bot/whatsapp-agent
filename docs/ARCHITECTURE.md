@@ -220,7 +220,7 @@ stateDiagram-v2
 | :--- | :--- | :--- |
 | `/api/*` (Default Cockpit, CRM UI, Broadcasts, Ops) | `wa_owner_session` cookie (`HttpOnly`, `SameSite=Strict`, 12h TTL, max 64 sessions) or Bearer `AGENT_DASHBOARD_TOKEN` (`timingSafeEqual`) | `assertSafeDashboardBind` enforces `token.length >= 24` on non-loopback `HOST` |
 | `/api/brands/*`, `/api/agent/*` | `x-agent-owner-token` (`capabilities-api.ts`) | Exempt from `registerDashboardAuth` |
-| `/api/v1/*` | `crm_...` Bearer API key (SHA-256) | Scoped external CRM API |
+| `/api/v1/*` | `crm_...` Bearer API key (SHA-256) | Scoped external CRM API. `contacts:read` returns identity and tags; facts, commitments and notes need `contacts:read:dossier`. Each key is limited to 120 requests per minute (429 + `Retry-After`) (#448) |
 | `/webhooks/meta` | `x-hub-signature-256` HMAC-SHA256 | Verified over raw unparsed bytes |
 | `/api/health`, `/api/healthz`, `/api/readyz` | Public | `/readyz` checks `dbOk && (meta-cloud \|\| connected)` |
 

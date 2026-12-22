@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createCapabilities } from '../src/agent/capabilities-api';
 import type { ChatContent, GeminiGenerateOptions } from '../src/ai/gemini-client';
-import { parseModeratorDecision } from '../src/ai/moderator-decision';
+import { isModeratorDecision, parseModeratorDecision } from '../src/ai/moderator-decision';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { McpClientManager } from '../src/mcp/client-manager';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -64,6 +64,13 @@ describe('parseModeratorDecision (#316)', () => {
 
   it('rejects unknown or missing actions and a non-string reply', () => {
     expect(parseModeratorDecision(decision({ action: 'send_now' })).ok).toBe(false);
+    // #448 L6: `act` is internal; the prompt never offers it, so it does not parse.
+    expect(parseModeratorDecision(decision({ action: 'act' }))).toEqual({ ok: false, error: 'invalid_action' });
+    // ...but it is an answer in the decision format, so the tool loop never
+    // re-asks (a synthesized retry could drop flags and come back sendable).
+    expect(isModeratorDecision(decision({ action: 'act' }))).toBe(true);
+    expect(isModeratorDecision(decision({ action: undefined }))).toBe(false);
+    expect(isModeratorDecision('plain prose answer')).toBe(false);
     expect(parseModeratorDecision(decision({ action: undefined })).ok).toBe(false);
     expect(parseModeratorDecision(decision({ replyText: 42 })).ok).toBe(false);
     expect(parseModeratorDecision(decision({ action: 'ignore', replyText: undefined })).ok).toBe(true);

@@ -28,7 +28,7 @@ See [Onboarding guide](docs/ONBOARDING.md) for initial setup, phone pairing, and
 
 ### Prerequisites
 
-- [Bun](https://bun.sh) (v1.4.0 or later)
+- [Bun](https://bun.sh) (v1.4.4 or later; Baileys 7.3 needs it to honour the egress proxy agent)
 - Google Cloud SDK authenticated (`gcloud auth login`) with a configured project
 - Writable SQLite storage for the current chat/draft/capability runtime; a PostgreSQL URL is optional for learning memory and migration operations
 - Optional: Python 3.9+ for bounded document extraction (`workers/media-python`)

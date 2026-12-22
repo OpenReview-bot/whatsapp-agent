@@ -351,7 +351,7 @@ describe('#297 shadow calibrator surfaces', () => {
 
   it('adds a shadow line to the doctor draft-outcomes check', async () => {
     const probes: DoctorProbes = {
-      bunVersion: '1.4.0',
+      bunVersion: '1.4.4',
       env: {},
       openStorage: () => 0,
       uiBuilt: () => true,

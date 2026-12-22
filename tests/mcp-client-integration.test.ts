@@ -339,7 +339,7 @@ describe('Permission Engine & Copilot Draft Approval Flow', () => {
 
   test('doctor reports external MCP health without failing when unconfigured', async () => {
     const report = await runDoctor({
-      bunVersion: '1.3.0',
+      bunVersion: '1.4.4',
       env: { GEMINI_API_KEY: ['test', 'key', '123'].join('-') },
       openStorage: () => 0,
       uiBuilt: () => true,
