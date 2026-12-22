@@ -3,7 +3,7 @@ import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 
 export type { ChatListSort };
-export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
+import type { DraftDecisionFeatures } from './draft-outcomes';export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 
@@ -79,6 +79,16 @@ export interface ChatMessage {
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
+  /** #584: media metadata only — bytes never ride the message record. */
+  mediaKind?: 'voice' | 'audio' | 'image' | 'document';
+  mediaMimetype?: string;
+  mediaFileName?: string;
+  mediaSizeBytes?: number;
+  /** Voice-note duration in seconds (parsed outbound, declared inbound). */
+  durationSeconds?: number;
+  waveformPresent?: boolean;
+  /** Inbound PTT waveform buckets (0..100) when the transport surfaced them. */
+  waveform?: number[];
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
@@ -611,6 +621,14 @@ export interface ModeratorPersona {
   callFallbackCooldownMinutes?: number;
   /** #503: attach SSRF-guarded link previews to outbound text; on unless the owner turns it off. */
   linkPreviews?: boolean;
+  /** #458: live flywheel judge over completed turns; on by default, read-only (proposals never auto-apply). */
+  flywheelEnabled?: boolean;
+  /** #458: fraction of eligible turns the flywheel judges, 0..1; deterministic per turn. */
+  flywheelSamplingRate?: number;
+  /** #458: judge model-call budget per flywheel run. */
+  flywheelMaxJudgeCallsPerRun?: number;
+  /** #458: judge model-call budget per day across runs. */
+  flywheelMaxJudgeCallsPerDay?: number;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
@@ -663,12 +681,26 @@ export interface PendingToolCall {
   plannerScope?: string;
 }
 
+/** #297: the gate verdict that produced a draft, kept so its outcome can calibrate the gate. */
+export interface DraftGateTrace {
+  action: string;
+  reason: string;
+  matchedRuleId?: string | null;
+  minConfidence?: number;
+  agentMode?: string;
+  features?: DraftDecisionFeatures;
+}
+
 export interface AgentDraft {
   id: string;
   chatId: string;
   incomingMessageId: string;
   incomingText: string;
   proposedReply: string;
+  /** #297: the classified intent this draft answers; absent on drafts saved before outcome recording. */
+  intent?: string;
+  /** #297: the gate verdict behind this draft, recorded into draft_outcomes at save time. */
+  gate?: DraftGateTrace;
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;

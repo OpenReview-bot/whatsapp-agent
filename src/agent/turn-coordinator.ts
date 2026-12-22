@@ -224,7 +224,9 @@ export class AgentTurnCoordinator {
       createdAt: Date.now(),
       claimGate: decision.claimGate,
       // #459: the sales draft carries the prompt versions that produced it.
-      ...(decision.promptStamp ? { promptStamp: decision.promptStamp } : {})
+      ...(decision.promptStamp ? { promptStamp: decision.promptStamp } : {}),
+      intent: decision.intent,
+      gate: { action: 'draft', reason: 'sales_held', features: { claimGateHeld: Boolean(decision.claimGate?.unverified.length) } }
     };
     try {
       this.deps.memory.saveDraft(draftCreated);
@@ -249,7 +251,8 @@ export class AgentTurnCoordinator {
       this.deps.memory.saveDraft({
         id:`draft_operator_${crypto.randomUUID()}`,chatId:message.chatId,incomingMessageId:message.id,
         incomingText:message.text??'',proposedReply:reply,reasoning:decision.reasoning,confidence:1,
-        status:'pending',createdAt:Date.now(),claimGate
+        status:'pending',createdAt:Date.now(),claimGate,
+        intent:decision.intent,gate:{action:'draft',reason:'operator_claim_gate',features:{deterministic:true,claimGateHeld:true}}
       });
     }catch(err:unknown){
       logEvent('warn','operator_draft_save_failed',{error:describeError(err)});

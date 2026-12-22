@@ -45,6 +45,8 @@ export const boolean: ResponseContract<boolean> = (value): value is boolean => t
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
 const stringRecord: ResponseContract<Record<string, string>> = (value): value is Record<string, string> =>
   record(value) && Object.values(value).every((entry) => typeof entry === 'string');
+const numberRecord: ResponseContract<Record<string, number>> = (value): value is Record<string, number> =>
+  record(value) && Object.values(value).every((entry) => typeof entry === 'number' && Number.isFinite(entry));
 const strings = array(string);
 const optionalString = optional(string);
 const optionalNumber = optional(number);
@@ -416,6 +418,51 @@ const promptVersionSummary = fields({
   pointed: boolean,
 });
 
+const calibrationBucket = fields({
+  min: number, max: number, decided: number, acceptedAsIs: number,
+  acceptedEdited: number, rejected: number,
+  acceptanceRate: nullable(number), wilsonLowerBound: number,
+});
+const calibrationThresholdError = fields({
+  decided: number, errors: number, rate: nullable(number),
+});
+const calibrationIntent = fields({
+  intent: string, decisions: number, drafted: number, autoSent: number,
+  coverage: nullable(number), decided: number, acceptedAsIs: number,
+  acceptedEdited: number, rejected: number, expired: number, pending: number,
+  acceptanceRate: nullable(number), wilsonLowerBound: number,
+  estimatedErrorAtThreshold: calibrationThresholdError,
+  calibrationReady: boolean, customerReplyRate: nullable(number),
+  buckets: array(calibrationBucket),
+});
+
+// #297 slice 1c: the shadow report is evidence only — the contract pins
+// `applied` to false so a response claiming otherwise fails closed.
+const falseLiteral: ResponseContract<false> = (value): value is false => value === false;
+const shadowProjection = fields({
+  threshold: number, decidedAtOrAbove: number, errorsAtOrAbove: number,
+  errorRate: nullable(number), errorUpperBound: number, coverage: nullable(number),
+});
+const shadowCandidate = fields({
+  threshold: number, sample: number, errors: number,
+  errorRate: nullable(number), errorUpperBound: number,
+  meetsSample: boolean, meetsTarget: boolean, qualifies: boolean,
+});
+const shadowScope = fields({
+  intent: nullable(string),
+  status: oneOf('candidate_found', 'insufficient_data', 'no_qualifying_threshold'),
+  decided: number, acceptedAsIs: number, errors: number, minSample: number,
+  candidateThreshold: nullable(number),
+  direction: nullable(oneOf('raise', 'lower', 'same')),
+  clampedByRaiseOnlyFloor: boolean,
+  current: shadowProjection,
+  candidate: nullable(shadowProjection),
+  deltas: nullable(fields({
+    coverageDelta: nullable(number), errorRateDelta: nullable(number), errorUpperBoundDelta: number,
+  })),
+  frontier: array(shadowCandidate),
+});
+
 export const responseContracts = {
   promptVersions: fields({
     scopeId: string,
@@ -437,6 +484,29 @@ export const responseContracts = {
   }),
   promptPublish: fields({ published: boolean, version: nullable(promptVersionSummary) }),
   promptRollback: fields({ rolledBack: boolean, version: promptVersionSummary }),
+  draftCalibration: fields({
+    generatedAt: number, brandId: string, since: number, until: number,
+    threshold: number, minSample: number,
+    totals: fields({
+      decisions: number, drafted: number, autoSent: number, decided: number,
+      pending: number, superseded: number, acceptedAsIs: number,
+      acceptedEdited: number, rejected: number, expired: number,
+      toolDrafts: number, deterministic: number,
+      customerOutcomesRecorded: number, customerReplied: number,
+    }),
+    coverage: nullable(number), acceptanceRate: nullable(number),
+    estimatedErrorAtThreshold: calibrationThresholdError,
+    buckets: array(calibrationBucket),
+    intents: array(calibrationIntent),
+  }),
+  shadowCalibration: fields({
+    generatedAt: number, brandId: string, since: number, until: number,
+    mode: oneOf('shadow'), applied: falseLiteral,
+    targetErrorRate: number, currentThreshold: number, minSample: number,
+    global: shadowScope,
+    intents: array(shadowScope),
+    candidateIntents: number,
+  }),
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),
@@ -449,6 +519,135 @@ export const responseContracts = {
   brandResolution: fields({status:oneOf('answered','clarification','waiting_provider'),reply:string,workflowId:string,evidence:array(fields({kind:oneOf('brand','provider','web'),source:string,versionId:optionalString,observedAt:optionalNumber}))}),
   dashboardStatus: fields({ required: boolean, authenticated: boolean }),
   learningCompaction: fields({ pendingCompaction: nullable(compactionProposal) }),
+  flywheelOverview: fields({
+    settings: fields({
+      enabled: boolean, samplingRate: number, maxJudgeCallsPerRun: number, maxJudgeCallsPerDay: number,
+      dimensions: strings,
+    }),
+    verdictCounts: fields({
+      total: number,
+      byDimension: array(fields({ dimension: string, yes: number, no: number, unknown: number })),
+    }),
+    gaps: array(fields({
+      kind: string, count: number, rate: optionalNumber, detail: string, suggestedAction: string, sourceComplete: boolean,
+    })),
+    proposals: array(fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    })),
+    lessons: array(fields({
+      id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
+      state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
+      promptVersionId: optionalString,
+      baseline: fields({ judged: number, failures: number }),
+      gate: fields({
+        outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string, overridden: boolean,
+      }),
+      regressionSuspectedAt: optionalNumber, reviewDueAt: optionalNumber,
+    })),
+    audit: array(fields({
+      id: string, proposalId: string, lessonId: optionalString, action: string, actor: string, detail: string, at: number,
+    })),
+    applyEnabled: boolean,
+    applyDisabledReason: string,
+    routeQuality: array(fields({
+      tier: string, selectedModel: string, turns: number, judged: number, failures: number,
+      failureRate: optionalNumber, avgTurnLatencyMs: number, avgCostMicroUsd: optionalNumber,
+    })),
+    routerStats: fields({ matched: number, noMatch: number, failed: number }),
+    handoffStats: fields({
+      handoffs: number, resolved: number, open: number,
+      byOutcome: numberRecord, byReason: numberRecord,
+    }),
+    recentHandoffs: array(fields({
+      id: string, chatId: string, kind: string, reason: optionalString,
+      outcome: optionalString, inboundMessageId: optionalString, at: number,
+    })),
+    stageStats: fields({ transitions: number, byToStage: numberRecord }),
+  }),
+  flywheelTrace: fields({
+    trace: fields({
+      completeness: oneOf('recorded', 'reconstructed'),
+      chatId: string,
+      inboundMessageId: optionalString,
+      replyMessageId: optionalString,
+      replyTimestamp: number,
+      consultState: optionalString,
+      consultHits: optionalNumber,
+      knowledgeSourceIds: strings,
+      factRefs: array(fields({ key: string, valueHash: string })),
+      lessonIds: strings,
+      promptVersionId: optionalString,
+      replyHash: optionalString,
+      route: optional(fields({
+        tier: string, selectedModel: string, source: string, confidence: number,
+        outcome: string, preferenceApplied: boolean,
+      })),
+      stageAtReply: optionalString,
+      handoff: optional(fields({ reason: string, outcome: optionalString })),
+      missingSources: strings,
+    }),
+  }),
+  flywheelReview: fields({
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    }),
+  }),
+  flywheelApply: fields({
+    outcome: oneOf('applied', 'manual'),
+    lesson: optional(fields({
+      id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
+      state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
+      promptVersionId: optionalString,
+      baseline: fields({ judged: number, failures: number }),
+      gate: fields({
+        outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string, overridden: boolean,
+      }),
+      regressionSuspectedAt: optionalNumber, reviewDueAt: optionalNumber,
+    })),
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    }),
+    detail: optionalString,
+  }),
+  flywheelGateBlocked: fields({
+    error: string,
+    gate: fields({
+      outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string,
+    }),
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected', 'applied'), createdAt: number,
+    }),
+  }),
+  flywheelConflict: fields({
+    error: string,
+    detail: string,
+    conflicts: array(fields({
+      lessonId: optionalString, source: string, text: string, kind: string,
+    })),
+  }),
+  flywheelRevert: fields({
+    lesson: fields({
+      id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
+      state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
+      promptVersionId: optionalString,
+      baseline: fields({ judged: number, failures: number }),
+      gate: fields({
+        outcome: oneOf('pass', 'regression', 'inconclusive'), failingCaseIds: strings, detail: string, overridden: boolean,
+      }),
+      regressionSuspectedAt: optionalNumber, reviewDueAt: optionalNumber,
+    }),
+  }),
   compactionResolution: fields({ status: oneOf('applied', 'rejected', 'stale', 'blocked', 'not_found') }),
   systemStatus,
   dossier: fields({ dossier }),
@@ -460,6 +659,105 @@ export const responseContracts = {
     nextCursor: optionalString,
     hasMore: optional(boolean),
     sortBy: optional(oneOf('last_active', 'name', 'unread')),
+  }),
+  groupMetadata: fields({
+    group: fields({
+      groupId: string, subject: string, description: optionalString, ownerJid: optionalString,
+      announce: boolean, restrict: boolean, memberAddMode: boolean, joinApprovalMode: boolean,
+      ephemeralDuration: optionalNumber, participantCount: number,
+      participants: array(fields({ jid: string, role: oneOf('superadmin', 'admin', 'member') })),
+      selfRole: oneOf('superadmin', 'admin', 'member', 'not_participant'),
+      inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
+    }),
+    refreshed: boolean, changedFields: strings,
+  }),
+  // #501 slice 2: mutation responses share the group shape; destructive calls
+  // may instead carry a confirmation token (all fields optional covers both).
+  groupMutation: fields({
+    group: optional(fields({
+      groupId: string, subject: string, description: optionalString, ownerJid: optionalString,
+      announce: boolean, restrict: boolean, memberAddMode: boolean, joinApprovalMode: boolean,
+      ephemeralDuration: optionalNumber, participantCount: number,
+      participants: array(fields({ jid: string, role: oneOf('superadmin', 'admin', 'member') })),
+      selfRole: oneOf('superadmin', 'admin', 'member', 'not_participant'),
+      inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
+    })),
+    refreshed: optional(boolean), changedFields: optional(strings),
+    results: optional(array(fields({
+      jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
+    }))),
+    added: optional(strings),
+    refused: optional(array(fields({ jid: string, reason: string }))),
+    left: optional(boolean),
+    confirmationRequired: optional(boolean),
+    confirmationToken: optionalString,
+    expiresAt: optionalNumber,
+    summary: optional(fields({
+      action: string, groupId: string, targets: strings, destructiveReasons: strings,
+    })),
+  }),
+  groupAudit: fields({
+    audit: array(fields({
+      id: number, groupId: string, action: string, outcome: string,
+      targets: strings, detail: string, createdAt: number,
+    })),
+  }),
+  // #501 slice 3: the join-request queue and its decision outcomes.
+  groupJoinRequests: fields({
+    requests: array(fields({
+      groupId: string, jid: string, participantLid: optionalString,
+      method: optional(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      status: oneOf('pending', 'approved', 'rejected', 'revoked', 'resolved_external'),
+      source: oneOf('poll', 'event'), generation: number,
+      requestedAt: number, firstSeenAt: number, lastSeenAt: number,
+      decidedAt: optionalNumber,
+      decisionAction: optional(oneOf('approve', 'reject')), decidedBy: optional(oneOf('owner', 'policy')),
+      lastError: optionalString,
+      claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
+    })),
+    pendingCount: number, refreshed: boolean, newCount: number, resolvedCount: number,
+    autoApproved: number, autoRejected: number,
+  }),
+  // #501 slice 4: the join-request auto-policy and its save outcome.
+  groupJoinPolicy: fields({
+    policy: fields({
+      groupId: string, enabled: boolean,
+      autoApprove: oneOf('none', 'allowlist', 'all'),
+      autoRejectDenylist: boolean,
+      allowlist: strings, denylist: strings,
+      approveMethods: array(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      maxAutoDecisionsPerHour: number, autoApproveDelayMs: number,
+      revision: number, updatedAt: number, updatedBy: optionalString,
+    }),
+  }),
+  groupJoinPolicyUpdate: fields({
+    policy: fields({
+      groupId: string, enabled: boolean,
+      autoApprove: oneOf('none', 'allowlist', 'all'),
+      autoRejectDenylist: boolean,
+      allowlist: strings, denylist: strings,
+      approveMethods: array(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      maxAutoDecisionsPerHour: number, autoApproveDelayMs: number,
+      revision: number, updatedAt: number, updatedBy: optionalString,
+    }),
+    changedFields: strings, autoApproved: number, autoRejected: number, pendingCount: number,
+  }),
+  groupJoinDecision: fields({
+    results: array(fields({
+      jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
+    })),
+    requests: array(fields({
+      groupId: string, jid: string, participantLid: optionalString,
+      method: optional(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      status: oneOf('pending', 'approved', 'rejected', 'revoked', 'resolved_external'),
+      source: oneOf('poll', 'event'), generation: number,
+      requestedAt: number, firstSeenAt: number, lastSeenAt: number,
+      decidedAt: optionalNumber,
+      decisionAction: optional(oneOf('approve', 'reject')), decidedBy: optional(oneOf('owner', 'policy')),
+      lastError: optionalString,
+      claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
+    })),
+    pendingCount: number,
   }),
   calls: fields({
     calls: array(fields({

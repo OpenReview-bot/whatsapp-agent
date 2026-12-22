@@ -53,8 +53,16 @@ export const EVENT_CATALOG = [
   },
   {
     name: 'message.sent', version: 1, sources: ['crm', 'baileys', 'meta-cloud'],
-    description: 'An outbound message was dispatched through the send ledger.',
-    fields: [chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' }],
+    description: 'An outbound message was dispatched through the send ledger. Media sends carry metadata only, never bytes.',
+    fields: [
+      chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' },
+      // #584: metadata-only media fields for voice/file sends.
+      { name: 'mediaKind', type: 'string', values: ['voice', 'audio', 'image', 'document'] },
+      { name: 'mimetype', type: 'string' },
+      { name: 'sizeBytes', type: 'number' },
+      { name: 'durationSeconds', type: 'number' },
+      { name: 'waveformPresent', type: 'boolean' },
+    ],
     sample: { chatId: '201001234567@s.whatsapp.net', text: 'Thanks for reaching out', status: 'sent' },
   },
   {
@@ -239,6 +247,152 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', callId: 'call-sample', isVideo: false },
   },
   {
+    name: 'group.metadata_changed', version: 1, sources: ['baileys'],
+    description: 'A group metadata refresh found drift against the stored snapshot (subject, settings, roster, self role). The invite code itself is never event data.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'subject', type: 'string' },
+      { name: 'participantCount', type: 'number' },
+      { name: 'selfRole', type: 'string', values: ['superadmin', 'admin', 'member', 'not_participant'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['subject'], subject: 'Shop team', participantCount: 12, selfRole: 'admin' },
+  },
+  {
+    name: 'group.invite_revoked', version: 1, sources: ['baileys'],
+    description: 'A group invite link was revoked and rotated; the previous link no longer admits anyone. Carries the new invite generation, never the code.',
+    fields: [
+      chat,
+      { name: 'inviteGeneration', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', inviteGeneration: 2, actor: 'owner' },
+  },
+  {
+    name: 'group.created', version: 1, sources: ['baileys'],
+    description: 'A WhatsApp group was created through the group-admin surface. Carries the subject and roster size, never the invite code.',
+    fields: [
+      chat,
+      { name: 'subject', type: 'string' },
+      { name: 'participantCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000002@g.us', subject: 'New customers', participantCount: 3, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_added', version: 1, sources: ['baileys'],
+    description: 'Participants were added to a group through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 2, succeeded: 1, failed: 1, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_removed', version: 1, sources: ['baileys'],
+    description: 'Participants were removed from a group through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_promoted', version: 1, sources: ['baileys'],
+    description: 'Participants were promoted to group admin through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.participant_demoted', version: 1, sources: ['baileys'],
+    description: 'Participants were demoted from group admin through the group-admin surface. Counts only — roster JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.settings_changed', version: 1, sources: ['baileys'],
+    description: 'Group subject, description, picture, or settings changed through the group-admin surface. Field names only.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['announce'], actor: 'owner' },
+  },
+  {
+    name: 'group.left', version: 1, sources: ['baileys'],
+    description: 'This number left a WhatsApp group through the group-admin surface after owner confirmation.',
+    fields: [
+      chat,
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', actor: 'owner' },
+  },
+  {
+    name: 'group.join_request_received', version: 1, sources: ['baileys'],
+    description: 'New pending join requests entered a group approval queue (poll or Baileys join-request event). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'newCount', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number', required: true },
+    ],
+    sample: { chatId: '120363000000000001@g.us', newCount: 1, pendingCount: 3 },
+  },
+  {
+    name: 'group.join_request_approved', version: 1, sources: ['baileys'],
+    description: 'Pending join requests were approved through the group-admin queue, manually by the owner or by an owner-configured auto-policy (actor policy). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external', 'policy'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 2, succeeded: 2, failed: 0, pendingCount: 1, actor: 'owner' },
+  },
+  {
+    name: 'group.join_request_rejected', version: 1, sources: ['baileys'],
+    description: 'Pending join requests were rejected through the group-admin queue, manually by the owner or by an owner-configured auto-policy (actor policy). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external', 'policy'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, pendingCount: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.join_policy_changed', version: 1, sources: ['baileys'],
+    description: 'A group join-request auto-policy was saved by the owner. Changed field names and the new policy revision only — allowlist and denylist JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'revision', type: 'number', required: true },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['enabled', 'allowlist'], revision: 3 },
+  },
+  {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
     description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
     fields: [
@@ -322,6 +476,83 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', taskKey: 'command:ceo:1', cause: 'contract_overdue', nudgeCount: 0, criticality: 'high', revision: 2 },
   },
+  {
+    name: 'flywheel.verdict_recorded', version: 1, sources: ['crm'],
+    description: 'The live flywheel judge recorded a verdict on a completed turn (#458). Metadata only: dimension and verdict, never customer text.',
+    fields: [
+      { name: 'verdictId', type: 'string', required: true },
+      { name: 'dimension', type: 'string', required: true, values: ['memory_hygiene', 'grounding', 'tone', 'claim_safety', 'handoff_quality'] },
+      { name: 'verdict', type: 'string', required: true, values: ['yes', 'no', 'unknown'] },
+    ],
+    sample: { verdictId: 'verdict-sample', dimension: 'grounding', verdict: 'no' },
+  },
+  {
+    name: 'flywheel.proposal_created', version: 1, sources: ['crm'],
+    description: 'The flywheel distiller created a scoped improvement proposal from judged failures (#458). Proposals never apply themselves; slice 2 is human-gated.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.proposal_reviewed', version: 1, sources: ['crm'],
+    description: 'The owner reviewed a flywheel proposal in the Evolution panel (#458): marked reviewed or rejected.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'state', type: 'string', required: true, values: ['reviewed', 'rejected'] },
+    ],
+    sample: { proposalId: 'proposal-sample', state: 'reviewed' },
+  },
+  {
+    name: 'flywheel.proposal_applied', version: 1, sources: ['crm'],
+    description: 'The owner approved a flywheel proposal into a live surface (#458 slice 2): a new prompt version, a workbook rule, a brand-knowledge entry, or a router tier preference. Metadata only, never customer text.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'mechanism', type: 'string', required: true, values: ['prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'] },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', mechanism: 'prompt_version', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.lesson_reverted', version: 1, sources: ['crm'],
+    description: 'The owner reverted an applied flywheel lesson (#458 slice 2): prompt pointer moved back, workbook rule removed, knowledge source retired, or router tier preference deactivated.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'mechanism', type: 'string', required: true, values: ['prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'] },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', mechanism: 'workbook_rule' },
+  },
+  {
+    name: 'flywheel.lesson_regression_flagged', version: 1, sources: ['crm'],
+    description: 'The flywheel judge flagged an applied lesson whose failure-class rate worsened after apply (#458 slice 2). Flag only: rollback stays the owner decision.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.handoff_recorded', version: 1, sources: ['crm'],
+    description: 'A turn handed the conversation to a human and the flywheel recorded it for handoff-quality judging (#458 slice 3). Metadata only: the handoff reason, never customer text.',
+    fields: [
+      { name: 'reason', type: 'string', required: true },
+    ],
+    sample: { reason: 'sentiment_handoff' },
+  },
+  {
+    name: 'flywheel.handoff_resolved', version: 1, sources: ['crm'],
+    description: 'A recorded handoff resolved from later chat activity (#458 slice 3): the human replied or the agent resumed.',
+    fields: [
+      { name: 'handoffId', type: 'string', required: true },
+      { name: 'outcome', type: 'string', required: true, values: ['human_replied', 'agent_resumed', 'abandoned'] },
+      { name: 'reason', type: 'string', required: true },
+    ],
+    sample: { handoffId: 'handoff-sample', outcome: 'human_replied', reason: 'sentiment_handoff' },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];
@@ -357,7 +588,7 @@ export function catalogSampleData(name: CatalogEventName): Record<string, unknow
   return { ...catalogEntry(name).sample };
 }
 
-const SECRET_KEY = /token|secret|passw|authorization|api[-_]?key|qrdataurl|pairingcode|appsecret|credential/i;
+const SECRET_KEY = /token|secret|passw|authorization|api[-_]?key|qrdataurl|pairingcode|appsecret|credential|invite[-_]?code/i;
 
 function sanitizeValue(value: unknown, depth: number): unknown {
   if (depth > 4) return undefined;
@@ -533,6 +764,33 @@ export function mapMessageDeleted(input: {
     data: {
       chatId: input.chatId, messageId: input.messageId, deletedAt: input.deletedAt,
       ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
+// --- Media mappers (#584 voice/file sends) --------------------------------
+
+/** Accepted media send → message.sent with metadata-only media fields. */
+export function mapMediaMessageSent(input: {
+  chatId: string;
+  messageId?: string;
+  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mimetype: string;
+  sizeBytes: number;
+  durationSeconds?: number;
+  waveformPresent: boolean;
+}): CatalogEmission {
+  return {
+    event: 'message.sent',
+    data: {
+      chatId: input.chatId,
+      status: 'sent',
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      mediaKind: input.mediaKind,
+      mimetype: input.mimetype,
+      sizeBytes: input.sizeBytes,
+      ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+      waveformPresent: input.waveformPresent,
     },
   };
 }
@@ -807,6 +1065,191 @@ export function mapMetaTemplateEvent(event: MetaTemplateLike, normalizedStatus?:
       ...(event.providerStatus ? { providerStatus: event.providerStatus } : {}),
       ...(normalizedStatus ? { status: normalizedStatus } : {}),
       ...(event.providerTemplateId ? { providerTemplateId: event.providerTemplateId } : {}),
+    },
+  };
+}
+
+export interface GroupMetadataChangedLike {
+  groupId: string;
+  changedFields: readonly string[];
+  subject?: string;
+  participantCount?: number;
+  selfRole?: string;
+}
+
+/** #501: group drift carries field names and counts only — never roster JIDs or the invite code. */
+export function mapGroupMetadataChanged(input: GroupMetadataChangedLike): CatalogEmission {
+  return {
+    event: 'group.metadata_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: [...input.changedFields],
+      ...(input.subject !== undefined ? { subject: input.subject } : {}),
+      ...(input.participantCount !== undefined ? { participantCount: input.participantCount } : {}),
+      ...(input.selfRole !== undefined ? { selfRole: input.selfRole } : {}),
+    },
+  };
+}
+
+export interface GroupInviteRevokedLike {
+  groupId: string;
+  inviteGeneration: number;
+  actor: 'owner' | 'external';
+}
+
+/** #501: a rotation announces the generation, never the code that died or replaced it. */
+export function mapGroupInviteRevoked(input: GroupInviteRevokedLike): CatalogEmission {
+  return {
+    event: 'group.invite_revoked',
+    data: {
+      chatId: input.groupId,
+      inviteGeneration: input.inviteGeneration,
+      actor: input.actor,
+    },
+  };
+}
+
+export interface GroupCreatedLike {
+  groupId: string;
+  subject?: string;
+  participantCount?: number;
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 2: creation announces subject and roster size, never the invite code. */
+export function mapGroupCreated(input: GroupCreatedLike): CatalogEmission {
+  return {
+    event: 'group.created',
+    data: {
+      chatId: input.groupId,
+      ...(input.subject !== undefined ? { subject: input.subject } : {}),
+      ...(input.participantCount !== undefined ? { participantCount: input.participantCount } : {}),
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupParticipantsChangedLike {
+  groupId: string;
+  action: 'add' | 'remove' | 'promote' | 'demote';
+  requested: number;
+  succeeded: number;
+  failed: number;
+  actor?: 'owner' | 'external';
+}
+
+const PARTICIPANT_EVENTS = {
+  add: 'group.participant_added',
+  remove: 'group.participant_removed',
+  promote: 'group.participant_promoted',
+  demote: 'group.participant_demoted',
+} as const;
+
+/** #501 slice 2: participant mutations announce counts only — JIDs stay in the audit store. */
+export function mapGroupParticipantsChanged(input: GroupParticipantsChangedLike): CatalogEmission {
+  return {
+    event: PARTICIPANT_EVENTS[input.action],
+    data: {
+      chatId: input.groupId,
+      requested: input.requested,
+      succeeded: input.succeeded,
+      failed: input.failed,
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupSettingsChangedLike {
+  groupId: string;
+  changedFields: readonly string[];
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 2: settings changes announce field names only. */
+export function mapGroupSettingsChanged(input: GroupSettingsChangedLike): CatalogEmission {
+  return {
+    event: 'group.settings_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: [...input.changedFields],
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupLeftLike {
+  groupId: string;
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 2: leaving is announced once the transport confirms it. */
+export function mapGroupLeft(input: GroupLeftLike): CatalogEmission {
+  return {
+    event: 'group.left',
+    data: {
+      chatId: input.groupId,
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupJoinRequestReceivedLike {
+  groupId: string;
+  newCount: number;
+  pendingCount: number;
+}
+
+/** #501 slice 3: queue arrivals announce counts only — requester JIDs stay in the queue store. */
+export function mapGroupJoinRequestReceived(input: GroupJoinRequestReceivedLike): CatalogEmission {
+  return {
+    event: 'group.join_request_received',
+    data: {
+      chatId: input.groupId,
+      newCount: input.newCount,
+      pendingCount: input.pendingCount,
+    },
+  };
+}
+
+export interface GroupJoinRequestDecidedLike {
+  groupId: string;
+  action: 'approve' | 'reject';
+  requested: number;
+  succeeded: number;
+  failed: number;
+  pendingCount?: number;
+  actor?: 'owner' | 'external' | 'policy';
+}
+
+/** #501 slice 3: decisions announce counts only, like participant mutations. */
+export function mapGroupJoinRequestDecided(input: GroupJoinRequestDecidedLike): CatalogEmission {
+  return {
+    event: input.action === 'approve' ? 'group.join_request_approved' : 'group.join_request_rejected',
+    data: {
+      chatId: input.groupId,
+      requested: input.requested,
+      succeeded: input.succeeded,
+      failed: input.failed,
+      ...(input.pendingCount !== undefined ? { pendingCount: input.pendingCount } : {}),
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupJoinPolicyChangedLike {
+  groupId: string;
+  changedFields: string[];
+  revision: number;
+}
+
+/** #501 slice 4: policy saves announce field names + revision only — list JIDs stay in the policy store. */
+export function mapGroupJoinPolicyChanged(input: GroupJoinPolicyChangedLike): CatalogEmission {
+  return {
+    event: 'group.join_policy_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: input.changedFields,
+      revision: input.revision,
     },
   };
 }

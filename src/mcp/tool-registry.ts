@@ -10,6 +10,8 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import type { MemoryStore } from '../domain/memory-store';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { ReflectionWorker } from '../agent/reflection-worker';
+import type { FlywheelApplyService } from '../flywheel/apply';
+import type { FlywheelStore } from '../flywheel/flywheel-store';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { JepaWorldModel } from '../ai/jepa-world-model';
@@ -19,11 +21,12 @@ import type { DiagnosticsCore } from '../observability/diagnostics-core';
 import type { AiTrafficRadar } from '../server/ai-traffic-radar';
 import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import type { GroupAdminService } from '../agent/group-admin-service';
 import type { McpClientManager } from './client-manager';
 import { isRecord } from './records';
 
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
-  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote'>>;
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'sendRichMedia' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite' | 'selfJids' | 'createGroup' | 'updateGroupParticipants' | 'updateGroupSubject' | 'updateGroupDescription' | 'updateGroupPicture' | 'setGroupAnnouncement' | 'setGroupLocked' | 'setGroupMemberAddMode' | 'setGroupJoinApprovalMode' | 'setGroupEphemeral' | 'leaveGroup' | 'listGroupJoinRequests' | 'updateGroupJoinRequests'>>;
 
 /** #246: what tools see of the transport. Sends go through ctx.getDelivery() and the send ledger. */
 export type McpToolConnection = Pick<WhatsAppSocketClient, 'getState'>
@@ -43,11 +46,18 @@ export interface McpToolContext {
   trafficRadar?: AiTrafficRadar;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
+  /** #458: live flywheel judge state for the Evolution gaps read tool. */
+  flywheelStore?: FlywheelStore;
+  flywheelBrandId?: string;
+  /** #458 slice 2: owner-gated apply service for the flywheel apply/revert tools. */
+  flywheelApply?: FlywheelApplyService;
   reflectionEngine?: ReflectionEngine;
   rsiLedger?: RsiLedger;
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
   broadcastOrchestrator?: BroadcastOrchestrator;
+  /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
+  groupAdmin?: GroupAdminService;
   ceoSettings?: CeoExecutiveSettingsStore;
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;

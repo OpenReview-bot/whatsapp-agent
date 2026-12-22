@@ -23,6 +23,8 @@ export interface RunInboundAutomationsParams {
   selection?: InteractiveSelection;
   /** #418: sends a validated interactive prompt (Meta buttons/list or text fallback). */
   sendInteractive?: (chatId: string, payload: InteractivePayload) => Promise<unknown>;
+  /** #458 slice 3: stage-transition producer for the flywheel. Best-effort. */
+  onStageTransition?: (input: { chatId: string; fromStage?: string; toStage: string; source: string; at: number }) => void;
 }
 
 export interface InboundAutomationExecutionResult {
@@ -126,9 +128,19 @@ export async function runInboundAutomations(
               commitments: [],
               updatedAt: Date.now(),
             };
+        const previousStage = dossier?.stage;
         memoryStore.saveDossier(next);
         dossier = next;
         result.updatedStage = action.stage;
+        if (previousStage !== action.stage) {
+          try {
+            params.onStageTransition?.({
+              chatId,
+              ...(previousStage ? { fromStage: previousStage } : {}),
+              toStage: action.stage, source: 'automation', at: Date.now(),
+            });
+          } catch { /* flywheel recording never blocks automations */ }
+        }
       } else if (action.type === 'set_agent_mode') {
         memoryStore.setChatMode(chatId, action.mode);
       } else if (action.type === 'send_text' && sendText) {

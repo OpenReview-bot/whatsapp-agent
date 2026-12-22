@@ -46,6 +46,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_add_brand_source': { tier: 'mutate' },
   'whatsapp_add_learning_rule': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_apply_catalog_feed': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_apply_flywheel_proposal': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_approve_draft': { tier: 'mutate' },
   'whatsapp_assign_conversation': { tier: 'mutate' },
   'whatsapp_audit_key_transparency': { tier: 'read' },
@@ -99,7 +100,11 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_conversation_metrics': { tier: 'read' },
   'whatsapp_get_crm_overview': { tier: 'read' },
   'whatsapp_get_current_time': { tier: 'read' },
+  'whatsapp_get_draft_calibration': { tier: 'read' },
   'whatsapp_get_fast_decision_tasks': { tier: 'read' },
+  'whatsapp_get_flywheel_gaps': { tier: 'read' },
+  'whatsapp_get_flywheel_routes': { tier: 'read' },
+  'whatsapp_get_grounding_trace': { tier: 'read' },
   'whatsapp_get_learning_state': { tier: 'read' },
   'whatsapp_get_memory_graph': { tier: 'read' },
   'whatsapp_get_messages': { tier: 'read' },
@@ -113,10 +118,27 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_runtime_capabilities': { tier: 'read' },
   'whatsapp_get_sales_config': { tier: 'read' },
   'whatsapp_get_sales_pipeline': { tier: 'read' },
+  'whatsapp_get_shadow_calibration': { tier: 'read' },
   'whatsapp_get_status': { tier: 'read' },
   'whatsapp_get_usage_summary': { tier: 'read' },
   'whatsapp_get_webhook_deliveries': { tier: 'read' },
   'whatsapp_get_workspace_stats': { tier: 'read' },
+  'whatsapp_group_audit': { tier: 'read' },
+  'whatsapp_group_create': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_invite_get': { tier: 'read' },
+  'whatsapp_group_invite_revoke': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_invite_send': { tier: 'exfil' },
+  'whatsapp_group_join_policy_get': { tier: 'read' },
+  'whatsapp_group_join_policy_update': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_join_request_decide': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_join_requests': { tier: 'read' },
+  'whatsapp_group_leave': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_metadata': { tier: 'read' },
+  'whatsapp_group_participants_update': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_update_description': { tier: 'mutate' },
+  'whatsapp_group_update_picture': { tier: 'mutate' },
+  'whatsapp_group_update_settings': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_update_subject': { tier: 'mutate' },
   'whatsapp_inbound_archive_requeue': { tier: 'mutate' },
   'whatsapp_inbound_archive_status': { tier: 'read' },
   'whatsapp_inbound_job_requeue': { tier: 'mutate' },
@@ -164,15 +186,18 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_resume_outbound': { tier: 'mutate' },
   'whatsapp_resume_webhook': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_retrieve_brand_knowledge': { tier: 'read' },
+  'whatsapp_revert_flywheel_lesson': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_retry_send_intent': { tier: 'mutate' },
   'whatsapp_rollback_rsi_generation': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_run_agent_plan': { tier: 'exfil' },
   'whatsapp_search_chat_memory': { tier: 'read' },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
+  'whatsapp_send_file': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
+  'whatsapp_send_voice_note': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
   'whatsapp_set_chat_mode': { tier: 'mutate' },
   'whatsapp_set_chat_style': { tier: 'mutate' },
@@ -280,12 +305,17 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_message',
   'whatsapp_send_interactive',
   'whatsapp_chat_initiate',
-  'whatsapp_send_poll'
+  'whatsapp_send_poll',
+  'whatsapp_send_file',
+  'whatsapp_send_voice_note',
+  'whatsapp_group_invite_send'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
   const parts: string[] = [];
   if (typeof args.text === 'string') parts.push(args.text);
+  if (typeof args.caption === 'string') parts.push(args.caption);
+  if (typeof args.message === 'string') parts.push(args.message);
   if (isRecord(args.interactive)) {
     if (typeof args.interactive.body === 'string') parts.push(args.interactive.body);
     if (Array.isArray(args.interactive.buttons)) {

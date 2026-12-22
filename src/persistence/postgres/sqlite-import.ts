@@ -32,7 +32,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
   table('main', 'drafts',
-    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
+    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at','intent','gate_json'], ['id'], true),
   table('main', 'contact_memories',
     ['id','brand_id','jid','content','created_at'], ['id']),
   table('main', 'webhook_archive',
@@ -81,7 +81,40 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #501 slice 1: group snapshots and the invite audit migrate with the main
+  // store so the invite generation fence survives the cutover.
+  table('main', 'group_metadata',
+    ['group_id','subject','description','owner_jid','announce','restrict','member_add_mode',
+      'join_approval_mode','ephemeral_duration','participant_count','participants_json','self_role',
+      'invite_code','invite_generation','invite_updated_at','fetched_at','updated_at'], ['group_id'], true),
+  table('main', 'group_invite_audit',
+    ['id','group_id','action','outcome','target_chat_id','intent_id','created_at'], ['id'], true),
+  // #501 slice 2: mutation audit and pending confirmations migrate too, so
+  // the audit trail and an in-flight owner confirmation survive the cutover.
+  table('main', 'group_admin_audit',
+    ['id','group_id','action','outcome','targets_json','detail','created_at'], ['id'], true),
+  table('main', 'group_action_approvals',
+    ['token_hash','group_id','action','payload_digest','payload_json','created_at','expires_at','consumed_at'], ['token_hash'], true),
+  // #501 slice 3: the join-request queue migrates too, so pending requests,
+  // generations, and decision claims survive the cutover.
+  table('main', 'group_join_requests',
+    ['group_id','participant_jid','participant_lid','method','status','source','generation',
+      'requested_at','first_seen_at','last_seen_at','decided_at','decision_action','decided_by','last_error',
+      'claim_action','claim_generation','claimed_at'], ['group_id','participant_jid'], true),
+  // #501 slice 4: auto-policies migrate too, so an enabled policy (and its
+  // revision) keeps governing the queue after the cutover.
+  table('main', 'group_join_policies',
+    ['group_id','enabled','auto_approve','auto_reject_denylist','approve_allowlist_json',
+      'reject_denylist_json','approve_methods_json','max_auto_decisions_per_hour',
+      'auto_approve_delay_ms','revision','updated_at','updated_by'], ['group_id'], true),
+  // #297: draft outcome labels migrate with the main store so gate calibration
+  // history survives the cutover. The SQLite rows already carry brand_id.
+  table('main', 'draft_outcomes',
+    ['id','dedupe_key','decision_key','draft_id','brand_id','chat_id','inbound_message_id','kind','intent',
+      'model_confidence','gate_action','gate_reason','matched_rule_id','min_confidence','agent_mode',
+      'features_json','outcome','edit_ratio','send_intent_id','native_message_id','reply_latency_ms',
+      'source','decided_at','created_at'], ['id'])
 ];
 
 export interface ImportManifest {
@@ -136,6 +169,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
+  draft_outcomes: ['model_confidence','min_confidence','edit_ratio','reply_latency_ms','decided_at','created_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -151,7 +185,13 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
   transport_recycle_attempts: ['attempted_at'],
-  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at']
+  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at'],
+  group_metadata: ['announce','restrict','member_add_mode','join_approval_mode','ephemeral_duration','participant_count','invite_generation','invite_updated_at','fetched_at','updated_at'],
+  group_invite_audit: ['id','created_at'],
+  group_admin_audit: ['id','created_at'],
+  group_action_approvals: ['created_at','expires_at','consumed_at'],
+  group_join_requests: ['generation','requested_at','first_seen_at','last_seen_at','decided_at','claim_generation','claimed_at'],
+  group_join_policies: ['enabled','auto_reject_denylist','max_auto_decisions_per_hour','auto_approve_delay_ms','revision','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -190,6 +230,11 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
+  if ((spec.table === 'group_metadata' || spec.table === 'group_invite_audit') && existing.size === 0 && isPreGroupAdminSource(db)) return;
+  if ((spec.table === 'group_admin_audit' || spec.table === 'group_action_approvals') && existing.size === 0 && isPreGroupAdminActionsSource(db)) return;
+  if (spec.table === 'group_join_requests' && existing.size === 0 && isPreGroupJoinRequestsSource(db)) return;
+  if (spec.table === 'group_join_policies' && existing.size === 0 && isPreGroupJoinPoliciesSource(db)) return;
+  if (spec.table === 'draft_outcomes' && existing.size === 0 && isPreDraftOutcomeSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -250,6 +295,49 @@ function isPreEditDeleteSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 9;
 }
+function isPreGroupAdminSource(db: Database): boolean {
+  // A source the #501 app never opened has neither the tables nor their
+  // schema version record; a recorded groups.admin version without the
+  // tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+function isPreGroupAdminActionsSource(db: Database): boolean {
+  // A slice-1 source recorded groups.admin v1 but never opened the slice-2
+  // tables; a recorded v2 without the tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin' AND version >= 2").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+function isPreGroupJoinRequestsSource(db: Database): boolean {
+  // A slice-1/2 source recorded groups.admin below v3 but never opened the
+  // slice-3 queue table; a recorded v3 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin' AND version >= 3").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+function isPreGroupJoinPoliciesSource(db: Database): boolean {
+  // A slice-1/2/3 source recorded groups.admin below v4 but never opened the
+  // slice-4 policy table; a recorded v4 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin' AND version >= 4").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+function isPreDraftOutcomeSource(db: Database): boolean {
+  // A source the #297 app never opened records memory.core below version 12
+  // (or has no version record at all); version 12 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 12;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -271,6 +359,11 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
+    if ((expected === 'group_metadata' || expected === 'group_invite_audit') && !found.has(expected) && isPreGroupAdminSource(db)) continue;
+    if ((expected === 'group_admin_audit' || expected === 'group_action_approvals') && !found.has(expected) && isPreGroupAdminActionsSource(db)) continue;
+    if (expected === 'group_join_requests' && !found.has(expected) && isPreGroupJoinRequestsSource(db)) continue;
+    if (expected === 'group_join_policies' && !found.has(expected) && isPreGroupJoinPoliciesSource(db)) continue;
+    if (expected === 'draft_outcomes' && !found.has(expected) && isPreDraftOutcomeSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
@@ -353,7 +446,7 @@ async function targetDigest(tx: PgTransaction, spec: TableSpec): Promise<{count:
   const keys = [...(spec.addLegacyBrand ? ['brand_id'] : []), ...spec.primaryKey];
   // SQLite default BINARY comparison follows UTF-8 byte order; PostgreSQL's
   // "C" collation keeps the same ordering for deterministic fingerprints.
-  const order = keys.map(key => key === 'id' && (spec.table === 'knowledge_chunks' || spec.table === 'transport_health')
+  const order = keys.map(key => NUMERIC_COLUMNS[spec.table]?.includes(key)
     ? quoted(key) : `${quoted(key)} COLLATE "C"`).join(', ');
   const hash = createHash('sha256');
   let count = 0;

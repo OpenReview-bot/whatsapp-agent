@@ -21,6 +21,64 @@ export const chatsExtendedTools: McpToolDefinition[] = [
     }),
   },
   {
+    name: 'whatsapp_get_draft_calibration',
+    description: 'Draft-outcome calibration report (#297): per-intent accuracy by model-confidence bucket, auto-send coverage, estimated error at a threshold, and which intents have enough decided drafts to calibrate. Read-only shadow data; the gate itself is unchanged.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        intent: { type: 'string', description: 'Optional intent to limit the report to' },
+        threshold: { type: 'number', description: 'Confidence threshold for the error estimate (0-1, default 0.75)' },
+        since: { type: 'number', description: 'Only decisions at or after this epoch-ms time' },
+        until: { type: 'number', description: 'Only decisions at or before this epoch-ms time' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const threshold = optionalNumber(args.threshold, 'threshold') ?? 0.75;
+      if (threshold < 0 || threshold > 1) throw new Error('threshold must be between 0 and 1');
+      const intent = optionalString(args.intent, 'intent');
+      if (intent !== undefined && intent.length > 64) throw new Error('intent is too long');
+      return ctx.memoryStore.getDraftCalibration({
+        intent,
+        threshold,
+        since: optionalNumber(args.since, 'since'),
+        until: optionalNumber(args.until, 'until'),
+      });
+    },
+  },
+  {
+    name: 'whatsapp_get_shadow_calibration',
+    description: 'Shadow calibrator evaluation (#297): the would-be calibrated autopilot threshold per intent and pooled — lowest candidate whose Wilson error upper bound meets the target error rate with at least 50 decided drafts above it — with projected auto-send coverage and error deltas against the current threshold on recorded data. Shadow only: the report carries applied:false and never changes gate behavior; activation awaits the #297 decision brief.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        intent: { type: 'string', description: 'Optional intent to limit the report to' },
+        targetErrorRate: { type: 'number', description: 'Target edited-or-rejected rate for auto-sent replies (above 0, at most 0.5, default 0.05)' },
+        currentThreshold: { type: 'number', description: 'Live gate threshold the candidate is compared against (0-1, default 0.75)' },
+        since: { type: 'number', description: 'Only decisions at or after this epoch-ms time' },
+        until: { type: 'number', description: 'Only decisions at or before this epoch-ms time' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const targetErrorRate = optionalNumber(args.targetErrorRate, 'targetErrorRate') ?? 0.05;
+      if (targetErrorRate <= 0 || targetErrorRate > 0.5) throw new Error('targetErrorRate must be above 0 and at most 0.5');
+      const currentThreshold = optionalNumber(args.currentThreshold, 'currentThreshold') ?? 0.75;
+      if (currentThreshold < 0 || currentThreshold > 1) throw new Error('currentThreshold must be between 0 and 1');
+      const intent = optionalString(args.intent, 'intent');
+      if (intent !== undefined && intent.length > 64) throw new Error('intent is too long');
+      return ctx.memoryStore.getDraftShadowCalibration({
+        intent,
+        targetErrorRate,
+        currentThreshold,
+        since: optionalNumber(args.since, 'since'),
+        until: optionalNumber(args.until, 'until'),
+      });
+    },
+  },
+  {
     name: 'whatsapp_reject_draft',
     description: 'Reject a pending AI draft and record moderation feedback for continuous learning.',
     readOnly: false,

@@ -2,7 +2,8 @@ import { isRecord } from './response-validation';
 import type { ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
-import { buildGcloudEnv, buildSpawnEnv } from '../spawn-env';
+import { buildGcloudEnv } from '../spawn-env';
+import { sharedAudioPrep } from '../media/audio-prep';
 
 export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): VoiceProfile | string | undefined {
   const active = persona.voiceProfiles?.filter(profile => profile.enabled) ?? [];
@@ -139,27 +140,13 @@ export class VoiceSynthesizer {
   }
 
   /**
-   * Transcodes a WAV buffer into OGG Opus format using ffmpeg for WhatsApp Voice Notes (PTT)
+   * Transcodes a WAV buffer into OGG Opus for WhatsApp Voice Notes (PTT)
+   * through the shared audio-prep service (#584), so synthesis and
+   * media-backed voice sends ride one bounded ffmpeg pipe.
    */
   private async transcodeWavToOpus(wavBuffer: Buffer): Promise<Buffer> {
     try {
-      const ffmpeg = Bun.spawn(
-        ['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-f', 'ogg', 'pipe:1'],
-        {
-          stdin: wavBuffer,
-          stdout: 'pipe',
-          stderr: 'ignore',
-          env: buildSpawnEnv(process.env)
-        }
-      );
-
-      const arrayBuf = await new Response(ffmpeg.stdout).arrayBuffer();
-      const exitCode = await ffmpeg.exited;
-
-      if (exitCode === 0 && arrayBuf.byteLength > 0) {
-        return Buffer.from(arrayBuf);
-      }
-      throw new Error(`ffmpeg transcoding failed with exit code ${exitCode}`);
+      return await sharedAudioPrep.transcodeToOpus(wavBuffer);
     } catch (err: unknown) {
       logEvent('warn', 'voice_transcode_failed', { error: describeErrorDetail(err) });
       throw err;

@@ -80,6 +80,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'draft-outcomes',
+    category: 'store',
+    ownerPaths: ['src/domain/draft-outcomes.ts'],
+    scopeKey: 'Append-only outcome rows carry brand_id and chat_id; calibration and summary reads filter by brand_id.',
+    migrationRisk: 'medium',
+    migrationNote: 'Brand is not account: two accounts under one brand would pool calibration data. Needs an account key on outcome rows or a schema-per-account decision (#205).',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'postgres-store',
     category: 'store',
     ownerPaths: ['src/persistence/postgres/learning-store.ts', 'src/persistence/postgres/migrate.ts', 'src/persistence/postgres/runtime-selection.ts', 'src/persistence/postgres/sqlite-import.ts', 'src/persistence/postgres/action-journal.ts'],
@@ -250,6 +260,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: 'tests/reflection-isolation.test.ts :: a foreign chatId in customerInsights never writes another customer profile, while valid same-chat facts still land',
   },
   {
+    id: 'flywheel',
+    category: 'store',
+    ownerPaths: ['src/flywheel/flywheel-store.ts', 'src/flywheel/worker.ts', 'src/flywheel/apply.ts'],
+    scopeKey: 'brand_id on flywheel verdicts, proposals, lessons, lesson audit, route records, turn events, grounding traces, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.',
+    migrationRisk: 'medium',
+    migrationNote: 'Brand keying is complete in the store, but proposals, lessons, apply actions, and judge budgets must bind to the owning account before two accounts share a brand.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'proactive-workers',
     category: 'worker',
     ownerPaths: ['src/agent/proactive-coordinator.ts', 'src/agent/proactive-intelligence-store.ts', 'src/agent/follow-ups.ts', 'src/agent/conversation-initiator.ts', 'src/agent/inbound-planner.ts'],
@@ -333,6 +353,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'media-store',
+    category: 'store',
+    ownerPaths: ['src/media/media-store.ts'],
+    scopeKey: 'Allowlisted media roots are process configuration (data-dir outbox plus WHATSAPP_MEDIA_ROOTS); refs carry no brand or account component.',
+    migrationRisk: 'medium',
+    migrationNote: 'Multiplexing needs per-account media roots or an account stamp on admission, so one account cannot send files admitted under another; the hash-proved descriptor already binds bytes to the send intent.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'auxiliary-stores',
     category: 'store',
     ownerPaths: [
@@ -357,5 +387,15 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     migrationNote: 'Drill directories are disposable and never join a live runtime; multiplexing is unaffected because drills open no operator store.',
     proof: 'proven',
     negativeTest: 'tests/install-drills.test.ts :: clean-install drill refuses a directory that already holds data',
+  },
+  {
+    id: 'group-store',
+    category: 'store',
+    ownerPaths: ['src/domain/group-store.ts'],
+    scopeKey: 'Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.',
+    migrationRisk: 'medium',
+    migrationNote: 'Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.',
+    proof: 'partial',
+    negativeTest: null,
   },
 ];

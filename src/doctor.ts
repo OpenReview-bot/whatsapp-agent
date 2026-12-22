@@ -64,6 +64,18 @@ export interface DoctorProbes {
     total: number;
     nonSendable: Array<{ name: string; language: string; status: string }>;
   } | undefined;
+  /** #297: recorded draft-outcome tally; undefined when storage is unavailable. */
+  draftOutcomes?: () => {
+    decisions: number;
+    decided: number;
+    pending: number;
+    acceptanceRate: number | null;
+    calibrationReadyIntents: number;
+    /** #297 slice 1c: shadow-calibration candidate tally at the readout target. */
+    shadowCandidateIntents?: number;
+    shadowGlobalCandidate?: number | null;
+    shadowTargetErrorRate?: number;
+  } | undefined;
 }
 
 /** #452: the size facts the doctor's retention warning is computed from. */
@@ -387,6 +399,35 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'crm-webhook-alerts', section: 'live', level: 'warn', label: 'CRM webhook alerts could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    // #297: the calibration tally — how much owner-labeled outcome data the
+    // autopilot gate has accumulated, and whether any intent can calibrate yet.
+    if (probes.draftOutcomes) {
+      try {
+        const outcomes = probes.draftOutcomes();
+        if (outcomes) {
+          const acceptance = outcomes.acceptanceRate === null ? 'no decided drafts yet' : `${Math.round(outcomes.acceptanceRate * 100)}% accepted as-is`;
+          const readiness = outcomes.calibrationReadyIntents > 0
+            ? `${outcomes.calibrationReadyIntents} intent(s) reached the 50-outcome calibration sample.`
+            : 'No intent has reached the 50-outcome calibration sample yet.';
+          // #297 slice 1c: the shadow calibrator's would-be thresholds are
+          // evidence for the brief picks; the line names them as shadow-only.
+          const shadowTarget = outcomes.shadowTargetErrorRate === undefined ? '' : `${Math.round(outcomes.shadowTargetErrorRate * 100)}%`;
+          const shadow = outcomes.shadowCandidateIntents === undefined
+            ? ''
+            : outcomes.shadowCandidateIntents > 0
+              ? ` Shadow calibration: ${outcomes.shadowCandidateIntents} intent(s) have a candidate threshold at the ${shadowTarget} error target${typeof outcomes.shadowGlobalCandidate === 'number' ? ` (global candidate ${outcomes.shadowGlobalCandidate.toFixed(2)})` : ''} — shadow only, gate unchanged. See GET /api/drafts/calibration/shadow.`
+              : ` Shadow calibration: no intent has a candidate threshold at the ${shadowTarget} error target yet — shadow only, gate unchanged. See GET /api/drafts/calibration/shadow.`;
+          add({
+            id: 'draft-outcomes', section: 'live', level: 'pass',
+            label: `Draft outcomes: ${outcomes.decisions} decision(s), ${outcomes.decided} decided, ${outcomes.pending} pending (${acceptance})`,
+            detail: `${readiness} See GET /api/drafts/calibration.${shadow}`
+          });
+        }
+      } catch (err) {
+        add({ id: 'draft-outcomes', section: 'live', level: 'warn', label: 'Draft outcomes could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
 

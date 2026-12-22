@@ -1,6 +1,20 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile, CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinPolicyDto, GroupJoinPolicyUpdateDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, FlywheelTraceView } from './types';
+
+/** #501 slice 2: a group mutation either executed or waits on owner confirmation. */
+export interface GroupMutationResult {
+  group?: GroupMetadataDto;
+  refreshed?: boolean;
+  changedFields?: string[];
+  results?: GroupParticipantOutcomeDto[];
+  added?: string[];
+  refused?: Array<{ jid: string; reason: string }>;
+  left?: boolean;
+  confirmationRequired?: boolean;
+  confirmationToken?: string;
+  expiresAt?: number;
+  summary?: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
+}
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -55,6 +69,126 @@ export interface FastDecisionCardDto {
   costMicroUsd30d: number;
   breaker: { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number };
   lastObservationAt: number | null;
+}
+
+/** #297: one accuracy-by-confidence bucket of the calibration report. */
+export interface DraftCalibrationBucketDto {
+  min: number;
+  max: number;
+  decided: number;
+  acceptedAsIs: number;
+  acceptedEdited: number;
+  rejected: number;
+  acceptanceRate: number | null;
+  wilsonLowerBound: number;
+}
+
+/** #297: per-intent calibration evidence (shadow mode; never feeds the gate). */
+export interface DraftCalibrationIntentDto {
+  intent: string;
+  decisions: number;
+  drafted: number;
+  autoSent: number;
+  coverage: number | null;
+  decided: number;
+  acceptedAsIs: number;
+  acceptedEdited: number;
+  rejected: number;
+  expired: number;
+  pending: number;
+  acceptanceRate: number | null;
+  wilsonLowerBound: number;
+  estimatedErrorAtThreshold: { decided: number; errors: number; rate: number | null };
+  calibrationReady: boolean;
+  customerReplyRate: number | null;
+  buckets: DraftCalibrationBucketDto[];
+}
+
+/** #297: GET /api/drafts/calibration response. */
+export interface DraftCalibrationReportDto {
+  generatedAt: number;
+  brandId: string;
+  since: number;
+  until: number;
+  threshold: number;
+  minSample: number;
+  totals: {
+    decisions: number;
+    drafted: number;
+    autoSent: number;
+    decided: number;
+    pending: number;
+    superseded: number;
+    acceptedAsIs: number;
+    acceptedEdited: number;
+    rejected: number;
+    expired: number;
+    toolDrafts: number;
+    deterministic: number;
+    customerOutcomesRecorded: number;
+    customerReplied: number;
+  };
+  coverage: number | null;
+  acceptanceRate: number | null;
+  estimatedErrorAtThreshold: { decided: number; errors: number; rate: number | null };
+  buckets: DraftCalibrationBucketDto[];
+  intents: DraftCalibrationIntentDto[];
+}
+
+export interface ShadowCandidateDto {
+  threshold: number;
+  sample: number;
+  errors: number;
+  errorRate: number | null;
+  errorUpperBound: number;
+  meetsSample: boolean;
+  meetsTarget: boolean;
+  qualifies: boolean;
+}
+
+export interface ShadowProjectionDto {
+  threshold: number;
+  decidedAtOrAbove: number;
+  errorsAtOrAbove: number;
+  errorRate: number | null;
+  errorUpperBound: number;
+  coverage: number | null;
+}
+
+export interface ShadowScopeDto {
+  intent: string | null;
+  status: 'candidate_found' | 'insufficient_data' | 'no_qualifying_threshold';
+  decided: number;
+  acceptedAsIs: number;
+  errors: number;
+  minSample: number;
+  candidateThreshold: number | null;
+  direction: 'raise' | 'lower' | 'same' | null;
+  clampedByRaiseOnlyFloor: boolean;
+  current: ShadowProjectionDto;
+  candidate: ShadowProjectionDto | null;
+  deltas: {
+    coverageDelta: number | null;
+    errorRateDelta: number | null;
+    errorUpperBoundDelta: number;
+  } | null;
+  frontier: ShadowCandidateDto[];
+}
+
+/** #297 slice 1c: GET /api/drafts/calibration/shadow response. Evidence only; `applied` is always false. */
+export interface ShadowCalibrationReportDto {
+  generatedAt: number;
+  brandId: string;
+  since: number;
+  until: number;
+  mode: 'shadow';
+  applied: false;
+  targetErrorRate: number;
+  currentThreshold: number;
+  minSample: number;
+  global: ShadowScopeDto;
+  intents: ShadowScopeDto[];
+  candidateIntents: number;
 }
 
 export interface BrandScope { brandId: string; token?: string }
@@ -710,6 +844,125 @@ export const api = {
     return handleResponse(res, 'Failed to fetch calls', responseContracts.calls);
   },
 
+  async getGroupMetadata(groupId: string, options?: { signal?: AbortSignal }): Promise<{ group: GroupMetadataDto; refreshed: boolean; changedFields: string[] }> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/metadata`, { cache: 'no-store', signal: options?.signal });
+    return handleResponse(res, 'Failed to fetch group metadata', responseContracts.groupMetadata);
+  },
+
+  // #501 slice 2: group creation and management. Destructive calls answer
+  // with a confirmation payload instead of executing; the caller confirms
+  // with the owner and repeats the call carrying the token.
+  async createGroup(subject: string, participants: string[]): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject, participants }),
+    });
+    return handleResponse(res, 'Failed to create group', responseContracts.groupMutation);
+  },
+
+  async updateGroupParticipants(
+    groupId: string,
+    action: 'add' | 'remove' | 'promote' | 'demote',
+    participants: string[],
+    confirmationToken?: string,
+  ): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/participants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, participants, ...(confirmationToken ? { confirmationToken } : {}) }),
+    });
+    return handleResponse(res, 'Failed to update group participants', responseContracts.groupMutation);
+  },
+
+  async updateGroupSubject(groupId: string, subject: string): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/subject`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject }),
+    });
+    return handleResponse(res, 'Failed to update group subject', responseContracts.groupMutation);
+  },
+
+  async updateGroupDescription(groupId: string, description: string | null): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/description`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description }),
+    });
+    return handleResponse(res, 'Failed to update group description', responseContracts.groupMutation);
+  },
+
+  async updateGroupPicture(groupId: string, imageBase64: string): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/picture`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64 }),
+    });
+    return handleResponse(res, 'Failed to update group picture', responseContracts.groupMutation);
+  },
+
+  async updateGroupSettings(groupId: string, patch: GroupSettingsPatchDto): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return handleResponse(res, 'Failed to update group settings', responseContracts.groupMutation);
+  },
+
+  async leaveGroup(groupId: string, confirmationToken?: string): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/leave`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(confirmationToken ? { confirmationToken } : {}),
+    });
+    return handleResponse(res, 'Failed to leave group', responseContracts.groupMutation);
+  },
+
+  async getGroupAudit(groupId: string, limit = 10): Promise<{ audit: GroupAuditDto[] }> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/audit?limit=${limit}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch group audit', responseContracts.groupAudit);
+  },
+
+  // #501 slice 3: the join-request approval queue. refresh polls WhatsApp
+  // authoritatively; decisions answer per-request outcomes.
+  async getGroupJoinRequests(groupId: string, refresh = false): Promise<GroupJoinRequestsDto> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-requests${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch group join requests', responseContracts.groupJoinRequests);
+  },
+
+  async decideGroupJoinRequests(
+    groupId: string,
+    action: 'approve' | 'reject',
+    participants: string[],
+  ): Promise<GroupJoinDecisionDto> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-requests/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, participants }),
+    });
+    return handleResponse(res, 'Failed to decide group join requests', responseContracts.groupJoinDecision);
+  },
+
+  // #501 slice 4: the join-request auto-policy editor surface.
+  async getGroupJoinPolicy(groupId: string): Promise<{ policy: GroupJoinPolicyDto }> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-policy`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch group join policy', responseContracts.groupJoinPolicy);
+  },
+
+  async updateGroupJoinPolicy(
+    groupId: string,
+    patch: Partial<Omit<GroupJoinPolicyDto, 'groupId' | 'revision' | 'updatedAt' | 'updatedBy'>>,
+  ): Promise<GroupJoinPolicyUpdateDto> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-policy`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return handleResponse(res, 'Failed to save group join policy', responseContracts.groupJoinPolicyUpdate);
+  },
+
   async sendMessage(chatId: string, text: string, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string }> {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/messages`, {
       method: 'POST',
@@ -971,6 +1224,18 @@ export const api = {
     return handleResponse(res, 'Failed to clear chat messages', responseContracts.chatMutation);
   },
 
+  /** #297: shadow-mode calibration report over recorded draft outcomes. Read-only. */
+  async getDraftCalibration(threshold: number): Promise<DraftCalibrationReportDto> {
+    const res = await fetch(`${BASE_URL}/drafts/calibration?threshold=${encodeURIComponent(String(threshold))}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to load draft calibration', responseContracts.draftCalibration);
+  },
+
+  /** #297 slice 1c: shadow calibrator evaluation. Read-only evidence; never applied to the gate. */
+  async getShadowCalibration(targetErrorRate: number): Promise<ShadowCalibrationReportDto> {
+    const res = await fetch(`${BASE_URL}/drafts/calibration/shadow?targetErrorRate=${encodeURIComponent(String(targetErrorRate))}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to load shadow calibration', responseContracts.shadowCalibration);
+  },
+
   async getPendingCompaction(): Promise<CompactionProposal | null> {
     const res = await fetch(`${BASE_URL}/learning/state`);
     const state = await handleResponse(res, 'Failed to load learning state', responseContracts.learningCompaction);
@@ -983,6 +1248,70 @@ export const api = {
     const body: unknown = await res.json().catch(() => null);
     if (!responseContracts.compactionResolution(body)) throw new ApiError('Failed to save the decision on the rule merge', res.status);
     return body.status;
+  },
+
+  /** #458: Evolution gaps + flywheel proposal queue (read-only slice 1). */
+  async getFlywheelOverview(): Promise<FlywheelOverview> {
+    const res = await fetch(`${BASE_URL}/flywheel/overview`);
+    return handleResponse(res, 'Failed to load the Evolution gaps', responseContracts.flywheelOverview);
+  },
+
+  async reviewFlywheelProposal(proposalId: string, state: 'reviewed' | 'rejected'): Promise<FlywheelProposalView> {
+    const res = await fetch(`${BASE_URL}/flywheel/proposals/${encodeURIComponent(proposalId)}/review`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ state }),
+    });
+    const body = await handleResponse(res, 'Failed to save the proposal review', responseContracts.flywheelReview);
+    return body.proposal;
+  },
+
+  /** #458 slice 2: owner approval — applies the proposal behind the evaluation gate. */
+  async applyFlywheelProposal(proposalId: string, input: {
+    editedBullet?: string;
+    reviewByDays?: number;
+    overrideGate?: boolean;
+    overrideReason?: string;
+    acknowledgeConflicts?: boolean;
+  }): Promise<FlywheelApplyResult> {
+    const res = await fetch(`${BASE_URL}/flywheel/proposals/${encodeURIComponent(proposalId)}/apply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (res.ok) return handleResponse(res, 'Failed to apply the proposal', responseContracts.flywheelApply);
+    // Gate blocks (422) and unacknowledged conflicts (409) are owner
+    // decisions, not transport failures: surface them structured.
+    const body: unknown = await res.json().catch(() => null);
+    if (record(body) && body.error === 'gate_blocked' && responseContracts.flywheelGateBlocked(body)) {
+      return { outcome: 'gate_blocked', gate: body.gate, proposal: body.proposal };
+    }
+    if (record(body) && body.error === 'conflict_unacknowledged' && responseContracts.flywheelConflict(body)) {
+      return { outcome: 'conflict_unacknowledged', detail: body.detail, conflicts: body.conflicts };
+    }
+    const error = record(body) ? body.error : undefined;
+    const detail = record(body) ? body.detail : undefined;
+    throw new ApiError(
+      (typeof detail === 'string' && detail) || (typeof error === 'string' && error) || 'Failed to apply the proposal',
+      res.status,
+    );
+  },
+
+  /** #458 slice 3: historical grounding trace for a past reply. */
+  async getFlywheelTrace(turnId: string): Promise<FlywheelTraceView> {
+    const res = await fetch(`${BASE_URL}/flywheel/traces/${encodeURIComponent(turnId)}`);
+    const body = await handleResponse(res, 'Failed to load the grounding trace', responseContracts.flywheelTrace);
+    return body.trace;
+  },
+
+  async revertFlywheelLesson(lessonId: string): Promise<FlywheelLessonView> {
+    const res = await fetch(`${BASE_URL}/flywheel/lessons/${encodeURIComponent(lessonId)}/revert`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const body = await handleResponse(res, 'Failed to revert the lesson', responseContracts.flywheelRevert);
+    return body.lesson;
   },
 
   /** #456: Jev fast-decision operator cards. */

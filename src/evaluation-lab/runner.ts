@@ -50,7 +50,7 @@ export interface EvaluationSnapshot {
   policy: PolicyConfig;
   responses: Record<string, RecordedModelResponse>;
   approval?: { reviewer: string; reviewed_at: string };
-  /** #459: prompt-version replay — the candidate persona text under test, over the defaults. */
+  /** #459/#458: candidate persona text under test, over the defaults. */
   persona?: { systemPrompt?: string; rules?: string[] };
 }
 export interface HumanReview {
@@ -179,7 +179,10 @@ function isReplaySnapshot(value: unknown): value is ReplaySnapshot {
     isRecord(value.responses) && isRecord(value.policy) && isPersonaOverride(value.persona) &&
     typeof value.policy.version === 'number' && isAction(value.policy.defaultAction) &&
     typeof value.policy.minConfidence === 'number' &&
-    Array.isArray(value.policy.rules) && value.policy.rules.every(isPolicyRule);
+    Array.isArray(value.policy.rules) && value.policy.rules.every(isPolicyRule) &&
+    (value.persona === undefined || (isRecord(value.persona) &&
+      typeof value.persona.systemPrompt === 'string' &&
+      Array.isArray(value.persona.rules) && value.persona.rules.every((rule) => typeof rule === 'string')));
 }
 
 function isEvaluationTurn(value: unknown): value is EvaluationTurn {
@@ -358,7 +361,7 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       policy: structuredClone(snapshot.policy),
       persona: { ...DEFAULT_MODERATOR_PERSONA, language: testCase.locale,
         model: snapshot.model_id, simulateTypingDelay: false,
-        // #459: a prompt-version candidate replays under its own persona text.
+        // #459/#458: a prompt/rule candidate replays under its own persona text.
         ...(snapshot.persona?.systemPrompt !== undefined ? { systemPrompt: snapshot.persona.systemPrompt } : {}),
         ...(snapshot.persona?.rules !== undefined ? { rules: [...snapshot.persona.rules] } : {}) }
     });

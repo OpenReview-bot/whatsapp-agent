@@ -21,6 +21,8 @@ export interface ReflectionWorkerOptions {
   brandId?: string;
   idleThresholdMs?: number; // Defaults to 15 minutes (15 * 60 * 1000)
   maxBatchPerSweep?: number;
+  /** #458: live flywheel judge pass, run after each sweep on completed turns. */
+  flywheelRun?: () => Promise<void>;
 }
 
 export interface ThreadActivityRecord {
@@ -37,6 +39,7 @@ export class ReflectionWorker {
   private brandId: string;
   private idleThresholdMs: number;
   private maxBatchPerSweep: number;
+  private flywheelRun?: () => Promise<void>;
 
   private activityMap = new Map<string, ThreadActivityRecord>();
   private pendingFeedback = new Map<string, ModerationFeedbackEvent[]>();
@@ -60,6 +63,7 @@ export class ReflectionWorker {
     this.brandId = options.brandId ?? 'default';
     this.idleThresholdMs = options.idleThresholdMs ?? 15 * 60 * 1000; // 15 mins default
     this.maxBatchPerSweep = options.maxBatchPerSweep ?? 5;
+    this.flywheelRun = options.flywheelRun;
     this.refineTrigger = new AutoRefineTrigger();
   }
 
@@ -224,6 +228,24 @@ export class ReflectionWorker {
       this.memoryStore.recomputePredictiveScores({ brandId: this.brandId, queueDrafts: false, now });
     } catch {
       // Best-effort predictive scoring; never break reflection sweep
+    }
+
+    // #458: judge completed live turns on the same offline cadence. Isolated:
+    // a flywheel failure never breaks reflection and never touches a live turn.
+    if (this.flywheelRun) {
+      try {
+        await this.flywheelRun();
+      } catch (err: unknown) {
+        logEvent('warn', 'flywheel_sweep_failed', { error: describeError(err) });
+      }
+    }
+
+    // #297: append observable customer outcomes for sent drafts and auto-sends,
+    // offline on the reflection cadence, never on the reply hot path.
+    try {
+      this.memoryStore.sweepDraftCustomerOutcomes(now);
+    } catch (err: unknown) {
+      logEvent('warn', 'draft_customer_outcome_sweep_failed', { error: describeError(err) });
     }
 
     return {

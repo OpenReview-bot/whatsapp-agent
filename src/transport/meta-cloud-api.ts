@@ -82,6 +82,17 @@ export interface MetaCloudVoiceNoteRequest {
   replyToMessageId?: string;
   lastInboundAtMs: number;
 }
+/** #584: a file send by uploaded media ID (document/image/audio bytes, never a link). */
+export interface MetaCloudMediaUploadRequest {
+  to: string;
+  kind: 'document' | 'image' | 'audio';
+  bytes: Buffer | Uint8Array;
+  mimeType: string;
+  fileName?: string;
+  caption?: string;
+  replyToMessageId?: string;
+  lastInboundAtMs: number;
+}
 /** #259: a reaction on a customer's message, sent as Meta's reaction message type. */
 export interface MetaCloudReactionRequest {
   to: string;
@@ -262,6 +273,31 @@ const MEDIA_REQUEST_TIMEOUT_MS = 20_000;
 const MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024;
 const UPLOAD_AUDIO_TYPES: Record<string, string> = {
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr'
+};
+// #584: per-kind upload ceilings and the mimetypes Meta accepts per kind.
+const UPLOAD_MEDIA_LIMITS: Record<'document' | 'image' | 'audio', { maxBytes: number; types: Record<string, string> }> = {
+  image: {
+    maxBytes: 5 * 1024 * 1024,
+    types: { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' },
+  },
+  audio: { maxBytes: MAX_AUDIO_UPLOAD_BYTES, types: UPLOAD_AUDIO_TYPES },
+  document: {
+    maxBytes: 100 * 1024 * 1024,
+    types: {
+      'application/pdf': 'pdf',
+      'application/zip': 'zip',
+      'application/msword': 'doc',
+      'application/vnd.ms-excel': 'xls',
+      'application/vnd.ms-powerpoint': 'ppt',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+      'text/plain': 'txt',
+      'text/markdown': 'md',
+      'text/csv': 'csv',
+      'application/json': 'json',
+    },
+  },
 };
 // A reaction is one emoji; allow multi-code-point sequences (skin tones, ZWJ) but nothing long.
 const MAX_REACTION_LENGTH = 32;
@@ -752,18 +788,57 @@ export class MetaCloudApi {
     }
   }
 
+  /**
+   * #584: uploads file bytes to the Meta media endpoint and sends by media
+   * ID. Meta's audio message carries no PTT waveform/seconds on the wire —
+   * voice fidelity metadata is a Baileys-side capability, stated honestly
+   * in the transport capability rows rather than faked here.
+   */
+  async sendMediaByUpload(request: MetaCloudMediaUploadRequest): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    this.assertServiceWindow(request.lastInboundAtMs, 'free-form media');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    const mediaId = await this.uploadMedia(request.kind, request.bytes, request.mimeType, request.fileName);
+    const mediaBody: Record<string, unknown> = { id: mediaId };
+    if (request.kind !== 'audio' && typeof request.caption === 'string' && request.caption.trim()) {
+      mediaBody.caption = request.caption.slice(0, 1024);
+    }
+    if (request.kind === 'document' && typeof request.fileName === 'string' && request.fileName.trim()) {
+      mediaBody.filename = request.fileName.slice(0, 240);
+    }
+    return this.send({
+      messaging_product: 'whatsapp', to, type: request.kind,
+      [request.kind]: mediaBody,
+      ...(replyTo ? { context: { message_id: replyTo } } : {})
+    });
+  }
+
   private async uploadAudio(audio: Buffer | Uint8Array, mimeType: string): Promise<string> {
+    return this.uploadMedia('audio', audio, mimeType, undefined, 'voice');
+  }
+
+  private async uploadMedia(
+    kind: 'document' | 'image' | 'audio',
+    bytes: Buffer | Uint8Array,
+    mimeType: string,
+    fileName?: string,
+    fallbackBase = 'media'
+  ): Promise<string> {
+    const limits = UPLOAD_MEDIA_LIMITS[kind];
     const baseType = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
-    const extension = UPLOAD_AUDIO_TYPES[baseType];
-    if (!extension || !MIME_TYPE.test(mimeType)) throw new MetaCloudNotSentError('Unsupported Meta audio type');
-    if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > MAX_AUDIO_UPLOAD_BYTES) {
-      throw new MetaCloudNotSentError('Meta audio must be between 1 byte and 16 MB');
+    const extension = limits.types[baseType];
+    if (!extension || !MIME_TYPE.test(mimeType)) throw new MetaCloudNotSentError(`Unsupported Meta ${kind} type`);
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > limits.maxBytes) {
+      throw new MetaCloudNotSentError(`Meta ${kind} must be between 1 byte and ${limits.maxBytes} bytes`);
     }
     const { graphVersion, phoneNumberId, accessToken } = this.options.config;
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', baseType);
-    form.append('file', new Blob([new Uint8Array(audio)], { type: baseType }), `voice.${extension}`);
+    const uploadName = typeof fileName === 'string' && fileName.trim()
+      ? fileName.replace(/[^\w.\- ]/g, '_').slice(0, 240) : `${fallbackBase}.${extension}`;
+    form.append('file', new Blob([new Uint8Array(bytes)], { type: baseType }), uploadName);
     let response: Response;
     try {
       response = await this.fetcher(`https://graph.facebook.com/${graphVersion}/${phoneNumberId}/media`, {

@@ -7,13 +7,14 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71523,
+      "count": 169,
+      "toolListJsonBytes": 92736,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -63,7 +64,11 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -75,10 +80,27 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_policy_update",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_leave",
+        "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -122,14 +144,17 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -162,8 +187,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 72,
-      "toolListJsonBytes": 31883,
+      "count": 82,
+      "toolListJsonBytes": 38282,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -186,7 +211,11 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -198,10 +227,16 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_metadata",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -262,13 +297,14 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 72327,
+      "count": 170,
+      "toolListJsonBytes": 93540,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -319,7 +355,11 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -331,10 +371,27 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_policy_update",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_leave",
+        "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -378,14 +435,17 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -420,13 +480,14 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 72327,
+      "count": 170,
+      "toolListJsonBytes": 93540,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -477,7 +538,11 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -489,10 +554,27 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_policy_update",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_leave",
+        "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -536,14 +618,17 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -576,13 +661,14 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71523,
+      "count": 169,
+      "toolListJsonBytes": 92736,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -632,7 +718,11 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -644,10 +734,27 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_policy_update",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_leave",
+        "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -691,14 +798,17 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -731,13 +841,14 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71523,
+      "count": 169,
+      "toolListJsonBytes": 92736,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
+        "whatsapp_apply_flywheel_proposal",
         "whatsapp_approve_draft",
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
@@ -787,7 +898,11 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -799,10 +914,27 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_policy_update",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_leave",
+        "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -846,14 +978,17 @@
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -1076,6 +1211,67 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_apply_flywheel_proposal",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelApply"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelApply"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_apply_flywheel_proposal",
+        "description": "Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, ingests a knowledge entry, or activates a router tier preference after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "proposalId": {
+              "type": "string",
+              "description": "Flywheel proposal id from whatsapp_get_flywheel_gaps"
+            },
+            "editedBullet": {
+              "type": "string",
+              "description": "Optional owner-edited lesson bullet (max 280 chars, no PII)"
+            },
+            "reviewByDays": {
+              "type": "number",
+              "description": "Days until the lesson review date (default 30)"
+            },
+            "overrideGate": {
+              "type": "boolean",
+              "description": "Override a blocking evaluation gate (requires overrideReason)"
+            },
+            "overrideReason": {
+              "type": "string",
+              "description": "Why the gate verdict is being overridden (min 10 chars, audit-logged)"
+            },
+            "acknowledgeConflicts": {
+              "type": "boolean",
+              "description": "Acknowledge contradicting/same-class active lessons; same-class lessons are superseded"
+            }
+          },
+          "required": [
+            "proposalId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -2266,13 +2462,34 @@
                   "interactive.selection_rejected",
                   "presence.updated",
                   "call.received",
+                  "group.metadata_changed",
+                  "group.invite_revoked",
+                  "group.created",
+                  "group.participant_added",
+                  "group.participant_removed",
+                  "group.participant_promoted",
+                  "group.participant_demoted",
+                  "group.settings_changed",
+                  "group.left",
+                  "group.join_request_received",
+                  "group.join_request_approved",
+                  "group.join_request_rejected",
+                  "group.join_policy_changed",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
                   "team.consensus_dissent",
                   "team.consensus_deadline",
                   "executive.contract_updated",
-                  "executive.task_escalated"
+                  "executive.task_escalated",
+                  "flywheel.verdict_recorded",
+                  "flywheel.proposal_created",
+                  "flywheel.proposal_reviewed",
+                  "flywheel.proposal_applied",
+                  "flywheel.lesson_reverted",
+                  "flywheel.lesson_regression_flagged",
+                  "flywheel.handoff_recorded",
+                  "flywheel.handoff_resolved"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -3338,6 +3555,54 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_draft_calibration",
+      "source": {
+        "path": "src/mcp/tools/chats-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_draft_calibration",
+        "description": "Draft-outcome calibration report (#297): per-intent accuracy by model-confidence bucket, auto-send coverage, estimated error at a threshold, and which intents have enough decided drafts to calibrate. Read-only shadow data; the gate itself is unchanged.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "intent": {
+              "type": "string",
+              "description": "Optional intent to limit the report to"
+            },
+            "threshold": {
+              "type": "number",
+              "description": "Confidence threshold for the error estimate (0-1, default 0.75)"
+            },
+            "since": {
+              "type": "number",
+              "description": "Only decisions at or after this epoch-ms time"
+            },
+            "until": {
+              "type": "number",
+              "description": "Only decisions at or before this epoch-ms time"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_fast_decision_tasks",
       "source": {
         "path": "src/mcp/tools/fast-decisions.ts",
@@ -3352,6 +3617,118 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_flywheel_gaps",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelApply",
+          "flywheelBrandId",
+          "flywheelStore",
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_flywheel_gaps",
+        "description": "Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, applied lessons with regression/review flags, and judge budget settings. Read-only; proposals apply only through the owner-gated apply tool.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_flywheel_routes",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelBrandId",
+          "flywheelStore"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_flywheel_routes",
+        "description": "Get flywheel route accounting (#458 slice 3): per-route (tier + model) judged failure rates, turn latency, router coverage stats, handoff outcomes by reason, and stage-transition counts. Read-only metadata; never customer text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_grounding_trace",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelBrandId",
+          "flywheelStore"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_grounding_trace",
+        "description": "Get the historical grounding trace for a past reply (#458 slice 3): consult state, knowledge sources, durable-fact references (hashes only), lessons active at reply time, route, and stage — reconstructed as of the reply time with missing sources declared. Accepts the reply message id or the inbound message id. Read-only; never returns message text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "turnId": {
+              "type": "string",
+              "description": "Reply message id or inbound message id of the turn"
+            }
+          },
+          "required": [
+            "turnId"
+          ]
         },
         "annotations": {
           "readOnlyHint": true
@@ -3822,6 +4199,58 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_shadow_calibration",
+      "source": {
+        "path": "src/mcp/tools/chats-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_shadow_calibration",
+        "description": "Shadow calibrator evaluation (#297): the would-be calibrated autopilot threshold per intent and pooled — lowest candidate whose Wilson error upper bound meets the target error rate with at least 50 decided drafts above it — with projected auto-send coverage and error deltas against the current threshold on recorded data. Shadow only: the report carries applied:false and never changes gate behavior; activation awaits the #297 decision brief.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "intent": {
+              "type": "string",
+              "description": "Optional intent to limit the report to"
+            },
+            "targetErrorRate": {
+              "type": "number",
+              "description": "Target edited-or-rejected rate for auto-sent replies (above 0, at most 0.5, default 0.05)"
+            },
+            "currentThreshold": {
+              "type": "number",
+              "description": "Live gate threshold the candidate is compared against (0-1, default 0.75)"
+            },
+            "since": {
+              "type": "number",
+              "description": "Only decisions at or after this epoch-ms time"
+            },
+            "until": {
+              "type": "number",
+              "description": "Only decisions at or before this epoch-ms time"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_status",
       "source": {
         "path": "src/mcp/server.ts",
@@ -3967,6 +4396,779 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_audit",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_audit",
+        "description": "Read the group-admin audit trail for one group: every create/participant/settings/leave attempt with its outcome and targets, newest first.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max entries, 1-200 (default 50)"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_create",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_create",
+        "description": "Create a WhatsApp group with this number as owner. Participants are direct JIDs (or phone numbers); opted-out contacts and this number itself are excluded and reported in refused. Returns the stored group record (invite code omitted), who was added, and who was refused with reasons.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "subject": {
+              "type": "string",
+              "description": "Group subject, 1-100 characters"
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "1-50 direct JIDs or phone numbers"
+            }
+          },
+          "required": [
+            "subject",
+            "participants"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_invite_get",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_invite_get",
+        "description": "Get the current invite link for a WhatsApp group this number participates in. Returns the invite code, the https://chat.whatsapp.com link, and the invite generation. Treat the link as a credential: anyone holding it can ask to join.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_invite_revoke",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_invite_revoke",
+        "description": "Revoke a WhatsApp group's invite link and rotate its code; the previous link stops admitting anyone immediately. Requires this number to be a group admin. Returns the new code, link, and generation.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_invite_send",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_invite_send",
+        "description": "Send a WhatsApp group's invite link to one direct chat through the send ledger (pacing and dedupe apply; resending the same generation to the same chat is a no-op). Requires this number to be a group admin and refuses opted-out recipients. Optionally prepend a custom message (max 1000 characters) and pick the default copy locale.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Direct chat id to receive the invite link"
+            },
+            "message": {
+              "type": "string",
+              "description": "Optional custom text placed before the link"
+            },
+            "locale": {
+              "type": "string",
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "description": "Locale for the default invite text"
+            }
+          },
+          "required": [
+            "groupId",
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_join_policy_get",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_join_policy_get",
+        "description": "Read a WhatsApp group's join-request auto-policy: enabled flag, auto-approve mode (none/allowlist/all), denylist rejection, allowlist and denylist JIDs, approved request methods, hourly auto-decision cap, approval delay, and the policy revision. Policies are OFF by default; a group with no saved policy reads as disabled. Requires this number to be a group admin.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_join_policy_update",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_join_policy_update",
+        "description": "Save a WhatsApp group's join-request auto-policy (admin-only). Auto decisions run on queue ingestion (poll and join-request events) and immediately on save: denylisted requesters auto-reject first, opted-out requesters are never auto-approved, and every auto decision rides the same generation-fenced claim as a manual decision. Fields left out keep their saved values; a patch that changes nothing, lists a JID on both lists, or exceeds bounds (200 list entries, 1-120 auto decisions/hour, delay up to 24h) is refused. Returns the saved policy with its new revision plus how many pending requests it decided on save.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "Master switch; policies are off until enabled"
+            },
+            "autoApprove": {
+              "type": "string",
+              "enum": [
+                "none",
+                "allowlist",
+                "all"
+              ],
+              "description": "Auto-approve nobody, allowlisted requesters, or every requester that passes the guards"
+            },
+            "autoRejectDenylist": {
+              "type": "boolean",
+              "description": "Auto-reject denylisted requesters (checked before any approval)"
+            },
+            "allowlist": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Up to 200 JIDs or phone numbers eligible for auto-approve"
+            },
+            "denylist": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Up to 200 JIDs or phone numbers to auto-reject"
+            },
+            "approveMethods": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "invite_link",
+                  "linked_group_join",
+                  "non_admin_add"
+                ]
+              },
+              "description": "Request methods eligible for auto-approve"
+            },
+            "maxAutoDecisionsPerHour": {
+              "type": "number",
+              "description": "Hourly auto-decision budget, 1-120 (default 20)"
+            },
+            "autoApproveDelayMs": {
+              "type": "number",
+              "description": "Minimum request age before auto-approve, 0 to 86400000 ms"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_join_request_decide",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_join_request_decide",
+        "description": "Approve or reject pending join requests for a WhatsApp group. Requires this number to be a group admin. Per-request outcomes are honest: ok, failed with the transport status (the request stays pending), or refused with a reason (not pending, already a participant, opted out — approvals only; rejecting sends nothing and stays allowed — self, or a decision already in flight). Every attempt is audited.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "reject"
+              ]
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "1-50 requester JIDs from whatsapp_group_join_requests"
+            }
+          },
+          "required": [
+            "groupId",
+            "action",
+            "participants"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_join_requests",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_join_requests",
+        "description": "List pending join requests for a WhatsApp group whose join-approval mode is on: requester JID, request method (invite_link/linked_group_join/non_admin_add when known), requested time, and queue generation, oldest first. Requires this number to be a group admin. Serves the durable queue; pass refresh=true to poll WhatsApp first (the poll is authoritative — requests decided elsewhere resolve out of the queue). Pass includeResolved=true to also see recently approved/rejected/revoked requests.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "refresh": {
+              "type": "boolean",
+              "description": "Poll WhatsApp for the current pending list before answering"
+            },
+            "includeResolved": {
+              "type": "boolean",
+              "description": "Also return recently decided/withdrawn requests"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_leave",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_leave",
+        "description": "Leave a WhatsApp group. Destructive and two-step: the first call returns confirmationRequired with a single-use confirmationToken; repeat with that token to actually leave. The stored record stops claiming participation afterwards.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "confirmationToken": {
+              "type": "string",
+              "description": "Token from a previous confirmationRequired response for this group"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_metadata",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_metadata",
+        "description": "Read a WhatsApp group's metadata: subject, description, settings (announce/restrict/member-add/join-approval), ephemeral duration, participant count and roster with roles, and this number's own role. Serves the stored snapshot and refreshes it when stale; pass refresh=true to force a live fetch. Drift against the stored snapshot is reported as changedFields.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "refresh": {
+              "type": "boolean",
+              "description": "Force a live metadata fetch instead of the stored snapshot"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_participants_update",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_participants_update",
+        "description": "Add, remove, promote, or demote group participants. Requires this number to be a group admin (adds follow the group member-add mode). Every target gets its own outcome: ok, failed with the transport status, or refused with a reason (opted out, already participant, self-protection). Removing an admin or more than 5 participants is destructive: the first call returns confirmationRequired with a single-use confirmationToken; repeat the identical call with that token to execute.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "add",
+                "remove",
+                "promote",
+                "demote"
+              ]
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "1-50 direct JIDs or phone numbers"
+            },
+            "confirmationToken": {
+              "type": "string",
+              "description": "Token from a previous confirmationRequired response for this exact call"
+            }
+          },
+          "required": [
+            "groupId",
+            "action",
+            "participants"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_description",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_description",
+        "description": "Set or clear a WhatsApp group description (max 512 characters; empty string or null clears). Follows the group restrict setting like subject edits.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "New description, or null/empty to clear"
+            }
+          },
+          "required": [
+            "groupId",
+            "description"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_picture",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_picture",
+        "description": "Replace a WhatsApp group picture from base64-encoded JPEG, PNG, or WebP bytes (max 512 KiB, verified by magic bytes). Follows the group restrict setting like subject edits.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "imageBase64": {
+              "type": "string",
+              "description": "Base64 image bytes (JPEG, PNG, or WebP, max 512 KiB)"
+            }
+          },
+          "required": [
+            "groupId",
+            "imageBase64"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_settings",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_settings",
+        "description": "Change WhatsApp group settings: announce (only admins post), restrict (only admins edit settings), memberAddMode (all members may add), joinApprovalMode, and ephemeralDuration (0, 86400, 604800, or 7776000 seconds). Admin-only; only fields that actually change are applied, and a patch that changes nothing is refused.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "announce": {
+              "type": "boolean"
+            },
+            "restrict": {
+              "type": "boolean"
+            },
+            "memberAddMode": {
+              "type": "boolean"
+            },
+            "joinApprovalMode": {
+              "type": "boolean"
+            },
+            "ephemeralDuration": {
+              "type": "number",
+              "enum": [
+                0,
+                86400,
+                604800,
+                7776000
+              ]
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_subject",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_subject",
+        "description": "Rename a WhatsApp group (subject 1-100 characters). Follows the group restrict setting: members may rename when settings are unrestricted, otherwise admins only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "subject": {
+              "type": "string",
+              "description": "New subject, 1-100 characters"
+            }
+          },
+          "required": [
+            "groupId",
+            "subject"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -5805,6 +7007,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_revert_flywheel_lesson",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelApply"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelApply"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_revert_flywheel_lesson",
+        "description": "Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, the knowledge source is retired, or the router tier preference is deactivated. Audit-logged.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "lessonId": {
+              "type": "string",
+              "description": "Applied lesson id from whatsapp_get_flywheel_gaps"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional revert reason (audit-logged)"
+            }
+          },
+          "required": [
+            "lessonId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_rollback_rsi_generation",
       "source": {
         "path": "src/mcp/tools/learning.ts",
@@ -6066,6 +7313,64 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_file",
+      "source": {
+        "path": "src/mcp/tools/media-sends.ts",
+        "directContextReferences": [
+          "dataDir",
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_file",
+        "description": "Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "mediaRef": {
+              "type": "string",
+              "description": "Allowlisted media reference (relative path inside a configured media root)"
+            },
+            "caption": {
+              "type": "string",
+              "description": "Optional caption (document/image; audio files ignore captions)"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "mediaRef"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_interactive",
       "source": {
         "path": "src/mcp/server.ts",
@@ -6299,6 +7604,63 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_voice_note",
+      "source": {
+        "path": "src/mcp/tools/media-sends.ts",
+        "directContextReferences": [
+          "dataDir",
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_voice_note",
+        "description": "Send a WhatsApp voice note (PTT) with real duration and waveform. Provide mediaRef (allowlisted audio, converted to Opus PTT when needed) or text (synthesized in the configured voice). Exactly one of mediaRef/text. Rides the send ledger with pacing and idempotency (mutationId).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "mediaRef": {
+              "type": "string",
+              "description": "Allowlisted audio reference (relative path inside a configured media root)"
+            },
+            "text": {
+              "type": "string",
+              "description": "Text to synthesize as a voice note when no mediaRef is given"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -6893,13 +8255,34 @@
                 "interactive.selection_rejected",
                 "presence.updated",
                 "call.received",
+                "group.metadata_changed",
+                "group.invite_revoked",
+                "group.created",
+                "group.participant_added",
+                "group.participant_removed",
+                "group.participant_promoted",
+                "group.participant_demoted",
+                "group.settings_changed",
+                "group.left",
+                "group.join_request_received",
+                "group.join_request_approved",
+                "group.join_request_rejected",
+                "group.join_policy_changed",
                 "deal.at_risk",
                 "deal.risk_resolved",
                 "team.consensus_escalated",
                 "team.consensus_dissent",
                 "team.consensus_deadline",
                 "executive.contract_updated",
-                "executive.task_escalated"
+                "executive.task_escalated",
+                "flywheel.verdict_recorded",
+                "flywheel.proposal_created",
+                "flywheel.proposal_reviewed",
+                "flywheel.proposal_applied",
+                "flywheel.lesson_reverted",
+                "flywheel.lesson_regression_flagged",
+                "flywheel.handoff_recorded",
+                "flywheel.handoff_resolved"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -7186,7 +8569,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), flywheelEnabled: boolean (live flywheel judge over completed turns, read-only proposals), flywheelSamplingRate: 0-1 fraction of turns judged, flywheelMaxJudgeCallsPerRun: 0-1000, flywheelMaxJudgeCallsPerDay: 0-10000, policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7512,13 +8895,34 @@
                   "interactive.selection_rejected",
                   "presence.updated",
                   "call.received",
+                  "group.metadata_changed",
+                  "group.invite_revoked",
+                  "group.created",
+                  "group.participant_added",
+                  "group.participant_removed",
+                  "group.participant_promoted",
+                  "group.participant_demoted",
+                  "group.settings_changed",
+                  "group.left",
+                  "group.join_request_received",
+                  "group.join_request_approved",
+                  "group.join_request_rejected",
+                  "group.join_policy_changed",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
                   "team.consensus_dissent",
                   "team.consensus_deadline",
                   "executive.contract_updated",
-                  "executive.task_escalated"
+                  "executive.task_escalated",
+                  "flywheel.verdict_recorded",
+                  "flywheel.proposal_created",
+                  "flywheel.proposal_reviewed",
+                  "flywheel.proposal_applied",
+                  "flywheel.lesson_reverted",
+                  "flywheel.lesson_regression_flagged",
+                  "flywheel.handoff_recorded",
+                  "flywheel.handoff_resolved"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -7637,6 +9041,7 @@
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_apply_catalog_feed",
+      "whatsapp_apply_flywheel_proposal",
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_audit_key_transparency",
@@ -7687,7 +9092,11 @@
       "whatsapp_get_conversation_metrics",
       "whatsapp_get_crm_overview",
       "whatsapp_get_current_time",
+      "whatsapp_get_draft_calibration",
       "whatsapp_get_fast_decision_tasks",
+      "whatsapp_get_flywheel_gaps",
+      "whatsapp_get_flywheel_routes",
+      "whatsapp_get_grounding_trace",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
@@ -7699,10 +9108,27 @@
       "whatsapp_get_runtime_capabilities",
       "whatsapp_get_sales_config",
       "whatsapp_get_sales_pipeline",
+      "whatsapp_get_shadow_calibration",
       "whatsapp_get_status",
       "whatsapp_get_usage_summary",
       "whatsapp_get_webhook_deliveries",
       "whatsapp_get_workspace_stats",
+      "whatsapp_group_audit",
+      "whatsapp_group_create",
+      "whatsapp_group_invite_get",
+      "whatsapp_group_invite_revoke",
+      "whatsapp_group_invite_send",
+      "whatsapp_group_join_policy_get",
+      "whatsapp_group_join_policy_update",
+      "whatsapp_group_join_request_decide",
+      "whatsapp_group_join_requests",
+      "whatsapp_group_leave",
+      "whatsapp_group_metadata",
+      "whatsapp_group_participants_update",
+      "whatsapp_group_update_description",
+      "whatsapp_group_update_picture",
+      "whatsapp_group_update_settings",
+      "whatsapp_group_update_subject",
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
@@ -7746,14 +9172,17 @@
       "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
+      "whatsapp_revert_flywheel_lesson",
       "whatsapp_rollback_rsi_generation",
       "whatsapp_run_agent_plan",
       "whatsapp_search_chat_memory",
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
+      "whatsapp_send_file",
       "whatsapp_send_interactive",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
+      "whatsapp_send_voice_note",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
@@ -7944,6 +9373,41 @@
         ]
       },
       {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_flywheel_proposal",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
         "tool": "whatsapp_call_external_mcp_tool",
         "mode": "standalone-managed",
         "absentServices": [
@@ -8431,6 +9895,132 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ceoSettings"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
         ]
       },
       {
@@ -9151,6 +10741,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revert_flywheel_lesson",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelApply"
         ]
       },
       {

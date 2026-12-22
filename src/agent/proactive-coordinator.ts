@@ -243,6 +243,8 @@ export class ProactiveCoordinator {
       confidence: Math.min(0.95, Math.max(0.5, opp.priorityScore / 100)),
       createdAt: now,
       status: 'pending',
+      intent: 'proactive_followup',
+      gate: { action: 'draft', reason: 'proactive_draft', features: { deterministic: true } },
     });
     this.deps.store.transitionOpportunity(opp.id, 'drafted', { draftId }, now);
   }

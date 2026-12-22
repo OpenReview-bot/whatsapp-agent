@@ -92,6 +92,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   drafts: { kind: 'contact', columns: cols('chat_id') },
   // #321: per-turn rule traces name the chat whose reply they explain.
   rule_traces: { kind: 'contact', columns: cols('chat_id') },
+  // #297: draft outcome labels name the chat; they store no message text, only
+  // the gate features and an edit ratio, but they are still the contact's rows.
+  draft_outcomes: { kind: 'contact', columns: cols('chat_id') },
   contact_dossiers: { kind: 'contact', columns: [...cols('chat_id'), phone('phone')] },
   contact_memories: { kind: 'contact', columns: cols('jid') },
   chat_pre_resolved_context: { kind: 'contact', columns: cols('chat_id') },
@@ -110,6 +113,36 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.
   message_edits: { kind: 'contact', columns: cols('chat_id', 'actor') },
+  // #501: a group snapshot is about its owner contact; member JIDs inside the
+  // roster JSON are scrubbed by the roster step in data-subject.ts.
+  group_metadata: { kind: 'contact', columns: cols('group_id', 'owner_jid') },
+  // #501: invite audit rows name the invite recipient and ride their group.
+  group_invite_audit: {
+    kind: 'contact',
+    columns: cols('target_chat_id'),
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 2: admin audit rows ride their group; target JIDs inside
+  // targets_json are scrubbed by the JSON step in data-subject.ts.
+  group_admin_audit: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 2: pending confirmations ride their group and expire in
+  // minutes; participant JIDs inside payload_json are scrubbed the same way.
+  group_action_approvals: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 3: a join-request row is about its requester; erasure deletes
+  // the row outright (the queue entry is the contact's own request).
+  group_join_requests: { kind: 'contact', columns: cols('participant_jid', 'participant_lid') },
+  // #501 slice 4: a policy rides its group; allowlist/denylist JIDs inside
+  // the JSON lists are scrubbed by the JSON step in data-subject.ts.
+  group_join_policies: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
@@ -253,6 +286,18 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   initiated_conversations: { kind: 'contact', columns: cols('chat_id') },
   inbound_planner_turns: { kind: 'contact', columns: cols('chat_id') },
   agent_evaluations: none('answer evaluations, keyed by a question hash'),
+  // agent-flywheel.sqlite (#458)
+  flywheel_verdicts: { kind: 'contact', columns: cols('chat_id') },
+  flywheel_proposals: none('flywheel proposals cite turn ids as evidence, with no contact fields'),
+  flywheel_proposals_v2: none('transient rebuild table for the #458 slice-2 proposals migration; renamed to flywheel_proposals in the same migration'),
+  flywheel_lessons: none('applied flywheel lessons cite turn ids as evidence, with no contact fields'),
+  flywheel_lesson_audit: none('flywheel lesson audit entries record owner actions, with no contact fields'),
+  flywheel_retrieval_observations: none('retrieval score observations, with no contact fields'),
+  flywheel_judge_runs: none('flywheel judge run accounting, with no contact fields'),
+  flywheel_lessons_v3: none('transient rebuild table for the #458 slice-3 lessons migration; renamed to flywheel_lessons in the same migration'),
+  flywheel_route_records: { kind: 'contact', columns: cols('chat_id') },
+  flywheel_turn_events: { kind: 'contact', columns: cols('chat_id') },
+  flywheel_grounding_traces: { kind: 'contact', columns: cols('chat_id') },
   brand_sheet_connectors: none('connector settings'),
   brand_sources: none('brand knowledge sources'),
   brand_source_versions: none('brand knowledge versions'),

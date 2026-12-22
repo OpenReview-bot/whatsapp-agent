@@ -23,6 +23,8 @@ import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
+import { GroupStore } from './group-store';
+import { DraftOutcomeStore, ensureDraftOutcomesSchema } from './draft-outcomes';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import {
@@ -316,6 +318,13 @@ function decodeMessage(value: unknown): ChatMessage {
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
     transcription: optionalText(row, 'transcription'),
+    mediaKind: row.media_kind === 'voice' || row.media_kind === 'audio' || row.media_kind === 'image' || row.media_kind === 'document'
+      ? row.media_kind : undefined,
+    mediaMimetype: optionalText(row, 'media_mimetype'),
+    mediaFileName: optionalText(row, 'media_file_name'),
+    mediaSizeBytes: typeof row.media_size_bytes === 'number' ? row.media_size_bytes : undefined,
+    durationSeconds: typeof row.duration_seconds === 'number' ? row.duration_seconds : undefined,
+    waveformPresent: typeof row.waveform_present === 'number' ? row.waveform_present === 1 : undefined,
     status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read'),
     // #495: correction state; absent on rows read before the migration ran.
     editedAt: row.edited_at === undefined || row.edited_at === null ? undefined : numberColumn(row, 'edited_at'),
@@ -361,7 +370,38 @@ function decodeDraft(value: unknown): AgentDraft {
     executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
     claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate'))),
     ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace'))),
-    promptStamp: decodePromptStamp(parseJson(optionalText(row, 'prompt_stamp')))
+    promptStamp: decodePromptStamp(parseJson(optionalText(row, 'prompt_stamp'))),
+    intent: optionalText(row, 'intent') ?? undefined,
+    gate: decodeDraftGate(parseJson(optionalText(row, 'gate_json')))
+  };
+}
+
+/** #297: a stored gate trace, read back strictly; anything malformed reads as no trace. */
+function decodeDraftGate(value: unknown): AgentDraft['gate'] {
+  if (!isRecord(value) || typeof value.action !== 'string' || typeof value.reason !== 'string') return undefined;
+  const features = isRecord(value.features) ? value.features : undefined;
+  const bool = (key: string): boolean | undefined => (features && typeof features[key] === 'boolean' ? features[key] : undefined);
+  const num = (key: string): number | undefined => (features && typeof features[key] === 'number' ? features[key] : undefined);
+  const str = (key: string): string | undefined => (features && typeof features[key] === 'string' ? features[key] : undefined);
+  return {
+    action: value.action,
+    reason: value.reason,
+    matchedRuleId: typeof value.matchedRuleId === 'string' ? value.matchedRuleId : null,
+    minConfidence: typeof value.minConfidence === 'number' ? value.minConfidence : undefined,
+    agentMode: typeof value.agentMode === 'string' ? value.agentMode : undefined,
+    features: features ? {
+      model: str('model'),
+      claimGateHeld: bool('claimGateHeld'),
+      claimGateUnverified: num('claimGateUnverified'),
+      checksHeld: bool('checksHeld'),
+      groupIntervention: str('groupIntervention'),
+      customerStatePresent: bool('customerStatePresent'),
+      worldGateDowngraded: bool('worldGateDowngraded'),
+      toolDraft: bool('toolDraft'),
+      deterministic: bool('deterministic'),
+      interactive: bool('interactive'),
+      replyChars: num('replyChars')
+    } : undefined
   };
 }
 
@@ -504,6 +544,9 @@ export class SqliteStore {
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
+  private groupStore: GroupStore;
+  private draftOutcomeStore: DraftOutcomeStore;
+  private brandId: string;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -537,6 +580,9 @@ export class SqliteStore {
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
+      this.groupStore = new GroupStore(this.db);
+      this.draftOutcomeStore = new DraftOutcomeStore(this.db);
+      this.brandId = options.brandId ?? 'default';
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -681,6 +727,25 @@ export class SqliteStore {
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_unread_activity ON chats(unread_count DESC, COALESCE(last_timestamp, 0) DESC, id);`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_group_activity ON chats(is_group, COALESCE(last_timestamp, 0) DESC, id);`);
       } },
+      // #584: voice/file media metadata on message records (bytes stay out).
+      // Renumbered 11 behind main's v10 chat_list_discovery (was 9 pre-rebase).
+      { version: 11, name: 'message_media_metadata', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'media_kind', 'media_kind TEXT');
+        addColumnIfMissing(db, 'messages', 'media_mimetype', 'media_mimetype TEXT');
+        addColumnIfMissing(db, 'messages', 'media_file_name', 'media_file_name TEXT');
+        addColumnIfMissing(db, 'messages', 'media_size_bytes', 'media_size_bytes INTEGER');
+        addColumnIfMissing(db, 'messages', 'duration_seconds', 'duration_seconds REAL');
+        addColumnIfMissing(db, 'messages', 'waveform_present', 'waveform_present INTEGER');
+      } },
+      // #297: drafts carry the intent and gate verdict that produced them, and every
+      // decision's outcome lands in the append-only draft_outcomes store so the
+      // autopilot gate can be calibrated from the owner's own decisions.
+      // Renumbered 12 behind #584's v11 message_media_metadata at integration.
+      { version: 12, name: 'draft_outcomes', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'intent', 'intent TEXT');
+        addColumnIfMissing(db, 'drafts', 'gate_json', 'gate_json TEXT');
+        ensureDraftOutcomesSchema(db);
+      } },
     ]);
   }
 
@@ -755,6 +820,8 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
     addColumnIfMissing(this.db, 'drafts', 'rule_trace', 'rule_trace TEXT');
     addColumnIfMissing(this.db, 'drafts', 'prompt_stamp', 'prompt_stamp TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'intent', 'intent TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'gate_json', 'gate_json TEXT');
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -1362,15 +1429,23 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json,
+        media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json,
+        $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
         status = excluded.status,
-        transcription = COALESCE(excluded.transcription, messages.transcription);
+        transcription = COALESCE(excluded.transcription, messages.transcription),
+        media_kind = COALESCE(excluded.media_kind, messages.media_kind),
+        media_mimetype = COALESCE(excluded.media_mimetype, messages.media_mimetype),
+        media_file_name = COALESCE(excluded.media_file_name, messages.media_file_name),
+        media_size_bytes = COALESCE(excluded.media_size_bytes, messages.media_size_bytes),
+        duration_seconds = COALESCE(excluded.duration_seconds, messages.duration_seconds),
+        waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present);
     `);
 
     stmt.run({
@@ -1388,6 +1463,12 @@ export class SqliteStore {
       $transcription: msg.transcription ?? null,
       $status: messageStatus ?? null,
       $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
+      $media_kind: msg.mediaKind ?? null,
+      $media_mimetype: msg.mediaMimetype ?? null,
+      $media_file_name: msg.mediaFileName ?? null,
+      $media_size_bytes: msg.mediaSizeBytes ?? null,
+      $duration_seconds: msg.durationSeconds ?? null,
+      $waveform_present: msg.waveformPresent === undefined ? null : msg.waveformPresent ? 1 : 0,
     });
 
     // #495: an edit/delete that beat its original here applies now, so the
@@ -1845,8 +1926,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -1855,7 +1936,9 @@ export class SqliteStore {
         hold = excluded.hold,
         claim_gate = excluded.claim_gate,
         rule_trace = excluded.rule_trace,
-        prompt_stamp = excluded.prompt_stamp;
+        prompt_stamp = excluded.prompt_stamp,
+        intent = COALESCE(drafts.intent, excluded.intent),
+        gate_json = COALESCE(drafts.gate_json, excluded.gate_json);
     `);
 
     stmt.run({
@@ -1874,8 +1957,50 @@ export class SqliteStore {
       $hold: draft.hold ? JSON.stringify(draft.hold) : null,
       $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null,
       $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null,
-      $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null
+      $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null,
+      $intent: draft.intent ?? null,
+      $gate_json: draft.gate ? JSON.stringify(draft.gate) : null
     });
+    this.recordDraftDecisionOutcome(draft);
+  }
+
+  /**
+   * #297: every customer draft's decision is appended to draft_outcomes at save
+   * time — the one choke point every draft creation path passes through.
+   * Executive drafts (messages to employees) are excluded: their outcomes teach
+   * the executive assistant, never the customer autopilot gate. Recording is
+   * best-effort beside the draft write; a failure is logged, never fatal.
+   */
+  private recordDraftDecisionOutcome(draft: AgentDraft): void {
+    if (draft.executive) return;
+    try {
+      this.draftOutcomeStore.recordDecision({
+        decisionKey: draft.id,
+        draftId: draft.id,
+        brandId: this.brandId,
+        chatId: draft.chatId,
+        inboundMessageId: draft.incomingMessageId,
+        intent: draft.intent ?? 'unknown',
+        modelConfidence: draft.confidence,
+        gateAction: draft.gate?.action ?? 'draft',
+        gateReason: draft.gate?.reason ?? (draft.toolCall ? 'tool_approval_required' : 'draft_created'),
+        matchedRuleId: draft.gate?.matchedRuleId ?? null,
+        minConfidence: draft.gate?.minConfidence,
+        agentMode: draft.gate?.agentMode,
+        features: {
+          ...draft.gate?.features,
+          toolDraft: draft.gate?.features?.toolDraft ?? Boolean(draft.toolCall),
+          replyChars: draft.gate?.features?.replyChars ?? draft.proposedReply.length
+        },
+        decidedAt: draft.createdAt
+      });
+    } catch (err: unknown) {
+      logEvent('warn', 'draft_outcome_record_failed', { draft: draft.id, error: describeErrorDetail(err) });
+    }
+  }
+
+  getDraftOutcomeStore(): DraftOutcomeStore {
+    return this.draftOutcomeStore;
   }
 
   getDraft(id: string): AgentDraft | undefined {
@@ -1927,8 +2052,22 @@ export class SqliteStore {
     const ids = rows.map((row) => textColumn(sqliteRow(row), 'id'));
     if (ids.length > 0) {
       this.db.run('UPDATE drafts SET status = "expired" WHERE status = "pending" AND expires_at IS NOT NULL AND expires_at <= ?;', [now]);
+      for (const id of ids) this.recordDraftOwnerOutcome(id, 'expired', 'draft_expiry_sweep', now);
     }
     return ids;
+  }
+
+  /** #297: appends an owner outcome for a draft transition; best-effort beside the transition. */
+  private recordDraftOwnerOutcome(draftId: string, outcome: 'rejected' | 'expired', source: string, now: number): void {
+    try {
+      // A draft pending across the upgrade has no decision row yet; backfill
+      // one from the draft itself so its label is not lost (idempotent).
+      const draft = this.getDraft(draftId);
+      if (draft && !draft.executive) this.recordDraftDecisionOutcome(draft);
+      this.draftOutcomeStore.recordOwnerOutcome({ decisionKey: draftId, outcome, source, decidedAt: now });
+    } catch (err: unknown) {
+      logEvent('warn', 'draft_outcome_record_failed', { draft: draftId, error: describeErrorDetail(err) });
+    }
   }
 
   /** #415: annotate a still-pending draft as held; a decided draft is never re-held. */
@@ -1948,7 +2087,9 @@ export class SqliteStore {
         AND created_at <= ? AND (? IS NULL OR id != ?)
       RETURNING id;
     `).all(chatId, createdThrough, exceptId ?? null, exceptId ?? null);
-    return rows.map((row) => textColumn(sqliteRow(row), 'id'));
+    const ids = rows.map((row) => textColumn(sqliteRow(row), 'id'));
+    for (const id of ids) this.recordDraftOwnerOutcome(id, 'expired', 'draft_superseded', Date.now());
+    return ids;
   }
 
   getPendingDrafts(chatId?: string): AgentDraft[] {
@@ -1961,11 +2102,17 @@ export class SqliteStore {
 
   updateDraftStatus(id: string, status: AgentDraft['status'], newReply?: string): AgentDraft | undefined {
     // An expired draft is terminal: later transitions never revive or rewrite it.
-    if (this.getDraft(id)?.status === 'expired') return this.getDraft(id);
+    const before = this.getDraft(id);
+    if (before?.status === 'expired') return before;
     if (newReply) {
       this.db.run('UPDATE drafts SET status = ?, proposed_reply = ? WHERE id = ?;', [status, newReply, id]);
     } else {
       this.db.run('UPDATE drafts SET status = ? WHERE id = ?;', [status, id]);
+    }
+    // #297: a rejection or expiry decided through this choke point (API, MCP,
+    // approval races) is the owner's label for the draft's decision.
+    if (before?.status === 'pending' && (status === 'rejected' || status === 'expired')) {
+      this.recordDraftOwnerOutcome(id, status, 'draft_status_transition', Date.now());
     }
     return this.getDraft(id);
   }
@@ -2201,6 +2348,11 @@ export class SqliteStore {
     return this.callLogStore;
   }
 
+  /** #501: durable group metadata + invite lifecycle store. */
+  getGroupStore(): GroupStore {
+    return this.groupStore;
+  }
+
   /**
    * #500: a call timeline entry's text tracks the call outcome (ringing →
    * missed/rejected/answered). Only call rows are rewritable this way; chat
@@ -2281,6 +2433,7 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM message_edits WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM drafts WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM draft_outcomes WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM contact_dossiers WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM contact_memories WHERE jid = ?').run(chatId);
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
@@ -2308,7 +2461,7 @@ export class SqliteStore {
       const tables = new Set(this.db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all()
         .map((row) => (isRecordValue(row) && typeof row.name === 'string' ? row.name : '')));
       const moves: Array<[string, string]> = [
-        ['messages', 'chat_id'], ['messages', 'sender'], ['drafts', 'chat_id'],
+        ['messages', 'chat_id'], ['messages', 'sender'], ['drafts', 'chat_id'], ['draft_outcomes', 'chat_id'],
         ['conversation_folds', 'chat_id'], ['conversation_fold_messages', 'chat_id'],
         ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
@@ -2607,6 +2760,7 @@ export class SqliteStore {
    */
   clearAllDrafts(): number {
     const res = this.db.prepare('DELETE FROM drafts').run();
+    this.db.prepare('DELETE FROM draft_outcomes').run();
     return res.changes;
   }
 
@@ -2721,6 +2875,7 @@ export class SqliteStore {
       'messages',
       'conversation_folds',
       'drafts',
+      'draft_outcomes',
       'contact_dossiers',
       'contact_memories',
       'learning_states',
@@ -2736,6 +2891,7 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM messages;').run();
       this.db.prepare('DELETE FROM conversation_folds;').run();
       this.db.prepare('DELETE FROM drafts;').run();
+      this.db.prepare('DELETE FROM draft_outcomes;').run();
       this.db.prepare('DELETE FROM contact_dossiers;').run();
       this.db.prepare('DELETE FROM contact_memories;').run();
       this.db.prepare('DELETE FROM learning_states;').run();

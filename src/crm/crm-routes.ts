@@ -102,6 +102,8 @@ export interface CrmRoutesDeps {
   ownerScope: (c: Context) => string;
   /** #502: where WhatsApp labels come from. Absent in a runtime with no label reader yet. */
   labelSource?: LabelSource;
+  /** #458 slice 3: stage-transition producer for the flywheel. Best-effort. */
+  onStageTransition?: (input: { chatId: string; fromStage?: string; toStage: string; source: string; at: number }) => void;
 }
 
 function mergeErrorResponse(c: Context, err: unknown) {
@@ -226,6 +228,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     memoryStore.saveDossier(next);
     deps.sse?.broadcast('dossier_updated', { chatId, stage });
     void crmStore.dispatchWebhookEvent('contact.stage_changed', { chatId, stage });
+    if (existing?.stage !== stage) {
+      try {
+        deps.onStageTransition?.({
+          chatId,
+          ...(existing ? { fromStage: existing.stage } : {}),
+          toStage: stage, source: 'owner', at: Date.now(),
+        });
+      } catch { /* flywheel recording never blocks the stage write */ }
+    }
     return c.json({ contact: { ...next, tags: crmStore.getContactTags(chatId).map((t) => t.name) } });
   });
 

@@ -7,21 +7,19 @@ describe('G08 MCP contract inventory', () => {
     const inventory = await captureMcpContractInventory();
     const names = inventory.contracts.map(contract => contract.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names.length).toBe(145);
-    expect(inventory.gaps.sourceDefinitionsNotAdvertised).toEqual([]);
-    expect(inventory.gaps.advertisedWithoutSource).toEqual([]);
+    expect(names.length).toBe(170);
+    expect(inventory.gaps.sourceDefinitionsNotAdvertised).toEqual([]);    expect(inventory.gaps.advertisedWithoutSource).toEqual([]);
     for (const mode of inventory.modes) {
       expect(mode.count).toBe(mode.names.length);
       expect(mode.toolListJsonBytes).toBeGreaterThan(0);
     }
     expect(inventory.contracts.filter(contract => contract.source === null)).toEqual([]);
-    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(144);
-    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(72);
-    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(145);
-    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(145);
-    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(144);
-    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(144);
-    expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
+    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(169);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(82);
+    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(170);
+    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(170);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(169);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(169);    expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
       'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory',
     ]);
     expect(inventory.gaps.missingDeclaredOutputSchemas.length).toBeGreaterThan(0);

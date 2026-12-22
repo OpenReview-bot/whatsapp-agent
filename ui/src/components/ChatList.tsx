@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, Search } from 'lucide-react';
+import { MessageCircle, Search, Users } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { ChatSummary } from '../api/types';
 import { useLocale } from '../locale-context';
 
@@ -18,6 +18,33 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
   const { tr } = useLocale();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
+  // #501 slice 2: create-group form state.
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createSubject, setCreateSubject] = useState('');
+  const [createParticipants, setCreateParticipants] = useState('');
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createNote, setCreateNote] = useState<string | null>(null);
+
+  const submitCreateGroup = async () => {
+    const participants = createParticipants.split(/[\s,]+/).map((entry) => entry.trim()).filter(Boolean);
+    if (!createSubject.trim() || participants.length === 0) return;
+    setCreateBusy(true);
+    setCreateNote(null);
+    try {
+      const result = await api.createGroup(createSubject.trim(), participants);
+      const refusedCount = result.refused?.length ?? 0;
+      setCreateNote(refusedCount > 0
+        ? tr(`اتعملت المجموعة، و${refusedCount} مشارك اترفض.`, `Group created; ${refusedCount} participant(s) refused.`)
+        : tr('اتعملت المجموعة.', 'Group created.'));
+      setCreateSubject('');
+      setCreateParticipants('');
+      if (result.group) onSelectChat(result.group.groupId);
+    } catch (error) {
+      setCreateNote(error instanceof ApiError ? error.message : tr('تعذّر إنشاء المجموعة.', 'Could not create the group.'));
+    } finally {
+      setCreateBusy(false);
+    }
+  };
   const query = search.trim().toLocaleLowerCase();
   const pendingDraftSet = useMemo(() => new Set(pendingDraftChatIds), [pendingDraftChatIds]);
   // #419: open/pending conversations still need handling; resolved ones are done.
@@ -74,7 +101,44 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
         <div className="wa-section-heading">
           <h1>{tr('الدردشات', 'Chats')}</h1>
           <span className="wa-inbox-total" aria-label={tr('عدد المحادثات', 'Number of chats')}>{chats.length}</span>
+          <button
+            type="button"
+            className="wa-filter"
+            aria-expanded={createOpen}
+            onClick={() => setCreateOpen((open) => !open)}
+          >
+            <Users size={14} aria-hidden="true" /> {tr('مجموعة جديدة', 'New group')}
+          </button>
         </div>
+        {createOpen && (
+          <form
+            className="wa-group-create"
+            onSubmit={(event) => { event.preventDefault(); void submitCreateGroup(); }}
+          >
+            <input
+              value={createSubject}
+              maxLength={100}
+              placeholder={tr('اسم المجموعة', 'Group subject')}
+              aria-label={tr('اسم المجموعة', 'Group subject')}
+              onChange={(event) => setCreateSubject(event.target.value)}
+              disabled={createBusy}
+            />
+            <textarea
+              value={createParticipants}
+              placeholder={tr('أرقام المشاركين، كل رقم في سطر', 'Participant numbers, one per line')}
+              aria-label={tr('أرقام المشاركين', 'Participant numbers')}
+              rows={3}
+              onChange={(event) => setCreateParticipants(event.target.value)}
+              disabled={createBusy}
+            />
+            <div className="wa-group-create-actions">
+              <button type="submit" disabled={createBusy || !createSubject.trim() || !createParticipants.trim()}>
+                {tr('إنشاء', 'Create')}
+              </button>
+              {createNote && <output>{createNote}</output>}
+            </div>
+          </form>
+        )}
         <label className="wa-search">
           <Search size={19} aria-hidden="true" />
           <span className="sr-only">{tr('ابحث عن محادثة', 'Search chats')}</span>

@@ -91,9 +91,27 @@ function cosine(a: number[] | undefined, b: number[] | undefined) {
   return lenA && lenB ? dot/(lenA*lenB) : 0;
 }
 
+/** #458: the semantic score a chunk must reach to count as a match; the flywheel
+ * gaps aggregator measures near-misses against this threshold. */
+export const RETRIEVE_MATCH_THRESHOLD = 0.65;
+
+export interface RetrieveObservation {
+  brandId: string;
+  bestCandidateScore: number;
+  matchThreshold: number;
+  evidenceCount: number;
+  observedAt: number;
+}
+
 export class BrandKnowledgeStore {
   private db: Database;
   private embed?: EmbeddingProvider;
+  private observationSink?: (observation: RetrieveObservation) => void;
+
+  /** #458: optional sink recording retrieval outcomes for the flywheel gaps panel. */
+  setObservationSink(sink: ((observation: RetrieveObservation) => void) | undefined): void {
+    this.observationSink = sink;
+  }
   constructor(options: {dbPath?: string; embed?: EmbeddingProvider} = {}) {
     const path = options.dbPath ?? existingDataFilePath('knowledge');
     if (path !== ':memory:') mkdirSync(dirname(path), {recursive:true});
@@ -159,8 +177,8 @@ export class BrandKnowledgeStore {
     return write();
   }
 
-  async retrieve(input: {brandId:string; question:string; limit?:number}) : Promise<{evidence:Evidence[]; answerability:'supported'|'insufficient'; semanticEnabled:boolean;lexicalIndex:'fts5'}> {
-    if(!input.brandId?.trim() || !input.question?.trim()) return {evidence:[],answerability:'insufficient',semanticEnabled:!!this.embed,lexicalIndex:'fts5'};
+  async retrieve(input: {brandId:string; question:string; limit?:number}) : Promise<{evidence:Evidence[]; answerability:'supported'|'insufficient'; semanticEnabled:boolean;lexicalIndex:'fts5'; bestCandidateScore:number; matchThreshold:number}> {
+    if(!input.brandId?.trim() || !input.question?.trim()) return {evidence:[],answerability:'insufficient',semanticEnabled:!!this.embed,lexicalIndex:'fts5',bestCandidateScore:0,matchThreshold:RETRIEVE_MATCH_THRESHOLD};
     const qterms=terms(input.question);
     const qnormalized=normalized(input.question);
     const qembedding=this.embed ? await this.embed(input.question) : undefined;
@@ -169,17 +187,27 @@ export class BrandKnowledgeStore {
     const rows: RawChunkRow[] = this.embed || !lexicalQuery
       ? this.db.query<RawChunkRow, [string]>(select+' WHERE s.brand_id=? AND s.retired=0 LIMIT 500').all(input.brandId)
       : this.db.query<RawChunkRow, [string, string]>(select+" JOIN knowledge_fts ON knowledge_fts.rowid=c.id WHERE s.brand_id=? AND s.retired=0 AND knowledge_fts.normalized_content MATCH ? ORDER BY bm25(knowledge_fts) LIMIT 500").all(input.brandId,lexicalQuery);
-    const hits=rows.map(row=>{
+    const scored=rows.map(row=>{
       const text=normalized(row.content);
       const matches=qterms.filter(t=>text.includes(t)).length;
       const phrase=qnormalized.length>=3 && text.includes(qnormalized) ? 1 : 0;
       const wordScore= qterms.length ? matches/qterms.length : 0;
       const semantic=cosine(qembedding,decodeEmbedding(row.embedding_json));
       const score=wordScore*0.65+Math.max(semantic,0)*0.3+phrase*0.2+(row.authority==='official'?0.05:0);
-      return {sourceId:row.source_id,versionId:row.version_id,text:row.content,location:row.location,authority:checkedAuthority(row.authority),lastChecked:row.last_checked,score,matched:matches>0 || semantic>=0.65};
-    }).filter(hit=>hit.matched).toSorted((a,b)=>b.score-a.score);
+      return {sourceId:row.source_id,versionId:row.version_id,text:row.content,location:row.location,authority:checkedAuthority(row.authority),lastChecked:row.last_checked,score,matched:matches>0 || semantic>=RETRIEVE_MATCH_THRESHOLD};
+    });
+    // #458 additive: the best candidate score survives filtering so the gaps
+    // aggregator can separate "KB lacks it" from "threshold too tight".
+    // Evidence selection below is unchanged for existing callers.
+    const bestCandidateScore=scored.reduce((best,hit)=>Math.max(best,hit.score),0);
+    const hits=scored.filter(hit=>hit.matched).toSorted((a,b)=>b.score-a.score);
     const evidence=hits.slice(0,Math.max(1,Math.min(input.limit ?? 5,30))).map(({matched:_matched,...hit}):Evidence=>hit);
-    return {evidence,answerability:evidence.length ? 'supported':'insufficient',semanticEnabled:!!this.embed,lexicalIndex:'fts5'};
+    try {
+      this.observationSink?.({brandId:input.brandId,bestCandidateScore,matchThreshold:RETRIEVE_MATCH_THRESHOLD,evidenceCount:evidence.length,observedAt:Date.now()});
+    } catch {
+      // Observation recording never breaks retrieval.
+    }
+    return {evidence,answerability:evidence.length ? 'supported':'insufficient',semanticEnabled:!!this.embed,lexicalIndex:'fts5',bestCandidateScore,matchThreshold:RETRIEVE_MATCH_THRESHOLD};
   }
 
   /** Owner-pinned, current official versions only. This customer path never calls embeddings. */

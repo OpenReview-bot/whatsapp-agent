@@ -44,6 +44,8 @@ import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { prepareMediaForSend, resolveMediaRoots } from './media/media-store';
+import { sharedAudioPrep } from './media/audio-prep';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
@@ -52,6 +54,14 @@ import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer, type ApiDependencies } from './server/api';
+import { FlywheelApplyService } from './flywheel/apply';
+import { FlywheelStore } from './flywheel/flywheel-store';
+import { createLabLessonGate } from './flywheel/lesson-gate';
+import { FlywheelWorker, buildJudgeTurns, resolveOpenHandoffs } from './flywheel/worker';
+import { resolveActiveRouterPreferences } from './flywheel/router-preferences';
+import { PromptVersionStore } from './prompts/prompt-versions';
+import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
+import { resolveFlywheelSettings } from './flywheel/types';
 import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
@@ -60,6 +70,7 @@ import {
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { CallHandler } from './agent/call-handler';
+import { GroupAdminService } from './agent/group-admin-service';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
@@ -335,10 +346,54 @@ export async function createFableWhatsAppAgent(options: {
   // enables the capability so CORE_MINIMAL boots with no reflection timers or workers.
   let reflectionEngine: ReflectionEngine | undefined;
   let reflectionWorker: ReflectionWorker | undefined;
+  // #458: live flywheel judge — offline verdicts + proposals on completed
+  // turns, riding the reflection sweep. Settings read the owner persona at
+  // run time, so the provider is a lazy closure over moderatorAgent below.
+  let flywheelStore: FlywheelStore | undefined;
+  let flywheelWorker: FlywheelWorker | undefined;
+  let flywheelApply: FlywheelApplyService | undefined;
+  let flywheelPromptVersions: PromptVersionStore | undefined;
+  const moderatorAgentRef: { current?: ModeratorAgent } = {};
   if (runtimeProfile.reflectionEnabled) {
     reflectionEngine = new ReflectionEngine(geminiClient, dualMemoryManager, {
       rsiOrchestrator,
       brandId: learningBrandId
+    });
+    flywheelStore = new FlywheelStore();
+    capabilities.knowledge.setObservationSink((observation) => flywheelStore?.recordRetrievalObservation(observation));
+    // #458 slice 2: owner-gated apply. Prompt lessons publish tenant
+    // versions through the #570 store; the lab gate replays critical
+    // fixtures under the candidate persona before any pointer moves.
+    flywheelPromptVersions = new PromptVersionStore();
+    flywheelApply = new FlywheelApplyService({
+      store: flywheelStore,
+      brandId: learningBrandId,
+      promptVersions: flywheelPromptVersions,
+      workbook: dualMemoryManager,
+      knowledge: capabilities.knowledge,
+      persona: () => {
+        const persona = moderatorAgentRef.current?.getPersona();
+        return { systemPrompt: persona?.systemPrompt ?? '', rules: persona?.rules ?? [] };
+      },
+      gate: createLabLessonGate(),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    });
+    flywheelWorker = new FlywheelWorker({
+      store: flywheelStore,
+      brandId: learningBrandId,
+      settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
+      model: createGeminiJudgeModel(geminiClient),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+      evaluateLessons: () => flywheelApply?.evaluateLessons(),
+      // #458 slice 3: handoff outcomes resolve from later chat activity.
+      resolveHandoffs: () => {
+        if (flywheelStore) {
+          resolveOpenHandoffs({
+            store: flywheelStore, memoryStore, brandId: learningBrandId,
+            emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+          });
+        }
+      },
     });
     reflectionWorker = new ReflectionWorker({
       memoryStore,
@@ -346,7 +401,15 @@ export async function createFableWhatsAppAgent(options: {
       reflectionEngine,
       persistenceStore: postgresLearningStore,
       brandId: learningBrandId,
-      idleThresholdMs: 15 * 60 * 1000 // 15 mins cold thread threshold
+      idleThresholdMs: 15 * 60 * 1000, // 15 mins cold thread threshold
+      flywheelRun: async () => {
+        await flywheelWorker?.runOnce(buildJudgeTurns({
+          memoryStore,
+          customers: capabilities.customers,
+          brandId: learningBrandId,
+          flywheelStore,
+        }));
+      },
     });
     reflectionWorker.startPeriodicSweep(60_000);
   }
@@ -358,6 +421,7 @@ export async function createFableWhatsAppAgent(options: {
   const promptUsageLedger = new AiUsageLedger();
 
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
+
     requirePersonaSetup: true,
     dualMemoryManager,
     worldModel: jepaWorldModel,
@@ -373,7 +437,26 @@ export async function createFableWhatsAppAgent(options: {
       providerConfigured: geminiClient.isConfigured(),
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
     }),
+    // #458 slice 3: route accounting, grounding traces, handoff/stage
+    // producers, and owner-approved router tier preferences.
+    flywheel: flywheelStore ? {
+      onRouteDecision: (record) => flywheelStore?.recordRouteDecision(record),
+      onGroundingTrace: (trace) => flywheelStore?.recordGroundingTrace(trace),
+      onHandoff: (input) => {
+        flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'handoff_started', ...input });
+        emitCatalog({ event: 'flywheel.handoff_recorded', data: { reason: input.reason } }, 'crm');
+      },
+      onStageTransition: (input) => flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'stage_transition', ...input }),
+      routerPreferences: () => resolveActiveRouterPreferences(
+        (flywheelStore?.listLessons({ brandId: learningBrandId, state: 'active' }) ?? [])
+          .flatMap((lesson) => (lesson.routerPreference ? [lesson.routerPreference] : [])),
+      ),
+      activeLessonIds: () => (flywheelStore?.listLessons({ brandId: learningBrandId, state: 'active' }) ?? []).map((lesson) => lesson.id),
+      promptVersionId: () => capabilities.promptVersions?.pointedVersion(learningBrandId, 'tenant')?.id ?? flywheelPromptVersions?.pointedVersion(learningBrandId, 'tenant')?.id,
+    } : undefined,
   });
+
+  moderatorAgentRef.current = moderatorAgent;
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
@@ -395,6 +478,7 @@ export async function createFableWhatsAppAgent(options: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
+    groupAdmin?: GroupAdminService;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -526,6 +610,10 @@ export async function createFableWhatsAppAgent(options: {
           const autoResult = await runInboundAutomations({
             crmStore,
             memoryStore,
+            // #458 slice 3: automation stage moves feed flywheel stage accounting.
+            onStageTransition: flywheelStore
+              ? (input) => flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'stage_transition', ...input })
+              : undefined,
             chatId: fusedMsg.chatId,
             text: fusedMsg.text ?? '',
             isNewContact,
@@ -1054,6 +1142,17 @@ export async function createFableWhatsAppAgent(options: {
         if (wasNewContact) {
           emitCatalog({ event: 'contact.created', data: { chatId: msg.chatId } }, catalogSource);
         }
+        // #501: live group traffic keeps the durable group snapshot fresh;
+        // the service TTL-gates the fetch, so this is one store read while
+        // the snapshot is current and a drift check once it ages out.
+        if (msg.chatId.endsWith('@g.us')) {
+          void deferredServices.groupAdmin?.getMetadata(msg.chatId).catch((error: unknown) => {
+            logEvent('warn', 'group_metadata_inbound_refresh_failed', {
+              chat: hashChatId(msg.chatId),
+              error: describeError(error),
+            });
+          });
+        }
       }
       // #463 slice b: Baileys inbound carries no ctwa referral, so the funnel ref
       // token in the message text is the click evidence. Meta Cloud events record
@@ -1252,6 +1351,17 @@ export async function createFableWhatsAppAgent(options: {
           message: result.message, historical: metadata?.historical === true, sender: event.sender,
         });
       }
+    },
+    // #501 slice 3: join-request events feed the durable queue; the service
+    // is constructed after the client, so route through deferredServices
+    // like the group-metadata inbound refresh does.
+    onGroupJoinRequest: (event) => {
+      void deferredServices.groupAdmin?.ingestJoinRequestEvent(event).catch((error: unknown) => {
+        logEvent('warn', 'group_join_request_ingest_failed', {
+          chat: hashChatId(event.groupId),
+          error: describeError(error),
+        });
+      });
     },
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
@@ -1705,17 +1815,31 @@ export async function createFableWhatsAppAgent(options: {
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
-    // Send the exact inspected bytes; Meta image delivery is not enabled here.
+    // Send the exact inspected bytes. Catalog URL images stay Baileys-only;
+    // #584 media-ref images upload by media ID on Meta.
     prepareImage: transportMode === 'baileys' && whatsappClient ? (mediaUrl) => fetchGuardedImage(mediaUrl) : undefined,
-    sendImage: transportMode === 'baileys' && whatsappClient
+    sendImage: metaClient
+      ? (chatId, bytes, sendOptions) => {
+          if (sendOptions?.mediaUrl) throw new Error('Catalog URL image delivery requires Baileys transport');
+          return metaClient.sendMediaByUpload({
+            to: chatId, kind: 'image', bytes, mimeType: sendOptions?.mimetype ?? 'image/jpeg',
+            caption: sendOptions?.caption, replyToMessageId: sendOptions?.replyToMessageId,
+            lastInboundAtMs: lastInboundAtMs(chatId)
+          });
+        }
+      : transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendRichMedia(chatId, {
         kind: 'image', buffer: bytes, caption: sendOptions?.caption, mimetype: sendOptions?.mimetype
       }, { replyToMessageId: sendOptions?.replyToMessageId })
       : undefined,
     prepareVoice: voiceSynthesizer && voiceTransportReady
-      ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
+      ? async (text, chatId) => {
+          const opus = await voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId));
+          const enriched = await sharedAudioPrep.enrichOpus(opus, false);
+          return { bytes: enriched.bytes, seconds: enriched.seconds, durationSeconds: enriched.durationSeconds, waveform: enriched.waveform, waveformPresent: enriched.waveformPresent };
+        }
       : undefined,
-    sendVoice: voiceSynthesizer && voiceTransportReady
+    sendVoice: voiceTransportReady
       ? (chatId, audio, sendOptions) => {
         // #259: Meta Cloud uploads the synthesized OGG/Opus and sends it by media ID.
         if (metaClient) {
@@ -1724,9 +1848,40 @@ export async function createFableWhatsAppAgent(options: {
           });
         }
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
-        return whatsappClient.sendVoiceNote(chatId, audio, { replyToMessageId: sendOptions?.replyToMessageId });
+        return whatsappClient.sendVoiceNote(chatId, audio, {
+          replyToMessageId: sendOptions?.replyToMessageId, seconds: sendOptions?.seconds, waveform: sendOptions?.waveform
+        });
       }
       : undefined,
+    // #584: allowlisted file/voice media sends on both transports.
+    catalogSource: metaClient ? 'meta-cloud' : 'baileys',
+    prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(dataDir)),
+    sendDocument: (chatId, prepared, sendOptions) => {
+      if (metaClient) {
+        return metaClient.sendMediaByUpload({
+          to: chatId, kind: 'document', bytes: prepared.bytes, mimeType: prepared.mimetype,
+          fileName: prepared.fileName, caption: sendOptions?.caption,
+          replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+        });
+      }
+      if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+      return whatsappClient.sendRichMedia(chatId, {
+        kind: 'document', buffer: prepared.bytes, fileName: prepared.fileName,
+        mimetype: prepared.mimetype, caption: sendOptions?.caption
+      }, { replyToMessageId: sendOptions?.replyToMessageId });
+    },
+    sendAudioFile: (chatId, prepared, sendOptions) => {
+      if (metaClient) {
+        return metaClient.sendMediaByUpload({
+          to: chatId, kind: 'audio', bytes: prepared.bytes, mimeType: prepared.mimetype,
+          replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+        });
+      }
+      if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+      return whatsappClient.sendRichMedia(chatId, {
+        kind: 'audio', buffer: prepared.bytes, mimetype: prepared.mimetype
+      }, { replyToMessageId: sendOptions?.replyToMessageId });
+    },
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
@@ -1763,6 +1918,21 @@ export async function createFableWhatsAppAgent(options: {
       }, 'baileys'),
     });
   }
+
+  // #501 slice 1: group metadata + invite lifecycle. Baileys-only like call
+  // handling — Meta Cloud has no group administration (group-admin capability
+  // row), so no service exists there and the surfaces say so honestly.
+  const groupAdmin = whatsappClient
+    ? new GroupAdminService({
+        transport: whatsappClient,
+        store: memoryStore.getGroupStore(),
+        sendInviteText: (input) => sendIntents.sendText(input),
+        isOptedOut: (chatId) => memoryStore.getBroadcastStore().isOptedOut(chatId),
+        policyRevision: () => moderatorAgent.getPolicy().version,
+        emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
+      })
+    : undefined;
+  deferredServices.groupAdmin = groupAdmin;
 
   const resolvedProactiveEligibility = options.proactiveEligibility ?? (
     process.env.AGENT_PROACTIVE_AUTOPILOT_ENABLED === '1'
@@ -1975,6 +2145,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     moderatorAgent,
     sendIntents,
+    groupAdmin,
     diagnostics,
     retention: retentionScheduler,
     sse,
@@ -2003,6 +2174,15 @@ export async function createFableWhatsAppAgent(options: {
     dualMemoryManager,
     reflectionWorker,
     reflectionEngine,
+    flywheel: flywheelStore && flywheelWorker ? {
+      store: flywheelStore,
+      brandId: learningBrandId,
+      settings: () => resolveFlywheelSettings(moderatorAgent.getPersona()),
+      worker: flywheelWorker,
+      buildTurns: () => buildJudgeTurns({ memoryStore, customers: capabilities.customers, brandId: learningBrandId, flywheelStore }),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+      apply: flywheelApply,
+    } : undefined,
     rsiLedger,
     rsiOrchestrator,
     jepaWorldModel,

@@ -99,7 +99,7 @@ describe('Smart Agentic Broadcast System', () => {
         sendMessage: async () => ({ messageId: 'wa-text-1' }),
         sendVoiceNote: async () => ({ messageId: 'wa-voice-1' }),
         sendRichMedia: async (chatId, media) => {
-          sentMedia.push({ chatId, kind: media.kind, caption: media.caption });
+          sentMedia.push({ chatId, kind: media.kind, caption: media.kind === 'audio' ? undefined : media.caption });
           return { messageId: `wa-media-${sentMedia.length}` };
         },
       },

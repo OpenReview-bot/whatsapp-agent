@@ -437,6 +437,118 @@ export interface CallRecord {
   fallbackAt?: number;
 }
 
+/** #501 slice 2: one participant mutation outcome as the cockpit reads it. */
+export interface GroupParticipantOutcomeDto {
+  jid: string;
+  outcome: 'ok' | 'failed' | 'refused';
+  reason?: string;
+  status?: string;
+}
+
+/** #501 slice 2: a destructive group action waiting on owner confirmation. */
+export interface GroupConfirmationDto {
+  confirmationRequired: true;
+  confirmationToken: string;
+  expiresAt: number;
+  summary: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
+}
+
+/** #501 slice 3: one queued join request as the cockpit reads it. */
+export interface GroupJoinRequestDto {
+  groupId: string;
+  jid: string;
+  participantLid?: string;
+  method?: 'invite_link' | 'linked_group_join' | 'non_admin_add';
+  status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'resolved_external';
+  source: 'poll' | 'event';
+  generation: number;
+  requestedAt: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  decidedAt?: number;
+  decisionAction?: 'approve' | 'reject';
+  decidedBy?: 'owner' | 'policy';
+  lastError?: string;
+}
+
+export interface GroupJoinRequestsDto {
+  requests: GroupJoinRequestDto[];
+  pendingCount: number;
+  refreshed: boolean;
+  newCount: number;
+  resolvedCount: number;
+  autoApproved: number;
+  autoRejected: number;
+}
+
+/** #501 slice 4: the owner-configured join-request auto-policy. */
+export interface GroupJoinPolicyDto {
+  groupId: string;
+  enabled: boolean;
+  autoApprove: 'none' | 'allowlist' | 'all';
+  autoRejectDenylist: boolean;
+  allowlist: string[];
+  denylist: string[];
+  approveMethods: Array<'invite_link' | 'linked_group_join' | 'non_admin_add'>;
+  maxAutoDecisionsPerHour: number;
+  autoApproveDelayMs: number;
+  revision: number;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+export interface GroupJoinPolicyUpdateDto {
+  policy: GroupJoinPolicyDto;
+  changedFields: string[];
+  autoApproved: number;
+  autoRejected: number;
+  pendingCount: number;
+}
+
+export interface GroupJoinDecisionDto {
+  results: GroupParticipantOutcomeDto[];
+  requests: GroupJoinRequestDto[];
+  pendingCount: number;
+}
+
+export interface GroupAuditDto {
+  id: number;
+  groupId: string;
+  action: string;
+  outcome: string;
+  targets: string[];
+  detail: string;
+  createdAt: number;
+}
+
+export interface GroupSettingsPatchDto {
+  announce?: boolean;
+  restrict?: boolean;
+  memberAddMode?: boolean;
+  joinApprovalMode?: boolean;
+  ephemeralDuration?: number;
+}
+
+/** #501 slice 1: durable group snapshot as the cockpit reads it (invite code never rides this shape). */
+export interface GroupMetadataDto {
+  groupId: string;
+  subject: string;
+  description?: string;
+  ownerJid?: string;
+  announce: boolean;
+  restrict: boolean;
+  memberAddMode: boolean;
+  joinApprovalMode: boolean;
+  ephemeralDuration?: number;
+  participantCount: number;
+  participants: Array<{ jid: string; role: 'superadmin' | 'admin' | 'member' }>;
+  selfRole: 'superadmin' | 'admin' | 'member' | 'not_participant';
+  inviteGeneration: number;
+  inviteUpdatedAt?: number;
+  fetchedAt: number;
+  updatedAt: number;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -488,6 +600,152 @@ export interface CompactionProposal {
 
 export type CompactionDecision = 'approve' | 'reject';
 export type CompactionOutcome = 'applied' | 'rejected' | 'stale' | 'blocked' | 'not_found';
+
+/** #458: live flywheel judge — Evolution gaps + proposal review queue (slice 1, read-only). */
+export interface FlywheelSettingsView {
+  enabled: boolean;
+  samplingRate: number;
+  maxJudgeCallsPerRun: number;
+  maxJudgeCallsPerDay: number;
+  dimensions: string[];
+}
+
+export interface FlywheelGap {
+  kind: string;
+  count: number;
+  rate?: number;
+  detail: string;
+  suggestedAction: string;
+  sourceComplete: boolean;
+}
+
+export interface FlywheelProposalView {
+  id: string;
+  failureClass: string;
+  scope: 'brand' | 'agent';
+  targetSurface: string;
+  targetRef?: string;
+  bullet: string;
+  expectedEffect: string;
+  risk: string;
+  evidenceTurnIds: string[];
+  state: 'proposed' | 'reviewed' | 'rejected' | 'applied';
+  createdAt: number;
+}
+
+/** #458 slice 2: an owner-approved lesson on a live surface. */
+export interface FlywheelLessonView {
+  id: string;
+  proposalId: string;
+  failureClass: string;
+  scope: 'brand' | 'agent';
+  targetSurface: string;
+  mechanism: 'prompt_version' | 'workbook_rule' | 'knowledge_entry' | 'router_preference';
+  routerPreference?: { kind: 'tier_floor' | 'tier_ceiling'; tier: string };
+  bullet: string;
+  state: 'active' | 'reverted' | 'superseded';
+  appliedBy: string;
+  appliedAt: number;
+  reviewBy: number;
+  promptVersionId?: string;
+  baseline: { judged: number; failures: number };
+  gate: { outcome: 'pass' | 'regression' | 'inconclusive'; failingCaseIds: string[]; detail: string; overridden: boolean };
+  regressionSuspectedAt?: number;
+  reviewDueAt?: number;
+}
+
+export interface FlywheelAuditView {
+  id: string;
+  proposalId: string;
+  lessonId?: string;
+  action: string;
+  actor: string;
+  detail: string;
+  at: number;
+}
+
+export interface FlywheelGateView {
+  outcome: 'pass' | 'regression' | 'inconclusive';
+  failingCaseIds: string[];
+  detail: string;
+}
+
+export interface FlywheelConflictView {
+  lessonId?: string;
+  source: string;
+  text: string;
+  kind: string;
+}
+
+export type FlywheelApplyResult =
+  | { outcome: 'applied' | 'manual'; lesson?: FlywheelLessonView; proposal: FlywheelProposalView; detail?: string }
+  | { outcome: 'gate_blocked'; gate: FlywheelGateView; proposal: FlywheelProposalView }
+  | { outcome: 'conflict_unacknowledged'; detail: string; conflicts: FlywheelConflictView[] };
+
+export interface FlywheelRouteQualityView {
+  tier: string;
+  selectedModel: string;
+  turns: number;
+  judged: number;
+  failures: number;
+  failureRate?: number;
+  avgTurnLatencyMs: number;
+  avgCostMicroUsd?: number;
+}
+
+export interface FlywheelHandoffView {
+  id: string;
+  chatId: string;
+  kind: string;
+  reason?: string;
+  outcome?: string;
+  inboundMessageId?: string;
+  at: number;
+}
+
+export interface FlywheelTraceView {
+  completeness: 'recorded' | 'reconstructed';
+  chatId: string;
+  inboundMessageId?: string;
+  replyMessageId?: string;
+  replyTimestamp: number;
+  consultState?: string;
+  consultHits?: number;
+  knowledgeSourceIds: string[];
+  factRefs: Array<{ key: string; valueHash: string }>;
+  lessonIds: string[];
+  promptVersionId?: string;
+  replyHash?: string;
+  route?: { tier: string; selectedModel: string; source: string; confidence: number; outcome: string; preferenceApplied: boolean };
+  stageAtReply?: string;
+  handoff?: { reason: string; outcome?: string };
+  missingSources: string[];
+}
+
+export interface FlywheelOverview {
+  settings: FlywheelSettingsView;
+  verdictCounts: {
+    total: number;
+    byDimension: Array<{ dimension: string; yes: number; no: number; unknown: number }>;
+  };
+  gaps: FlywheelGap[];
+  proposals: FlywheelProposalView[];
+  lessons: FlywheelLessonView[];
+  audit: FlywheelAuditView[];
+  applyEnabled: boolean;
+  applyDisabledReason: string;
+  routeQuality: FlywheelRouteQualityView[];
+  routerStats: { matched: number; noMatch: number; failed: number };
+  handoffStats: {
+    handoffs: number;
+    resolved: number;
+    open: number;
+    byOutcome: Record<string, number>;
+    byReason: Record<string, number>;
+  };
+  recentHandoffs: FlywheelHandoffView[];
+  stageStats: { transitions: number; byToStage: Record<string, number> };
+}
 
 export interface WorkspaceStats {
   chatsCount: number;

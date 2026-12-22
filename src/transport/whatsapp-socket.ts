@@ -30,6 +30,17 @@ import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
 import { callerPnJid, normalizeCallEvent, type NormalizedCallEvent } from './call-events';
 import {
+  normalizeGroupMetadata,
+  normalizeJoinRequestEvent,
+  normalizeJoinRequestList,
+  requireGroupJid,
+  stripDevice,
+  type GroupJoinRequestAction,
+  type GroupJoinRequestEventInfo,
+  type GroupJoinRequestInfo,
+  type GroupMetadataSnapshot,
+} from './group-admin';
+import {
   createEgressProxyAgent,
   egressProxyFetchOptions,
   egressProxyStatus,
@@ -155,6 +166,32 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
+  /** #501: optional like rejectCall; group operations fail honestly when a port leaves them out. */
+  groupMetadata?: (jid: string) => Promise<unknown>;
+  groupInviteCode?: (jid: string) => Promise<string | undefined>;
+  groupRevokeInvite?: (jid: string) => Promise<string | undefined>;
+  /** #501 slice 2: participant/settings management, same optional-port rule. */
+  groupCreate?: (subject: string, participants: string[]) => Promise<unknown>;
+  groupParticipantsUpdate?: (
+    jid: string,
+    participants: string[],
+    action: 'add' | 'remove' | 'promote' | 'demote',
+  ) => Promise<Array<{ jid?: string; status?: string }>>;
+  groupUpdateSubject?: (jid: string, subject: string) => Promise<void>;
+  groupUpdateDescription?: (jid: string, description?: string) => Promise<void>;
+  updateProfilePicture?: (jid: string, content: Buffer) => Promise<void>;
+  groupSettingUpdate?: (jid: string, setting: 'announcement' | 'not_announcement' | 'locked' | 'unlocked') => Promise<void>;
+  groupMemberAddMode?: (jid: string, mode: 'admin_add' | 'all_member_add') => Promise<void>;
+  groupJoinApprovalMode?: (jid: string, mode: 'on' | 'off') => Promise<void>;
+  groupToggleEphemeral?: (jid: string, ephemeralExpiration: number) => Promise<void>;
+  groupLeave?: (jid: string) => Promise<void>;
+  /** #501 slice 3: join-request queue, same optional-port rule. */
+  groupRequestParticipantsList?: (jid: string) => Promise<Array<Record<string, string>>>;
+  groupRequestParticipantsUpdate?: (
+    jid: string,
+    participants: string[],
+    action: 'approve' | 'reject',
+  ) => Promise<Array<{ jid?: string; status?: string }>>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -192,6 +229,8 @@ export type WhatsAppSocketOptions = {
   onMessageDelete?: (event: WhatsAppMessageDeleteEvent, metadata?: { historical: boolean }) => void;
   /** #500: normalized inbound call events with canonical chat ids. */
   onCall?: (event: NormalizedCallEvent) => void;
+  /** #501 slice 3: normalized group join-request events (created/revoked/rejected). */
+  onGroupJoinRequest?: (event: GroupJoinRequestEventInfo) => void;
   /**
    * Normalization drops that used to vanish silently (undecryptable/stub
    * bodies, unresolved LIDs, unsupported types, parse exceptions). The
@@ -322,6 +361,7 @@ export class WhatsAppSocketClient {
   private onMessageEditCallback?: WhatsAppSocketOptions['onMessageEdit'];
   private onMessageDeleteCallback?: WhatsAppSocketOptions['onMessageDelete'];
   private onCallCallback?: (event: NormalizedCallEvent) => void;
+  private onGroupJoinRequestCallback?: (event: GroupJoinRequestEventInfo) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -440,6 +480,7 @@ export class WhatsAppSocketClient {
     this.onMessageEditCallback = options.onMessageEdit;
     this.onMessageDeleteCallback = options.onMessageDelete;
     this.onCallCallback = options.onCall;
+    this.onGroupJoinRequestCallback = options.onGroupJoinRequest;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
@@ -1006,6 +1047,24 @@ export class WhatsAppSocketClient {
         }
       });
 
+      // #501 slice 3: group join-request events. Baileys wires this event
+      // only for the non-admin-add stub today, so it is a fast path into
+      // the queue — the membership_approval_requests poll stays
+      // authoritative. Malformed payloads drop with a log line.
+      sock.ev.on('group.join-request', (raw) => {
+        if (generation !== this.socketGeneration) return;
+        try {
+          const normalized = normalizeJoinRequestEvent(raw);
+          if (!normalized) {
+            logEvent('warn', 'whatsapp_group_join_request_event_malformed');
+            return;
+          }
+          this.onGroupJoinRequestCallback?.(normalized);
+        } catch (error) {
+          logEvent('warn', 'whatsapp_group_join_request_event_failed', { error: describeErrorDetail(error) });
+        }
+      });
+
       // Handle incoming & synced messages (both real-time 'notify' and background 'append')
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (generation !== this.socketGeneration) return;
@@ -1399,6 +1458,14 @@ export class WhatsAppSocketClient {
     let text = '';
     let transcription: string | undefined = undefined;
     let audioBuffer: Buffer | undefined = undefined;
+    // #584: inbound media metadata (duration/waveform/mimetype/size) surfaces
+    // on the message record instead of being dropped at the transport edge.
+    let mediaKind: ChatMessage['mediaKind'] = undefined;
+    let mediaMimetype: string | undefined = undefined;
+    let mediaFileName: string | undefined = undefined;
+    let mediaSizeBytes: number | undefined = undefined;
+    let durationSeconds: number | undefined = undefined;
+    let waveform: number[] | undefined = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -1408,7 +1475,16 @@ export class WhatsAppSocketClient {
       type = 'text';
     } else if (message.audioMessage) {
       type = 'audio';
+      mediaKind = message.audioMessage.ptt ? 'voice' : 'audio';
+      mediaMimetype = message.audioMessage.mimetype || undefined;
+      const declaredSeconds = message.audioMessage.seconds ?? 0;
+      durationSeconds = Number.isFinite(declaredSeconds) && declaredSeconds > 0 ? declaredSeconds : undefined;
+      const declaredWaveform = message.audioMessage.waveform;
+      waveform = declaredWaveform && declaredWaveform.length > 0
+        ? [...declaredWaveform].slice(0, 128).map((value) => Math.min(100, Math.max(0, Math.round(value || 0))))
+        : undefined;
       const fileLength = Number(message.audioMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(fileLength) && fileLength > 0 ? fileLength : undefined;
       const MAX_AUDIO_BYTES = 16 * 1024 * 1024; // 16 MB limit to prevent low-spec VPS OOM
       if (fileLength > MAX_AUDIO_BYTES) {
         logEvent('warn', 'whatsapp_audio_too_large', { declaredBytes: fileLength, capBytes: MAX_AUDIO_BYTES });
@@ -1440,12 +1516,26 @@ export class WhatsAppSocketClient {
       }
     } else if (message.imageMessage) {
       type = 'image';
+      mediaKind = 'image';
+      mediaMimetype = message.imageMessage.mimetype || undefined;
+      const imageBytes = Number(message.imageMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(imageBytes) && imageBytes > 0 ? imageBytes : undefined;
       text = message.imageMessage.caption ? `📷 ${message.imageMessage.caption}` : '📷 [صورة]';
     } else if (message.videoMessage) {
       type = 'video';
+      mediaMimetype = message.videoMessage.mimetype || undefined;
+      const videoBytes = Number(message.videoMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(videoBytes) && videoBytes > 0 ? videoBytes : undefined;
+      const videoSeconds = message.videoMessage.seconds ?? 0;
+      durationSeconds = Number.isFinite(videoSeconds) && videoSeconds > 0 ? videoSeconds : undefined;
       text = message.videoMessage.caption ? `🎥 ${message.videoMessage.caption}` : '🎥 [فيديو]';
     } else if (message.documentMessage) {
       type = 'document';
+      mediaKind = 'document';
+      mediaMimetype = message.documentMessage.mimetype || undefined;
+      mediaFileName = message.documentMessage.fileName || undefined;
+      const documentBytes = Number(message.documentMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(documentBytes) && documentBytes > 0 ? documentBytes : undefined;
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
@@ -1523,6 +1613,13 @@ export class WhatsAppSocketClient {
       type,
       transcription,
       mediaBuffer: audioBuffer,
+      mediaKind,
+      mediaMimetype,
+      mediaFileName,
+      mediaSizeBytes,
+      durationSeconds,
+      waveformPresent: waveform !== undefined ? true : type === 'audio' ? false : undefined,
+      waveform,
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),
@@ -1570,6 +1667,241 @@ export class WhatsAppSocketClient {
       throw new Error('Call rejection is not supported by this socket');
     }
     await socketAtEntry.rejectCall(callId, callFrom);
+  }
+
+  /** #501: the account's own identities (phone + LID), device-stripped. */
+  /** #501 slice 2: the group-admin port's self-identity view. */
+  selfJids(): string[] {
+    return this.getSelfJids();
+  }
+
+  getSelfJids(): string[] {
+    const user = this.sock?.user;
+    const jids: string[] = [];
+    if (user?.id) jids.push(stripDevice(user.id));
+    if (user?.lid) jids.push(stripDevice(user.lid));
+    return jids;
+  }
+
+  /**
+   * #501: fetch and normalize one group's metadata. The response must name
+   * the requested group; a mismatched payload is refused rather than stored
+   * under the wrong group.
+   */
+  async getGroupMetadata(groupId: string): Promise<GroupMetadataSnapshot> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupMetadata) {
+      throw new Error('Group metadata is not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const raw = await socketAtEntry.groupMetadata(targetJid);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    const snapshot = normalizeGroupMetadata(raw, this.getSelfJids(), Date.now());
+    if (snapshot.groupId !== validGroupId) {
+      throw new Error('Group metadata response did not match the requested group');
+    }
+    return snapshot;
+  }
+
+  /** #501: the group's current invite code, when the transport exposes one. */
+  async getGroupInviteCode(groupId: string): Promise<string | undefined> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupInviteCode) {
+      throw new Error('Group invite codes are not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const code = await socketAtEntry.groupInviteCode(targetJid);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return code;
+  }
+
+  /** #501: revoke the group's invite link; Baileys returns the rotated code. */
+  async revokeGroupInvite(groupId: string): Promise<string | undefined> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupRevokeInvite) {
+      throw new Error('Group invite revocation is not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const code = await socketAtEntry.groupRevokeInvite(targetJid);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return code;
+  }
+
+  /** #501 slice 2: create a group; the returned metadata names the new group. */
+  async createGroup(subject: string, participants: string[]): Promise<GroupMetadataSnapshot> {
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupCreate) {
+      throw new Error('Group creation is not supported by this socket');
+    }
+    const raw = await socketAtEntry.groupCreate(subject, participants);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return normalizeGroupMetadata(raw, this.getSelfJids(), Date.now());
+  }
+
+  /** #501 slice 2: one participant mutation; Baileys answers per participant. */
+  async updateGroupParticipants(
+    groupId: string,
+    participants: string[],
+    action: 'add' | 'remove' | 'promote' | 'demote',
+  ): Promise<Array<{ jid: string; status: string }>> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupParticipantsUpdate) {
+      throw new Error('Group participant updates are not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const raw = await socketAtEntry.groupParticipantsUpdate(targetJid, participants, action);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return raw.map((entry) => ({
+      jid: typeof entry.jid === 'string' ? entry.jid : '',
+      status: typeof entry.status === 'string' ? entry.status : 'unknown',
+    }));
+  }
+
+  /** #501 slice 2: rename the group. */
+  async updateGroupSubject(groupId: string, subject: string): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupUpdateSubject) {
+      throw new Error('Group subject updates are not supported by this socket');
+    }
+    await socketAtEntry.groupUpdateSubject(this.transportJids.get(validGroupId) || validGroupId, subject);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: set or clear (undefined) the group description. */
+  async updateGroupDescription(groupId: string, description?: string): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupUpdateDescription) {
+      throw new Error('Group description updates are not supported by this socket');
+    }
+    await socketAtEntry.groupUpdateDescription(this.transportJids.get(validGroupId) || validGroupId, description);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: replace the group picture (Baileys profile-picture upload). */
+  async updateGroupPicture(groupId: string, image: Uint8Array): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.updateProfilePicture) {
+      throw new Error('Group picture updates are not supported by this socket');
+    }
+    await socketAtEntry.updateProfilePicture(this.transportJids.get(validGroupId) || validGroupId, Buffer.from(image));
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: announcement mode — only admins may post. */
+  async setGroupAnnouncement(groupId: string, announce: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupSettingUpdate) {
+      throw new Error('Group setting updates are not supported by this socket');
+    }
+    await socketAtEntry.groupSettingUpdate(
+      this.transportJids.get(validGroupId) || validGroupId,
+      announce ? 'announcement' : 'not_announcement',
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: locked mode — only admins may change group settings. */
+  async setGroupLocked(groupId: string, locked: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupSettingUpdate) {
+      throw new Error('Group setting updates are not supported by this socket');
+    }
+    await socketAtEntry.groupSettingUpdate(
+      this.transportJids.get(validGroupId) || validGroupId,
+      locked ? 'locked' : 'unlocked',
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: who may add participants. */
+  async setGroupMemberAddMode(groupId: string, allMembers: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupMemberAddMode) {
+      throw new Error('Group member-add mode is not supported by this socket');
+    }
+    await socketAtEntry.groupMemberAddMode(
+      this.transportJids.get(validGroupId) || validGroupId,
+      allMembers ? 'all_member_add' : 'admin_add',
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: join-approval mode for invite-link requests. */
+  async setGroupJoinApprovalMode(groupId: string, on: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupJoinApprovalMode) {
+      throw new Error('Group join-approval mode is not supported by this socket');
+    }
+    await socketAtEntry.groupJoinApprovalMode(this.transportJids.get(validGroupId) || validGroupId, on ? 'on' : 'off');
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: disappearing-message duration in seconds (0 disables). */
+  async setGroupEphemeral(groupId: string, seconds: number): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupToggleEphemeral) {
+      throw new Error('Group ephemeral settings are not supported by this socket');
+    }
+    await socketAtEntry.groupToggleEphemeral(this.transportJids.get(validGroupId) || validGroupId, seconds);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: leave the group; irreversible from this number. */
+  async leaveGroup(groupId: string): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupLeave) {
+      throw new Error('Leaving groups is not supported by this socket');
+    }
+    await socketAtEntry.groupLeave(this.transportJids.get(validGroupId) || validGroupId);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 3: pending join requests from the authoritative Baileys poll. */
+  async listGroupJoinRequests(groupId: string): Promise<GroupJoinRequestInfo[]> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupRequestParticipantsList) {
+      throw new Error('Group join requests are not supported by this socket');
+    }
+    const raw = await socketAtEntry.groupRequestParticipantsList(
+      this.transportJids.get(validGroupId) || validGroupId,
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return normalizeJoinRequestList(raw, Date.now());
+  }
+
+  /** #501 slice 3: approve or reject pending join requests; per-request statuses verbatim. */
+  async updateGroupJoinRequests(
+    groupId: string,
+    participants: string[],
+    action: GroupJoinRequestAction,
+  ): Promise<Array<{ jid: string; status: string }>> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupRequestParticipantsUpdate) {
+      throw new Error('Group join requests are not supported by this socket');
+    }
+    const raw = await socketAtEntry.groupRequestParticipantsUpdate(
+      this.transportJids.get(validGroupId) || validGroupId, participants, action,
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return raw.map((entry) => ({
+      jid: typeof entry.jid === 'string' ? entry.jid : '',
+      status: typeof entry.status === 'string' ? entry.status : 'unknown',
+    }));
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {
@@ -1669,7 +2001,7 @@ export class WhatsAppSocketClient {
   async sendVoiceNote(
     chatId: string,
     audioBuffer: Buffer | Uint8Array,
-    options: { replyToMessageId?: string; simulatedRecordingDurationMs?: number } = {}
+    options: { replyToMessageId?: string; simulatedRecordingDurationMs?: number; seconds?: number; waveform?: Uint8Array } = {}
   ): Promise<{ messageId: string }> {
     const generationAtEntry = this.socketGeneration;
     const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
@@ -1708,12 +2040,21 @@ export class WhatsAppSocketClient {
 
     const buf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
 
+    // #584: real duration + waveform ride the PTT content. Baileys' media
+    // preparation honors a supplied waveform/seconds verbatim (it only
+    // computes its own when they are undefined), on 7.1.x and 7.2.4 alike.
+    const seconds = options.seconds !== undefined && Number.isFinite(options.seconds)
+      ? Math.min(300, Math.max(1, Math.round(options.seconds))) : undefined;
+    const waveform = options.waveform && options.waveform.length === 64
+      ? Buffer.from(options.waveform) : undefined;
     const sent = await socketAtEntry.sendMessage(
       targetJid,
       {
         audio: buf,
         mimetype: 'audio/ogg; codecs=opus',
-        ptt: true
+        ptt: true,
+        ...(seconds !== undefined ? { seconds } : {}),
+        ...(waveform ? { waveform } : {})
       },
       quoted ? { quoted } : undefined
     );
@@ -1792,6 +2133,7 @@ export class WhatsAppSocketClient {
     media:
       | { kind: 'image'; buffer: Buffer | Uint8Array; caption?: string; mimetype?: string }
       | { kind: 'video'; buffer: Buffer | Uint8Array; caption?: string; mimetype?: string }
+      | { kind: 'audio'; buffer: Buffer | Uint8Array; mimetype: string; seconds?: number }
       | { kind: 'document'; buffer: Buffer | Uint8Array; fileName: string; mimetype: string; caption?: string },
     options: { replyToMessageId?: string; simulatedDelayMs?: number } = {}
   ): Promise<{ messageId: string }> {
@@ -1831,6 +2173,8 @@ export class WhatsAppSocketClient {
         ? { image: buf, ...(media.mimetype ? { mimetype: media.mimetype } : {}), ...(media.caption ? { caption: media.caption } : {}) }
         : media.kind === 'video'
         ? { video: buf, ...(media.mimetype ? { mimetype: media.mimetype } : {}), ...(media.caption ? { caption: media.caption } : {}) }
+        : media.kind === 'audio'
+        ? { audio: buf, mimetype: media.mimetype, ptt: false, ...(media.seconds !== undefined ? { seconds: media.seconds } : {}) }
         : { document: buf, fileName: media.fileName, mimetype: media.mimetype, ...(media.caption ? { caption: media.caption } : {}) };
 
     const sent = await socketAtEntry.sendMessage(

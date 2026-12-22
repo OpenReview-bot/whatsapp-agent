@@ -5,6 +5,7 @@
 @import './index.css';
 @import './components/owner-access.css';
 @import './components/persona-settings.css';
+@import './components/group-metadata.css';
 @import './components/funnel-page.css';
 @import './brand-brain.css';
 @import './components/broadcast-studio.css';

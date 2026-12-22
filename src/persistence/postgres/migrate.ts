@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 10;
+const VERSION = 15;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -25,7 +25,12 @@ const RULE_TRACES_SQL = readFileSync(new URL('./migrations/008_rule_traces.sql',
 const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list_discovery.sql', import.meta.url), 'utf8');
 
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
+const GROUP_ADMIN_SQL = readFileSync(new URL('./migrations/011_group_admin.sql', import.meta.url), 'utf8');
+const GROUP_ADMIN_ACTIONS_SQL = readFileSync(new URL('./migrations/012_group_admin_actions.sql', import.meta.url), 'utf8');
+const GROUP_JOIN_REQUESTS_SQL = readFileSync(new URL('./migrations/013_group_join_requests.sql', import.meta.url), 'utf8');
+const GROUP_JOIN_POLICIES_SQL = readFileSync(new URL('./migrations/014_group_join_policies.sql', import.meta.url), 'utf8');
 
+const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
   const withoutComments = sql.split(/\r?\n/)
@@ -47,6 +52,11 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(RULE_TRACES_SQL),
     ...getMigrationStatements(MESSAGE_EDIT_DELETE_SQL),
     ...getMigrationStatements(CHAT_LIST_DISCOVERY_SQL),
+    ...getMigrationStatements(GROUP_ADMIN_SQL),
+    ...getMigrationStatements(GROUP_ADMIN_ACTIONS_SQL),
+    ...getMigrationStatements(GROUP_JOIN_REQUESTS_SQL),
+    ...getMigrationStatements(GROUP_JOIN_POLICIES_SQL),
+    ...getMigrationStatements(DRAFT_OUTCOMES_SQL),
   ];
 }
 
@@ -129,6 +139,36 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(10)) {
       for (const stmt of getMigrationStatements(CHAT_LIST_DISCOVERY_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [10, Date.now()]);
+      applied = true;
+    }
+    // Version 11 adds group metadata + invite lifecycle (issue #501 slice 1).
+    if (!versions.includes(11)) {
+      for (const stmt of getMigrationStatements(GROUP_ADMIN_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [11, Date.now()]);
+      applied = true;
+    }
+    // Version 12 adds the group-admin action audit + confirmations (#501 slice 2).
+    if (!versions.includes(12)) {
+      for (const stmt of getMigrationStatements(GROUP_ADMIN_ACTIONS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [12, Date.now()]);
+      applied = true;
+    }
+    // Version 13 adds the group join-request queue (#501 slice 3).
+    if (!versions.includes(13)) {
+      for (const stmt of getMigrationStatements(GROUP_JOIN_REQUESTS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
+      applied = true;
+    }
+    // Version 14 adds join-request auto-approve/reject policies (#501 slice 4).
+    if (!versions.includes(14)) {
+      for (const stmt of getMigrationStatements(GROUP_JOIN_POLICIES_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [14, Date.now()]);
+      applied = true;
+    }
+    // Version 15 adds the draft outcome labels (issue #297; renumbered from 11 at integration).
+    if (!versions.includes(15)) {
+      for (const stmt of getMigrationStatements(DRAFT_OUTCOMES_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [15, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

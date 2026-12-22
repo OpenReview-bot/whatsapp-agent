@@ -9,6 +9,9 @@ import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
+import { isValidMediaDescriptor, type MediaDescriptor } from '../media/media-store';
+import { DraftOutcomeStore, autoDecisionKey, computeEditRatio } from './draft-outcomes';
+import { logEvent } from '../observability/safe-log';
 
 /** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
 export function isValidImageMediaUrl(value: unknown): value is string {
@@ -28,8 +31,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'document';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'document'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -66,6 +69,12 @@ export interface SendIntentInput {
   stickerBase64?: string;
   /** #464: public https image URL for 'image' intents; text carries the caption. */
   mediaUrl?: string;
+  /**
+   * #584: allowlisted media descriptor for 'document' intents and for
+   * media-backed 'voice' intents (kind 'voice'); text carries the caption
+   * or, for synthesized voice, the spoken text.
+   */
+  media?: MediaDescriptor;
   replyToMessageId?: string;
   /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
   answeredIngress?: number;
@@ -244,6 +253,7 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
   if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  if (input.media) parts.push(input.media);
   if (input.actionKind === 'interactive') {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
@@ -304,6 +314,14 @@ function isTemplate(value: unknown): value is SendTemplatePayload {
     (value.components === undefined || (Array.isArray(value.components) && value.components.every(isTemplateComponent)));
 }
 
+/** #584: media rides 'document' intents (file kinds) and media-backed 'voice' intents only. */
+function mediaPayloadInvalid(actionKind: SendActionKind, media: unknown, redacted: boolean): boolean {
+  if (redacted) return media !== undefined;
+  if (actionKind === 'document') return !isValidMediaDescriptor(media) || media.kind === 'voice';
+  if (actionKind === 'voice') return media !== undefined && (!isValidMediaDescriptor(media) || media.kind !== 'voice');
+  return media !== undefined;
+}
+
 function isTemplateEligibility(value: unknown): value is SendTemplateEligibility {
   return isRecord(value) && typeof value.consentRef === 'string' && typeof value.optedInAtMs === 'number' &&
     typeof value.sourceWorkflowId === 'string' && typeof value.relevanceVerifiedAtMs === 'number' &&
@@ -312,7 +330,10 @@ function isTemplateEligibility(value: unknown): value is SendTemplateEligibility
 }
 
 export class SendLedger {
+  private readonly draftOutcomes: DraftOutcomeStore;
+
   constructor(private readonly db: Database) {
+    this.draftOutcomes = new DraftOutcomeStore(db);
     runMigrations(db, 'memory.send_ledger', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'interactive-consumption', up: () =>
@@ -405,7 +426,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
+    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -435,6 +456,7 @@ export class SendLedger {
       && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
+        mediaPayloadInvalid(actionKind, media, payloadRedactedAt !== undefined) ||
         stickerInvalid || invalidInteractive ||
         reactionInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
@@ -461,6 +483,7 @@ export class SendLedger {
       actionKind,
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
+      ...(isValidMediaDescriptor(media) ? { media } : {}),
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
@@ -590,9 +613,14 @@ export class SendLedger {
       return existing;
     }
     const validJid = /^[0-9A-Za-z._:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(input.chatId);
-    // An image caption may be empty; every other kind still needs its text.
-    if (!input.sourceId.trim() || (input.actionKind !== 'template' && input.actionKind !== 'image' && !input.text.trim()) || !validJid) {
+    // Captions may be empty (image, document, media-backed voice); every other kind needs its text.
+    const textOptional = input.actionKind === 'template' || input.actionKind === 'image' ||
+      input.actionKind === 'document' || (input.actionKind === 'voice' && input.media !== undefined);
+    if (!input.sourceId.trim() || (!textOptional && !input.text.trim()) || !validJid) {
       throw new Error('Invalid send intent identity, recipient, or text');
+    }
+    if (mediaPayloadInvalid(input.actionKind, input.media, false)) {
+      throw new Error('Invalid media intent payload');
     }
     if (!isSendActionKind(input.actionKind)) throw new Error('Unsupported send action');
     if (input.actionKind === 'reaction' && !isValidReaction(input.text, input.replyToMessageId)) {
@@ -641,7 +669,7 @@ export class SendLedger {
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
       JSON.stringify({
-        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
+        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, media: input.media, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
@@ -905,8 +933,25 @@ export class SendLedger {
 
   accepted(id: string, attemptId: string, nativeMessageId: string, now = Date.now()): SendIntent | undefined {
     if (!nativeMessageId.trim()) throw new Error('Native message ID required');
-    return this.transitionAttempt(id, attemptId, 'accepted', 'accepted', 'transport_accepted', now, nativeMessageId)
+    const intent = this.transitionAttempt(id, attemptId, 'accepted', 'accepted', 'transport_accepted', now, nativeMessageId)
       ?? this.lateAcceptance(id, attemptId, nativeMessageId, now);
+    // #297: a confirmed autopilot dispatch is the auto_sent outcome of the
+    // decision that produced it; unconfirmed sends never count as sent.
+    if (intent?.state === 'accepted' && intent.sourceKind === 'autopilot' && intent.replyToMessageId) {
+      try {
+        this.draftOutcomes.recordOwnerOutcome({
+          decisionKey: autoDecisionKey(intent.chatId, intent.replyToMessageId),
+          outcome: 'auto_sent',
+          sendIntentId: intent.id,
+          nativeMessageId,
+          source: 'send_ledger_accepted',
+          decidedAt: now
+        });
+      } catch (err: unknown) {
+        logEvent('warn', 'draft_outcome_record_failed', { intent: intent.id, error: err instanceof Error ? err.message : 'unknown' });
+      }
+    }
+    return intent;
   }
 
   /**
@@ -1089,13 +1134,14 @@ export class SendLedger {
     actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
   ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
-      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at, prompt_stamp FROM drafts WHERE id=?').get(draftId);
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at, proposed_reply, tool_call, confidence, created_at, intent, gate_json, executive, prompt_stamp FROM drafts WHERE id=?').get(draftId);
       if (result === null) return { created: false };
       const row = readRow(result);
       // #415: a held draft past its expiry is terminal and can never become a send.
       const expiresAt = row.expires_at;
       if (readText(row, 'status') === 'pending' && typeof expiresAt === 'number' && expiresAt <= now) {
         this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
+        this.recordDraftOutcome(row, draftId, 'expired', null, undefined, now);
         return { created: false };
       }
       // #459: an approved draft's send carries the prompt stamp that produced the draft.
@@ -1115,8 +1161,16 @@ export class SendLedger {
       `).run(text, draftId);
       if (updated.changes !== 1) return { created: false, intent: this.getBySource(identity) };
       const bubbles = actionKind === 'text' ? (parts ?? []).filter((part) => part.trim()) : [];
+      // #297: the claim is the owner's label — as-is when the sent text is the
+      // proposed text, edited (with its ratio) otherwise. Tool drafts carry no
+      // proposed reply to compare, so they record acceptance without a ratio.
+      const proposed = readText(row, 'proposed_reply');
+      const isToolDraft = row.tool_call !== null && row.tool_call !== undefined;
+      const editRatio = isToolDraft ? null : computeEditRatio(proposed, text);
+      const outcome = editRatio !== null && editRatio > 0 ? 'accepted_edited' : 'accepted_as_is';
       if (bubbles.length < 2) {
         const intent = this.insertIntent(identity, now);
+        this.recordDraftOutcome(row, draftId, outcome, editRatio, intent.id, now);
         return { created: true, intent, intents: [intent] };
       }
       const batchId = randomUUID();
@@ -1126,8 +1180,48 @@ export class SendLedger {
         text: part,
         replyToMessageId: ordinal === 0 ? identity.replyToMessageId : undefined,
       }, now, { batchId, batchOrdinal: ordinal }));
+      this.recordDraftOutcome(row, draftId, outcome, editRatio, intents[0]?.id, now);
       return { created: true, intent: intents[0], intents };
     });
+  }
+
+  /**
+   * #297: appends the owner's outcome for a draft claim or expiry. A draft saved
+   * before outcome recording has no decision row; one is backfilled from the
+   * draft row so its label is not lost. Executive drafts never record.
+   */
+  private recordDraftOutcome(
+    row: ReturnType<typeof readRow>, draftId: string,
+    outcome: 'accepted_as_is' | 'accepted_edited' | 'expired',
+    editRatio: number | null, sendIntentId: string | undefined, now: number
+  ): void {
+    if (row.executive !== null && row.executive !== undefined) return;
+    try {
+      const gateParsed: unknown = typeof row.gate_json === 'string' ? JSON.parse(row.gate_json) : null;
+      const gate = isRecord(gateParsed) ? gateParsed : null;
+      this.draftOutcomes.recordDecision({
+        decisionKey: draftId,
+        draftId,
+        brandId: 'default',
+        chatId: readText(row, 'chat_id'),
+        inboundMessageId: readText(row, 'incoming_message_id'),
+        intent: typeof row.intent === 'string' && row.intent ? row.intent : 'unknown',
+        modelConfidence: typeof row.confidence === 'number' ? row.confidence : 0,
+        gateAction: typeof gate?.action === 'string' ? gate.action : 'draft',
+        gateReason: typeof gate?.reason === 'string' ? gate.reason : 'legacy_draft_backfill',
+        matchedRuleId: typeof gate?.matchedRuleId === 'string' ? gate.matchedRuleId : null,
+        minConfidence: typeof gate?.minConfidence === 'number' ? gate.minConfidence : undefined,
+        agentMode: typeof gate?.agentMode === 'string' ? gate.agentMode : undefined,
+        features: { toolDraft: row.tool_call !== null && row.tool_call !== undefined },
+        decidedAt: typeof row.created_at === 'number' ? row.created_at : now
+      });
+      this.draftOutcomes.recordOwnerOutcome({
+        decisionKey: draftId, outcome, editRatio, sendIntentId,
+        source: 'send_ledger_approve', decidedAt: now
+      });
+    } catch (err: unknown) {
+      logEvent('warn', 'draft_outcome_record_failed', { draft: draftId, error: err instanceof Error ? err.message : 'unknown' });
+    }
   }
 
   draftOutcome(draftId: string): DraftOutcome {

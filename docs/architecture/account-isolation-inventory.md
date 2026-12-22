@@ -1,6 +1,6 @@
 # Account isolation inventory (#216, AC-21)
 
-Baseline: `08d154c` (upstream main, 2026-12-20). Source of truth:
+Baseline: `e4fdc74` (upstream main, 2026-12-20). Source of truth:
 `src/persistence/account-isolation-inventory.ts` — this doc is its human
 projection, and `tests/account-isolation-inventory.test.ts` fails when a
 scope is missing here, when a new store/cache/worker/queue/table appears
@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 28
+- Scopes inventoried: 29
 - Proven by negative test: 10
-- Blocking multiplexing (partial or unproven): 18
+- Blocking multiplexing (partial or unproven): 19
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -30,6 +30,7 @@ whose denial is exercised by a test.
 | baileys-session | transport-session | proven | high | ready |
 | meta-cloud-transport | transport-session | proven | medium | ready |
 | sqlite-main-store | store | partial | high | blocked |
+| draft-outcomes | store | partial | medium | blocked |
 | postgres-store | store | partial | high | blocked |
 | send-ledger | queue | proven | medium | ready |
 | inbound-jobs | queue | partial | medium | blocked |
@@ -47,6 +48,7 @@ whose denial is exercised by a test.
 | execution-queue | queue | partial | medium | blocked |
 | decision-queues | queue | partial | medium | blocked |
 | reflection-worker | worker | proven | medium | ready |
+| flywheel | store | partial | medium | blocked |
 | proactive-workers | worker | partial | high | blocked |
 | team-coordinator | store | partial | medium | blocked |
 | owner-credentials | credential | partial | high | blocked |
@@ -54,7 +56,9 @@ whose denial is exercised by a test.
 | caches | cache | unproven | medium | blocked |
 | data-subject-exports | export | proven | medium | ready |
 | transport-health | store | partial | low | blocked |
+| media-store | store | partial | medium | blocked |
 | auxiliary-stores | store | partial | medium | blocked |
+| group-store | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -77,6 +81,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
 - Scope key today: One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.
 - Migration risk: high — Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### draft-outcomes
+
+- Owner: `src/domain/draft-outcomes.ts`
+- Scope key today: Append-only outcome rows carry brand_id and chat_id; calibration and summary reads filter by brand_id.
+- Migration risk: medium — Brand is not account: two accounts under one brand would pool calibration data. Needs an account key on outcome rows or a schema-per-account decision (#205).
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### postgres-store
@@ -198,6 +209,13 @@ whose denial is exercised by a test.
 - Migration risk: medium — Worker instances are per-process; multiplexing needs one worker (or account-stamped activity) per account so cold-thread reflection never crosses accounts.
 - Proof: proven — negative test: `tests/reflection-isolation.test.ts :: a foreign chatId in customerInsights never writes another customer profile, while valid same-chat facts still land`
 
+### flywheel
+
+- Owner: `src/flywheel/flywheel-store.ts`, `src/flywheel/worker.ts`, `src/flywheel/apply.ts`
+- Scope key today: brand_id on flywheel verdicts, proposals, lessons, lesson audit, route records, turn events, grounding traces, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.
+- Migration risk: medium — Brand keying is complete in the store, but proposals, lessons, apply actions, and judge budgets must bind to the owning account before two accounts share a brand.
+- Proof: partial — no negative test yet; blocks multiplexing
+
 ### proactive-workers
 
 - Owner: `src/agent/proactive-coordinator.ts`, `src/agent/proactive-intelligence-store.ts`, `src/agent/follow-ups.ts`, `src/agent/conversation-initiator.ts`, `src/agent/inbound-planner.ts`
@@ -247,6 +265,13 @@ whose denial is exercised by a test.
 - Migration risk: low — Rows need the transport/account identity when more than one transport exists; no cross-account data is held.
 - Proof: partial — no negative test yet; blocks multiplexing
 
+### media-store
+
+- Owner: `src/media/media-store.ts`
+- Scope key: Allowlisted media roots are process configuration (data-dir outbox plus WHATSAPP_MEDIA_ROOTS); refs carry no brand or account component.
+- Migration risk: medium — multiplexing needs per-account media roots or an account stamp on admission, so one account cannot send files admitted under another; the hash-proved descriptor already binds bytes to the send intent.
+- Proof: partial — traversal/symlink denial is tested, but no negative test proves cross-account denial; blocks multiplexing.
+
 ### auxiliary-stores
 
 - Owner: `src/domain/assistant-settings-store.ts`, `src/domain/call-log-store.ts`, `src/domain/experience-ledger.ts`, `src/domain/rsi-ledger.ts`, `src/domain/fable-patch-store.ts`, `src/domain/idempotency-receipts.ts`, `src/domain/webhook-archive.ts`, `src/domain/meta-template-lifecycle.ts`, `src/prompts/prompt-versions.ts`, `src/agent/quality-loop.ts`, `src/agent/task-switch-engine.ts`, `src/agent/tools.ts`, `src/ai/fast-decision/observation-store.ts`
@@ -260,6 +285,13 @@ whose denial is exercised by a test.
 - Scope key today: Drills run only on throwaway directories created per run; no account identity enters, and the clean-install drill refuses a directory that already holds data.
 - Migration risk: low — Drill directories are disposable and never join a live runtime; multiplexing is unaffected because drills open no operator store.
 - Proof: proven — negative test: `tests/install-drills.test.ts :: clean-install drill refuses a directory that already holds data`
+
+### group-store
+
+- Owner: `src/domain/group-store.ts`
+- Scope key today: Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.
+- Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.
+- Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend
 
