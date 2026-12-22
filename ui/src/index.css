@@ -503,27 +503,6 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
   .wa-settings-page-footer { padding-inline: 17px; }
 }
 
-/* Impeccable overrides for Astryx Design System */
-[data-astryx-theme="neutral"] {
-  --color-accent: var(--wa-green-dark);
-  --color-accent-muted: var(--fy-soft);
-  --color-info: var(--wa-green-dark);
-}
-
-/* Keep toast row transitions, without animating layout padding */
-[data-toast-id].xjshnde {
-  transition-property: grid-template-rows;
-}
-
-/* Neutralize chromatic zero-offset box-shadow glows */
-.x1btxeh5:has(input:focus-visible),
-.xuihb5h:focus-within,
-.xxsos93:has(input:focus) {
-  box-shadow: none;
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-
 /* In-app tool surfaces: native top layer, logical spacing, shared controls. */
 .wa-tool-dialog {
   position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
@@ -785,8 +764,36 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
   }
   html {
     @apply font-sans;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* #263: the parts of the old Astryx reset that Tailwind's preflight does not set. */
+  body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  :where(button, [role='button']) { cursor: pointer; }
+  :where(:disabled, [aria-disabled='true']) { cursor: default; }
+  :where(textarea) { resize: vertical; }
+  :where(input, textarea)::placeholder { opacity: 1; color: var(--muted-foreground); }
+  :where(dialog) { padding: 0; outline: none; }
+  /* #263: the Astryx theme's element typography that Tailwind's preflight did not override, kept as it rendered. */
+  :where(h1, h2, h3, h4, h5, h6) { font-family: var(--fy-font-heading); color: var(--foreground); }
+  :where(p) { font-family: var(--fy-font); font-size: 0.875rem; font-weight: 400; line-height: 1.4286; color: var(--foreground); }
+  :where(small) { font-weight: 400; line-height: 1.6667; color: var(--muted-foreground); }
+  :where(code, pre) { line-height: 1.4286; }
+  @media (width < 1024px) and (pointer: coarse) {
+    :where(p) { font-size: 1rem; line-height: 1.5; }
+    :where(small) { line-height: 1.4286; }
+    :where(code, pre) { line-height: 1.5; }
   }
 }
+
+/* #263: sidebar status dot (ui/status-dot.tsx), on the dashboard tokens. */
+.wa-status-dot { display: inline-flex; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; }
+.wa-status-dot.is-success { background: var(--fy-700); }
+.wa-status-dot.is-neutral { background: var(--muted-foreground); }
+.wa-status-dot.is-pulsing { animation: wa-status-dot-pulse 2s ease-in-out infinite; }
+@keyframes wa-status-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .wa-status-dot.is-pulsing { animation: none; } }
+@media (forced-colors: active) { .wa-status-dot { outline: 1px solid CanvasText; outline-offset: -1px; } }
 
 /* Stable numeric and technical text roles. */
 :where(time, .wa-count, .saas-nav-badge, .wa-message-meta, .wa-draft-confidence, .wa-context-trigger, .wa-thought-footer, .wa-thought-routing) { font-variant-numeric: tabular-nums; }

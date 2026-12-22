@@ -527,7 +527,7 @@ whatsapp-agent/
 │   └── server/                  # Hono REST endpoints, owner session auth, and SSE broadcaster
 ├── docs/                        # Architecture guides (docs/ARCHITECTURE.md) and QA audits
 ├── changelog-site/              # Static product updates center (Vite, React 19)
-├── ui/                          # Web cockpit (Vite, React 19, Tailwind CSS, Astryx)
+├── ui/                          # Web cockpit (Vite, React 19, Tailwind CSS, Radix)
 │   └── src/
 │       ├── components/            # ChatThread, ModeratorDrawer, BrandBrain, etc.
 │       └── i18n.tsx               # Bilingual layout (Arabic RTL and English LTR)

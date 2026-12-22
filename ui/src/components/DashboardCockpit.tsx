@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BookOpen, Blocks, CalendarDays, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
-import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { StatusDot } from './ui/status-dot';
 import { AppShell } from './layout/AppShell';
 import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
 import { api } from '../api/client';

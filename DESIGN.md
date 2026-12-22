@@ -14,7 +14,7 @@ Reading this as: enterprise AI messaging operations cockpit for high-volume What
 - VISUAL_DENSITY: 5
 
 ### Design System Baseline
-Design System Baseline: Tailwind CSS tokens with Radix primitives (`radix-ui`) and `lucide-react` icons. `@lobehub/*` was removed in #263; the remaining Astryx theme and `StatusDot` move next.
+Design System Baseline: Tailwind CSS tokens with Radix primitives (`radix-ui`) and `lucide-react` icons. `@lobehub/*`, `motion`, `@astryxdesign/*` and `@stylexjs/stylex` were removed in #263.
 - Why this baseline fits: Provides battle-tested accessible primitives (Avatar, Tag, Badge, ActionIcon, Segmented, AgentAvatar) while preserving bespoke WhatsApp chat patterns.
 - What to borrow: Grounded component token contracts from Atlassian Design System, Shopify Polaris, Material Design, and Apple Human Interface Guidelines for data density and state feedback.
 - What not to copy: Generic AI gradient cards, purple mesh backgrounds, decorative blur blobs, or slow framer transitions that impede real-time operator throughput.
