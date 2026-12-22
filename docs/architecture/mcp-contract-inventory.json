@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 250,
-      "toolListJsonBytes": 156229,
+      "toolListJsonBytes": 156309,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -269,7 +269,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 117,
-      "toolListJsonBytes": 60841,
+      "toolListJsonBytes": 60921,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -418,7 +418,7 @@
         "funnelEngine"
       ],
       "count": 251,
-      "toolListJsonBytes": 157033,
+      "toolListJsonBytes": 157113,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -682,7 +682,7 @@
         "funnelEngine"
       ],
       "count": 251,
-      "toolListJsonBytes": 157033,
+      "toolListJsonBytes": 157113,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -944,7 +944,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 250,
-      "toolListJsonBytes": 156229,
+      "toolListJsonBytes": 156309,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1205,7 +1205,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 250,
-      "toolListJsonBytes": 156229,
+      "toolListJsonBytes": 156309,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -5592,12 +5592,14 @@
       "name": "whatsapp_get_outbound_health",
       "source": {
         "path": "src/mcp/tools/settings.ts",
-        "directContextReferences": [],
+        "directContextReferences": [
+          "outboundAccount"
+        ],
         "explicitlyRequiredServices": []
       },
       "schema": {
         "name": "whatsapp_get_outbound_health",
-        "description": "Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.",
+        "description": "Get the number-health read model: on Baileys, outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. On Meta Cloud the number is governed by Meta messaging tiers, so the view adds metaTier: the tier Meta reports, distinct chats started in 24 hours, and what remains.",
         "inputSchema": {
           "type": "object",
           "properties": {}
