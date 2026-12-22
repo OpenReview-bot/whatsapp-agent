@@ -864,6 +864,8 @@ export interface OutboundHealth {
     remainingDay: number | null;
     nearLimit: boolean;
   };
+  /** #719: broadcast campaigns over the low-reply window, lowest reply rate first. */
+  campaignReplyRates?: Array<{ campaignId: string; name: string; initiatedChats: number; repliedChats: number }>;
 }
 
 export interface VerificationRecordView {

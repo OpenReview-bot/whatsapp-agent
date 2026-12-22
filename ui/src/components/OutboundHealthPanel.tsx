@@ -35,6 +35,25 @@ export function MetaTierRows({ tier }: { tier: NonNullable<OutboundHealth['metaT
 }
 
 /**
+ * #719: which broadcast campaigns the low-reply rule is reading, lowest reply rate first, so a
+ * low-reply pause can be traced to the campaign behind it.
+ */
+export function CampaignReplyRates({ rates, lowReplyPause }: { rates: NonNullable<OutboundHealth['campaignReplyRates']>; lowReplyPause: boolean }) {
+  const { tr } = useLocale();
+  return <>
+    <p className="wa-ps-call-empty">{lowReplyPause
+      ? tr('الإيقاف بسبب قلة الردود. دي الحملات اللي ردودها أقل في نفس الفترة:', 'Paused for low replies. These campaigns had the fewest replies in the same window:')
+      : tr('نسبة الردود لكل حملة في فترة فحص الردود:', 'Reply rate per campaign over the reply-check window:')}</p>
+    <ul className="wa-ps-call-list">
+      {rates.map((rate) => <li className="wa-ps-call-row" key={rate.campaignId}>
+        <span><bdi>{rate.name}</bdi></span>
+        <strong dir="ltr">{rate.repliedChats} / {rate.initiatedChats} ({rate.initiatedChats > 0 ? Math.round((rate.repliedChats / rate.initiatedChats) * 100) : 0}%)</strong>
+      </li>)}
+    </ul>
+  </>;
+}
+
+/**
  * #257: number-health panel — outbound budget remaining, warm-up day and
  * pause state for the paired Baileys number, with the owner's budget,
  * warm-up, eligibility and auto-pause controls. Limits reduce ban risk;
@@ -133,6 +152,7 @@ export function OutboundHealthPanel({ persona, setField }: OutboundHealthPanelPr
                 <li className="wa-ps-call-row"><span>{tr('آخر حجز', 'Last hold')}</span><strong dir="ltr">{health.lastRefusal.reason}{health.lastRefusal.window ? ` (${health.lastRefusal.window})` : ''}</strong></li>
               )}
             </ul>}
+            {health.campaignReplyRates && health.campaignReplyRates.length > 0 && <CampaignReplyRates rates={health.campaignReplyRates} lowReplyPause={health.pauseReason === 'low_reply_rate'}/>}
             {!health.metaTier && <button type="button" className="wa-ps-text-action" disabled={busy} onClick={() => void togglePause()}>
               {health.paused ? tr('استئناف الإرسال البادئ', 'Resume proactive sends') : tr('إيقاف الإرسال البادئ', 'Pause proactive sends')}
             </button>}

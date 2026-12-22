@@ -968,6 +968,9 @@ export const responseContracts = {
         limitPerDay: nullable(number), unlimited: boolean, initiatedChatsDay: number,
         remainingDay: nullable(number), nearLimit: boolean,
       })),
+      campaignReplyRates: optional(array(fields({
+        campaignId: string, name: string, initiatedChats: number, repliedChats: number,
+      }))),
     }),
   }),
   calls: fields({

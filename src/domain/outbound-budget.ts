@@ -170,6 +170,18 @@ export interface OutboundHealth {
   heldCount: number;
   /** #719: Meta's own messaging tier beside this account's recorded sends; Meta accounts only. */
   metaTier?: OutboundMetaTierUsage;
+  /**
+   * #719: broadcast campaigns on this number over the low-reply window, lowest reply rate first,
+   * so a low-reply pause can be traced to the campaign behind it. Absent without broadcast data.
+   */
+  campaignReplyRates?: OutboundCampaignReplyRate[];
+}
+
+export interface OutboundCampaignReplyRate {
+  campaignId: string;
+  name: string;
+  initiatedChats: number;
+  repliedChats: number;
 }
 
 /**
@@ -471,6 +483,8 @@ export interface OutboundGateDeps {
    * reports is in force.
    */
   exemptChat?: (chatId: string) => boolean;
+  /** #719: per-campaign reply rates for an account over a window, lowest rate first. */
+  campaignReplyRates?: (accountKey: string, since: number, now: number) => OutboundCampaignReplyRate[];
   now?: () => number;
 }
 
@@ -648,6 +662,9 @@ export class OutboundGate {
       heldCount: store.refusalCountSince(accountKey, at - DAY_MS),
       ...(isMetaAccount(accountKey)
         ? { metaTier: metaTierUsage(metaTier, store.initiatedChatCount(accountKey, at - DAY_MS, at)) }
+        : {}),
+      ...(this.deps.campaignReplyRates
+        ? { campaignReplyRates: this.deps.campaignReplyRates(accountKey, at - policy.lowReplyWindowMs, at) }
         : {}),
     };
   }

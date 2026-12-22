@@ -1,5 +1,6 @@
 import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assistant-settings';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../../domain/outbound-budget';
+import { campaignReplyRatesFor } from '../../domain/broadcast-store';
 import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
 import {
   cloneVoiceLifecycle,
@@ -27,6 +28,7 @@ const outboundGateFor = (ctx: Parameters<McpToolDefinition['handler']>[1]): Outb
     store: ctx.memoryStore.getOutboundBudgetStore(),
     policy: () => outboundPolicyFromPersona(ctx.moderatorAgent.getPersona()),
     hasPriorInbound: (chatId) => ctx.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+    campaignReplyRates: campaignReplyRatesFor(ctx.memoryStore.getBroadcastStore()),
   });
 
 /** #258 slice 13: strict base64 decode for cloning samples, bounded before WAV validation. */
