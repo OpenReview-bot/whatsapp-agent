@@ -7,6 +7,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { capabilityMatrix, resolveRuntimeProfile, type RuntimeProfileName, type TransportMode } from '../src/runtime-profile';
 import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 import { applyInventoryObservations } from './mcp-inventory-doc';
+import { mcpToolCategory } from '../src/mcp/tool-categories';
 
 type ListedTool = Awaited<ReturnType<Client['listTools']>>['tools'][number];
 type SourceInfo = {
@@ -168,6 +169,8 @@ export async function captureMcpContractInventory() {
         : tool.annotations?.openWorldHint === true ? 'declared-external'
           : readNames.has(tool.name) ? 'read-filter-admitted' : 'unclassified',
       resultContract: tool.outputSchema ? 'declared-output-schema' : 'undeclared-tool-specific-output',
+      // #204: the capability category the tool names (src/mcp/tool-categories.ts); null is a gap.
+      category: mcpToolCategory(tool.name) ?? null,
     }));
     const advertisedWithoutReferencedOptionalService = contracts.flatMap(contract => {
       const required = contract.source?.explicitlyRequiredServices ?? [];
@@ -187,6 +190,7 @@ export async function captureMcpContractInventory() {
         missingDeclaredOutputSchemas: contracts.filter(contract => contract.resultContract !== 'declared-output-schema').map(contract => contract.name),
         unclassifiedEffectSemantics: contracts.filter(contract => contract.effectHint === 'unclassified').map(contract => contract.name),
         advertisedWithoutReferencedOptionalService,
+        advertisedWithoutCategory: contracts.filter(contract => contract.category === null).map(contract => contract.name),
       },
     };
   } finally {

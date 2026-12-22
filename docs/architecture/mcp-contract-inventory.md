@@ -39,6 +39,10 @@ Bytes measure the serialized tools object, not the protocol envelope or an entir
 - The full and minimal transport pairs expose identical lists within their profile. Discovery alone does not establish that a transport can execute each advertised operation.
 <!-- inventory-observations:end -->
 
+## Capability categories (#204)
+
+Every contract carries a `category`: the capability category its tool belongs to, from the exhaustive lists in `src/mcp/tool-categories.ts`. Tools keep their names. A category that shares a name with an agent capability (`sales`, `knowledge`, `planner`) means that capability; the rest are tool-only groupings such as `messaging`, `chats`, `connection` and `agenda`. `gaps.advertisedWithoutCategory` must stay empty, and `tests/mcp-tool-categories.test.ts` fails when a tool is advertised without a category, listed twice, or listed without being advertised. Scoped discovery (#206) filters by these categories.
+
 ## Follow-up contracts
 
 Use the named gap lists to prioritize a typed operation registry, explicit result/error contracts, effect classification and dependency-aware capability reporting. Verify each authorization decision in the actual owner context, with isolated fixtures and without expanding the existing G04 read grant. Re-run the inventory after accepted changes to discovery or schema; review the generated diff rather than accepting drift silently. No runtime permissions or behavior are changed by G08.
