@@ -156,6 +156,7 @@ import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
+import { resolveAccountBinding } from './accounts/account-binding';
 
 /** #504: the bridge-facing update shape of a live message's payload. */
 function liveUpdateOf(msg: ChatMessage): LiveLocationUpdate | undefined {
@@ -212,6 +213,10 @@ export async function createFableWhatsAppAgent(options: {
   salesCustomerStateFloor?: boolean;
   capabilityModel?: LlmProvider;
   transport?: 'baileys' | 'meta-cloud';
+  /** #217: the shared account registry directory; unset keeps today's single-account runtime. */
+  accountRegistryDir?: string;
+  /** #217: the registered account this process runs as; needs accountRegistryDir. */
+  accountId?: string;
   /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
   runtimeProfile?: string;
   metaCloud?: { config: MetaCloudApiConfig; fetch?: typeof fetch; now?: () => number };
@@ -253,6 +258,17 @@ export async function createFableWhatsAppAgent(options: {
   if (transportMode === 'meta-cloud' && process.env.WA_EGRESS_PROXY_URL?.trim()) {
     logEvent('warn', 'whatsapp_egress_proxy_unused_meta_cloud');
   }
+
+  // #217: with a registry configured, this process runs as exactly one active registered account
+  // that owns this data and session directory; startup stops with a typed reason otherwise.
+  const accountBinding = resolveAccountBinding({
+    registryDir: options.accountRegistryDir ?? process.env.WA_ACCOUNT_REGISTRY_DIR,
+    accountId: options.accountId ?? process.env.WA_ACCOUNT_ID,
+    dataDir,
+    sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
+    transport: transportMode,
+  });
+  if (accountBinding.account) logEvent('info', 'account_bound', { accountId: accountBinding.account.id, transport: accountBinding.account.transport });
 
   if (options.teamCoordinatorShadow) validateShadowMetaSetup(options.teamCoordinatorShadow, {
     mode: transportMode, profile: runtimeProfile.name, brandId, providerPhoneNumberId: metaConfig.phoneNumberId,
@@ -4023,6 +4039,8 @@ export async function createFableWhatsAppAgent(options: {
     metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
     // #719: Meta sends are recorded under this number's account key; health mirrors its tier.
     metaPhoneNumberId: transportMode === 'meta-cloud' ? metaConfig.phoneNumberId : undefined,
+    accountRegistry: accountBinding.registry,
+    accountId: accountBinding.account?.id,
     onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
       sse.broadcast('meta_phone_health_transition', {
         atMs,

@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 252 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 253 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -22,7 +22,7 @@ Outbound connections to operator-configured external MCP servers pass four bound
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (99 tools)
+### Core Messaging, Connection & System (100 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -127,6 +127,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_get_integration_draft` | Read one imported integration manifest draft by id: the parsed manifest, its digests, and the static risk review. Read-only. | **draftId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_integration_drafts` | List imported integration manifest drafts, newest first: id, integration id, name, revision, manifest digest, whether a blocking risk finding keeps it unapprovable, and risk counts. Pass integrationId for every revision of one integration. Read-only; nothing is approved or activated. | integrationId, includeSuperseded, offset | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_published_integration_tools` | List the integration tools that may run now: each tool of every active, unrevoked integration revision, with its effect and the manifest digest it was approved under. Read-only; approving, activating and revoking stay owner dashboard actions. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_accounts` | List the registered WhatsApp account instances, newest first: opaque id, label, transport, brand, the JID or phone number id it serves, its own data and session directory, and its status (active, suspended, pending_delete, deleted), plus which account this process runs as. Returns enabled false when no account registry is configured. Read-only. | includeDeleted | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Chat Threads, Media & History (17 tools)
 
@@ -369,7 +370,7 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (117 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (118 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (28 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_offer_booking_slots`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
 - **mutate** (107 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 

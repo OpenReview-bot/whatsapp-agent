@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 251,
-      "toolListJsonBytes": 156866,
+      "count": 252,
+      "toolListJsonBytes": 157441,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -136,6 +136,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -269,8 +270,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 118,
-      "toolListJsonBytes": 61478,
+      "count": 119,
+      "toolListJsonBytes": 62053,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -338,6 +339,7 @@
         "whatsapp_group_join_requests",
         "whatsapp_group_metadata",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -419,8 +421,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 252,
-      "toolListJsonBytes": 157670,
+      "count": 253,
+      "toolListJsonBytes": 158245,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -549,6 +551,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -684,8 +687,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 252,
-      "toolListJsonBytes": 157670,
+      "count": 253,
+      "toolListJsonBytes": 158245,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -814,6 +817,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -947,8 +951,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 251,
-      "toolListJsonBytes": 156866,
+      "count": 252,
+      "toolListJsonBytes": 157441,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1076,6 +1080,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -1209,8 +1214,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 251,
-      "toolListJsonBytes": 156866,
+      "count": 252,
+      "toolListJsonBytes": 157441,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1338,6 +1343,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -7286,6 +7292,44 @@
       "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output",
       "category": "integrations"
+    },
+    {
+      "name": "whatsapp_list_accounts",
+      "source": {
+        "path": "src/mcp/tools/accounts.ts",
+        "directContextReferences": [
+          "accountId",
+          "accountRegistry"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_accounts",
+        "description": "List the registered WhatsApp account instances, newest first: opaque id, label, transport, brand, the JID or phone number id it serves, its own data and session directory, and its status (active, suspended, pending_delete, deleted), plus which account this process runs as. Returns enabled false when no account registry is configured. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "includeDeleted": {
+              "type": "boolean",
+              "description": "Include deleted tombstones (default false)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
     },
     {
       "name": "whatsapp_list_agenda_consent_aliases",
@@ -13746,6 +13790,7 @@
       "whatsapp_inbound_job_requeue",
       "whatsapp_join_waitlist",
       "whatsapp_label_sync_status",
+      "whatsapp_list_accounts",
       "whatsapp_list_agenda_consent_aliases",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",

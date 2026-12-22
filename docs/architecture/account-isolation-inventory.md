@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 29
-- Proven by negative test: 10
-- Blocking multiplexing (partial or unproven): 19
+- Scopes inventoried: 37
+- Proven by negative test: 12
+- Blocking multiplexing (partial or unproven): 25
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -59,6 +59,7 @@ whose denial is exercised by a test.
 | data-subject-exports | export | proven | medium | ready |
 | transport-health | store | partial | low | blocked |
 | media-store | store | partial | medium | blocked |
+| account-registry | store | proven | low | ready |
 | auxiliary-stores | store | partial | medium | blocked |
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
@@ -288,6 +289,13 @@ whose denial is exercised by a test.
 - Scope key today: Health and recycle state for the single live transport.
 - Migration risk: low — Rows need the transport/account identity when more than one transport exists; no cross-account data is held.
 - Proof: partial — no negative test yet; blocks multiplexing
+
+### account-registry
+
+- Owner: `src/accounts/account-registry.ts`, `src/accounts/account-binding.ts`
+- Scope key today: Opaque account id (acct_ + UUID) per account instance; the JID or Meta phone number id is an attribute, never a key. One registry file outside every account data directory; each account owns a unique, non-nested data and session directory and runs in its own process (#217, #505).
+- Migration risk: low — The registry holds no customer data. A process bound to an account starts only when that account is active and owns exactly its directories; a suspended, pending-delete or deleted account cannot attach.
+- Proof: proven — negative test: `tests/account-registry.test.ts :: two accounts with an identical JID keep independent data in their own directories (AC-22)`
 
 ### auxiliary-stores
 

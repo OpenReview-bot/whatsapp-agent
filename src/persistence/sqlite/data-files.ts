@@ -135,6 +135,14 @@ export const DATA_DIRECTORIES = {
   mediaCache: { dir: 'media-cache', holds: 'cached WhatsApp media bytes fetched on demand, named by content hash' },
 } as const;
 
+/**
+ * #217: files shared by every account process, kept outside every account's data directory, so a
+ * data-directory backup or restore never carries them. Each lives in its own owner-only directory.
+ */
+export const REGISTRY_FILES = {
+  accountRegistry: { file: 'accounts.sqlite', owner: 'src/accounts/account-binding.ts', holds: 'the account registry: account instances, their directories and lifecycle audit' },
+} as const;
+
 /** State files that are not SQLite, at the top of the data directory. */
 export const STATE_FILES = {
   fablePatchSnapshots: { file: 'fable-patch-snapshots.json', holds: 'saved settings snapshots from Fable patches' },
