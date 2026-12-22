@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
 import { checksHoldReply, checkFindings, parseDecisionChecks } from '../src/ai/decision-checks';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #322: the model states its checks before the reply, code reads them, and a stated conflict or risk is a
 // reason to hold the reply rather than send it.
@@ -119,10 +119,9 @@ describe('checks in the decision contract (#322)', () => {
 
   it('holds a reply the model itself says would break a rule', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-checks') });
-    const client = new GeminiClient({ apiKey: 'test-key' });
-    client.generateContent = async () => ({
+    const client = llmProviderFromGeminiStub(async () => ({
       text: decision({ customer_need: 'asks for 30% off', hard_rule_conflict: 'customer asks 30%; the cap is 10%' })
-    });
+    }));
     const agent = new ModeratorAgent(client, memory);
     const incoming: ChatMessage = {
       id: 'msg-checks', chatId: 'contact-checks@s.whatsapp.net', sender: 'contact-checks@s.whatsapp.net',
@@ -136,10 +135,9 @@ describe('checks in the decision contract (#322)', () => {
 
   it('sends a reply whose checks read clean', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-checks-clean') });
-    const client = new GeminiClient({ apiKey: 'test-key' });
-    client.generateContent = async () => ({
+    const client = llmProviderFromGeminiStub(async () => ({
       text: decision({ customer_need: 'asks for the details', facts_used: [{ fact: 'details go out on request', source: 'brand:faq' }] })
-    });
+    }));
     const agent = new ModeratorAgent(client, memory);
     const incoming: ChatMessage = {
       id: 'msg-checks-clean', chatId: 'contact-checks-clean@s.whatsapp.net', sender: 'contact-checks-clean@s.whatsapp.net',
@@ -158,14 +156,13 @@ it('does not persist an unsent commitment from a reply held by the checks', asyn
       id: 'msg-checks-commitment', chatId: '447700900101@s.whatsapp.net', sender: '447700900101@s.whatsapp.net',
       text: 'هبعت المستند بكرة، محتاج أعرف التفاصيل', timestamp: Date.now(), isFromMe: false, type: 'text'
     };
-    const client = new GeminiClient({ apiKey: 'test-key' });
-    client.generateContent = async () => ({
+    const client = llmProviderFromGeminiStub(async () => ({
       text: decision({ risk: 'response needs a human check' }, {
         replyText: 'تمام، شكرا لسؤالك',
         extractedCommitments: ['هبعت المستند بكرة', 'سأرسل الملف'],
         contactStage: 'lead'
       })
-    });
+    }));
     const result = await new ModeratorAgent(client, memory).processInboundMessage(incoming);
     expect(result.decision.action).toBe('draft');
     expect(result.shouldSendImmediately).toBe(false);
@@ -182,12 +179,11 @@ it('preserves a risk hold through an accepted shortening rewrite', async () => {
       id: 'msg-checks-rewrite', chatId: '447700900102@s.whatsapp.net', sender: '447700900102@s.whatsapp.net',
       text: 'محتاج أعرف التفاصيل', timestamp: Date.now(), isFromMe: false, type: 'text'
     };
-    const client = new GeminiClient({ apiKey: 'test-key' });
-    client.generateContent = async (contents) => ({
+    const client = llmProviderFromGeminiStub(async (contents) => ({
       text: JSON.stringify(contents).includes('[TURN BUDGET]')
         ? decision(undefined, { replyText: 'تحب التفاصيل؟' })
         : decision({ risk: 'needs human review' }, { replyText: 'تحب التفاصيل؟ أشرحها؟' })
-    });
+    }));
     const result = await new ModeratorAgent(client, memory).processInboundMessage(incoming);
     expect(result.decision.replyText).not.toContain('أشرحها');
     expect(result.decision.action).toBe('draft');

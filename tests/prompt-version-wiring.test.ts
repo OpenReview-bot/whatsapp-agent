@@ -22,6 +22,7 @@ import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesAgent } from '../src/sales/sales-agent';
 import type { SalesOrder } from '../src/sales/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const SCOPE = 'brand-wiring';
 const PLATFORM = 'platform hierarchy text';
@@ -263,13 +264,13 @@ function harness(onGenerate?: (systemInstruction: string) => void) {
   const s = store();
   const ledger = new AiUsageLedger();
   let lastSystem = '';
-  const agent = new ModeratorAgent({
+  const agent = new ModeratorAgent(llmProviderFromGeminiStub({
     generateContent: async (_contents, options) => {
       lastSystem = options?.systemInstruction ?? '';
       onGenerate?.(lastSystem);
       return { text: JSON.stringify({ action: 'draft', intent: 'greeting', replyText: 'hi', reasoning: 'ok', confidence: 0.9 }) };
     },
-  }, memory, { brandId: SCOPE, promptVersions: s, usageLedger: ledger });
+  }), memory, { brandId: SCOPE, promptVersions: s, usageLedger: ledger });
   return { memory, s, ledger, agent, system: () => lastSystem };
 }
 
@@ -535,7 +536,7 @@ describe('#459 wiring: campaign and platform drafts get semantic replay', () => 
         currency: 'EGP', items: [], parked: false, createdAt: 1, updatedAt: 1,
       };
       const agent = new SalesAgent({
-        model: { generateContent: async () => ({ text: '{}' }) },
+        model: llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }),
         catalog, pipeline,
         orders: { latestOrderForChat: () => order },
       });

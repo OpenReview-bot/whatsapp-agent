@@ -8,6 +8,7 @@ import { resolveDataDir, resolveDataPath } from '../src/domain/data-dir';
 import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Cloud & Reverse-Proxy Readiness', () => {
   const originalDataDir = process.env.DATA_DIR;
@@ -53,7 +54,7 @@ describe('Cloud & Reverse-Proxy Readiness', () => {
 
   test('GET /health and GET /api/health return 200 without auth', async () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const moderatorAgent = new ModeratorAgent(new GeminiClient(), memoryStore);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore);
     const app = createApiServer({
       memoryStore,
       moderatorAgent,
@@ -82,7 +83,7 @@ describe('Cloud & Reverse-Proxy Readiness', () => {
     process.env.AGENT_TRUSTED_PROXY = 'true';
     process.env.AGENT_ALLOWED_ORIGINS = 'https://wa.repocloud.io';
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const moderatorAgent = new ModeratorAgent(new GeminiClient(), memoryStore);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore);
     const app = createApiServer({
       memoryStore,
       moderatorAgent,

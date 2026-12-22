@@ -10,6 +10,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { InteractivePayload } from '../src/domain/interactive-message';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 const makeStore = () => {
@@ -60,7 +61,7 @@ function setupApi() {
     dashboardToken: 'test-owner-token',
     transportMode: 'meta-cloud',
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
     sse: new SSEBroadcaster(),
     sendIntents
   });
@@ -90,7 +91,7 @@ function setupMcp(readOnly = false) {
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
     whatsappClient: mockClient,
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
     readOnly
   });
   return { server, texts, memory };

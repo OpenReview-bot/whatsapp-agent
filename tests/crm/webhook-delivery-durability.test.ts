@@ -13,6 +13,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const T0 = 1_700_000_000_000;
 const noJitter = () => 0.5;
@@ -457,11 +458,11 @@ describe('dispatch compatibility + API routes', () => {
   test('redrive and resume routes work over HTTP', async () => {
     const mem = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
     const moderator = new ModeratorAgent(
-      {
+      llmProviderFromGeminiStub({
         generateContent: async () => {
           throw new Error('Unexpected Gemini call in CRM test');
         },
-      },
+      }),
       mem,
     );
     const app = createApiServer({ memoryStore: mem, moderatorAgent: moderator, sse: new SSEBroadcaster() });

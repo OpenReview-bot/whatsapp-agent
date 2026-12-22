@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { testDataDir } from './helpers/test-data-dir';
 import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capabilities-api';
+import { WebScout } from '../src/agent/web-scout';
+import { createWebSearchProvider } from '../src/ai/providers/web-search';
+import { createUnavailableTranscription, createUnavailableTts } from '../src/ai/providers/speech';
+import { createUnavailableDraft } from '../src/ai/providers/draft';
+import { createFakeLlmProvider } from '../src/ai/providers/fake-provider';
 import {
   CAPABILITY_CONTRACT_VERSION, CAPABILITY_DECLARATIONS, describeCapabilities, negotiateCapabilityContract,
 } from '../src/agent/capability-contract';
@@ -16,8 +22,8 @@ const OWNER_TOKEN = ['test', 'owner', 'token'].join('-');
 function app(capabilities: ReturnType<typeof createCapabilities>) {
   const server = new Hono();
   registerCapabilityRoutes(server, capabilities, OWNER_TOKEN);
-  const request = (path: string, headers: Record<string, string> = {}) =>
-    server.request(path, { headers: { 'x-agent-owner-token': OWNER_TOKEN, ...headers } });
+  const request = (path: string, headers: Record<string, string> = {}, init: { method?: string; body?: string } = {}) =>
+    server.request(path, { ...init, headers: { 'x-agent-owner-token': OWNER_TOKEN, ...headers } });
   return { request };
 }
 
@@ -58,7 +64,7 @@ describe('capability contract negotiation (#208)', () => {
 
   it('answers the capability route for a legacy caller, refuses a wrong version, and survives a partial install', async () => {
     const fullDir = testDataDir('capabilities-full');
-    const full = createCapabilities(fullDir, { generateContent: async () => ({text: '{}'}) });
+    const full = createCapabilities(fullDir, llmProviderFromGeminiStub({ generateContent: async () => ({text: '{}'}) }));
     try {
       const { request } = app(full);
       const legacy = await request('/api/agent/capabilities');
@@ -71,6 +77,45 @@ describe('capability contract negotiation (#208)', () => {
       const { capabilities: partial }: typeof body = await noScout.json();
       expect(partial.find((item) => item.id === 'web_scout')?.available).toBe(false);
       expect(partial.find((item) => item.id === 'planner')?.available).toBe(true);
+
+      // #258: a scout whose WebSearch slot is unavailable reports web_scout
+      // unavailable instead of claiming grounded search it cannot perform.
+      const unavailableScout = new WebScout(createWebSearchProvider(createFakeLlmProvider(async () => ({ text: 'x', toolCalls: [] }), {
+        capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false, draftGeneration: true },
+      })));
+      const unavailable = await app({ ...full, webScout: unavailableScout }).request('/api/agent/capabilities');
+      const { capabilities: degraded }: typeof body = await unavailable.json();
+      expect(degraded.find((item) => item.id === 'web_scout')?.available).toBe(false);
+      const search = await app({ ...full, webScout: unavailableScout }).request('/api/brands/default/web/search', { 'content-type': 'application/json' }, {
+        method: 'POST',
+        body: JSON.stringify({ question: 'ما آخر أخبار الطرق اليوم؟' }),
+      });
+      expect(search.status).toBe(503);
+
+      // #258 slice 3: speech capabilities negotiate from their slots — the
+      // Gemini-backed runtime offers both; an unavailable slot reports its
+      // capability unavailable instead of claiming speech it cannot do.
+      expect(body.capabilities.find((item) => item.id === 'voice_transcription')?.available).toBe(true);
+      expect(body.capabilities.find((item) => item.id === 'voice_synthesis')?.available).toBe(true);
+      const noSpeech = await app({
+        ...full,
+        transcription: createUnavailableTranscription('provider cannot take audio'),
+        tts: createUnavailableTts('no Google TTS credentials'),
+      }).request('/api/agent/capabilities');
+      const speechlessBody: { capabilities: Array<{ id: string; version: number; available: boolean; missing: string[] }> } = await noSpeech.json();
+      const speechless = speechlessBody.capabilities;
+      expect(speechless.find((item) => item.id === 'voice_transcription')).toEqual({ id: 'voice_transcription', version: 1, available: false, missing: ['voiceTranscription'] });
+      expect(speechless.find((item) => item.id === 'voice_synthesis')).toEqual({ id: 'voice_synthesis', version: 1, available: false, missing: ['voiceSynthesis'] });
+      expect(speechless.find((item) => item.id === 'knowledge')?.available).toBe(true);
+
+      // #258 slice 4: objective drafting negotiates from the draft slot.
+      expect(body.capabilities.find((item) => item.id === 'objective_draft')?.available).toBe(true);
+      const noDraft = await app({
+        ...full,
+        draft: createUnavailableDraft('provider cannot pin draft generation'),
+      }).request('/api/agent/capabilities');
+      const draftlessBody: { capabilities: Array<{ id: string; version: number; available: boolean; missing: string[] }> } = await noDraft.json();
+      expect(draftlessBody.capabilities.find((item) => item.id === 'objective_draft')).toEqual({ id: 'objective_draft', version: 1, available: false, missing: ['draftGeneration'] });
 
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': '2' })).status).toBe(409);
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': 'nope' })).status).toBe(400);

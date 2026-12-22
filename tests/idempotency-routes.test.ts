@@ -11,6 +11,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { MetaCloudNotSentError } from '../src/transport/meta-cloud-api';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 /**
  * #454: route-level idempotency receipts. Same key + same body replays the
@@ -80,7 +81,7 @@ function createTestApp(store: MemoryStore, delivery?: SendIntentService, withTra
   return createApiServer({
     memoryStore: store,
     moderatorAgent: new ModeratorAgent(
-      { generateContent: async () => { throw new Error('Unexpected Gemini call in idempotency test'); } },
+      llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('Unexpected Gemini call in idempotency test'); } }),
       store,
     ),
     sse: new SSEBroadcaster(),

@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 225,
-      "toolListJsonBytes": 138546,
+      "count": 232,
+      "toolListJsonBytes": 145260,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -31,6 +31,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
@@ -52,6 +53,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -59,6 +61,7 @@
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
         "whatsapp_download_media",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
@@ -137,6 +140,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -169,10 +173,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
@@ -184,6 +190,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -243,8 +250,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 107,
-      "toolListJsonBytes": 55771,
+      "count": 108,
+      "toolListJsonBytes": 56256,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -319,6 +326,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -382,8 +390,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 226,
-      "toolListJsonBytes": 139350,
+      "count": 233,
+      "toolListJsonBytes": 146064,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -406,6 +414,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
@@ -427,6 +436,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -434,6 +444,7 @@
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
         "whatsapp_download_media",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
@@ -513,6 +524,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -545,10 +557,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
@@ -560,6 +574,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -621,8 +636,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 226,
-      "toolListJsonBytes": 139350,
+      "count": 233,
+      "toolListJsonBytes": 146064,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -645,6 +660,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
@@ -666,6 +682,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -673,6 +690,7 @@
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
         "whatsapp_download_media",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
@@ -752,6 +770,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -784,10 +803,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
@@ -799,6 +820,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -858,8 +880,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 225,
-      "toolListJsonBytes": 138546,
+      "count": 232,
+      "toolListJsonBytes": 145260,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -882,6 +904,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
@@ -903,6 +926,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -910,6 +934,7 @@
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
         "whatsapp_download_media",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
@@ -988,6 +1013,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -1020,10 +1046,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
@@ -1035,6 +1063,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -1094,8 +1123,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 225,
-      "toolListJsonBytes": 138546,
+      "count": 232,
+      "toolListJsonBytes": 145260,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1118,6 +1147,7 @@
         "whatsapp_claim_backfill_status",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
@@ -1139,6 +1169,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -1146,6 +1177,7 @@
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
         "whatsapp_download_media",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
@@ -1224,6 +1256,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -1256,10 +1289,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
@@ -1271,6 +1306,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -2262,6 +2298,88 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_clone_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore",
+          "voiceSynthesizer"
+        ],
+        "explicitlyRequiredServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_clone_voice",
+        "description": "Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader’s own voice, or a donor voice used with that donor’s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Samples are discarded unless retainSamples is true, which keeps both recordings in the encrypted sample store (AES-256-GCM, retentionDays 1-365, default 30) so the voice can be re-cloned; retained donor clones additionally require donorRetentionConsentAttested. The returned record carries hash provenance, the retention state, and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure destroy retained samples).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Voice name (1-120 chars)"
+            },
+            "sourceAudioBase64": {
+              "type": "string",
+              "description": "Base64 WAV reference sample (16-bit PCM mono 24 kHz, 10-120s)"
+            },
+            "consentAudioBase64": {
+              "type": "string",
+              "description": "Base64 WAV consent recording: the same speaker reading the provider consent statement (16-bit PCM mono 24 kHz, 3-60s)"
+            },
+            "sampleOwnership": {
+              "type": "string",
+              "enum": [
+                "own_voice",
+                "consented_donor"
+              ],
+              "description": "Whose voice the samples carry"
+            },
+            "consentAttested": {
+              "type": "boolean",
+              "description": "Must be true: attests sample ownership and that the consent recording is the same speaker reading the consent statement"
+            },
+            "donorConsentAttested": {
+              "type": "boolean",
+              "description": "Must be true for consented_donor clones: the donor consented to their voice being cloned"
+            },
+            "retainSamples": {
+              "type": "boolean",
+              "description": "Retain both samples encrypted for later re-cloning (default: false, samples discarded)"
+            },
+            "retentionDays": {
+              "type": "number",
+              "description": "Retention window in days, 1-365 (default: 30); only with retainSamples"
+            },
+            "donorRetentionConsentAttested": {
+              "type": "boolean",
+              "description": "Must be true for retained consented_donor clones: the donor consented to their recordings being retained for re-cloning"
+            }
+          },
+          "required": [
+            "name",
+            "sourceAudioBase64",
+            "consentAudioBase64",
+            "sampleOwnership",
+            "consentAttested"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_close_poll",
       "source": {
         "path": "src/mcp/server.ts",
@@ -2878,7 +2996,7 @@
       },
       "schema": {
         "name": "whatsapp_create_designed_voice",
-        "description": "Create a custom designed voice profile via the configured voice synthesizer.",
+        "description": "Create a stored designed voice via the configured voice synthesizer. Requires a consent attestation that the voice is a synthetic design from a written profile, not a clone of a real person without their consent. Returns the durable designed-voice record to persist with the voice profile.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2893,11 +3011,16 @@
             "baseVoice": {
               "type": "string",
               "description": "Optional base voice identifier"
+            },
+            "consentAttested": {
+              "type": "boolean",
+              "description": "Must be true: attests the voice is a synthetic design from a written profile and does not clone a real person without their consent"
             }
           },
           "required": [
             "name",
-            "description"
+            "description",
+            "consentAttested"
           ]
         },
         "annotations": {
@@ -3361,6 +3484,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_delete_designed_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore",
+          "voiceSynthesizer"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_delete_designed_voice",
+        "description": "Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately and retained voice samples are destroyed. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable (local samples are still destroyed immediately).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Designed voice id (voice_…)"
+            },
+            "erase": {
+              "type": "boolean",
+              "description": "Erase all local designed-voice data once provider deletion is confirmed (default: false, keep the audit tombstone)"
+            }
+          },
+          "required": [
+            "voiceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_delete_quick_reply",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -3647,6 +3815,46 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_erase_voice_samples",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_erase_voice_samples",
+        "description": "Destroy the retained encrypted samples of a cloned voice without touching the voice itself: the provider voice keeps speaking, re-cloning stops being possible, and the record drops its retention claim. Revoking consent or deleting the voice destroys retained samples too.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Cloned voice id (voice_…)"
+            }
+          },
+          "required": [
+            "voiceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7055,6 +7263,37 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_designed_voices",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_designed_voices",
+        "description": "List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes; retained samples stay encrypted and are never returned), sample retention state and expiry, lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_drafts",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -8465,6 +8704,54 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_reclone_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore",
+          "voiceSynthesizer"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_reclone_voice",
+        "description": "Re-clone a stored cloned voice from its retained encrypted samples (provider re-creation after a provider-side deletion, or a refresh with a new consent recording via consentAudioBase64). Consent is re-checked from the durable record: voices cloned without retention, revoked voices, and deleted voices refuse. The retention expiry is preserved. The replaced provider voice is deleted after the new one exists and its outcome is reported.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Cloned voice id (voice_…)"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional new provider display name (1-120 chars; defaults to the profile name)"
+            },
+            "consentAudioBase64": {
+              "type": "string",
+              "description": "Optional fresh consent recording (base64 WAV, 3-60s) replacing the retained one"
+            }
+          },
+          "required": [
+            "voiceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_recompute_predictive_scores",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -8608,6 +8895,50 @@
         },
         "annotations": {
           "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_rename_designed_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_rename_designed_voice",
+        "description": "Rename a stored designed voice profile. The provider Voices API has no update method, so the provider-side display name is immutable; the rename applies to the workspace voice profile and says so.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Designed voice id (voice_…)"
+            },
+            "name": {
+              "type": "string",
+              "description": "New profile name (1-120 chars)"
+            }
+          },
+          "required": [
+            "voiceId",
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
         }
       },
       "observedModes": [
@@ -9092,6 +9423,45 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_revoke_designed_voice_consent",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_revoke_designed_voice_consent",
+        "description": "Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; retained voice samples are destroyed with the revocation; the provider-side voice still exists until deleted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Designed voice id (voice_…)"
+            }
+          },
+          "required": [
+            "voiceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -12133,6 +12503,7 @@
       "whatsapp_claim_backfill_status",
       "whatsapp_clean_workspace",
       "whatsapp_clear_chat_messages",
+      "whatsapp_clone_voice",
       "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
@@ -12154,6 +12525,7 @@
       "whatsapp_delete_automation",
       "whatsapp_delete_brand_source",
       "whatsapp_delete_chat",
+      "whatsapp_delete_designed_voice",
       "whatsapp_delete_quick_reply",
       "whatsapp_delete_sales_product",
       "whatsapp_delete_tag",
@@ -12161,6 +12533,7 @@
       "whatsapp_design_voice_ai",
       "whatsapp_disconnect_whatsapp",
       "whatsapp_download_media",
+      "whatsapp_erase_voice_samples",
       "whatsapp_experience_recall",
       "whatsapp_experience_stats",
       "whatsapp_fetch_older_history",
@@ -12240,6 +12613,7 @@
       "whatsapp_list_catalog_feed_sources",
       "whatsapp_list_chats",
       "whatsapp_list_crm_contacts",
+      "whatsapp_list_designed_voices",
       "whatsapp_list_drafts",
       "whatsapp_list_external_mcp",
       "whatsapp_list_funnel_methods",
@@ -12272,10 +12646,12 @@
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
       "whatsapp_recheck_whatsapp_number",
+      "whatsapp_reclone_voice",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_reconcile_labels",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_rename_designed_voice",
       "whatsapp_rename_tag",
       "whatsapp_render_quick_reply",
       "whatsapp_reschedule_appointment",
@@ -12287,6 +12663,7 @@
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
       "whatsapp_revert_flywheel_lesson",
+      "whatsapp_revoke_designed_voice_consent",
       "whatsapp_rollback_rsi_generation",
       "whatsapp_run_agent_plan",
       "whatsapp_search_chat_memory",
@@ -12350,6 +12727,7 @@
       "whatsapp_book_appointment",
       "whatsapp_chatwoot_redrive_dead",
       "whatsapp_clean_workspace",
+      "whatsapp_clone_voice",
       "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
@@ -12377,14 +12755,17 @@
       "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
       "whatsapp_recheck_whatsapp_number",
+      "whatsapp_reclone_voice",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_rename_designed_voice",
       "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
+      "whatsapp_revoke_designed_voice_consent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_reaction",
       "whatsapp_set_booking_payments",
@@ -12702,6 +13083,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "full-baileys",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "voiceSynthesizer"
         ]
       },
       {

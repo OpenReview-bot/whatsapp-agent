@@ -19,8 +19,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
-import { GeminiClient } from '../src/ai/gemini-client';
-import { createGeminiFoldSummarizer } from '../src/ai/fold-summarizer';
+import { createLlmFoldSummarizer } from '../src/ai/fold-summarizer';
 import { formatMemoriesForPrompt } from '../src/domain/user-memory';
 import { formatBounded1HopContext } from '../src/domain/entity-graph';
 import { EnterpriseMemoryStore } from '../src/domain/enterprise-memory';
@@ -31,6 +30,7 @@ import { BroadcastComposer } from '../src/agent/broadcast-composer';
 import { CeoExecutiveSettingsStore } from '../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../src/agent/team-coordinator/executive/ceo-command-handler';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function count(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
@@ -175,7 +175,7 @@ describe('#444 untrusted-tag breakout: moderator history rendering', () => {
       });
 
       let capturedPrompt = '';
-      const gemini: Pick<GeminiClient, 'generateContent'> = {
+      const gemini = llmProviderFromGeminiStub({
         async generateContent(contents) {
           capturedPrompt = contents[0]?.parts?.[0]?.text ?? '';
           return {
@@ -183,7 +183,7 @@ describe('#444 untrusted-tag breakout: moderator history rendering', () => {
             model: 'gemini-4-argon',
           };
         },
-      };
+      });
       const agent = new ModeratorAgent(gemini, store);
       await agent.processInboundMessage({
         id: 'm-now', chatId, sender: chatId, timestamp: now, isFromMe: false, type: 'text',
@@ -210,8 +210,7 @@ describe('#444 untrusted-tag breakout: reflection transcript', () => {
       const dualMemory = new DualMemoryManager({ storageDir: dir });
       const chatId = '201000000445@s.whatsapp.net';
       let capturedPrompt = '';
-      const gemini = new GeminiClient();
-      gemini.generateContent = async (contents: Array<{ parts: Array<{ text?: string }> }>) => {
+      const gemini = llmProviderFromGeminiStub(async (contents: Array<{ parts: Array<{ text?: string }> }>) => {
         capturedPrompt = contents[0]?.parts?.[0]?.text ?? '';
         return {
           text: JSON.stringify({
@@ -220,7 +219,7 @@ describe('#444 untrusted-tag breakout: reflection transcript', () => {
           }),
           model: 'gemini-4-argon',
         };
-      };
+      });
       const engine = new ReflectionEngine(gemini, dualMemory);
       const messages: ChatMessage[] = [
         {
@@ -300,13 +299,13 @@ describe('#444 untrusted-tag breakout: derived-context formatters', () => {
 
   test('fold summarizer input escapes breakouts before JSON framing', async () => {
     let captured = '';
-    const summarizer = createGeminiFoldSummarizer(
-      {
+    const summarizer = createLlmFoldSummarizer(
+      llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           captured = contents[0]?.parts?.[0]?.text ?? '';
           return { text: JSON.stringify({ topic: 't', summary: 's', factsExtracted: [] }), model: 'm' };
         },
-      },
+      }),
       () => 'model',
     );
     await summarizer({
@@ -332,7 +331,7 @@ describe('#444 untrusted-tag breakout: sales prompt', () => {
       });
       let capturedPrompt = '';
       const agent = new SalesAgent({
-        model: {
+        model: llmProviderFromGeminiStub({
           generateContent: async (contents) => {
             capturedPrompt = contents[0]?.parts?.[0]?.text ?? '';
             return {
@@ -343,7 +342,7 @@ describe('#444 untrusted-tag breakout: sales prompt', () => {
               model: 'm',
             };
           },
-        },
+        }),
         catalog, pipeline,
       });
       await agent.handleTurn({
@@ -370,12 +369,12 @@ describe('#444 untrusted-tag breakout: broadcast composer prompt', () => {
     let capturedPrompt = '';
     const composer = new BroadcastComposer({
       brandName: 'TestBrand',
-      gemini: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           capturedPrompt = contents[0]?.parts?.[0]?.text ?? '';
           return { text: 'رسالة قصيرة', model: 'm' };
         },
-      },
+      }),
     });
     await composer.personalizeForContact(
       {
@@ -430,14 +429,14 @@ describe('#444 untrusted-tag breakout: CEO assistant-line forgery', () => {
           getChat: () => undefined,
           saveChat: () => {},
         },
-        geminiClient: {
+        provider: llmProviderFromGeminiStub({
           generateContent: async (contents) => {
             const part = contents[0]?.parts?.[0];
             prompts.push(part && 'text' in part && typeof part.text === 'string' ? part.text : '');
             if (prompts.length === 1) return { text: JSON.stringify({ isExecutiveCommand: false, isStatusInquiry: true }), model: 'm' };
             return { text: JSON.stringify({ statusAnswer: 'قسورة خلص التاسك.' }), model: 'm' };
           },
-        },
+        }),
         sendDirectMessage: async () => {},
         publishSse: () => {},
       });

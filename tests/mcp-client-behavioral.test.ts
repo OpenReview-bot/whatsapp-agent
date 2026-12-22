@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { userTextMessage } from '../src/ai/providers/llm-provider';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,14 +7,14 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { McpClientManager } from '../src/mcp/client-manager';
-import { executeGeminiToolLoop } from '../src/mcp/gemini-tool-adapter';
+import { executeLlmToolLoop } from '../src/mcp/llm-tool-adapter';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 async function createRealMcpServerPair(handlers: {
   tools: Array<{
@@ -215,8 +216,8 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
 
     // Case 1: Hallucinated tool name fails closed and feeds error back to Gemini
     let hallucinationTurn = 0;
-    const hallucinated = await executeGeminiToolLoop({
-      gemini: {
+    const hallucinated = await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           hallucinationTurn++;
           if (hallucinationTurn === 1) {
@@ -227,10 +228,10 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
           expect(errPayload).toContain('Unknown tool');
           return { text: 'Cannot run unknown tool.' };
         }
-      },
+      }),
       mcpManager: manager,
       tools: manager.listAvailableTools(),
-      contents: [{ role: 'user', parts: [{ text: 'Drop db' }] }],
+      messages: [userTextMessage('Drop db')],
       agentMode: 'autopilot'
     });
     expect(hallucinated.status).toBe('completed');
@@ -239,8 +240,8 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
 
     // Case 2: Infinite functionCall loop stops at maxIterations=3 and synthesizes final reply
     let loopCalls = 0;
-    const capped = await executeGeminiToolLoop({
-      gemini: {
+    const capped = await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async (_contents, opts) => {
           loopCalls++;
           if (opts?.functionDeclarations?.length) {
@@ -248,10 +249,10 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
           }
           return { text: 'Synthesized after max hops.' };
         }
-      },
+      }),
       mcpManager: manager,
       tools: manager.listAvailableTools(),
-      contents: [{ role: 'user', parts: [{ text: 'Ping forever' }] }],
+      messages: [userTextMessage('Ping forever')],
       agentMode: 'autopilot',
       maxIterations: 3
     });
@@ -271,8 +272,8 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
 
     // 429 triggers fallback to second model
     const attemptedModels: string[] = [];
-    const fallbackRes = await executeGeminiToolLoop({
-      gemini: {
+    const fallbackRes = await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async (_contents, opts) => {
           attemptedModels.push(opts?.model ?? '');
           if (opts?.model === 'model-primary') {
@@ -282,10 +283,10 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
           }
           return { text: 'Recovered on backup model' };
         }
-      },
+      }),
       mcpManager: manager,
       tools: [],
-      contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
+      messages: [userTextMessage('Hi')],
       agentMode: 'autopilot',
       preferredModel: 'model-primary',
       fallbackModels: ['model-primary', 'model-backup']
@@ -295,18 +296,18 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
 
     // 401 fails closed immediately without trying backup
     const authModels: string[] = [];
-    const authFailure: unknown = await executeGeminiToolLoop({
-      gemini: {
+    const authFailure: unknown = await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async (_contents, opts) => {
           authModels.push(opts?.model ?? '');
           const err: Error & { status?: number } = new Error('UNAUTHENTICATED');
           err.status = 401;
           throw err;
         }
-      },
+      }),
       mcpManager: manager,
       tools: [],
-      contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
+      messages: [userTextMessage('Hi')],
       agentMode: 'autopilot',
       preferredModel: 'model-primary',
       fallbackModels: ['model-primary', 'model-backup']
@@ -334,16 +335,16 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
     });
     await manager.initialize();
 
-    const res = await executeGeminiToolLoop({
-      gemini: {
+    const res = await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: '',
           functionCalls: [{ name: 'cal__read_calendar', args: {} }]
         })
-      },
+      }),
       mcpManager: manager,
       tools: manager.listAvailableTools(),
-      contents: [{ role: 'user', parts: [{ text: 'Am I free?' }] }],
+      messages: [userTextMessage('Am I free?')],
       agentMode: 'human'
     });
 
@@ -380,11 +381,10 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
       // Phase 1: Create draft in SQLite store
       const store1 = new MemoryStore({ dataDir: dir });
       store1.setChatMode('201000000009@s.whatsapp.net', 'copilot');
-      const modGemini = new GeminiClient({ apiKey: 'test-key' });
-      modGemini.generateContent = async () => ({
+      const modGemini = llmProviderFromGeminiStub(async () => ({
         text: 'Ready to send invoice #77.',
         functionCalls: [{ name: 'billing__send_invoice', args: { invoiceId: 'INV-77' } }]
-      });
+      }));
       const moderator1 = new ModeratorAgent(
         modGemini,
         store1,

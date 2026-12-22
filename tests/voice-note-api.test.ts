@@ -6,6 +6,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../src/server/sse';
 import { createApiServer } from '../src/server/api';
 import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const chatId = '201111111111@s.whatsapp.net';
 
@@ -20,7 +21,7 @@ test('voice API synthesizes in the configured voice and sends one native voice n
   voiceSynthesizer.synthesizeVoice = async (text) => { synthesized.push(text); return Buffer.from('OggS-fixture'); };
   const app = createApiServer({
     memoryStore: memory, whatsappClient: client, voiceSynthesizer, sse: new SSEBroadcaster(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: ['test', 'key'].join('-') }), memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: ['test', 'key'].join('-') })), memory),
   });
   const request = (body: unknown) => app.request('/api/chats/' + encodeURIComponent(chatId) + '/voice', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -42,7 +43,7 @@ test('voice API reports unavailable without a synthesizer', async () => {
   const memory = new MemoryStore({ dataDir: ':memory:' });
   const app = createApiServer({
     memoryStore: memory, whatsappClient: new WhatsAppSocketClient(), sse: new SSEBroadcaster(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: ['test', 'key'].join('-') }), memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: ['test', 'key'].join('-') })), memory),
   });
   try {
     const res = await app.request('/api/chats/' + encodeURIComponent(chatId) + '/voice', {

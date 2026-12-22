@@ -1,6 +1,6 @@
-import type { GeminiClient } from '../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../ai/providers/llm-provider';
 import { isRecord } from '../domain/sqlite-values';
-import { executeWithModelFallback, resolveModelChain } from '../ai/model-fallback';
+import { executeWithModelFallback } from '../ai/model-fallback';
 import { scrubFlywheelText, type FlywheelJudgeModel, type FlywheelVerdictValue } from './types';
 
 const JUDGE_SYSTEM_INSTRUCTION = [
@@ -33,13 +33,13 @@ function parseJudgeResponse(text: string): { verdict: FlywheelVerdictValue; labe
 }
 
 /**
- * Production judge model over the canonical Gemini client + fallback chain
- * (the same composition the reflection engine uses). Implements the small
- * FlywheelJudgeModel seam so the #603 LlmProvider seam can replace it
- * without touching the worker. Unparseable output throws, so the worker
- * counts a failure and stores no verdict.
+ * Production judge model over the runtime LlmProvider + its fallback chain
+ * (the same composition the reflection engine uses since #258). Implements
+ * the small FlywheelJudgeModel seam so the worker never knows the provider.
+ * Unparseable output throws, so the worker counts a failure and stores no
+ * verdict.
  */
-export function createGeminiJudgeModel(gemini: Pick<GeminiClient, 'generateContent'>, model = process.env.GEMINI_REFLECTION_MODEL || 'gemini-4-argon'): FlywheelJudgeModel {
+export function createGeminiJudgeModel(provider: LlmProvider, model = provider.models.purposes.reflection): FlywheelJudgeModel {
   return {
     judge: async ({ dimension, turn }) => {
       const prompt = [
@@ -51,17 +51,17 @@ export function createGeminiJudgeModel(gemini: Pick<GeminiClient, 'generateConte
         ...turn.transcript.map((message) => `${message.role}: ${scrubFlywheelText(message.text)}`),
         `Agent reply under judgment: ${scrubFlywheelText(turn.replyText)}`,
       ].join('\n');
-      const chain = resolveModelChain(model, 'gemini-3.1-pro', 'gemini-3.8-flash');
-      const { result: response } = await executeWithModelFallback(chain, async (targetModel) => gemini.generateContent(
-        [{ role: 'user', parts: [{ text: prompt }] }],
+      const chain = provider.fallbackChainFor(model, provider.models.purposes.reflectionFallback, provider.models.bypassModel);
+      const { result: response } = await executeWithModelFallback(chain, async (targetModel) => provider.generate(
+        [userTextMessage(prompt)],
         {
           model: targetModel,
           systemInstruction: JUDGE_SYSTEM_INSTRUCTION,
           temperature: 0.1,
-          thinkingConfig: targetModel.includes('argon') ? { thinkingLevel: 'HIGH' } : undefined,
+          thinking: provider.capabilities.thinking && targetModel.includes('argon') ? { level: 'HIGH' } : undefined,
           responseMimeType: 'application/json',
         },
-      ), { provider: 'gemini', lane: 'background' });
+      ), { provider: provider.id, lane: 'background' });
       return parseJudgeResponse(response.text);
     },
   };

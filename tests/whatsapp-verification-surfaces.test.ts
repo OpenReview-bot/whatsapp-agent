@@ -20,6 +20,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { isRecord } from '../src/domain/sqlite-values';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #493 surfaces: the send-ledger gate (fail queued with the surfaced
 // not_on_whatsapp reason, never a transport call), broadcast preflight +
@@ -379,7 +380,7 @@ describe('verification operator API (#493)', () => {
 });
 
 function mcpContext(memory: MemoryStore, verification: WhatsAppVerificationService): McpToolContext {
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory);
   const sendIntents = new SendIntentService({
     memoryStore: memory,
     verification,

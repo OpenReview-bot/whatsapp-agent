@@ -1,4 +1,4 @@
-import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
+import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
@@ -14,7 +14,9 @@ import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
-import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
+import { readConsentedRosterOwnerSummaries } from './agent/team-coordinator/production-participant-authorization';
+import { openReadOnlyDatabase } from './persistence/sqlite/datastore';
 import { createBackup, restoreBackup } from './persistence/backup';
 import {
   formatDrillReport,
@@ -92,6 +94,21 @@ async function doctor(flags: string[]) {
         signal: AbortSignal.timeout(8000)
       });
       return res.status === 200;
+    },
+    // #258 slice 6: live Vertex draft mount token-exchange probe (real transport; the supplier bounds it).
+    vertexDraftFetch: (url, init) => fetch(url, init),
+    // #258 slice 12: per-owner consented-roster partitions from the host store.
+    consentedRosterOwners: () => {
+      try {
+        const db = openReadOnlyDatabase(dataFilePath('main', dataDir));
+        try {
+          return readConsentedRosterOwnerSummaries(db);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return undefined;
+      }
     },
     uiBuilt: () => existsSync('./ui/dist/index.html'),
     gcloudAuthenticated: async () => {
@@ -317,11 +334,11 @@ async function simulate(rawArgs: string[]) {
     const visibleFolds = memory.getFolds(chatId).length;
     console.log(`⏱️  Point-in-Time Replay <= ${new Date(asOfTimestamp).toISOString()} (messages=${visibleMessages}, memories=${visibleMemories}, folds=${visibleFolds})`);
   }
-  const gemini = createGeminiClient(process.env);
+  const llmProvider = createLlmProvider(process.env);
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
-  const agent = new ModeratorAgent(gemini, memory, { mcpClientManager: mcpManager });
-  gemini.setUnifiedModel(() => agent.getPersona().model);
+  const agent = new ModeratorAgent(llmProvider, memory, { mcpClientManager: mcpManager });
+  llmProvider.setUnifiedModel(() => agent.getPersona().model);
 
   const start = performance.now();
   let result;

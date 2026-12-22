@@ -20,6 +20,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { runDoctor, type DoctorProbes } from '../src/doctor';
 import { isRecord } from '../src/domain/sqlite-values';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #297 slice 1c: the shadow calibrator evaluates would-be calibrated thresholds
 // from recorded draft outcomes WITHOUT applying them. Activation still waits on
@@ -291,7 +292,7 @@ describe('#297 shadow calibrator surfaces', () => {
     whatsappClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });
     const app = createApiServer({
       memoryStore: store,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store, {}),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store, {}),
       sse: new SSEBroadcaster(),
       whatsappClient,
     });
@@ -326,7 +327,7 @@ describe('#297 shadow calibrator surfaces', () => {
     const ctx = {
       memoryStore: store,
       whatsappClient: { getState: () => ({ state: 'connected' as const, updatedAt: Date.now() }) },
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store, {}),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store, {}),
       getDelivery: () => { throw new Error('delivery unused in this test'); },
     };
     const result = await tool.handler({}, ctx);

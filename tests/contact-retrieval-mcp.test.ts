@@ -7,6 +7,7 @@ import { contactRetrievalTools } from '../src/mcp/tools/contact-retrieval';
 import { chatsExtendedTools } from '../src/mcp/tools/chats-extended';
 import type { McpToolContext } from '../src/mcp/tool-registry';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const AHMED = '201001234567@s.whatsapp.net';
 const AHMED_LID = '777001234567@lid';
@@ -45,7 +46,7 @@ function ctxFor(store: MemoryStore): McpToolContext {
   return {
     memoryStore: store,
     whatsappClient: { getState: () => ({ state: 'disconnected', updatedAt: 0 }) },
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => { throw new Error('not used'); } }, store),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('not used'); } }), store),
     getDelivery: () => { throw new Error('not used'); },
   };
 }

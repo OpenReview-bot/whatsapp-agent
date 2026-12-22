@@ -34,6 +34,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { groupTools } from '../src/mcp/tools/groups';
 import type { McpToolContext } from '../src/mcp/tool-registry';
 import { isRecord } from '../src/domain/sqlite-values';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #501 slice 2: group creation, participant management, subject/description/
 // picture, announcement/ephemeral settings, and approval-gated destructive
@@ -606,7 +607,7 @@ function apiApp() {
   const server = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster(),
     groupAdmin: service,
   });
@@ -701,7 +702,7 @@ describe('group MCP tools slice 2 (#501)', () => {
     const { service, memoryStore } = makeService(transport);
     const ctx: McpToolContext = {
       memoryStore,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
       whatsappClient: new WhatsAppSocketClient(),
       getDelivery: () => new SendIntentService({ memoryStore, sendText: async () => ({ messageId: 'mcp-test' }) }),
       groupAdmin: service,

@@ -7,6 +7,7 @@ import { registerContextHarnessTools } from '../src/agent/context-harness-tools'
 import { extendedMcpToolMap } from '../src/mcp/tools';
 import type { McpToolContext } from '../src/mcp/tool-registry';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -239,7 +240,7 @@ describe('Agentic Harness & MCP Context-DB Tools', () => {
 
       // Verify MCP tools directly with a typed McpToolContext
       const moderator = new ModeratorAgent(
-        { generateContent: async () => ({ text: '{}' }) },
+        llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }),
         store
       );
       const mcpCtx: McpToolContext = {

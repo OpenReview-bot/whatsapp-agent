@@ -1,7 +1,8 @@
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { AiUsageLedger } from '../ai/usage-ledger';
-import type { VoiceSynthesizer } from '../ai/voice-synthesizer';
+import type { TtsProvider } from '../ai/providers/speech';
+import type { VoiceSampleStore } from '../ai/voice-sample-store';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import type { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { StatusService } from '../agent/status-service';
@@ -45,7 +46,10 @@ export interface McpToolContext {
   moderatorAgent: ModeratorAgent;
   getDelivery: () => SendIntentService;
   audioTranscriber?: AudioTranscriber;
-  voiceSynthesizer?: VoiceSynthesizer;
+  /** #258 slice 3: the TTS capability slot. */
+  voiceSynthesizer?: TtsProvider;
+  /** #258 slice 14: encrypted voice-sample store for retention/re-clone. */
+  voiceSampleStore?: VoiceSampleStore;
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   funnelEngine?: Pick<FableFunnelEngine, 'dispatch'> & Partial<Pick<FableFunnelEngine, 'registry' | 'getCircuitBreakerStats' | 'resetCircuitBreaker'>>;
   mcpClientManager?: McpClientManager;

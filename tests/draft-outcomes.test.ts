@@ -20,6 +20,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { AgentDraft } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT = '201000000001@s.whatsapp.net';
 const CHAT_B = '201000000002@s.whatsapp.net';
@@ -258,7 +259,7 @@ describe('#297 draft outcome recording', () => {
     whatsappClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });
     const app = createApiServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory, {}),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory, {}),
       sse: new SSEBroadcaster(),
       whatsappClient,
     });
@@ -308,7 +309,7 @@ describe('#297 draft outcome recording', () => {
     const out: unknown = await tool.handler({}, {
       memoryStore: memory,
       whatsappClient: { getState: () => ({ state: 'connected', updatedAt: Date.now() }) },
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory, {}),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory, {}),
       getDelivery: () => { throw new Error('delivery unused in this test'); },
     });
     if (!isRecord(out) || !isRecord(out.totals)) throw new Error('MCP calibration output malformed');

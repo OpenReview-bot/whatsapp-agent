@@ -692,6 +692,104 @@ export interface PolicyConfig {
   rules: PolicyRule[];
 }
 
+/**
+ * #258 slice 9: durable record for a stored designed voice. The consent
+ * attestation states the voice is a synthetic design from a written
+ * profile, not a clone of a real person made without their consent.
+ */
+export interface DesignedVoiceRecord {
+  provider: 'google';
+  providerVoiceId: string;
+  createdBy: 'owner' | 'mcp';
+  createdAt: string;
+  consent: {
+    attested: true;
+    /**
+     * #258 slice 13: cloning a real voice carries its own consent
+     * statement; a cloned record with the design statement (or a
+     * designed record with the clone statement) is invalid fail-closed.
+     */
+    statement: 'synthetic-voice-design-v1' | 'voice-clone-consent-v1';
+    attestedAt: string;
+  };
+  /**
+   * #258 slice 13: present only on voices cloned from samples.
+   * Provenance is hashes and upload facts, erased with the profile on
+   * erasure. #258 slice 14: samples may be retained opt-in in the
+   * encrypted sample store (AES-256-GCM, bounded expiry) so the voice
+   * can be re-cloned; retention is consent-gated and the record says
+   * exactly whether samples are held.
+   */
+  clone?: ClonedVoiceProvenance;
+  /**
+   * #258 slice 10: lifecycle tombstone. Absent means active. A revoked
+   * or deleted voice stays on the (disabled) profile so the owner can
+   * see what happened and retry a failed provider deletion; synthesis
+   * refuses every non-active state fail-closed.
+   */
+  lifecycle?: DesignedVoiceLifecycle;
+  /** #258 slice 10: usage audit — successful syntheses only. */
+  usage?: DesignedVoiceUsage;
+}
+
+export type DesignedVoiceLifecycleState = 'active' | 'consent_revoked' | 'deleted' | 'provider_delete_failed';
+
+export interface DesignedVoiceLifecycle {
+  state: Exclude<DesignedVoiceLifecycleState, 'active'>;
+  updatedAt: string;
+  updatedBy: 'owner' | 'mcp';
+  /** Provider-side deletion outcome, when a deletion was attempted. */
+  providerDeleteStatus?: 'deleted' | 'already_absent' | 'failed' | 'unsupported';
+  /** Bounded machine-readable failure detail (never provider prose). */
+  providerDeleteError?: string;
+  /** True when an erasure removed local data but provider deletion is still owed. */
+  erasurePending?: true;
+}
+
+export interface DesignedVoiceUsage {
+  synthesisCount: number;
+  lastUsedAt?: string;
+}
+
+/**
+ * #258 slice 13: provenance for a voice cloned from samples. The
+ * provider verified a consent recording from the same speaker before
+ * creating the voice; this record keeps the audit facts (who uploaded,
+ * whose voice, sample hashes). #258 slice 14: with retention consent
+ * the samples themselves are held encrypted (never in this record) so
+ * the voice can be re-cloned; the retention fields below are present
+ * exactly when `samplesRetained` is true.
+ */
+export interface ClonedVoiceProvenance {
+  /** Whose voice was cloned: the uploader's own, or a consenting donor's. */
+  sampleOwnership: 'own_voice' | 'consented_donor';
+  /** Present (true) only for donor clones: the donor's consent was attested. */
+  donorConsentAttested?: true;
+  sourceAudioSha256: string;
+  consentAudioSha256: string;
+  sourceAudioBytes: number;
+  consentAudioBytes: number;
+  sampleFormat: 'wav-pcm16-mono-24khz';
+  uploadedBy: 'owner' | 'mcp';
+  uploadedAt: string;
+  /** The provider verified the consent recording matches the source speaker. */
+  consentVerifiedByProvider: true;
+  /**
+   * True only when the encrypted sample store holds both samples under
+   * a retention consent with a bounded expiry. False means the raw
+   * samples were discarded after the provider call (slice 13 behavior).
+   */
+  samplesRetained: boolean;
+  /** Present (true) only when retained: retention was consented to. */
+  retentionConsentAttested?: true;
+  /** Present (true) only for retained donor clones: the donor consented to retention. */
+  donorRetentionConsentAttested?: true;
+  /** When the samples entered the encrypted store. */
+  retainedAt?: string;
+  /** Retention expiry; after this the store purges the samples. */
+  retentionExpiresAt?: string;
+}
+
 export interface VoiceProfile {
   id: string;
   name: string;
@@ -699,6 +797,8 @@ export interface VoiceProfile {
   model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
   style: string;
   enabled: boolean;
+  /** Present when `voice` is a stored designed voice (`voice_…`). */
+  designed?: DesignedVoiceRecord;
 }
 
 export type KnowledgeMode = 'search' | 'direct_read';

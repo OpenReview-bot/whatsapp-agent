@@ -12,6 +12,7 @@ import { createWhatsAppMcpServer } from '../../src/mcp/server';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 function createTestStore(): MemoryStore {
   return new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
@@ -19,11 +20,11 @@ function createTestStore(): MemoryStore {
 
 function createTestModerator(store: MemoryStore): ModeratorAgent {
   return new ModeratorAgent(
-    {
+    llmProviderFromGeminiStub({
       generateContent: async () => {
         throw new Error('Unexpected Gemini call in CRM test');
       },
-    },
+    }),
     store,
   );
 }

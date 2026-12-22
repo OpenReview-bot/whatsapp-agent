@@ -2,13 +2,13 @@ import { describe, expect, it } from 'bun:test';
 import { createWhatsAppMcpServer } from '../../src/mcp/server';
 import { MemoryStore } from '../../src/domain/memory-store';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
-import { GeminiClient } from '../../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
 import { FableFunnelEngine, FunnelRegistry } from '../../src/funnel';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { testDataDir } from '../helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ synced: true }), {
   status: 200,
@@ -18,8 +18,7 @@ const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ sync
 describe('Funnel MCP Tool Integration', () => {
   it('registers and invokes whatsapp_funnel_scatter_gather tool', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('mcp-funnel') });
-    const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-    mockGemini.generateContent = async () => ({ text: '{}' });
+    const mockGemini = llmProviderFromGeminiStub(async () => ({ text: '{}' }));
     const agent = new ModeratorAgent(mockGemini, memory);
     const mockClient = new WhatsAppSocketClient();
     mockClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });

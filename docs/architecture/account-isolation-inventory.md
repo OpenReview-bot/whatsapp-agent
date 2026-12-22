@@ -60,6 +60,7 @@ whose denial is exercised by a test.
 | media-store | store | partial | medium | blocked |
 | auxiliary-stores | store | partial | medium | blocked |
 | group-store | store | partial | medium | blocked |
+| voice-samples | store | partial | high | blocked |
 
 ## Per-scope detail
 
@@ -299,6 +300,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/group-store.ts`
 - Scope key today: Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.
 - Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### voice-samples
+
+- Owner: `src/ai/voice-sample-store.ts`
+- Scope key today: Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.
+- Migration risk: high — Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend

@@ -5,6 +5,7 @@ import type { AgentDraft } from '../../src/domain/types';
 import { contractBriefingLogicalId, renderContractBriefing } from '../../src/agent/team-coordinator/executive/contract-briefing';
 import { CeoExecutiveSettingsStore, type DelegationContract } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const contract = (overrides: Partial<DelegationContract> = {}): DelegationContract => ({
   deliverable: 'final deck PDF', doneWhen: ['all 12 slides filled', 'numbers match finance'],
@@ -42,10 +43,10 @@ describe('#304 the contract is sent as its own system message', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const, getChat: () => undefined, saveChat: () => {} },
-      geminiClient: { generateContent: async () => ({ text: JSON.stringify({
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({
         isExecutiveCommand: true, targetPhone: '+201111104875', employeeName: 'Sara',
         messageToSend: ceoWords, taskSummary: 'final deck',
-      }) }) },
+      }) }) }),
       sendDirectMessage: async (chatId: string, text: string, logicalId: string) => { sent.push({ chatId, text, logicalId }); },
       publishSse: () => {},
     });
@@ -79,10 +80,10 @@ it('includes the contract in the approval preview before any direct message is a
     store,
     memoryStore: { getMessages: () => [], saveDraft: (draft) => { drafts.push(draft); }, getDraftOutcome: () => 'waiting',
       getChat: () => undefined, saveChat: () => {} },
-    geminiClient: { generateContent: async () => ({ text: JSON.stringify({
+    provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({
       isExecutiveCommand: true, targetPhone: '+201111104875', employeeName: 'Sara',
       messageToSend: 'Please send the final deck', taskSummary: 'deck', sendAsVoiceNote: true,
-    }) }) },
+    }) }) }),
     sendDirectMessage: async (_chatId, text) => { sent.push(text); },
     publishSse: () => {},
   });

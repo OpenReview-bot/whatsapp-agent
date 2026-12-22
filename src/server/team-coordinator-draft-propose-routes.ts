@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { isEpochMillis, isTeamCoordinatorId } from '../agent/team-coordinator/contracts';
 import { TeamDraftRequestConflict } from '../agent/team-coordinator/draft-request-receipts';
-import type { TeamDraftWorkflow } from '../agent/team-coordinator/draft-workflow';
+import { TeamDraftSlotUnavailable, type TeamDraftWorkflow } from '../agent/team-coordinator/draft-workflow';
 import { ObjectiveDraftInputError, type TrustedObjectiveDraftContext } from '../agent/team-coordinator/planner';
 import { isRecord } from '../domain/sqlite-values';
 import type { DashboardAuth } from './dashboard-auth';
@@ -91,6 +91,9 @@ export function registerTeamCoordinatorDraftProposeRoutes(
       return c.json(result, result.status === 'pending' ? 202 : 200);
     } catch (error) {
       if (dashboardAuth.browserSessionEpoch(c) !== epoch) return c.json({ error: 'OWNER_AUTH_REQUIRED' }, 401);
+      if (error instanceof TeamDraftSlotUnavailable) {
+        return c.json({ error: 'TEAM_DRAFT_SLOT_UNAVAILABLE', reason: error.reason }, 503);
+      }
       if (error instanceof TeamDraftRequestConflict) return c.json({ error: 'TEAM_DRAFT_CONFLICT' }, 409);
       if (error instanceof ObjectiveDraftInputError && error.code === 'invalid_input') {
         return c.json({ error: 'INVALID_TEAM_DRAFT_REQUEST' }, 400);

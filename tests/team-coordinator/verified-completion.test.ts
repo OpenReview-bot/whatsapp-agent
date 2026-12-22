@@ -7,6 +7,7 @@ import {
 import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/followup-autopilot';
 import { decideDueNudge } from '../../src/agent/team-coordinator/executive/nudge-disposition';
 import type { AgentDraft, ChatMessage, ChatSummary, ContactDossier } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CEO_PHONE = '+201092677269';
 const CEO_CHAT = '201092677269@s.whatsapp.net';
@@ -47,11 +48,11 @@ function buildHandler(options: { messages?: ChatMessage[]; intent?: string; sent
   const handler = new CeoCommandHandler({
     store,
     memoryStore: memory,
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async () => ({
         text: JSON.stringify({ intent: options.intent ?? 'done', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null }),
       }),
-    },
+    }),
     sendDirectMessage: async (chatId: string, text: string) => { sent.push({ chatId, text }); },
     publishSse: () => {},
     now: () => 1_000_000,

@@ -9,6 +9,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { shareSourceMetadata } from '../src/domain/shareable-sources';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #622: agent-facing share tools select by configured id only — raw
 // coordinates or card fields in the input are rejected, never sent.
@@ -97,7 +98,7 @@ async function connectMcp(readOnly = false) {
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
     whatsappClient: mockClient,
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory, { persona }),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory, { persona }),
     readOnly,
   });
   const client = new Client({ name: 'mcp-test-622', version: '1.0.0' });

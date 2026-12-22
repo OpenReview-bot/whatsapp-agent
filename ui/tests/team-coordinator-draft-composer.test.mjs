@@ -20,7 +20,7 @@ const wire = { status: 'completed', artifact: { artifactDigest: 'd'.repeat(64), 
   state: 'draft', activation: 'approval_required', narrativeAuthority: 'unconfirmed_model_proposal',
   workspaceId, projectId: payload.projectId, proposedBy: id(4), zone: 'UTC', desiredDueAt: null,
   objective: 'Synthetic objective', tasks: [{ key: 'collect', title: 'Collect feedback',
-    assigneeId: null, suggestedCriteria: ['One written summary'], dueAt: null,
+    assigneeId: null, assigneeReason: 'model_unresolved', suggestedCriteria: ['One written summary'], dueAt: null,
     deadlineSource: 'unresolved', unresolved: ['assignee', 'due_date', 'criteria'] }],
   dependencies: [], provenance: { skillVersion: 1, templateHash: 'a'.repeat(64), outputHash: 'b'.repeat(64) },
 } } };
@@ -59,6 +59,16 @@ await test('accepts only exact durable states and refuses stale scope or malform
   await assert.rejects(api.propose(payload, { signal: controller.signal, expectedWorkspaceId: workspaceId }), { name: 'AbortError' });
 });
 
+await test('surfaces the typed slot-unavailable refusal code for an honest composer notice', async () => {
+  const api = createTeamCoordinatorDraftClient(async () =>
+    Response.json({ error: 'TEAM_DRAFT_SLOT_UNAVAILABLE', reason: 'provider lacks draftGeneration' }, { status: 503 }));
+  await assert.rejects(api.propose(payload, { expectedWorkspaceId: workspaceId }),
+    { name: 'ApiError', status: 503, code: 'TEAM_DRAFT_SLOT_UNAVAILABLE' });
+  const generic = createTeamCoordinatorDraftClient(async () => Response.json({ error: 'TEAM_DRAFT_UNAVAILABLE' }, { status: 503 }));
+  await assert.rejects(generic.propose(payload, { expectedWorkspaceId: workspaceId }),
+    { name: 'ApiError', status: 503, code: 'TEAM_DRAFT_UNAVAILABLE' });
+});
+
 await test('form is localized; preview renders returned narrative without activation or sending buttons', () => {
   const en = render(CoordinatorDraftComposer, { projectId: payload.projectId, workspaceId });
   const ar = render(CoordinatorDraftComposer, { projectId: payload.projectId, workspaceId }, 'ar');
@@ -70,5 +80,25 @@ await test('form is localized; preview renders returned narrative without activa
   const preview = render(CoordinatorDraftPreview, { artifact: wire.artifact });
   assert.match(preview, /Unconfirmed draft/);
   for (const label of ['Synthetic objective', 'Collect feedback', 'One written summary']) assert.match(preview, new RegExp(label));
+  assert.match(preview, /Assignee unresolved/);
+  assert.match(preview, /The draft named no assignee/);
   assert.doesNotMatch(preview, /<button|<form|approval_required|unconfirmed_model_proposal/);
+});
+
+await test('preview offers only consented members in the assignment picker and names revoked consent honestly', () => {
+  const memberId = id(7);
+  const assignments = {
+    artifactDigest: 'd'.repeat(64),
+    review: { ...wire.artifact.review, tasks: [{ ...wire.artifact.review.tasks[0], assigneeReason: 'consent_revoked' }] },
+    assignments: [{ taskKey: 'collect', assigneeId: null, source: 'owner', reason: 'consent_revoked' }],
+  };
+  const roster = [
+    { ownerId: id(9), memberId, enrollmentId: null, displayName: 'Consented Member', consentState: 'consented', assignable: true, reason: null, consentGeneration: 1, revision: 1 },
+    { ownerId: id(9), memberId: null, enrollmentId: id(8), displayName: 'Pending Person', consentState: 'pending_consent', assignable: false, reason: 'pending_consent', consentGeneration: null, revision: null },
+  ];
+  const preview = render(CoordinatorDraftPreview, { artifact: wire.artifact, assignments, roster, onAssign: () => {} });
+  assert.match(preview, /The assignee withdrew consent/);
+  assert.match(preview, /Consented Member/);
+  assert.doesNotMatch(preview, /Pending Person/);
+  assert.match(preview, /Confirm assignment/);
 });

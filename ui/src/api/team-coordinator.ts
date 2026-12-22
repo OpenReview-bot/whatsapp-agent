@@ -313,8 +313,10 @@ function draftText(max: number): ResponseContract<string> {
 }
 const draftHash: ResponseContract<string> = (value): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const draftKey: ResponseContract<string> = (value): value is string => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value);
+const assigneeReason = oneOf('assigned', 'model_unresolved', 'no_consented_members', 'consent_revoked',
+  'consent_unverified', 'identity_changed', 'provider_unavailable', 'owner_unassigned');
 const draftTask = exact({
-  key: draftKey, title: draftText(220), assigneeId: nullable(uuid), suggestedCriteria: boundedArray(draftText(400), 10),
+  key: draftKey, title: draftText(220), assigneeId: nullable(uuid), assigneeReason, suggestedCriteria: boundedArray(draftText(400), 10),
   dueAt: nullable(epoch), deadlineSource: oneOf('owner_confirmed', 'owner_no_deadline', 'unresolved'),
   unresolved: boundedArray(oneOf('assignee', 'due_date', 'criteria'), 3),
 });
@@ -346,7 +348,13 @@ export function createTeamCoordinatorDraftClient(sendDraft: ReadFetch = (url, in
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, requestId, brief }),
       });
       signal?.throwIfAborted();
-      if (!response.ok) throw new ApiError('Team draft request unavailable', response.status);
+      if (!response.ok) {
+        // Surface the API's typed refusal (e.g. TEAM_DRAFT_SLOT_UNAVAILABLE)
+        // so the composer can say drafting is unconfigured, not just down.
+        const failure: unknown = await response.json().catch(() => null);
+        const code = record(failure) && typeof failure.error === 'string' ? failure.error : undefined;
+        throw new ApiError('Team draft request unavailable', response.status, code);
+      }
       const invalid = () => new ApiError('Invalid team draft response', response.status);
       if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')) throw invalid();
       let value: unknown;
@@ -369,3 +377,64 @@ export function createTeamCoordinatorDraftClient(sendDraft: ReadFetch = (url, in
 }
 
 export const teamCoordinatorDraftApi = createTeamCoordinatorDraftClient();
+
+/** #258 slice 11: consented-roster reads and owner draft assignments. Slice 12: entries carry their owner partition. */
+const rosterEntry = exact({
+  ownerId: uuid,
+  memberId: nullable(uuid), enrollmentId: nullable(uuid), displayName: draftText(200),
+  consentState: oneOf('consented', 'pending_consent', 'declined', 'revoked', 'consent_unverified', 'identity_changed', 'provider_unavailable'),
+  assignable: boolean, reason: nullable(draftText(64)), consentGeneration: nullable(integer), revision: nullable(integer),
+});
+const rosterPage = exact({ items: boundedArray(rosterEntry, 50), nextCursor: nullable(uuid) });
+const draftAssignment = exact({
+  taskKey: draftKey, assigneeId: nullable(uuid), source: oneOf('model', 'owner', 'none'), reason: assigneeReason,
+});
+const resolvedAssignments = exact({
+  artifactDigest: draftHash, review: draftReview, assignments: boundedArray(draftAssignment, 10),
+});
+export type TeamConsentedRosterEntry = Output<typeof rosterEntry>;
+export type TeamDraftAssignments = Output<typeof resolvedAssignments>;
+
+export function createTeamCoordinatorRosterClient(send: ReadFetch = (url, init) => fetch(url, init)) {
+  const read = async (url: string, init: RequestInit, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const response = await send(url, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal, ...init });
+    signal?.throwIfAborted();
+    if (!response.ok) {
+      const failure: unknown = await response.json().catch(() => null);
+      const code = record(failure) && typeof failure.error === 'string' ? failure.error : undefined;
+      throw new ApiError('Team roster request unavailable', response.status, code);
+    }
+    return response.json() as Promise<unknown>;
+  };
+  return {
+    async roster(projectId: string, options?: ReadOptions): Promise<Output<typeof rosterPage>> {
+      if (!uuid(projectId)) throw new ApiError('Invalid team roster request', 400);
+      const value = await read(`${BASE}/consented-roster?projectId=${encodeURIComponent(projectId)}`, { method: 'GET' }, options?.signal);
+      if (!rosterPage(value)) throw new ApiError('Invalid team roster response', 200);
+      return value;
+    },
+    async assignments(projectId: string, requestId: string, options?: ReadOptions): Promise<TeamDraftAssignments> {
+      if (!uuid(projectId) || !uuid(requestId)) throw new ApiError('Invalid draft assignment request', 400);
+      const value = await read(
+        `${BASE}/objectives/draft-assignments?projectId=${encodeURIComponent(projectId)}&requestId=${encodeURIComponent(requestId)}`,
+        { method: 'GET' }, options?.signal);
+      if (!resolvedAssignments(value) || value.review.projectId !== projectId) throw new ApiError('Invalid draft assignment response', 200);
+      return value;
+    },
+    async assign(
+      input: { projectId: string; requestId: string; taskKey: string; assigneeId: string | null },
+      options?: ReadOptions,
+    ): Promise<TeamDraftAssignments> {
+      if (!uuid(input.projectId) || !uuid(input.requestId) || !draftKey(input.taskKey)
+        || (input.assigneeId !== null && !uuid(input.assigneeId))) throw new ApiError('Invalid draft assignment request', 400);
+      const value = await read(`${BASE}/objectives/draft-assignments`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+      }, options?.signal);
+      if (!resolvedAssignments(value) || value.review.projectId !== input.projectId) throw new ApiError('Invalid draft assignment response', 200);
+      return value;
+    },
+  };
+}
+
+export const teamCoordinatorRosterApi = createTeamCoordinatorRosterClient();

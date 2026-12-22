@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { JepaWorldModel } from '../src/ai/jepa-world-model';
@@ -8,16 +9,15 @@ import { RsiCycleOrchestrator } from '../src/ai/rsi-loop';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { MemoryStore } from '../src/domain/memory-store';
 import { RsiLedger } from '../src/domain/rsi-ledger';
-import { GeminiClient } from '../src/ai/gemini-client';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
-function createBoundaryGeminiStub(responder: (prompt: string) => string): GeminiClient {
-  const gemini = new GeminiClient({ apiKey: 'test-key' });
-  gemini.generateContent = async (contents) => {
+function createBoundaryGeminiStub(responder: (prompt: string) => string): LlmProvider {
+  const gemini = llmProviderFromGeminiStub(async (contents) => {
     const prompt = contents.map((c) => c.parts.map((p) => p.text ?? '').join('\n')).join('\n');
     return { text: responder(prompt) };
-  };
+  });
   return gemini;
 }
 

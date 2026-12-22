@@ -11,6 +11,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster, type SSEMessage } from '../../src/server/sse';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 import { runDoctor, type DoctorProbes } from '../../src/doctor';
 
 const T0 = 1_700_000_000_000;
@@ -208,11 +209,11 @@ describe('webhook alert owner surface over HTTP + SSE (#453 remainder)', () => {
   test('breaker trip broadcasts exactly one SSE alert; recovery broadcasts resolved; acknowledge route mutes', async () => {
     const mem = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
     const moderator = new ModeratorAgent(
-      {
+      llmProviderFromGeminiStub({
         generateContent: async () => {
           throw new Error('Unexpected Gemini call in CRM test');
         },
-      },
+      }),
       mem,
     );
     const sse = new SSEBroadcaster();

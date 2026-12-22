@@ -16,6 +16,7 @@ import type { McpToolContext } from '../src/mcp/tool-registry';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { PromptVersionStore } from '../src/prompts/prompt-versions';
 import { registerFlywheelRoutes } from '../src/server/flywheel-routes';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const PASS_GATE: LessonGate = async () => ({ outcome: 'pass', failingCaseIds: [], detail: 'fixtures clean' });
 const REGRESSION_GATE: LessonGate = async () => ({ outcome: 'regression', failingCaseIds: ['case-critical-1'], detail: 'critical regression' });
@@ -427,7 +428,7 @@ describe('#458 slice 2 MCP tools', () => {
     expect(applyTool.readOnly).toBe(false);
     expect(revertTool.readOnly).toBe(false);
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
     const ctx: McpToolContext = {
       memoryStore,
       moderatorAgent,

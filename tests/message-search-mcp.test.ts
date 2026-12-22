@@ -9,6 +9,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { runtimeAttachAllowedTools } from '../src/server/runtime-attach';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT_A = '201000000001@s.whatsapp.net';
 const CHAT_B = '201000000002@s.whatsapp.net';
@@ -18,7 +19,7 @@ async function connectClient(deps: Partial<WhatsAppMcpServerDeps> = {}): Promise
   const memory = new MemoryStore({ dataDir: ':memory:' });
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
     whatsappClient: new WhatsAppSocketClient(),
     ...deps,
   });

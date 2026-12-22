@@ -10,6 +10,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // WA-AUDIT-07 (#246): proactive outreach from MCP goes through the send ledger like every other
 // send: a recorded intent, the per-chat cap, idempotent retries and receipt reconciliation.
@@ -32,7 +33,7 @@ async function setup(options: { offline?: boolean; ambiguous?: boolean } = {}) {
     sent.push({ chatId, text });
     return { messageId: `native-${sent.length}` };
   };
-  const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+  const agent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
   const server = createWhatsAppMcpServer({ memoryStore: memory, whatsappClient: socket, moderatorAgent: agent, dataDir: dir });
   const client = new Client({ name: 'initiate-test', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

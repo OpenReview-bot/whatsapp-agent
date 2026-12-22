@@ -5,6 +5,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #262: the CRM mutation routes were the least-covered code in the repo, and they are the ones an
 // owner uses to change customer records. These are behavioural tests: each one asserts what the
@@ -21,7 +22,7 @@ function app() {
   const server = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster()
   });
   return { server, store: memoryStore };

@@ -20,6 +20,7 @@ import {
   verifyStoreWebhookSignature,
 } from '../src/sales/store-webhooks';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const SECRET = ['store', 'webhook', 'secret', '0123456789abcdef'].join('-');
 
@@ -251,7 +252,7 @@ describe('order-status intelligence (#464)', () => {
     orders.assignOrderToChat('default', order.id, '+201001234567');
     let modelCalls = 0;
     const agent = new SalesAgent({
-      model: { generateContent: async () => { modelCalls += 1; return { text: '{}' }; } },
+      model: llmProviderFromGeminiStub({ generateContent: async () => { modelCalls += 1; return { text: '{}' }; } }),
       catalog, pipeline, orders,
     });
     const message: ChatMessage = {
@@ -278,12 +279,12 @@ describe('order-status intelligence (#464)', () => {
     });
     let prompt = '';
     const agent = new SalesAgent({
-      model: {
+      model: llmProviderFromGeminiStub({
         generateContent: async (parts) => {
           prompt = JSON.stringify(parts);
           return { text: JSON.stringify({ replyText: 'الحذاء الرياضي بـ 1000 جنيه ومتاح دلوقتي.', nextStage: 'value_framing', recommendedSkus: ['shoe1'], appliedDiscountPct: 0, needsHumanApproval: false, followUpInHours: 0, nextBestAction: 'close' }) };
         },
-      },
+      }),
       catalog, pipeline, orders,
     });
     const message: ChatMessage = {
@@ -310,9 +311,9 @@ describe('order-status intelligence (#464)', () => {
       source: 'feed', syncedAt: Date.now() - 96 * 3_600_000,
     });
     const agent = new SalesAgent({
-      model: {
+      model: llmProviderFromGeminiStub({
         generateContent: async () => ({ text: JSON.stringify({ replyText: 'السعر 500 جنيه.', nextStage: 'value_framing', recommendedSkus: ['stale1'], appliedDiscountPct: 0, needsHumanApproval: false, followUpInHours: 0, nextBestAction: 'close' }) }),
-      },
+      }),
       catalog, pipeline, orders,
     });
     const message: ChatMessage = {

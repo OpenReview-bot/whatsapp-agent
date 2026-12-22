@@ -11,6 +11,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #585: chat-list discovery — query, keyset cursor pagination, and sort on the
 // store, REST, and MCP surfaces.
@@ -62,7 +63,7 @@ function makeApp(name: string) {
   const app = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster(),
   });
   return { app, memoryStore };
@@ -298,7 +299,7 @@ describe('#585 MCP whatsapp_list_chats discovery', () => {
     const fakeWhatsApp = new WhatsAppSocketClient();
     const runtime = await createMcpRuntime({
       memoryStore,
-      moderatorAgent: new ModeratorAgent(gemini, memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(gemini), memoryStore),
       channelMode: 'none',
       createClient: () => fakeWhatsApp,
     });

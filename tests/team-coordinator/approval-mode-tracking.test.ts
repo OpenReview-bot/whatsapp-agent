@@ -5,6 +5,7 @@ import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/fo
 import { MemoryStore } from '../../src/domain/memory-store';
 import { SendIntentService } from '../../src/domain/send-intent-service';
 import type { ChatMessage } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CEO = '201000000009@s.whatsapp.net';
 const EMPLOYEE = '201000000002@s.whatsapp.net';
@@ -32,13 +33,13 @@ async function approvalModeCommand() {
   const handler = new CeoCommandHandler({
     store,
     memoryStore,
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async () => ({
         text: JSON.stringify(modelCall++ === 0
           ? { isExecutiveCommand: true, targetPhone: '+201000000002', employeeName: 'Sara', messageToSend: 'Hi Sara, where is the deck?', taskSummary: 'Q1 deck' }
           : { intent: 'done' }),
       }),
-    },
+    }),
     sendDirectMessage: async (chatId) => { forwarded.push(chatId); },
     publishSse: () => {},
   });

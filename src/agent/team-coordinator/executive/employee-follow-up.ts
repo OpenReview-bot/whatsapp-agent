@@ -1,4 +1,4 @@
-import type { GeminiClient } from '../../../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../../../ai/providers/llm-provider';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { EmployeeReplyIntent } from './reply-classifier';
 import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
@@ -35,7 +35,7 @@ const MAX_REPLY_CHARS = 600;
  * the model's answer cannot be read: a reply to a colleague is never guessed.
  */
 export async function composeEmployeeFollowUp(
-  geminiClient: Pick<GeminiClient, 'generateContent'>,
+  provider: LlmProvider,
   input: EmployeeFollowUpInput,
 ): Promise<string | null> {
   const ceo = input.identity.ceoName?.trim() || 'the CEO';
@@ -68,7 +68,7 @@ export async function composeEmployeeFollowUp(
     `Their latest message: ${formatUntrustedEmployeeMessage(input.employeeMessage, input.employeeName ?? undefined)}`,
   ].join('\n');
 
-  const res = await geminiClient.generateContent([{ role: 'user', parts: [{ text: prompt }] }], { temperature: 0.4 });
+  const res = await provider.generate([userTextMessage(prompt)], { temperature: 0.4 });
   const raw = res.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   let parsed: unknown;
   try {

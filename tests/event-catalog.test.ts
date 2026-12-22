@@ -20,6 +20,7 @@ import { normalizeWebhookEvents } from '../src/crm/webhook-dispatcher';
 import { CrmStore } from '../src/crm/crm-store';
 import { SSEBroadcaster } from '../src/server/sse';
 import { parseMetaWebhookEvents } from '../src/transport/meta-cloud-api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const T0 = 1_700_000_000_000;
 
@@ -419,7 +420,7 @@ describe('#492 transport event catalog', () => {
     const store = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
     const app = createApiServer({
       memoryStore: store,
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => { throw new Error('no model in test'); } }, store),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('no model in test'); } }), store),
       sse: new SSEBroadcaster(),
     });
     const bad = await app.request('/api/crm/webhooks', {

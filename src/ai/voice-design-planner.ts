@@ -1,4 +1,4 @@
-import type { GeminiClient } from './gemini-client';
+import { userTextMessage, type LlmProvider } from './providers/llm-provider';
 import { isRecord } from './response-validation';
 
 const presetVoices = ['Zephyr','Puck','Charon','Kore','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'];
@@ -9,9 +9,9 @@ export interface VoiceDesignPlan {
   style: string;
 }
 
-export async function planVoiceDesign(client: Pick<GeminiClient,'generateContent'>, brief: string): Promise<VoiceDesignPlan> {
-  const response = await client.generateContent([{role:'user',parts:[{text:JSON.stringify({voiceBrief:brief})}]}],{
-    model:'gemini-4-argon',
+export async function planVoiceDesign(provider: LlmProvider, brief: string): Promise<VoiceDesignPlan> {
+  const response = await provider.generate([userTextMessage(JSON.stringify({voiceBrief:brief}))],{
+    model:provider.models.purposes.voiceDesign,
     responseMimeType:'application/json',
     responseSchema:{type:'OBJECT',required:['candidates','selectedIndex'],properties:{candidates:{type:'ARRAY',minItems:3,maxItems:3,items:{type:'OBJECT',required:['name','voice','style'],properties:{name:{type:'STRING'},voice:{type:'STRING',enum:presetVoices},style:{type:'STRING'}}}},selectedIndex:{type:'INTEGER'}}},
     temperature:.5,

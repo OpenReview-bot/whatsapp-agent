@@ -6,6 +6,7 @@ import { SendIntentService } from '../src/domain/send-intent-service';
 import { ChatwootBridge } from '../src/integrations/chatwoot/chatwoot-bridge';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const SECRET = ['cw', 'hook', 'secret'].join('-');
 const OWNER = ['owner', 'token', 'chatwoot', 'routes'].join('-');
@@ -40,7 +41,7 @@ function makeApp() {
     expireHeldDrafts: (chatId) => memory.expireHeldDraftsForChat(chatId),
   });
   const moderator = new ModeratorAgent(
-    { generateContent: async () => { throw new Error('Unexpected Gemini call in Chatwoot routes test'); } },
+    llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('Unexpected Gemini call in Chatwoot routes test'); } }),
     memory,
   );
   const app = createApiServer({ memoryStore: memory, moderatorAgent: moderator, sse: new SSEBroadcaster(), chatwootBridge: bridge, dashboardToken: OWNER });

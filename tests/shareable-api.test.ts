@@ -5,6 +5,7 @@ import { SendIntentService } from '../src/domain/send-intent-service';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #622: the shareable-source API reads settings, materializes cards from CRM
 // contacts with field selection, sends by id only, and audits every send.
@@ -19,7 +20,7 @@ const auth = { 'Content-Type': 'application/json', 'Authorization': 'Bearer test
 function setupApi() {
   const memory = new MemoryStore({ dataDir: ':memory:' });
   stores.push(memory);
-  const moderatorAgent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory, {
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory, {
     persona: {
       businessLocations: [{
         id: 'cairo-main', label: 'Cairo branch', enabled: true,

@@ -8,7 +8,7 @@ import { FakeSocketEvents } from './fixtures/fake-socket-events';
 import { WhatsAppSocketClient, type WhatsAppSocketPort } from '../src/transport/whatsapp-socket';
 import type { ChatMessage } from '../src/domain/types';
 import { AudioTranscriber } from '../src/ai/audio-transcriber';
-import { GeminiClient } from '../src/ai/gemini-client';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #262: how an inbound message becomes a ChatMessage. The media branches decide what the assistant
 // and the owner ever see of an image, a document or a voice note, and the audio caps decide whether
@@ -36,8 +36,7 @@ const registeredCreds: FakeCreds = { registered: true, me: { id: '201000000000:5
 
 /** A real transcriber whose model answers with the given transcript. */
 function transcriberSaying(text: string): AudioTranscriber {
-  const gemini = new GeminiClient({ apiKey: 'test-key' });
-  gemini.generateContent = async () => ({ text: JSON.stringify({ transcription: text }) });
+  const gemini = llmProviderFromGeminiStub(async () => ({ text: JSON.stringify({ transcription: text }) }));
   return new AudioTranscriber(gemini);
 }
 const CHAT = '201000000001@s.whatsapp.net';

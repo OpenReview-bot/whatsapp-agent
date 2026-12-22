@@ -1,3 +1,4 @@
+import { isDesignedVoiceRecord } from './designed-voices';
 import { isRecord } from './sqlite-values';
 import { VERIFICATION_MAX_NEGATIVE_TTL_DAYS, VERIFICATION_MAX_POSITIVE_TTL_DAYS } from './whatsapp-verification';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
@@ -30,11 +31,16 @@ const rule = (value: unknown): value is PolicyRule => isRecord(value) && bounded
   (value.action === undefined || action(value.action)) && (value.minConfidence === undefined || numeric(value.minConfidence,0,1));
 
 export function isVoiceProfile(value: unknown): value is VoiceProfile {
-  return isRecord(value) && Object.keys(value).every(key => ['id','name','voice','model','style','enabled'].includes(key)) &&
+  // #258 slice 9: a designed-voice record, when present, must be complete
+  // (consent attested) and match the profile's voice id. A legacy profile
+  // with a designed id but no record still decodes so stored personas
+  // load; save-time and synthesis gates refuse it until attested.
+  return isRecord(value) && Object.keys(value).every(key => ['id','name','voice','model','style','enabled','designed'].includes(key)) &&
     bounded(value.id,120) && bounded(value.name,120) && bounded(value.voice,160) &&
     /^[A-Za-z][A-Za-z0-9_-]*$/.test(value.voice) &&
     (value.model === 'gemini-3.8-flash-tts' || value.model === 'gemini-3.8-flash-lite-tts') &&
-    typeof value.style === 'string' && value.style.length <= 240 && typeof value.enabled === 'boolean';
+    typeof value.style === 'string' && value.style.length <= 240 && typeof value.enabled === 'boolean' &&
+    (value.designed === undefined || (isDesignedVoiceRecord(value.designed) && value.designed.providerVoiceId === value.voice));
 }
 
 export function isVoiceProfiles(value: unknown): value is VoiceProfile[] {

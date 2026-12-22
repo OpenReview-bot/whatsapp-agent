@@ -11,6 +11,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 function createTestStore(): MemoryStore {
   return new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
@@ -18,11 +19,11 @@ function createTestStore(): MemoryStore {
 
 function createTestApp(store: MemoryStore) {
   const moderatorAgent = new ModeratorAgent(
-    {
+    llmProviderFromGeminiStub({
       generateContent: async () => {
         throw new Error('Unexpected Gemini call in phone normalization test');
       },
-    },
+    }),
     store,
   );
   return createApiServer({ memoryStore: store, moderatorAgent, sse: new SSEBroadcaster() });

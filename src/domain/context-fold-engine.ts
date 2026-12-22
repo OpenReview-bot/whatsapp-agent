@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { scrubCredentials } from './learning-memory';
 import type { MemoryStore } from './memory-store';
 import type { ChatMessage, ContextBudgetStatus, ConversationFold } from './types';
-import { evaluateContextBudgetStatus } from './dynamic-context-window';
+import { evaluateContextBudgetStatus, type ModelContextProfile } from './dynamic-context-window';
 import { logEvent } from '../observability/safe-log';
 
 export interface FoldSummary {
@@ -26,6 +26,8 @@ export type CompressionJob = { id: string; chatId: string; status: 'processing' 
 export interface ContextFoldOptions {
   memoryStore: MemoryStore;
   summarizer: FoldSummarizer;
+  /** Provider context profiles for budget status; defaults to the Gemini bundle. */
+  contextProfiles?: Readonly<Record<string, ModelContextProfile>>;
   now?: () => number;
   keepRecentCount?: number;
   minRawCount?: number;
@@ -92,6 +94,7 @@ export class ContextFoldEngine {
     return evaluateContextBudgetStatus({
       chatId,
       modelName,
+      contextProfiles: this.options.contextProfiles,
       recentMessages: recent,
       folds,
       uncompressedCount: uncompressed.length

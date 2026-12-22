@@ -102,7 +102,7 @@ Method: static import reachability from production entries (`src/index.ts`, `src
 `import('...')` relative specifiers. Guarded by
 `tests/team-coordinator/module-inventory.test.ts`, which fails if the unreachable set drifts.
 
-Project-mode modules unreachable from production (21) — marked `@experimental` in this slice:
+Project-mode modules unreachable from production (20) — marked `@experimental` in this slice:
 
 - Activation cluster: `activation.ts`, `activation-contracts.ts`, `activation-schema.ts`
 - Dependency cluster: `dependency.ts`, `dependency-contracts.ts`, `dependency-schema.ts`
@@ -112,7 +112,10 @@ Project-mode modules unreachable from production (21) — marked `@experimental`
   `learning/retrieval.ts`
 - Playbooks: `playbooks/amendments.ts`, `playbooks/distiller.ts`, `playbooks/runner.ts`,
   `playbooks/triggers.ts`
-- `eval-runner.ts`, `observability.ts`, `vertex-draft-adapter.ts`
+- `eval-runner.ts`, `observability.ts`
+
+`vertex-draft-adapter.ts` left this inventory in #258 slice 4: the draft implementation moved
+to `src/ai/providers/vertex-draft.ts` and is production-reachable through the draft slot mount.
 
 Reachable project-mode modules (26) include the delivery fence, policy and approval stores,
 repository, production host, draft workflow, and reporting — the policy machinery ADR-0001

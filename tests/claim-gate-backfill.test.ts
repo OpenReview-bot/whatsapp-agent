@@ -12,6 +12,7 @@ import {
   type ClaimBackfillCandidate,
 } from '../src/domain/claim-gate-backfill';
 import type { AgentDraft, ChatMessage, ClaimGateTrace } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #320 remainder (named exclusion in the message-persistence PR): sent replies from before
 // claim-gate traces were stored beside messages carry no verdict, while the drafts of those
@@ -277,7 +278,7 @@ describe('claim-gate backfill job (#320)', () => {
     seedDraft(store, { id: 'd1', chatId: 'chat-a', incomingMessageId: 'in1' });
     const server = createWhatsAppMcpServer({
       memoryStore: store,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store),
       whatsappClient: new WhatsAppSocketClient(),
     });
     const client = new Client({ name: 'claim-backfill-test', version: '1.0.0' });

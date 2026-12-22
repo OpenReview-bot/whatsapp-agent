@@ -7,6 +7,7 @@ import {
 } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
 import { AgentTurnCoordinator } from '../../src/agent/turn-coordinator';
 import type { ChatMessage, ChatSummary, ContactDossier } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CEO = '201092677269@s.whatsapp.net';
 const EMPLOYEE = '201111104875@s.whatsapp.net';
@@ -41,9 +42,9 @@ function fixture(modelReplies: unknown[] = []) {
   const deps: CeoCommandHandlerDeps = {
     store,
     memoryStore: memory,
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async () => ({ text: JSON.stringify(modelReplies[modelCalls++] ?? { intent: 'general_update' }) }),
-    },
+    }),
     sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
     publishSse: () => {},
   };

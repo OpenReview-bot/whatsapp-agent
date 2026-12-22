@@ -12,6 +12,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { runPollAutomations } from '../src/crm/inbound-automations';
 import type { PollPayload } from '../src/domain/poll-message';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #497: the poll surfaces end to end — durable send through the ledger,
 // owner API, MCP tools, deterministic vote automations, and the moderator
@@ -136,7 +137,7 @@ describe('#497 send pipeline', () => {
       dashboardToken: 'test-owner-token',
       transportMode,
       whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
       sse: new SSEBroadcaster(),
       sendIntents: service,
       onPollClosed: (results) => { closed.push(results); }
@@ -226,7 +227,7 @@ describe('#497 owner API', () => {
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
       whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
       sendIntents: service,
       readOnly
     });

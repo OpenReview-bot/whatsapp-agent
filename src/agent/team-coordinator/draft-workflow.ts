@@ -14,6 +14,21 @@ export type DraftWorkflowResult =
   | { status: 'completed'; artifact: DraftReviewArtifact }
   | { status: 'pending' | 'failed' | 'uncertain' };
 
+/** Slot availability at propose time; unavailable carries the operator-facing reason. */
+export type DraftAvailability = { available: true } | { available: false; reason: string };
+
+/**
+ * Typed refusal for a new draft request while the draft slot is unavailable.
+ * Raised before any receipt is reserved, so the request ID stays usable once
+ * the slot is configured; stored outcomes still replay without a live slot.
+ */
+export class TeamDraftSlotUnavailable extends Error {
+  constructor(readonly reason: string) {
+    super('Objective draft generation is unavailable');
+    this.name = 'TeamDraftSlotUnavailable';
+  }
+}
+
 function receiptOperation<T>(operation: () => T): T {
   try {
     return operation();
@@ -24,32 +39,41 @@ function receiptOperation<T>(operation: () => T): T {
 }
 
 /**
- * Host-only composition. The host authenticates the configured owner and supplies project
+ * Host-only composition. The host authenticates the requesting owner and supplies project
  * facts, and checks that they remain current in the provided SQLite snapshot.
  * This produces an unconfirmed review, never an approval or an activation.
+ *
+ * #258 slice 12: the workflow is owner-agnostic — each proposal's receipts
+ * are keyed to its own principal (the requesting owner), so two owners'
+ * drafts, fences, and replays never share an owner partition. The host's
+ * checkCurrent callback remains the authority that the principal may draft
+ * against the project at reserve and release time.
  */
 export class TeamDraftWorkflow {
-  private readonly owner: Owner;
-
-  constructor(private readonly db: Database, owner: Owner, private readonly planner: ObjectiveDraftPlanner,
-    private readonly checkCurrent: CheckCurrent) {
-    if (!isTeamCoordinatorId(owner.workspaceId) || !isTeamCoordinatorId(owner.actorId)) {
-      throw new TypeError('Invalid configured draft owner');
-    }
-    this.owner = Object.freeze({ workspaceId: owner.workspaceId, actorId: owner.actorId });
-  }
+  constructor(private readonly db: Database, private readonly planner: ObjectiveDraftPlanner,
+    private readonly checkCurrent: CheckCurrent,
+    private readonly draftAvailability: () => DraftAvailability = () => ({ available: true })) {}
 
   async propose(context: TrustedObjectiveDraftContext, requestId: string, request: unknown): Promise<DraftWorkflowResult> {
     if (!isTeamCoordinatorId(requestId)) throw new TypeError('Invalid draft request ID');
     const prepared = this.planner.prepareObjective(context, request);
     const facts = prepared.reviewContext;
-    if (facts.principal.id !== this.owner.actorId || facts.principal.workspaceId !== this.owner.workspaceId
-      || this.db.inTransaction) throw new TeamDraftRequestUnavailable();
+    const owner: Owner = { workspaceId: facts.principal.workspaceId, actorId: facts.principal.id };
+    if (!isTeamCoordinatorId(owner.workspaceId) || !isTeamCoordinatorId(owner.actorId)
+      || facts.project.workspaceId !== owner.workspaceId || this.db.inTransaction) {
+      throw new TeamDraftRequestUnavailable();
+    }
 
     // Own the callback for this exact preparation. Concurrent requests never replace its facts.
-    const receipts = receiptOperation(() => new TeamDraftRequestReceipts(this.db, this.owner,
+    const receipts = receiptOperation(() => new TeamDraftRequestReceipts(this.db, owner,
       (scope, transaction) => this.checkCurrent(scope, facts, transaction)));
     const key = { requestId, projectId: facts.project.id, requestDigest: prepared.requestDigest };
+    // A stored outcome replays without a live slot; only a genuinely new
+    // request demands one, and its refusal reserves no receipt.
+    if (!receiptOperation(() => receipts.existing(key))) {
+      const availability = this.draftAvailability();
+      if (!availability.available) throw new TeamDraftSlotUnavailable(availability.reason);
+    }
     const reservation = receiptOperation(() => receipts.reserve(key));
     if (!reservation.took) {
       if (reservation.status !== 'completed') return { status: reservation.status };

@@ -1,79 +1,38 @@
-import type { GeminiClient } from './gemini-client';
+import type { LlmProvider } from './providers/llm-provider';
+import {
+  createTranscriptionProvider,
+  type TranscriptionProvider,
+  type TranscriptionResult,
+} from './providers/speech';
 
+/**
+ * The transcription facade every transport consumes. Since #258 slice 3 it
+ * delegates to the transcription capability slot: an audio-capable provider
+ * transcribes exactly as before, and a provider without audio input
+ * surfaces the slot's typed `TranscriptionUnavailableError` — transports
+ * already degrade to the honest voice-note label on any transcription
+ * failure, so an unavailable slot never fabricates a transcript.
+ */
 export class AudioTranscriber {
-  constructor(private gemini: GeminiClient) {}
+  private readonly slot: TranscriptionProvider;
+
+  constructor(provider: LlmProvider) {
+    this.slot = createTranscriptionProvider(provider);
+  }
+
+  /** Whether the active provider can transcribe audio at all. */
+  get available(): boolean {
+    return this.slot.available;
+  }
+
+  get unavailableReason(): string | undefined {
+    return this.slot.unavailableReason;
+  }
 
   /**
-   * Transcribes a WhatsApp audio message buffer using Gemini multimodal inference
+   * Transcribes a WhatsApp audio message buffer using provider multimodal inference
    */
-  async transcribeAudio(audioBuffer: Buffer | Uint8Array, mimeType = 'audio/ogg; codecs=opus'): Promise<{
-    transcription: string;
-    summary?: string;
-    languageDetected?: string;
-  }> {
-    const base64Audio = Buffer.isBuffer(audioBuffer)
-      ? audioBuffer.toString('base64')
-      : Buffer.from(audioBuffer).toString('base64');
-
-    const prompt = `أنت مساعد خبير وموديرتور ذكي. مهمتك هي تفريغ هذا المقطع الصوتي الوارد من تطبيق واتساب بدقة شديدة باللغة العربية (سواء كانت لهجة عامية مصرية أو خليجية أو فصحى أو إنجليزية).
-قم بإرجاع النتيجة بتنسيق JSON التالي فقط بدون أي علامات ماركداون إضافية:
-{
-  "transcription": "النص الحرفي الدقيق لما قيل في الرسالة الصوتية",
-  "summary": "ملخص سريع للنقطة الأساسية في جملة واحدة",
-  "language": "اللهجة أو اللغة المكتشفة"
-}`;
-
-    const primaryModel = process.env.GEMINI_TRANSCRIBE_MODEL || 'gemini-3.8-flash';
-    let response;
-    try {
-      response = await this.gemini.generateContent([
-        {
-          role: 'user',
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: base64Audio
-              }
-            },
-            { text: prompt }
-          ]
-        }
-      ], {
-        model: primaryModel,
-        responseMimeType: 'application/json'
-      });
-    } catch {
-      // Graceful fallback to gemini-3.8-flash or gemini-3.1-flash-lite
-      const fallbackModel = primaryModel === 'gemini-3.8-flash' ? 'gemini-3.1-flash-lite' : 'gemini-3.8-flash';
-      response = await this.gemini.generateContent([
-        {
-          role: 'user',
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: base64Audio
-              }
-            },
-            { text: prompt }
-          ]
-        }
-      ], {
-        model: fallbackModel,
-        responseMimeType: 'application/json'
-      });
-    }
-
-    try {
-      const parsed = JSON.parse(response.text);
-      return {
-        transcription: parsed.transcription || response.text,
-        summary: parsed.summary,
-        languageDetected: parsed.language
-      };
-    } catch {
-      return { transcription: response.text.trim() };
-    }
+  async transcribeAudio(audioBuffer: Buffer | Uint8Array, mimeType = 'audio/ogg; codecs=opus'): Promise<TranscriptionResult> {
+    return this.slot.transcribe(audioBuffer, mimeType);
   }
 }

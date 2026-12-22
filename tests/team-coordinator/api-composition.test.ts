@@ -13,6 +13,7 @@ import { ContactIdentityDirectory } from '../../src/identity/contact-directory';
 import { createApiServer } from '../../src/server/api';
 import type { TeamCoordinatorApprovalRoutes } from '../../src/server/team-coordinator-approval-routes';
 import { SSEBroadcaster } from '../../src/server/sse';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const id = () => crypto.randomUUID();
 const now = Date.now();
@@ -99,7 +100,7 @@ function fixture() {
     return createApiServer({
       dashboardToken: options.token ?? token,
       memoryStore,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'fixture-no-model-call' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'fixture-no-model-call' })), memoryStore),
       sse: new SSEBroadcaster(),
       teamCoordinatorDigest: options.mapped === false ? undefined : {
         database: db, dashboardOwner: { workspaceId: owner.workspaceId, actorId: owner.actorId },

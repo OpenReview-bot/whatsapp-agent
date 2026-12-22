@@ -3,6 +3,7 @@ import { MAX_BUBBLE_WAIT_MS, planReplyBubbles } from '../src/domain/reply-pacing
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #330: the owner's typing-delay settings decide the pause before each bubble that goes out.
 const SHORT = 'تمام';
@@ -52,9 +53,9 @@ describe('reply pacing (#330)', () => {
   it('reports on the decision the total wait that delivery will apply to the reply as sent', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
     try {
-      const agent = new ModeratorAgent({
+      const agent = new ModeratorAgent(llmProviderFromGeminiStub({
         generateContent: async () => ({ text: JSON.stringify({ action: 'reply', intent: 'greeting', replyText: REPLY, reasoning: 'Greeting', confidence: 0.95 }) })
-      }, memory);
+      }), memory);
       const settings = { simulateTypingDelay: true, minTypingDelayMs: 3000, maxTypingDelayMs: 8000 };
       agent.updatePersona({ ...settings, disclosure: { mode: 'first_message', text: '', identityQuestion: 'answer_honestly' } });
       const message: ChatMessage = { id: 'm1', chatId: 'pacing@s.whatsapp.net', sender: 'pacing', text: 'hello', timestamp: Date.now(), isFromMe: false, type: 'text' };

@@ -14,6 +14,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../src/transport/meta-cloud-api';
 import { explainMetaError } from '../src/transport/meta-error';
 import type { SendIntentInput } from '../src/domain/send-ledger';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 const makeStore = () => {
@@ -249,9 +250,9 @@ function makeApi(memory: MemoryStore, sender: (chatId: string, text: string) => 
   const whatsappClient = new WhatsAppSocketClient();
   whatsappClient.sendMessage = sender;
   whatsappClient.canonicalizeJid = async (chatId) => chatId;
-  const moderatorAgent = new ModeratorAgent({
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub({
     generateContent: async () => { throw new Error('Gemini should not run during a send'); }
-  }, memory);
+  }), memory);
   return createApiServer({
     memoryStore: memory,
     whatsappClient,

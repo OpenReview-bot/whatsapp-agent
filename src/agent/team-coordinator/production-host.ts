@@ -145,6 +145,22 @@ export class ProductionTeamCoordinatorHost {
 
   canReadProject = (scope: ProjectScope, db: Database): boolean => {
     if (db !== this.database || !db.inTransaction || !isTeamCoordinatorId(scope.projectId) || !this.matchesOwner(scope)) return false;
+    return this.hasProjectAuthority(scope, db);
+  };
+
+  /**
+   * #258 slice 12: project authority for any owner of this installation's
+   * workspace, not only the dashboard owner. The authority table already
+   * keys rows by actor; multi-account provisioning (#217/#219) adds owners
+   * here, and owner-scoped surfaces (rosters, draft fencing) authorize
+   * through this check instead of dashboard-owner equality.
+   */
+  hasProjectAuthority = (scope: ProjectScope, db: Database): boolean => {
+    if (db !== this.database || !db.inTransaction
+      || !isTeamCoordinatorId(scope.workspaceId) || !isTeamCoordinatorId(scope.actorId)
+      || !isTeamCoordinatorId(scope.projectId)) return false;
+    const installation = this.readInstallation();
+    if (!installation || installation.workspaceId !== scope.workspaceId) return false;
     return db.query(`
       SELECT 1 FROM tc_host_project_authority
       WHERE workspace_id=? AND project_id=? AND actor_id=? AND role='owner' AND revoked_at IS NULL

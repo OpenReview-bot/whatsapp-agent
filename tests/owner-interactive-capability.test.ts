@@ -5,6 +5,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const ownerToken = ['local', 'synthetic', 'dashboard', 'owner', 'fixture'].join('-');
 const capability = 'owner:interactive-send';
@@ -25,7 +26,7 @@ function createFixture(store: MemoryStore, options: { ownerAuth: boolean; meta: 
   });
   return createApiServer({
     memoryStore: store,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'synthetic' }), store),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'synthetic' })), store),
     sse: new SSEBroadcaster(),
     dashboardToken: options.ownerAuth ? ownerToken : '',
     transportMode: options.meta ? 'meta-cloud' : 'baileys',
@@ -104,7 +105,7 @@ test('owner retries with the same key return the same accepted receipt without a
     });
     const app = createApiServer({
       memoryStore: store,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'synthetic' }), store),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'synthetic' })), store),
       sse: new SSEBroadcaster(),
       dashboardToken: ownerToken,
       transportMode: 'meta-cloud',

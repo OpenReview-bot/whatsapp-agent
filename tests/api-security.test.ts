@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict';
 import { afterEach, expect, test } from 'bun:test';
 import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
+import { VoiceSampleStore } from '../src/ai/voice-sample-store';
+import { randomBytes } from 'node:crypto';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
+
+/** #258 slice 13: base64 WAV PCM16 mono 24 kHz cloning-sample fixture. */
+function cloneWavBase64(seconds: number): string {
+  const dataBytes = seconds * 48000;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write('RIFF',0,'ascii'); buf.writeUInt32LE(36+dataBytes,4); buf.write('WAVE',8,'ascii');
+  buf.write('fmt ',12,'ascii'); buf.writeUInt32LE(16,16); buf.writeUInt16LE(1,20); buf.writeUInt16LE(1,22);
+  buf.writeUInt32LE(24000,24); buf.writeUInt32LE(48000,28); buf.writeUInt16LE(2,32); buf.writeUInt16LE(16,34);
+  buf.write('data',36,'ascii'); buf.writeUInt32LE(dataBytes,40);
+  return buf.toString('base64');
+}
 
 const stores: MemoryStore[] = [];
 
@@ -20,7 +34,7 @@ function createTestDeps(options: { onDisconnect?: () => void } = {}) {
       onDisconnect();
     };
   }
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const sse = new SSEBroadcaster();
   return { memoryStore, whatsappClient, moderatorAgent, sse };
 }
@@ -174,7 +188,7 @@ test('persona settings survive recreation of the moderator', async () => {
   const app = createApiServer(deps);
   const res = await app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']}})});
   expect(res.status).toBe(200);
-  const recreated = new ModeratorAgent(new GeminiClient({apiKey:'test-key'}),deps.memoryStore);
+  const recreated = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({apiKey:'test-key'})),deps.memoryStore);
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
 });
 
@@ -230,25 +244,217 @@ test('voice design returns a stored ID without applying unsaved persona changes'
   const deps = createTestDeps();
   const synth = new VoiceSynthesizer();
   const calls:unknown[] = [];
-  synth.createDesignedVoice = async (...args) => { calls.push(args); return 'voice_test-id'; };
+  synth.createDesignedVoice = async (...args) => { calls.push(args); return { provider:'google', providerVoiceId:'voice_test-id', createdBy:'owner', createdAt:'2026-12-20T00:00:00.000Z', consent:{ attested:true, statement:'synthetic-voice-design-v1', attestedAt:'2026-12-20T00:00:00.000Z' } }; };
   const app = createApiServer({...deps,voiceSynthesizer:synth});
   const before = deps.moderatorAgent.getPersona();
   const request = (body: unknown) => app.request('/api/persona/voice-design',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   expect((await request({name:'Ahmed',description:''})).status).toBe(400);
   expect((await request({name:'Ahmed',description:'Warm',baseVoice:'https://bad.test'})).status).toBe(400);
   expect(calls).toHaveLength(0);
-  const result = await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore'});
+  expect((await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore'})).status).toBe(400);
+  expect(calls).toHaveLength(0);
+  const result = await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore',consentAttested:true});
   expect(result.status).toBe(201);
-  expect(await result.json()).toEqual({voiceId:'voice_test-id'});
-  expect(calls).toEqual([['Ahmed','Egyptian accent','Kore']]);
+  expect(await result.json()).toEqual({voiceId:'voice_test-id',designed:{provider:'google',providerVoiceId:'voice_test-id',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}}});
+  expect(calls).toEqual([['Ahmed','Egyptian accent','Kore',{attested:true,createdBy:'owner'}]]);
   expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
+test('designed voices need consent at creation, ownership at preview, and a record at save (#258 slice 9)', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async()=>Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]}),
+  });
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const designedRecord = {provider:'google',providerVoiceId:'voice_owned',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}};
+  const bareProfile = {id:'d1',name:'Designed',voice:'voice_owned',model:'gemini-3.8-flash-tts',style:'warm',enabled:true};
+  const ownedProfile = {...bareProfile,designed:designedRecord};
+  const preview = (profile: unknown) => app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Hello',profile})});
+  // A bare designed id is unowned: preview refuses typed, no synthesis.
+  const refused = await preview(bareProfile);
+  expect(refused.status).toBe(403);
+  expect((await refused.json()).code).toBe('unowned_voice');
+  // The same voice with its consented record previews fine.
+  expect((await preview(ownedProfile)).status).toBe(200);
+  // Saving a designed voice without its record is refused; with it, saved.
+  const put = (voiceProfiles: unknown) => app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles}})});
+  const saveRefused = await put([bareProfile]);
+  expect(saveRefused.status).toBe(400);
+  expect((await saveRefused.json()).error).toContain('consent attestation');
+  expect((await put([ownedProfile])).status).toBe(200);
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.designed?.providerVoiceId).toBe('voice_owned');
+});
+
+test('designed-voice lifecycle: revoke stops speech, delete tombstones honestly, erase removes (#258 slice 10)', async () => {
+  const deps = createTestDeps();
+  let deleteStatus = 200;
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url)=> url.includes(':delete')
+      ? new Response(null,{status:deleteStatus})
+      : Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]}),
+  });
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const designedRecord = {provider:'google',providerVoiceId:'voice_owned',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}};
+  const ownedProfile = {id:'d1',name:'Designed',voice:'voice_owned',model:'gemini-3.8-flash-tts',style:'warm',enabled:true,designed:designedRecord};
+  const preset = {id:'p1',name:'Preset',voice:'Kore',model:'gemini-3.8-flash-tts',style:'',enabled:true};
+  const put = (voiceProfiles: unknown) => app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles}})});
+  expect((await put([ownedProfile, preset])).status).toBe(200);
+  // List surface carries state and usage.
+  const listed = await app.request('/api/persona/voice-design');
+  expect(listed.status).toBe(200);
+  expect((await listed.json()).voices).toEqual([expect.objectContaining({voiceId:'voice_owned',state:'active',synthesisCount:0})]);
+  // Unknown ids refuse typed on every lifecycle verb.
+  expect((await app.request('/api/persona/voice-design/voice_nope/revoke',{method:'POST'})).status).toBe(404);
+  expect((await app.request('/api/persona/voice-design/voice_nope',{method:'DELETE'})).status).toBe(404);
+  // Revoke: profile disabled, preview refuses typed consent_revoked.
+  const revoked = await app.request('/api/persona/voice-design/voice_owned/revoke',{method:'POST'});
+  expect(revoked.status).toBe(200);
+  expect((await revoked.json()).state).toBe('consent_revoked');
+  const revokedProfile = deps.moderatorAgent.getPersona().voiceProfiles?.find((p)=>p.voice==='voice_owned');
+  expect(revokedProfile?.enabled).toBe(false);
+  const preview = await app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Hello',profile:revokedProfile})});
+  expect(preview.status).toBe(403);
+  expect((await preview.json()).code).toBe('consent_revoked');
+  // Provider delete failure: HTTP 200 with the honest pending state.
+  deleteStatus = 500;
+  const failed = await app.request('/api/persona/voice-design/voice_owned',{method:'DELETE'});
+  expect(failed.status).toBe(200);
+  expect((await failed.json())).toMatchObject({state:'provider_delete_failed',provider:'failed'});
+  // Retry succeeds; erase then removes the profile entirely.
+  deleteStatus = 200;
+  const erased = await app.request('/api/persona/voice-design/voice_owned?erase=true',{method:'DELETE'});
+  expect(erased.status).toBe(200);
+  expect((await erased.json())).toMatchObject({state:'deleted',local:'erased',erasurePending:false});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.some((p)=>p.voice==='voice_owned')).toBe(false);
+});
+
+test('voice cloning requires clone consent, validates samples, and discloses synthetic audio (#258 slice 13)', async () => {
+  const deps = createTestDeps();
+  const voiceCalls: unknown[] = [];
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url,init)=>{
+      if (url.includes('/voices')) { voiceCalls.push(JSON.parse(typeof init?.body==='string'?init.body:'{}')); return Response.json({id:'voice_cloned'}); }
+      return Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]});
+    },
+  });
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const clone = (body: unknown) => app.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const valid = {name:'Mine',sourceAudioBase64:cloneWavBase64(30),consentAudioBase64:cloneWavBase64(10),sampleOwnership:'own_voice',consentAttested:true};
+  // No attestation: refused before any provider call.
+  const noConsent = await clone({...valid,consentAttested:false});
+  expect(noConsent.status).toBe(400);
+  expect((await noConsent.json()).code).toBe('CLONE_CONSENT_REQUIRED');
+  // Donor clone without donor consent: refused (third-party path).
+  const donor = await clone({...valid,sampleOwnership:'consented_donor'});
+  expect(donor.status).toBe(400);
+  expect((await donor.json()).code).toBe('CLONE_CONSENT_REQUIRED');
+  // Malformed sample: refused typed, still no provider call.
+  const badSample = await clone({...valid,sourceAudioBase64:Buffer.from('not a wav').toString('base64')});
+  expect(badSample.status).toBe(400);
+  expect((await badSample.json()).code).toBe('sample_invalid');
+  expect(voiceCalls).toHaveLength(0);
+  // Valid clone: 201 with the clone-consent record and hash-only provenance.
+  const created = await clone(valid);
+  expect(created.status).toBe(201);
+  const createdBody = await created.json();
+  expect(createdBody.voiceId).toBe('voice_cloned');
+  expect(createdBody.designed.consent.statement).toBe('voice-clone-consent-v1');
+  expect(createdBody.designed.clone.samplesRetained).toBe(false);
+  expect(createdBody.designed.clone.sourceAudioSha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(voiceCalls).toHaveLength(1);
+  // Preview of the cloned voice carries synthetic-audio disclosure.
+  const clonedProfile = {id:'c1',name:'Mine',voice:'voice_cloned',model:'gemini-3.8-flash-tts',style:'natural',enabled:true,designed:createdBody.designed};
+  const preview = await app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Hello',profile:clonedProfile})});
+  expect(preview.status).toBe(200);
+  expect(preview.headers.get('X-Synthetic-Audio')).toContain('cloned voice voice_cloned');
+  // The cloned profile saves through the same save gate.
+  const put = await app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles:[clonedProfile]}})});
+  expect(put.status).toBe(200);
+  // List surface names the cloned origin.
+  const listed = await app.request('/api/persona/voice-design');
+  expect((await listed.json()).voices).toEqual([expect.objectContaining({voiceId:'voice_cloned',origin:'cloned',state:'active'})]);
+  // Erase removes the profile and its provenance.
+  const erased = await app.request('/api/persona/voice-design/voice_cloned?erase=true',{method:'DELETE'});
+  expect(erased.status).toBe(200);
+  expect((await erased.json())).toMatchObject({state:'deleted',local:'erased',sampleErasure:'not_retained'});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.some((p)=>p.voice==='voice_cloned')).toBe(false);
+});
+
+test('voice-sample retention, re-clone, and sample erasure (#258 slice 14)', async () => {
+  const deps = createTestDeps();
+  const voiceCalls: string[] = [];
+  const createdIds = ['voice_retained', 'voice_recloned'];
+  let createCount = 0;
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url)=>{
+      if (url.includes(':delete')) { voiceCalls.push('delete'); return new Response(null,{status:200}); }
+      if (url.includes('/voices')) { voiceCalls.push('create'); return Response.json({id:createdIds[Math.min(createCount++,1)]}); }
+      return Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]});
+    },
+  });
+  const valid = {name:'Mine',sourceAudioBase64:cloneWavBase64(30),consentAudioBase64:cloneWavBase64(10),sampleOwnership:'own_voice',consentAttested:true,retainSamples:true,retentionDays:30};
+  // Retention without a configured store refuses 503 before any provider call.
+  const noStoreApp = createApiServer({...deps,voiceSynthesizer:synth});
+  const refused = await noStoreApp.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(valid)});
+  expect(refused.status).toBe(503);
+  expect((await refused.json()).code).toBe('sample_store_unavailable');
+  expect(voiceCalls).toHaveLength(0);
+  // Donor retention without donor retention consent refuses 400.
+  const store = new VoiceSampleStore({key:randomBytes(32)});
+  const app = createApiServer({...deps,voiceSynthesizer:synth,voiceSampleStore:store});
+  const clone = (body: unknown) => app.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const donorRefused = await clone({...valid,sampleOwnership:'consented_donor',donorConsentAttested:true});
+  expect(donorRefused.status).toBe(400);
+  expect((await donorRefused.json()).code).toBe('RETENTION_CONSENT_REQUIRED');
+  expect(voiceCalls).toHaveLength(0);
+  // Retained clone: 201 with retention state stamped on the record.
+  const created = await clone(valid);
+  expect(created.status).toBe(201);
+  const createdBody = await created.json();
+  expect(createdBody.retention).toBe('retained');
+  expect(createdBody.designed.clone.samplesRetained).toBe(true);
+  expect(createdBody.designed.clone.retentionExpiresAt).toBe(createdBody.retentionExpiresAt);
+  const profile = {id:'c1',name:'Mine',voice:'voice_retained',model:'gemini-3.8-flash-tts',style:'natural',enabled:true,designed:createdBody.designed};
+  const put = await app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles:[profile]}})});
+  expect(put.status).toBe(200);
+  // List surface names the retention state.
+  const listed = await app.request('/api/persona/voice-design');
+  expect((await listed.json()).voices).toEqual([expect.objectContaining({voiceId:'voice_retained',sampleRetention:expect.objectContaining({retained:true})})]);
+  // Re-clone from retained samples: new provider voice, old one deleted.
+  const recloned = await app.request('/api/persona/voice-design/voice_retained/reclone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+  expect(recloned.status).toBe(200);
+  const reclonedBody = await recloned.json();
+  expect(reclonedBody).toMatchObject({voiceId:'voice_recloned',previousVoiceId:'voice_retained',oldProviderDelete:'deleted'});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.voice).toBe('voice_recloned');
+  expect(voiceCalls).toEqual(['create','create','delete']);
+  // Erase samples only: voice survives, retention claim drops.
+  const erased = await app.request('/api/persona/voice-design/voice_recloned/samples',{method:'DELETE'});
+  expect(erased.status).toBe(200);
+  expect((await erased.json())).toMatchObject({sampleErasure:'erased'});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.designed?.clone?.samplesRetained).toBe(false);
+  // Re-clone now refuses: samples are gone.
+  const refusedReclone = await app.request('/api/persona/voice-design/voice_recloned/reclone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+  expect(refusedReclone.status).toBe(400);
+  expect((await refusedReclone.json()).code).toBe('samples_not_retained');
 });
 
 test('AI voiceprint generates a preset and prompt without creating a cloud voice or activating it', async () => {
   const deps = createTestDeps();
   const synth = new VoiceSynthesizer();
   const calls:unknown[] = [];
-  synth.createDesignedVoice = async (...args) => {calls.push(args);return 'voice_ai-test';};
+  synth.createDesignedVoice = async (...args) => {calls.push(args);return { provider:'google', providerVoiceId:'voice_ai-test', createdBy:'owner', createdAt:'2026-12-20T00:00:00.000Z', consent:{ attested:true, statement:'synthetic-voice-design-v1', attestedAt:'2026-12-20T00:00:00.000Z' } };};
   const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Cairo advisor',voice:'Kore',style:'Measured pace'})});
   const before=deps.moderatorAgent.getPersona();
   const request=(description:string)=>app.request('/api/persona/voice-design/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})});
@@ -269,7 +475,7 @@ test('voice creation reports provider quota rejection distinctly without retry o
   });
   const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Advisor',voice:'Kore',style:'Friendly'})});
   const before=deps.moderatorAgent.getPersona();
-  for(const [path,body] of [['/api/persona/voice-design',{name:'Advisor',description:'Warm'}]] as const) {
+  for(const [path,body] of [['/api/persona/voice-design',{name:'Advisor',description:'Warm',consentAttested:true}]] as const) {
     const response=await app.request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'});

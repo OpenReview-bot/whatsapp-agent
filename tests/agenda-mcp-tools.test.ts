@@ -11,6 +11,7 @@ import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { agendaTools } from '../src/mcp/tools/agenda';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { AGENDA_SCHEDULE } from './helpers/agenda-fakes';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const NOW = Date.parse('2026-12-21T08:00:00Z');
 const MIN = 60_000;
@@ -23,7 +24,7 @@ async function connect(agenda?: OwnerAgenda) {
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(mockModel, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(mockModel), memory),
     ownerAgenda: agenda,
   });
   const client = new Client({ name: 'agenda-mcp-test', version: '1.0.0' });

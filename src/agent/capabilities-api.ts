@@ -8,8 +8,11 @@ import {ConnectorSettings} from './connector-settings';
 import {AutonomousOperator} from './autonomous-operator';
 import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
+import {createWebSearchProvider} from '../ai/providers/web-search';
+import {createTranscriptionProvider, createTtsProviderFromEnv, type TtsProvider} from '../ai/providers/speech';
+import {createHostDraftProvider} from '../ai/providers/vertex-draft-host';
 import type { CustomerTurnHistory } from '../sales/customer-state';
-import type {GeminiClient} from '../ai/gemini-client';
+import type {LlmProvider} from '../ai/providers/llm-provider';
 import {CustomerContextStore} from './customer-context';
 import {FollowUpContactIdError,FollowUpStore,isFollowUpStatus} from './follow-ups';
 import { pageQuery } from '../server/page-query';
@@ -55,7 +58,7 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor,pollResults,pollList}:{
+export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor,pollResults,pollList,tts}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
@@ -66,6 +69,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  /** #497: live poll results for the polls.results read tool (chat-scoped). */
  pollResults?:(chatId:string,pollMessageId:string)=>PollResults|undefined;
  pollList?:(chatId:string,limit:number)=>PollResults[];
+ /** #258 slice 3: the runtime's TTS slot; derived from the Google credential route when absent. */
+ tts?:TtsProvider;
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
  // A store built on its own before #247 may hold this data under its older file name.
@@ -88,7 +93,15 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
- const webScout=model ? new WebScout(model) : undefined;
+ const webScout=model ? new WebScout(createWebSearchProvider(model)) : undefined;
+ // #258 slice 3: speech slots negotiate through the capability contract —
+ // transcription from the model's audio capability, synthesis from the
+ // Google credential route (or the runtime's shared slot when wired).
+ const transcription=model ? createTranscriptionProvider(model) : undefined;
+ // #258 slice 4: the draft slot negotiates through the contract too —
+ // available only when the provider can honor pinned draft generation.
+ const draft=createHostDraftProvider({provider:model});
+ const ttsSlot=tts ?? createTtsProviderFromEnv(process.env);
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
@@ -150,7 +163,7 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,promptVersions,
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();promptVersions.close();}
  };
 }
@@ -179,7 +192,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.get('/api/agent/capabilities',(c)=>{
   const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
   if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
-  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>capabilities[key] !== undefined)});
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : key==='voiceTranscription' ? capabilities.transcription?.available === true : key==='voiceSynthesis' ? capabilities.tts.available : key==='draftGeneration' ? capabilities.draft.available : capabilities[key] !== undefined)});
  });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.
@@ -253,6 +266,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.post('/api/brands/:brandId/web/search',async(c)=>{
   const brandId=c.req.param('brandId');if(!validBrand(brandId))return c.json({error:'Invalid brand'},400);
   if(!capabilities.webScout)return c.json({error:'Grounded search not configured'},503);
+  if(!capabilities.webScout.available)return c.json({error:'Grounded search unavailable'},503);
   const body=await c.req.json().catch(()=>({}));
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>2000 || (body.freshnessNeed && !['current','recent','stable'].includes(body.freshnessNeed)))return c.json({error:'Invalid search request'},400);
   try{return c.json(await capabilities.webScout.search({question:body.question,geography:body.geography,freshnessNeed:body.freshnessNeed??'current',maxSources:body.maxSources}));}

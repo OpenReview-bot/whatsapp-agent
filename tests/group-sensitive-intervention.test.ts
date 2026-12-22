@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { ChatContent, GeminiClient } from '../src/ai/gemini-client';
+import type { ChatContent } from '../src/ai/gemini-client';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { PolicyConfig } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #292 follow-up: in a group, a reply that corrects a member, takes a side in a dispute or touches a
 // member's personal matter goes to the owner as a draft instead of being posted in the group.
@@ -30,12 +31,12 @@ async function runTurn(chatId: string, response: string | string[], policy?: Pol
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
   const prompts: ChatContent[][] = [];
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async (sent) => {
       prompts.push(sent);
       return { text: responses[Math.min(prompts.length, responses.length) - 1] ?? '' };
     },
-  };
+  });
   const moderator = new ModeratorAgent(gemini, memory, policy ? { policy } : {});
   const message = {
     id: `msg-${crypto.randomUUID()}`, chatId, sender: MEMBER, text: 'المعاد الساعة 4 صح؟',

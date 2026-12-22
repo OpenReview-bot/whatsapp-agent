@@ -39,6 +39,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { groupTools } from '../src/mcp/tools/groups';
 import type { McpToolContext } from '../src/mcp/tool-registry';
 import { isRecord } from '../src/domain/sqlite-values';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #501 slice 1: group metadata + invite lifecycle. These tests pin the slice:
 // normalization and self-role detection, the durable metadata store with drift
@@ -485,7 +486,7 @@ function mcpContext(memoryStore: MemoryStore, groupAdmin?: GroupAdminService): M
   });
   return {
     memoryStore,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     whatsappClient: new WhatsAppSocketClient(),
     getDelivery: () => sendIntents,
     ...(groupAdmin ? { groupAdmin } : {}),
@@ -533,7 +534,7 @@ function apiApp(withService = true) {
   const server = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster(),
     ...(withService ? { groupAdmin: service } : {}),
   });
@@ -590,7 +591,7 @@ describe('groups API (#501)', () => {
     const server = createApiServer({
       memoryStore,
       whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
       sse: new SSEBroadcaster(),
       groupAdmin: service,
     });

@@ -45,7 +45,7 @@ function fixture(generate: ObjectiveDraftModel['generateOnce'] = () => Promise.r
     model: { generateOnce(input) { calls++; return generate(input); } }
   });
   function workflow(handle = db) {
-    return new TeamDraftWorkflow(handle, owner, planner, (scope, reviewContext, transaction) => {
+    return new TeamDraftWorkflow(handle, planner, (scope, reviewContext, transaction) => {
       expect(transaction).toBe(handle);
       expect(transaction.inTransaction).toBe(true);
       expect(Object.isFrozen(reviewContext)).toBe(true);

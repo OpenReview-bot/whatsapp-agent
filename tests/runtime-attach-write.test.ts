@@ -9,6 +9,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { runtimeAttachAllowedTools } from '../src/server/runtime-attach';
 import { SendIntentService } from '../src/domain/send-intent-service';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #200: the attach credential gains send and draft only when the owner opted into writes, and every
 // send still goes through the owner's own delivery ledger with the caller's stable mutation id.
@@ -18,7 +19,7 @@ async function connect(write: boolean, sent: string[]) {
   const memory = new MemoryStore({ dataDir: ':memory:' });
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
     whatsappClient: new WhatsAppSocketClient(),
     sendIntents: new SendIntentService({
       memoryStore: memory,
