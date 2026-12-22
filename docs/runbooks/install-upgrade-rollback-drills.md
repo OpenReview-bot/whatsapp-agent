@@ -1,0 +1,97 @@
+# Install, upgrade and rollback drills runbook (#226)
+
+The backup, migration and doctor surfaces each prove their own half. The
+drills prove the operator story end to end: a fresh install boots, an older
+schema upgrades without losing rows, and a failed upgrade restores the
+pre-upgrade snapshot byte-identically. They run on throwaway data
+directories and never touch the live `DATA_DIR`.
+
+## Run them
+
+```bash
+bun run cli drills            # all three drills
+bun run cli drills rollback   # one drill: clean-install | upgrade | rollback
+bun run cli drills --keep     # keep the throwaway directories for inspection
+```
+
+Exit code is 1 when any drill fails, so the drills can gate a release.
+
+## What each drill proves
+
+- **clean-install** — an empty directory boots (migrations run, a write
+  commits), the full runtime starts and stops on it (child-process probe
+  with a stripped environment), `db status` records every store version
+  with no gaps, `PRAGMA integrity_check` passes, the doctor preflight is
+  green, and a second boot changes neither versions nor row counts. A
+  non-empty directory is refused.
+- **upgrade** — the previous schema version of the main store is built with
+  the store's own migrations, seeded with rows in every table, snapshotted
+  with `backup` (manifest checksums verified), then opened with the current
+  code. The upgraded schema must match a fresh install, no version gaps, no
+  seeded row or value lost, integrity intact, the full runtime must boot on
+  the upgraded directory, and the pre-upgrade snapshot still verifies
+  afterwards.
+- **rollback** — a current install is seeded and snapshotted, then a
+  synthetic migration that writes DDL and throws is forced. The runner must
+  refuse it, the partial DDL must be rolled back with the schema version
+  unchanged, and the current code must still open the directory. The failed
+  directory is moved aside and the snapshot restored into an empty one:
+  every restored file must match its manifest SHA-256 (byte-identical), the
+  schema and content digests must equal the pre-upgrade fingerprint, the
+  seeded rows must be readable, the doctor preflight must be green, and the
+  full runtime must boot on the restored directory.
+
+Every drill plants dynamically built canary secrets in the session
+credentials and scans its own outputs — the report, the doctor text, the
+schema status, the backup manifest and any error text. A hit fails the
+drill and names the surface and canary index, never the secret value.
+
+## Reading a failure
+
+- A failed step names what broke and why; rerun that drill with `--keep`
+  and inspect the kept directory (`db status` with `DATA_DIR` pointed at
+  it, `restore` the kept archive into a scratch directory).
+- "missing after upgrade" means an install from the previous version is
+  stranded: a migration assumed a table or column an earlier version never
+  created. Fix the migration, not the drill.
+- "checksum mismatch" after restore means the archive changed after the
+  backup or the restore wrote different bytes; treat the archive as
+  untrusted and take a fresh snapshot.
+- A canary hit means an output surface printed credential material. Find
+  the surface in the report line, fix the printer, and rotate any real
+  credential that reached the same surface.
+
+## Operator rollback procedure (real upgrades)
+
+1. Stop the service and every other writer to the data directory (CLI
+   jobs, MCP server, schedulers), then take a snapshot:
+   `bun run cli backup --out <folder>` and keep the folder outside the data
+   directory. Keep writers stopped until the upgrade starts, so no message
+   committed after the snapshot is lost on restore.
+2. Keep the previous application artifact (or checkout) beside the new
+   one. Upgrade and start the app. If a migration fails, the runner stops
+   startup and rolls that step back; do not retry with a hand-edited
+   database.
+3. Reinstall the previous application version before touching the data.
+   Restoring old data under the new application would run the same failing
+   migration again on the next start.
+4. Move the failed data directory aside (keep it for diagnosis), then, from
+   the previous application version, `bun run cli restore <folder>` into an
+   empty data directory.
+5. Run `bun run cli doctor --preflight --strict` and
+   `bun run cli db status`; serve only when both are clean.
+6. If the backup had no session (`--no-session`), pair again with
+   `bun run cli pair`.
+
+## Manual clean-host checklist
+
+The drills cover the container/source data path in CI. On a clean host,
+additionally: install from the published artifact, run the drills, pair a
+test number, send and receive one message, restart the app, and confirm
+the message history and session survive the restart.
+
+## Out of scope here
+
+The supported-artifact matrix and its signoff, the executable packaging
+row (#225), the second-owner install drill, and owner signoff semantics
+wait on the maintainer decisions recorded on #226.

@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 145 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -285,7 +285,7 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_funnel_methods` | *(none)* | List registered Fable Funnel scatter-gather methods and stats. |
 | `whatsapp_reset_funnel_circuit_breaker` | `targetId: string` | Reset a tripped circuit breaker for a Fable Funnel target. |
 | `whatsapp_list_external_mcp` | *(none)* | List connected external MCP servers and their available tools. |
-| `whatsapp_call_external_mcp_tool` | `namespacedName: string`, `args?: object` | Invoke a tool on a connected external MCP server by namespacedName. |
+| `whatsapp_call_external_mcp_tool` | `namespacedName: string`, `args?: object`, `approved?: boolean` | Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true. |
 | `whatsapp_get_ai_traffic` | `limit?: number` | Inspect AI traffic radar telemetry and recent detections. |
 
 Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.

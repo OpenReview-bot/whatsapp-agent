@@ -18,7 +18,40 @@ export interface AttributionTouchInput {
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string;
+  utmTerm?: string;
+  utmContent?: string;
   capturedAt: number;
+}
+
+/** The public page a funnel click landed on before the WhatsApp handoff. */
+export type FunnelEntrySurface = 'start' | 'lp' | 'api';
+
+/**
+ * A funnel click captured before any conversation exists (#463 slice b). The landing
+ * page knows the click id but not the chat; the chat knows neither. The pending row
+ * holds the click under a one-time ref token until the first inbound message carries
+ * that token back, at which point the click binds to the chat with its original
+ * capturedAt — the click time, so conversion expiry judges the real click age.
+ */
+export interface PendingClickInput {
+  brandId: string;
+  platform: AttributionPlatform;
+  clickId?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmTerm?: string;
+  utmContent?: string;
+  surface: FunnelEntrySurface;
+  capturedAt: number;
+}
+
+/** Operator counts over pending funnel clicks; aggregates only, no ids. */
+export interface PendingClickCounts {
+  pending: number;
+  bound: number;
+  expired: number;
+  boundByPlatform: Record<AttributionPlatform, number>;
 }
 
 export interface AttributionTouch extends AttributionTouchInput {
@@ -38,6 +71,8 @@ export interface AttributionOrigin {
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string;
+  utmTerm?: string;
+  utmContent?: string;
   capturedAt: number;
   proofHash: string;
 }

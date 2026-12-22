@@ -1,4 +1,5 @@
 import { extractCtwaAttribution, type CtwaAttribution } from '../crm/compliance-guard';
+import { parseFunnelParams, type FunnelParams } from './funnel-capture';
 import type { AttributionStore } from './store';
 import type { AttributionTouchInput } from './types';
 
@@ -39,13 +40,7 @@ export function captureMetaReferral(
   return { captured: created, claimedOrigin };
 }
 
-export interface FunnelParams {
-  fbclid?: string;
-  gclid?: string;
-  utmSource?: string;
-  utmMedium?: string;
-  utmCampaign?: string;
-}
+export type { FunnelParams } from './funnel-capture';
 
 /** Carry only the bounded click and campaign identifiers across the webhook event. */
 export function metaClickEvidence(referral: unknown): CtwaAttribution | undefined {
@@ -58,26 +53,31 @@ export function metaClickEvidence(referral: unknown): CtwaAttribution | undefine
   };
 }
 
-/** A funnel page that carries the click through to the WhatsApp link. */
+/**
+ * Direct-chat funnel capture for callers that already know the chat. Production
+ * landing pages capture through captureFunnelClick + bindFunnelRef instead, because
+ * the chat does not exist yet when the click happens. Both paths share one parser,
+ * so bounds and conflict rules cannot drift apart.
+ */
 export function captureFunnelParams(
   store: AttributionStore,
   context: CaptureContext,
   params: FunnelParams
 ): { captured: boolean; claimedOrigin: boolean } {
-  if ((params.gclid && params.fbclid) ||
-      (params.gclid && !CLICK_ID.test(params.gclid)) || (params.fbclid && !CLICK_ID.test(params.fbclid))) {
-    return { captured: false, claimedOrigin: false };
-  }
-  const platform = params.gclid ? 'google' : params.fbclid ? 'meta' : 'organic';
+  const parsed = parseFunnelParams(params);
+  if (!parsed) return { captured: false, claimedOrigin: false };
+  const platform = parsed.gclid ? 'google' : parsed.fbclid || parsed.ctwaClid ? 'meta' : 'organic';
   const input: AttributionTouchInput = {
     brandId: context.brandId,
     chatId: context.chatId,
     platform,
-    ...(platform === 'google' ? { clickId: params.gclid } : {}),
-    ...(platform === 'meta' ? { clickId: params.fbclid } : {}),
-    ...(params.utmSource ? { utmSource: params.utmSource } : {}),
-    ...(params.utmMedium ? { utmMedium: params.utmMedium } : {}),
-    ...(params.utmCampaign ? { utmCampaign: params.utmCampaign } : {}),
+    ...(platform === 'google' ? { clickId: parsed.gclid } : {}),
+    ...(platform === 'meta' ? { clickId: parsed.ctwaClid ?? parsed.fbclid } : {}),
+    ...(parsed.utmSource ? { utmSource: parsed.utmSource } : {}),
+    ...(parsed.utmMedium ? { utmMedium: parsed.utmMedium } : {}),
+    ...(parsed.utmCampaign ? { utmCampaign: parsed.utmCampaign } : {}),
+    ...(parsed.utmTerm ? { utmTerm: parsed.utmTerm } : {}),
+    ...(parsed.utmContent ? { utmContent: parsed.utmContent } : {}),
     capturedAt: context.capturedAt ?? Date.now(),
   };
   const { claimedOrigin, created } = store.recordTouch(input);

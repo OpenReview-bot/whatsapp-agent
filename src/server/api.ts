@@ -1,4 +1,5 @@
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
+import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
@@ -215,6 +216,8 @@ export interface ApiDependencies {
   dashboardToken?: string;
   ownerAgenda?: OwnerAgenda;
   ownerAttributionReport?: OwnerAttributionReport;
+  /** #463 slice b: public funnel-click capture; absent when the brand has not opted in. */
+  funnelCapture?: FunnelCaptureDeps;
   /** #459: the composed prompt a scope resolves to right now; read-only. */
   ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
@@ -455,6 +458,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   if (deps.ownerAttributionReport && dashboardToken.trim()) {
     registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
   }
+  if (deps.funnelCapture) registerFunnelCaptureRoutes(app, deps.funnelCapture);
   if (deps.ownerPromptReport && dashboardToken.trim()) {
     registerOwnerPromptRoutes(app, deps.ownerPromptReport, isVerifiedDashboardOwner);
   }
@@ -478,6 +482,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return pipeline.listRadarBrandIds()
         .flatMap((brandId) => pipeline.listActiveRadarAlerts(brandId))
         .toSorted((a, b) => b.severityScore - a.severityScore || a.chatId.localeCompare(b.chatId));
+    },
+    // #304 remainder: contract edits fan out through the same catalog outbox as every other event.
+    (emission) => {
+      try {
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'crm' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
+      }
     }
   );
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
@@ -1981,7 +1993,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
           if (!deps.mcpClientManager) {
             return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
           }
-          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args, { approvalSatisfied: true });
           if (!toolResult.ok) {
             return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
           }

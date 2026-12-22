@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 138 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 145 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -9,11 +9,20 @@ This document specifies the technical architecture and the complete inventory of
 3. **Fail-Closed Execution**: State-mutating operations require explicit parameters and return machine-readable status codes. Unauthorized or unconfigured actions fail closed without fallback.
 4. **Observable Inventory**: The tool catalog is deterministically tracked and verified against `docs/architecture/mcp-contract-inventory.json` by automated pre-commit and CI gates.
 
+## External MCP Client Hardening (#222)
+
+Outbound connections to operator-configured external MCP servers pass four bounds in `src/mcp/client-manager.ts`:
+
+- **Verified destinations**: HTTP/SSE server URLs pass the SSRF guard (`src/security/ssrf-guard.ts`) in metadata-only mode — operator loopback/private servers stay allowed, cloud-metadata and link-local destinations (169.254.0.0/16, 100.100.100.200, fd00:ec2::254, fe80::/10) never are. DNS deliverability is checked before connect and again on every request through the guarded fetch, which connects only to guard-validated addresses (DNS pinning) and refuses redirects, so a server-supplied message endpoint cannot bounce JSON-RPC traffic or its auth headers to an unvalidated host.
+- **Bounded tool output**: the complete result is capped as compact JSON (default 65,536 bytes, `MCP_TOOL_OUTPUT_MAX_BYTES`, floor 1,024): `content` plus `rawResult` together, with `content` carried once at the top level and not repeated inside `rawResult`. Text blocks truncate at a UTF-8-safe boundary, non-text blocks are omitted whole, an oversized `structuredContent`, `_meta` or extension field is replaced by a note, and a marker block plus the `truncated`/`outputCapBytes` fields state that something was cut. `outputBytes` is the serialized size of the whole result before capping, so it exceeds `outputCapBytes` whenever any part (content, structured content or metadata) was cut. The host may pretty-print the result, which adds whitespace outside this bound.
+- **Approval defense-in-depth**: `callTool` refuses tools flagged `requiresHumanApproval` unless the caller asserts `approvalSatisfied` (permission-engine execute decision, an approved draft, or `approved: true` on `whatsapp_call_external_mcp_tool`). A refusal is a policy hold and never trips the circuit breaker.
+- **Single-probe breaker**: the per-server circuit breaker admits exactly one probe while HALF_OPEN; concurrent callers are rejected until the probe settles.
+
 ---
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (31 tools)
+### Core Messaging, Connection & System (40 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -50,6 +59,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_search_chat_memory` | Search a single WhatsApp chat in raw messages and summarized historical folds. Customer text and derived summaries arrive framed as untrusted data with provenance (#581). | **chatId***, **query***, limit | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_search_enterprise_memory` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. | **scopeId***, **query***, scope, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_message` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. Sends carrying text from untrusted reads, or targeting a chat this session has not read, require owner dashboard approval (#581). | **chatId***, **text***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_send_interactive` | Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text). | **chatId***, **interactive***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_reaction` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). | **chatId***, **messageId***, **emoji***, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_chat_mode` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). | **chatId***, **mode*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_conversation_status` | Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. | **chatId***, **status*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -75,7 +85,7 @@ Chat history queries, message search, media sending, sticker creation, and messa
 | `whatsapp_retry_send_intent` | Retry a failed or uncertain outbound WhatsApp send intent. | **intentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_dossier` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). | **chatId***, name, stage, addFact, addCommitment | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Sales, Offers & Deal Pipeline (7 tools)
+### Sales, Offers & Deal Pipeline (18 tools)
 
 Lead qualification, offer calculation, discount validation, and deal stage transitions.
 
@@ -97,8 +107,10 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_simulate_sales` | Simulate a dry-run Sales Agent turn for a prospect message. | brandId, **text***, contactId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_sales_config` | Update Sales Agent playbook configuration for a brand. | brandId, enabled, personaStyle, dialect, maxDiscountPct, requireApprovalAboveCents, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description, externalId, imageUrls, presentationText | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_store_event_log` | Store webhook delivery log for a brand: metadata-only event summaries, status counts, and id-only deliveries awaiting store API credentials. Payloads are never returned. | brandId, provider | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_order_timeline` | Chronological timeline for one store order: the deliveries that built it plus its payment milestone. Customer details are never returned. | brandId, **orderId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### CRM Contacts, Tags, Notes & Webhooks (18 tools)
+### CRM Contacts, Tags, Notes & Webhooks (22 tools)
 
 Contact management, custom fields, interaction notes, CRM tags, API keys, and outbound webhooks.
 
@@ -119,6 +131,8 @@ Contact management, custom fields, interaction notes, CRM tags, API keys, and ou
 | `whatsapp_list_api_keys` | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_crm_contacts` | List CRM contacts with stage, tags, dossier facts/commitments, and predictive scores. | stage, tag, search | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_webhooks` | List configured CRM outbound webhook endpoints. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_test_webhook` | Send a test delivery: a catalog sample envelope, or the legacy `webhook.test` probe. | **id***, event | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_webhook_events` | Replace a webhook endpoint's catalog event subscriptions. | **id***, **events*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_webhook_alerts` | List CRM webhook operator alerts (circuit-breaker trips and dead-letters) with active/acknowledged counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_acknowledge_webhook_alert` | Acknowledge (mute) one unresolved CRM webhook alert; recovery still resolves and re-arms it. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_render_quick_reply` | Render a CRM quick-reply template with contact/custom variables without sending it. | **id***, chatId, variables | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -202,7 +216,7 @@ Workspace cleaning, cache pruning, SQLite vacuuming, memory consolidation, and r
 
 | Tool Name | Description | Key Parameters | Observed Modes |
 | :--- | :--- | :--- | :--- |
-| `whatsapp_call_external_mcp_tool` | Invoke a tool on a connected external MCP server by namespacedName. | **namespacedName***, args | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_call_external_mcp_tool` | Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true. | **namespacedName***, args, approved | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_clean_workspace` | Clean temporary workspace caches and vacuum the SQLite database. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_ai_traffic` | Inspect AI traffic radar telemetry and recent detections. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_ceo_settings` | Get CEO Executive Autopilot settings, active follow-up threads, team roster, and conflicts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -241,9 +255,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (76 tools): returns data, no side effects. Results pass through the framing serializer.
-- **exfil** (13 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
-- **mutate** (67 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **read** (72 tools): returns data, no side effects. Results pass through the framing serializer.
+- **exfil** (12 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
+- **mutate** (61 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

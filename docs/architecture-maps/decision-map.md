@@ -22,13 +22,13 @@
 | To change this behavior... | Edit this file | Verified Line / Method | Notes & Invariants |
 |---|---|---|---|
 | Change default LLM or fallback chain | [`src/ai/model-orchestrator.ts`](../../src/ai/model-orchestrator.ts#L71) | `resolveModelChain()` line 71 | Never fallback on 401/403 auth errors ([`FL-059`](../../failure-lessons/059-composition-root-provider-drift-from-deploy-contract.md)) |
-| Add a new model provider (OpenAI, Anthropic, etc.) | [`src/ai/provider-factory.ts`](../../src/ai/provider-factory.ts#L40) | `createModelProvider()` line 40 | Single canonical composition factory |
+| Add a new model provider (OpenAI, Anthropic, etc.) | [`src/ai/provider-config.ts`](../../src/ai/provider-config.ts#L39) | `createGeminiClient()` line 39 | Single canonical composition factory |
 | Edit moderator system prompt / personality | [`src/ai/moderator-agent.ts`](../../src/ai/moderator-agent.ts#L118) | `buildSystemPrompt()` line 118 | Injects `workbook.md` rules and dossier |
 | Modify prompt injection scanner / regexes | [`src/ai/moderator-agent.ts`](../../src/ai/moderator-agent.ts#L130) | `detectPromptInjection()` line 130 | Drops adversarial jailbreaks silently |
 | Update credential / secret scrubber | [`src/domain/credential-scrubber.ts`](../../src/domain/credential-scrubber.ts#L1) | `scrubCredentials()` line 1 | Strips API keys before LLM or memory |
-| Change LLM output decision parser | [`src/ai/decision-parser.ts`](../../src/ai/decision-parser.ts#L20) | `parseModeratorDecision()` line 20 | Fail-closed to draft on parse error ([`FL-061`](../../failure-lessons/061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md)) |
+| Change LLM output decision parser | [`src/ai/moderator-decision.ts`](../../src/ai/moderator-decision.ts#L109) | `parseModeratorDecision()` line 109 | Fail-closed to draft on parse error ([`FL-061`](../../failure-lessons/061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md)) |
 | Change voice synthesis (TTS) voice or model | [`src/ai/voice-synthesizer.ts`](../../src/ai/voice-synthesizer.ts#L45) | `synthesizeVoice()` line 45 | Uses Gemini multi-speaker speech audio |
-| Adjust offline reflection timing or heuristics | [`src/ai/reflection-worker.ts`](../../src/ai/reflection-worker.ts#L30) | `runReflectionCycle()` line 30 | Decoupled 15m offline reflection ([`FL-002`](../../failure-lessons/002-offline-reflection-latency-decoupling.md)) |
+| Adjust offline reflection timing or heuristics | [`src/agent/reflection-worker.ts`](../../src/agent/reflection-worker.ts#L369) | `startPeriodicSweep()` line 369 | Decoupled 15m offline reflection ([`FL-002`](../../failure-lessons/002-offline-reflection-latency-decoupling.md)) |
 
 ---
 
@@ -63,7 +63,7 @@
 |---|---|---|---|
 | Add or edit a SQLite schema migration | [`src/persistence/sqlite/migrations.ts`](../../src/persistence/sqlite/migrations.ts#L41) | `runMigrations()` line 41 | Monotonic integer versions ([`FL-070`](../../failure-lessons/070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md)) |
 | Add chat / message / draft storage methods | [`src/domain/memory-store.ts`](../../src/domain/memory-store.ts#L18) | `SqliteStore` line 18 | Single authoritative local store |
-| Change contact dossier extraction schema | [`src/domain/contact-dossier.ts`](../../src/domain/contact-dossier.ts#L30) | `DossierExtractionSchema` line 30 | Batch update via `updateDossierExtracts` |
+| Change contact dossier extraction schema | [`src/domain/types.ts`](../../src/domain/types.ts#L643) | `ContactDossier` line 643 | Batch update via `updateDossierExtracts` |
 | Adjust learning memory compaction limits | [`src/domain/learning-memory.ts`](../../src/domain/learning-memory.ts#L146) | `DualMemoryManager` line 146 | Cap: 15 rules / 2500 tokens ([`FL-004`](../../failure-lessons/004-context-protection-and-rule-distillation.md), [`FL-065`](../../failure-lessons/065-silent-rule-destruction-via-unsupervised-context-compaction.md)) |
 | Modify Supabase Postgres mirror schema | [`supabase/migrations/`](../../supabase/migrations/20261107000001_learning_memory_engine.sql) | `20261107000001_learning_memory_engine.sql` | Non-authoritative offline mirror |
 | Adjust Redis L2 cache TTL or key hashing | [`src/domain/redis-cache.ts`](../../src/domain/redis-cache.ts#L39) | `RedisMemoryCache` line 39 | Fails open if unreachable |
@@ -77,7 +77,7 @@
 | Add SKU, canonical price, or discount rule | [`src/sales/catalog-store.ts`](../../src/sales/catalog-store.ts#L76) | `upsertProduct()` line 76 | Stored in SQLite `sales_catalog` |
 | Modify commercial claims verification logic | [`src/sales/catalog-store.ts`](../../src/sales/catalog-store.ts#L112) | `verifyCommercialClaims()` line 112 | Holds ungrounded claims for review ([`FL-062`](../../failure-lessons/062-hallucinated-commercial-claims-and-unanchored-offer-drift.md)) |
 | Modify autonomous sales agent state machine | [`src/sales/sales-agent.ts`](../../src/sales/sales-agent.ts#L122) | `SalesAgent.processTurn()` line 122 | Pitching, qualification, and closing |
-| Modify deal tracking and pipeline stages | [`src/sales/deal-tracker.ts`](../../src/sales/deal-tracker.ts#L50) | `createDeal()` line 50 | Stored in `sales_deals` |
+| Modify deal tracking and pipeline stages | [`src/sales/pipeline-store.ts`](../../src/sales/pipeline-store.ts#L1219) | `upsertDeal()` line 1219 | Stored in `sales_deals` |
 
 ---
 
@@ -108,7 +108,7 @@
 | To change this behavior... | Edit this file | Verified Line / Method | Notes & Invariants |
 |---|---|---|---|
 | Add or edit safe structured log event | [`src/observability/safe-log.ts`](../../src/observability/safe-log.ts#L10) | `logEvent()` line 10 | Scrubs PII / phone digits automatically |
-| Add a diagnostic check to system doctor | [`src/observability/doctor.ts`](../../src/observability/doctor.ts#L40) | `runDoctor()` line 40 | Probes SQLite, keys, network, socket |
+| Add a diagnostic check to system doctor | [`src/doctor.ts`](../../src/doctor.ts#L145) | `runDoctor()` line 145 | Probes SQLite, keys, network, socket |
 | Modify Python media worker document OCR/parsing | [`workers/media-python/document_worker.py`](../../workers/media-python/document_worker.py#L1) | `main()` line 1 | Subprocess bounded: $\le 30\text{s}$, $\le 20\text{ MB}$ |
 
 ---
@@ -119,5 +119,5 @@
 |---|---|---|---|
 | Add / modify dashboard navigation or tabs | [`ui/src/App.tsx`](../../ui/src/App.tsx#L30) | `App()` line 30 | Wrapped in `ConfigProvider` ([`FL-032`](../../failure-lessons/032-runtime-motion-provider-boundary.md)) |
 | Modify live message stream / draft reviewer | [`ui/src/components/DashboardCockpit.tsx`](../../ui/src/components/DashboardCockpit.tsx#L120) | `DashboardCockpit()` line 120 | Consumes SSE events ([`L368`](../../ui/src/components/DashboardCockpit.tsx#L368)) |
-| Edit public marketing funnel landing pages | [`ui/src/components/PublicFunnelPage.tsx`](../../ui/src/components/PublicFunnelPage.tsx#L15) | `PublicFunnelPage` line 15 | SSR isolated from cockpit ([`FL-045`](../../failure-lessons/045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md)) |
+| Edit public marketing funnel landing pages (`/lp/*`, `/start`) | [`ui/src/marketing/landing/LandingPage.tsx`](../../ui/src/marketing/landing/LandingPage.tsx#L36), [`ui/src/marketing/lead-funnel/InteractiveLeadFunnel.tsx`](../../ui/src/marketing/lead-funnel/InteractiveLeadFunnel.tsx#L32) | `LandingPage` line 36, `InteractiveLeadFunnel` line 32 | SSR isolated from cockpit ([`FL-045`](../../failure-lessons/045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md)); `FunnelPage` is the operator dispatch UI, not a public page |
 | Modify auth gate / login retry connectivity | [`ui/src/components/OwnerAccessGate.tsx`](../../ui/src/components/OwnerAccessGate.tsx#L25) | `OwnerAccessGate` line 25 | Network reconnect state ([`FL-056`](../../failure-lessons/056-owner-access-gate-connectivity-fallback.md)) |

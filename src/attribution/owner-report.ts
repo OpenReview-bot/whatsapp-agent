@@ -1,6 +1,7 @@
 import type { Context, Hono } from 'hono';
 import type { CampaignRevenueReport } from './rollup';
 import type { ConversionSuppressionCounts } from './store';
+import type { PendingClickCounts } from './types';
 import type { PaymentEvidencePreview } from '../sales/payment-evidence';
 
 export interface OwnerAttributionReport {
@@ -16,6 +17,12 @@ export interface OwnerAttributionReport {
    * conversions that deliberately never left, not only the ones that did.
    */
   suppressionCounts?: () => ConversionSuppressionCounts;
+  /**
+   * #463 slice b: funnel capture health — clicks waiting for their first inbound,
+   * clicks bound to a conversation, and clicks that expired unbound. Aggregates
+   * only; the report never carries a click id or ref token.
+   */
+  captureCounts?: () => PendingClickCounts;
   readPaymentPreview?: () => PaymentEvidencePreview;
 }
 
@@ -32,6 +39,7 @@ export function registerOwnerAttributionReport(
         valueBasis: 'reported_deal_value_not_payments',
         ...(report.ledger ? { conversions: report.ledger() } : {}),
         ...(report.suppressionCounts ? { suppression: report.suppressionCounts() } : {}),
+        ...(report.captureCounts ? { capture: report.captureCounts() } : {}),
       });
     } catch {
       return context.json({ error: 'Attribution report unavailable' }, 503);

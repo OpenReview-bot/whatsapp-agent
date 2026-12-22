@@ -1,7 +1,7 @@
 # Request Lifecycle: Inbound WhatsApp Message to Reply / Draft
 
 > **File:** `docs/architecture-maps/lifecycles/inbound-whatsapp.md`  
-> **Source:** [`src/index.ts`](../../src/index.ts#L220-L380), [`src/transport/whatsapp-socket.ts`](../../src/transport/whatsapp-socket.ts#L241-L340), [`src/server/meta-cloud-routes.ts`](../../src/server/meta-cloud-routes.ts#L32-L160), [`src/domain/inbound-job-ledger.ts`](../../src/domain/inbound-job-ledger.ts#L225-L290), [`src/domain/burst-accumulator.ts`](../../src/domain/burst-accumulator.ts#L25-L80), [`src/agent/turn-coordinator.ts`](../../src/agent/turn-coordinator.ts#L68-L180), [`src/ai/moderator-agent.ts`](../../src/ai/moderator-agent.ts#L118-L240), [`src/domain/send-intent-service.ts`](../../src/domain/send-intent-service.ts#L246-L390)
+> **Source:** [`src/index.ts`](../../../src/index.ts#L853), [`src/transport/whatsapp-socket.ts`](../../../src/transport/whatsapp-socket.ts#L274), [`src/server/meta-cloud-routes.ts`](../../../src/server/meta-cloud-routes.ts#L16), [`src/domain/inbound-job-ledger.ts`](../../../src/domain/inbound-job-ledger.ts#L229), [`src/domain/burst-accumulator.ts`](../../../src/domain/burst-accumulator.ts#L40), [`src/agent/turn-coordinator.ts`](../../../src/agent/turn-coordinator.ts#L35), [`src/ai/moderator-agent.ts`](../../../src/ai/moderator-agent.ts#L195), [`src/domain/send-intent-service.ts`](../../../src/domain/send-intent-service.ts#L121)
 
 ---
 
@@ -107,8 +107,10 @@ sequenceDiagram
 
 | Condition | Action Taken | Outbound Impact | Citation |
 |---|---|---|---|
-| Sender in `team_roster` | Routed to `CeoCommandHandler` | Zero customer pipeline mutation | [`ceo-command-handler.ts:130`](../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L130) |
-| Prompt injection detected | Log security alert & suppress reply | Silent drop / owner alert | [`moderator-agent.ts:130`](../../src/ai/moderator-agent.ts#L130) |
-| Commercial claim unverified | Force downgrade to review draft | No ungrounded pricing sent | [`catalog-store.ts:112`](../../src/sales/catalog-store.ts#L112) |
-| Intent unmapped / confidence < 0.7 | Downgrade to review draft | Human moderator must approve | [`turn-coordinator.ts:142`](../../src/agent/turn-coordinator.ts#L142) |
-| Autopilot mode active & confident | Atomic `createTextBatch` $\rightarrow$ dispatch | Split bubbles sent to customer | [`send-intent-service.ts:246`](../../src/domain/send-intent-service.ts#L246) |
+| Sender in `team_roster` | Routed to `CeoCommandHandler` | Zero customer pipeline mutation | [`ceo-command-handler.ts:130`](../../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L229) |
+| Prompt injection detected | Log security alert & suppress reply | Silent drop / owner alert | [`moderator-agent.ts:530`](../../../src/ai/moderator-agent.ts#L530) |
+| Commercial claim unverified | Force downgrade to review draft | No ungrounded pricing sent | [`commercial-claims.ts:256`](../../../src/domain/commercial-claims.ts#L256) |
+| Confidence below the effective threshold, `max(policy.minConfidence, persona.minConfidence)` (0.8 with the defaults: policy 0.75, persona 0.8) | Held for review (`low_confidence`) | Human moderator must approve | [`permission-engine.ts:81`](../../../src/domain/permission-engine.ts#L81) |
+| Intent matches no rule | Policy default as a ceiling (`no_matching_rule`); a handoff becomes an owner draft (#317) | Held unless the default allows a send | [`permission-engine.ts:94`](../../../src/domain/permission-engine.ts#L94) |
+| Confidence < 0.55, or the moderator chose `human` | Records a knowledge gap only; it does not downgrade the decision by itself | Owner sees the gap in the intelligence view | [`moderator-agent.ts:1595`](../../../src/ai/moderator-agent.ts#L1595) |
+| Autopilot mode active & confidence at or above the effective threshold | Atomic `createTextBatch` $\rightarrow$ dispatch | Split bubbles sent to customer | [`send-intent-service.ts:246`](../../../src/domain/send-intent-service.ts#L410) |

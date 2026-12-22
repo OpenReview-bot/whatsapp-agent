@@ -254,6 +254,13 @@ whose denial is exercised by a test.
 - Migration risk: medium — Singleton settings and chat-keyed ledgers each need an account stamp or per-account instances; idempotency receipts must not dedupe across accounts.
 - Proof: partial — no negative test yet; blocks multiplexing
 
+### install-drills
+
+- Owner: `src/persistence/install-drills.ts`
+- Scope key today: Drills run only on throwaway directories created per run; no account identity enters, and the clean-install drill refuses a directory that already holds data.
+- Migration risk: low — Drill directories are disposable and never join a live runtime; multiplexing is unaffected because drills open no operator store.
+- Proof: proven — negative test: `tests/install-drills.test.ts :: clean-install drill refuses a directory that already holds data`
+
 ## How to extend
 
 Adding a store, cache, worker, queue, or table: add its owner file to an

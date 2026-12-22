@@ -477,6 +477,9 @@ export interface GuardedSenderResponse {
   status: number;
   headers: { get(name: string): string | null };
   body: AsyncIterable<Uint8Array> | null;
+  /** Full header list for adapters rebuilding a fetch Response (#222 MCP fetch). */
+  headerEntries?: Array<readonly [string, string]>;
+  statusText?: string;
 }
 
 export type GuardedSender = (req: GuardedSenderRequest) => Promise<GuardedSenderResponse>;
@@ -521,8 +524,19 @@ function pinnedAttempt(req: GuardedSenderRequest, address: string): Promise<Guar
       },
       (res) => {
         const rawHeaders = res.headers;
+        const headerEntries: Array<readonly [string, string]> = [];
+        for (const [name, value] of Object.entries(rawHeaders)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const entry of value) headerEntries.push([name, entry]);
+          } else {
+            headerEntries.push([name, value]);
+          }
+        }
         resolve({
           status: res.statusCode ?? 0,
+          statusText: res.statusMessage ?? '',
+          headerEntries,
           headers: {
             get: (name: string) => {
               const value = rawHeaders[name.toLowerCase()];
@@ -612,7 +626,13 @@ export function fetchSender(fetchImpl: typeof fetch): GuardedSender {
         },
       };
     }
-    return { status: res.status, headers: { get: (name: string) => res.headers.get(name) }, body };
+    return {
+      status: res.status,
+      statusText: res.statusText,
+      headerEntries: [...res.headers.entries()],
+      headers: { get: (name: string) => res.headers.get(name) },
+      body
+    };
   };
 }
 

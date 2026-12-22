@@ -1,12 +1,15 @@
 import type { Database } from 'bun:sqlite';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { sqliteTransaction } from '../domain/sqlite-values';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
-import type { AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput } from './types';
+import type {
+  AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput,
+  PendingClickCounts, PendingClickInput,
+} from './types';
 import type { PlannedConversion } from './conversions';
 import type { DueConversion } from './outbox';
 
@@ -35,11 +38,41 @@ function asRecord(value: unknown): Record<string, unknown> {
 /** A touch that carries the platform's click id is the only kind that can own an origin. */
 const claimsOrigin = (platform: AttributionPlatform): boolean => platform === 'meta' || platform === 'google';
 
+// utmTerm/utmContent join the proof only when present, so touches stored before they
+// existed keep verifying against the hash they were written with.
 const proofFields = (input: AttributionTouchInput): string => JSON.stringify([
   input.brandId, input.chatId, input.platform, input.clickId ?? '', input.sourceUrl ?? '',
   input.sourceId ?? '', input.sourceType ?? '', input.utmSource ?? '', input.utmMedium ?? '',
   input.utmCampaign ?? '', input.capturedAt,
+  ...(input.utmTerm || input.utmContent ? [input.utmTerm ?? '', input.utmContent ?? ''] : []),
 ]);
+
+/** A pending funnel click binds within the same 30-day window touches are retained for. */
+export const PENDING_CLICK_TTL_MS = RETENTION_MS;
+
+// Crockford base32: no I/L/O/U, so a ref code survives being read aloud or retyped.
+const REF_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const FUNNEL_REF_TOKEN_LENGTH = 26;
+
+function newRefToken(): string {
+  // 17 bytes = 136 bits, enough for 26 base32 characters (130 bits).
+  const bytes = randomBytes(17);
+  let token = '';
+  let bits = 0;
+  let value = 0;
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      token += REF_ALPHABET[(value >>> bits) & 31];
+    }
+  }
+  return token.slice(0, FUNNEL_REF_TOKEN_LENGTH);
+}
+
+// Only the digest is stored: a leaked database must not hand out live ref tokens.
+const hashRefToken = (token: string): string => createHash('sha256').update(token).digest('hex');
 
 /**
  * #463: first-touch attribution, captured at the moment the click arrives and never
@@ -113,6 +146,30 @@ export class AttributionStore {
         db.run('ALTER TABLE attribution_conversions ADD COLUMN suppression_reason TEXT');
         db.run('ALTER TABLE attribution_conversions ADD COLUMN suppressed_at INTEGER');
         db.run('CREATE INDEX IF NOT EXISTS attribution_conversions_by_chat ON attribution_conversions (brand_id, chat_id, state)');
+      } },
+      { version: 5, name: 'funnel-pending-clicks', up: (db) => {
+        // #463 slice b: a funnel click exists before any chat does. The pending row
+        // holds it under a hashed one-time ref token until the first inbound message
+        // carries the token back and the click binds to that chat.
+        db.run('ALTER TABLE attribution_touches ADD COLUMN utm_term TEXT');
+        db.run('ALTER TABLE attribution_touches ADD COLUMN utm_content TEXT');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS attribution_pending_clicks (
+            token_hash TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            click_id TEXT,
+            utm_source TEXT,
+            utm_medium TEXT,
+            utm_campaign TEXT,
+            utm_term TEXT,
+            utm_content TEXT,
+            surface TEXT NOT NULL,
+            captured_at INTEGER NOT NULL,
+            bound_chat_id TEXT,
+            bound_at INTEGER
+          )`);
+        db.run('CREATE INDEX IF NOT EXISTS attribution_pending_by_brand ON attribution_pending_clicks (brand_id, captured_at)');
       } }
     ]);
     const secretRow = asRecord(this.db.query('SELECT secret FROM attribution_secret WHERE singleton = 1').get());
@@ -160,12 +217,13 @@ export class AttributionStore {
       this.db.run(
         `INSERT INTO attribution_touches
            (id, brand_id, chat_id, platform, click_id, source_url, source_id, source_type,
-            utm_source, utm_medium, utm_campaign, captured_at, first_touch, proof_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            utm_source, utm_medium, utm_campaign, utm_term, utm_content, captured_at, first_touch, proof_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id, input.brandId, input.chatId, input.platform, input.clickId ?? null,
           input.sourceUrl ?? null, input.sourceId ?? null, input.sourceType ?? null,
           input.utmSource ?? null, input.utmMedium ?? null, input.utmCampaign ?? null,
+          input.utmTerm ?? null, input.utmContent ?? null,
           input.capturedAt, claimedOrigin ? 1 : 0, proofHash
         ]
       );
@@ -213,11 +271,155 @@ export class AttributionStore {
 
   pruneExpired(now = Date.now()): number {
     if (!Number.isSafeInteger(now) || now < RETENTION_MS) return 0;
-    return this.db.run(`
+    const removed = this.db.run(`
       DELETE FROM attribution_touches WHERE id IN (
         SELECT id FROM attribution_touches WHERE captured_at <= ? ORDER BY captured_at, id LIMIT 1000
       )
     `, [now - RETENTION_MS]).changes;
+    // Pending clicks share the retention window: unbound ones past it can never bind,
+    // and bound ones have already become touches with their own retention.
+    this.db.run(`
+      DELETE FROM attribution_pending_clicks WHERE token_hash IN (
+        SELECT token_hash FROM attribution_pending_clicks WHERE captured_at <= ? ORDER BY captured_at, token_hash LIMIT 1000
+      )
+    `, [now - RETENTION_MS]);
+    return removed;
+  }
+
+  /**
+   * Stores one funnel click that has no chat yet and returns its one-time ref token.
+   * The token travels in the WhatsApp prefill text; only its digest is kept here.
+   */
+  recordPendingClick(input: PendingClickInput): { token: string } {
+    if (!input.brandId || input.brandId.length > 128 ||
+        !Number.isSafeInteger(input.capturedAt) || input.capturedAt <= 0 ||
+        (input.clickId !== undefined && !/^[A-Za-z0-9._~+/=-]{1,1024}$/.test(input.clickId))) {
+      throw new Error('invalid pending click identity or timestamp');
+    }
+    if (!isPlatform(input.platform)) throw new Error(`unknown attribution platform: ${String(input.platform)}`);
+    if (input.platform !== 'organic' && !input.clickId) {
+      throw new Error('an attributed pending click needs a click id');
+    }
+    const token = newRefToken();
+    this.db.run(
+      `INSERT INTO attribution_pending_clicks
+         (token_hash, brand_id, platform, click_id, utm_source, utm_medium, utm_campaign,
+          utm_term, utm_content, surface, captured_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        hashRefToken(token), input.brandId, input.platform, input.clickId ?? null,
+        input.utmSource ?? null, input.utmMedium ?? null, input.utmCampaign ?? null,
+        input.utmTerm ?? null, input.utmContent ?? null, input.surface, input.capturedAt,
+      ]
+    );
+    return { token };
+  }
+
+  /**
+   * Binds a pending funnel click to the chat whose first inbound carried its token.
+   * The touch keeps the click's capturedAt, so first-touch order and conversion
+   * expiry judge the moment of the click, not the moment of the bind. A token binds
+   * once: spent, expired, or foreign-brand tokens bind nothing.
+   */
+  bindPendingClick(
+    token: string,
+    { brandId, chatId, now = Date.now() }: { brandId: string; chatId: string; now?: number }
+  ): { bound: boolean; claimedOrigin: boolean } {
+    if (!/^[0-9A-Z]{26}$/.test(token) || !Number.isSafeInteger(now)) return { bound: false, claimedOrigin: false };
+    const tokenHash = hashRefToken(token);
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const row = this.db.query(
+        'SELECT * FROM attribution_pending_clicks WHERE token_hash = ? LIMIT 1'
+      ).get(tokenHash);
+      if (!row) return { bound: false, claimedOrigin: false };
+      const rec = asRecord(row);
+      const capturedAt = typeof rec.captured_at === 'number' ? rec.captured_at : 0;
+      if (rec.brand_id !== brandId || rec.bound_chat_id !== null || capturedAt <= 0 ||
+          now - capturedAt > PENDING_CLICK_TTL_MS || capturedAt > now) {
+        return { bound: false, claimedOrigin: false };
+      }
+      const platform = rec.platform;
+      if (!isPlatform(platform)) return { bound: false, claimedOrigin: false };
+      const text = (key: string): string | undefined => {
+        const value = rec[key];
+        return typeof value === 'string' && value ? value : undefined;
+      };
+      const utms = {
+        ...(text('utm_source') ? { utmSource: text('utm_source') } : {}),
+        ...(text('utm_medium') ? { utmMedium: text('utm_medium') } : {}),
+        ...(text('utm_campaign') ? { utmCampaign: text('utm_campaign') } : {}),
+        ...(text('utm_term') ? { utmTerm: text('utm_term') } : {}),
+        ...(text('utm_content') ? { utmContent: text('utm_content') } : {}),
+      };
+      const { claimedOrigin, created, touch } = this.recordTouch({
+        brandId, chatId, platform, capturedAt,
+        ...(text('click_id') ? { clickId: text('click_id') } : {}),
+        ...utms,
+      });
+      // A UTM-only click lands on an organic touch the chat may already have from an ordinary
+      // message. Fill that touch's missing campaign fields (never overwriting what it already
+      // holds, and never touching a paid origin) so the funnel click is not silently lost.
+      if (!created && platform === 'organic') this.fillMissingUtms(touch, utms);
+      this.db.run(
+        'UPDATE attribution_pending_clicks SET bound_chat_id = ?, bound_at = ? WHERE token_hash = ?',
+        [chatId, now, tokenHash]
+      );
+      return { bound: true, claimedOrigin };
+    });
+  }
+
+  /** Completes an organic touch's empty UTM fields and re-signs it, inside the caller's transaction. */
+  private fillMissingUtms(
+    touch: AttributionTouch,
+    utms: Pick<AttributionTouchInput, 'utmSource' | 'utmMedium' | 'utmCampaign' | 'utmTerm' | 'utmContent'>,
+  ): void {
+    if (touch.platform !== 'organic' || touch.clickId) return;
+    const merged: AttributionTouch = {
+      ...touch,
+      utmSource: touch.utmSource ?? utms.utmSource,
+      utmMedium: touch.utmMedium ?? utms.utmMedium,
+      utmCampaign: touch.utmCampaign ?? utms.utmCampaign,
+      utmTerm: touch.utmTerm ?? utms.utmTerm,
+      utmContent: touch.utmContent ?? utms.utmContent,
+    };
+    const changed = (['utmSource', 'utmMedium', 'utmCampaign', 'utmTerm', 'utmContent'] as const)
+      .some((key) => merged[key] !== touch[key]);
+    if (!changed) return;
+    for (const key of ['utmSource', 'utmMedium', 'utmCampaign', 'utmTerm', 'utmContent'] as const) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    this.db.run(
+      `UPDATE attribution_touches
+         SET utm_source = ?, utm_medium = ?, utm_campaign = ?, utm_term = ?, utm_content = ?, proof_hash = ?
+       WHERE id = ?`,
+      [
+        merged.utmSource ?? null, merged.utmMedium ?? null, merged.utmCampaign ?? null,
+        merged.utmTerm ?? null, merged.utmContent ?? null, this.hash(merged), touch.id,
+      ]
+    );
+  }
+
+  /** Funnel capture counts for the owner report: aggregates only, never ids or tokens. */
+  pendingClickCounts(brandId: string, now = Date.now()): PendingClickCounts {
+    const rows = this.db.query(
+      'SELECT platform, bound_chat_id, captured_at FROM attribution_pending_clicks WHERE brand_id = ?'
+    ).all(brandId);
+    const counts: PendingClickCounts = {
+      pending: 0, bound: 0, expired: 0,
+      boundByPlatform: { meta: 0, google: 0, organic: 0 },
+    };
+    for (const row of rows) {
+      const rec = asRecord(row);
+      if (rec.bound_chat_id !== null && rec.bound_chat_id !== undefined) {
+        counts.bound += 1;
+        if (isPlatform(rec.platform)) counts.boundByPlatform[rec.platform] += 1;
+      } else if (typeof rec.captured_at === 'number' && now - rec.captured_at > PENDING_CLICK_TTL_MS) {
+        counts.expired += 1;
+      } else {
+        counts.pending += 1;
+      }
+    }
+    return counts;
   }
 
   /** Records a planned conversion. A repeat with the same key is a no-op, not a second send. */
@@ -389,6 +591,8 @@ export class AttributionStore {
       ...(touch.utmSource ? { utmSource: touch.utmSource } : {}),
       ...(touch.utmMedium ? { utmMedium: touch.utmMedium } : {}),
       ...(touch.utmCampaign ? { utmCampaign: touch.utmCampaign } : {}),
+      ...(touch.utmTerm ? { utmTerm: touch.utmTerm } : {}),
+      ...(touch.utmContent ? { utmContent: touch.utmContent } : {}),
       capturedAt: touch.capturedAt,
       proofHash: touch.proofHash,
     };
@@ -418,6 +622,8 @@ export class AttributionStore {
       ...(text('utm_source') ? { utmSource: text('utm_source') } : {}),
       ...(text('utm_medium') ? { utmMedium: text('utm_medium') } : {}),
       ...(text('utm_campaign') ? { utmCampaign: text('utm_campaign') } : {}),
+      ...(text('utm_term') ? { utmTerm: text('utm_term') } : {}),
+      ...(text('utm_content') ? { utmContent: text('utm_content') } : {}),
       capturedAt: rec.captured_at,
       firstTouch: rec.first_touch === 1,
       proofHash: rec.proof_hash,

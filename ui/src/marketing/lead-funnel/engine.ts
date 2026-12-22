@@ -41,6 +41,8 @@ export interface EngineContext {
   industries: Record<IndustryId, IndustryPack>;
   salesWhatsappNumber: string;
   freeDownloadUrl: string;
+  /** #463: funnel ref token binding the ad click to the chat on first inbound. */
+  attributionRef?: string;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -379,6 +381,8 @@ export function buildFinalBlueprint(
     `• مؤشر الضغط التشغيلي: ${session.painScore}/100`,
     `• الموديول المقترح: ${pack.recommended_module_name}`,
     'حابب أعرف خطوات التفعيل والـ Pilot.',
+    // #463: the ref line binds the funnel click to this chat on first inbound.
+    ...(ctx.attributionRef ? [`ref:${ctx.attributionRef}`] : []),
   ].join('\n');
 
   const cleanPhone = ctx.salesWhatsappNumber.replace(/[^\d]/g, '');

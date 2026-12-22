@@ -91,7 +91,7 @@ import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, createOptOutSuppressionChecker, flushConversions, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
+import { AttributionStore, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createOptOutSuppressionChecker, flushConversions, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -107,6 +107,7 @@ export async function createFableWhatsAppAgent(options: {
   capabilityToken?: string;
   dashboardToken?: string;
   metaAttributionBrandId?: string;
+  funnelAttributionBrandId?: string;
   ownerAgendaEnabled?: boolean;
   /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
   bindHost?: string;
@@ -212,7 +213,16 @@ export async function createFableWhatsAppAgent(options: {
   const attributionPath = dataFilePath('attribution', dataDir);
   const captureAttribution = transportMode === 'meta-cloud' && Boolean(brandId) &&
     (options.metaAttributionBrandId ?? process.env.WA_META_ATTRIBUTION_BRAND_ID) === brandId;
-  const attributionStore = captureAttribution || (attributionPath !== ':memory:' && existsSync(attributionPath))
+  // #463 slice b: funnel capture is transport-independent — a Google click that
+  // lands on /lp/* reaches the chat over Baileys as often as over Meta Cloud.
+  // The brand opts in once; the Meta brand id doubles as the funnel opt-in
+  // unless WA_FUNNEL_ATTRIBUTION_BRAND_ID names the brand explicitly.
+  const funnelCaptureBrandId = brandId &&
+    (options.funnelAttributionBrandId ?? process.env.WA_FUNNEL_ATTRIBUTION_BRAND_ID ??
+      options.metaAttributionBrandId ?? process.env.WA_META_ATTRIBUTION_BRAND_ID) === brandId
+    ? brandId : undefined;
+  const attributionStore = captureAttribution || funnelCaptureBrandId ||
+    (attributionPath !== ':memory:' && existsSync(attributionPath))
     ? new AttributionStore({ dbPath: attributionPath }) : undefined;
   const pruneAttribution = () => {
     try { attributionStore?.pruneExpired(); }
@@ -434,6 +444,8 @@ export async function createFableWhatsAppAgent(options: {
     consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
+    // #304 remainder: task escalations fan out through the catalog outbox.
+    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
     resumeMediations: () => conflictMediator.resumeDueWaits(),
     radarAlerts: {
       evaluate: (nowMs, ctx) => radarAlerts.evaluate(nowMs, ctx),
@@ -1043,6 +1055,14 @@ export async function createFableWhatsAppAgent(options: {
           emitCatalog({ event: 'contact.created', data: { chatId: msg.chatId } }, catalogSource);
         }
       }
+      // #463 slice b: Baileys inbound carries no ctwa referral, so the funnel ref
+      // token in the message text is the click evidence. Meta Cloud events record
+      // attribution in handleMetaEvent before reaching here; history and replays
+      // never bind (a re-synced first message must not spend a token late).
+      if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true &&
+          transportMode !== 'meta-cloud') {
+        recordAttribution({ chatId: msg.chatId, timestampMs: msg.timestamp, text: msg.text });
+      }
       // #415: a genuinely new owner-sent message (e.g. from the phone) answers the
       // chat, so held stand-down drafts for it are stale. Ledger sends are already
       // stored, so their echoes never reach this branch.
@@ -1295,16 +1315,32 @@ export async function createFableWhatsAppAgent(options: {
 
   /**
    * #463: stamp where the conversation came from, at the moment the inbound arrives.
-   * A capture failure never drops a customer message, but it is logged, not swallowed.
+   * Evidence order: a Meta ctwa referral is platform-attested and records first; a
+   * funnel ref token in the message text binds its pending click next (kept as a
+   * later touch when the referral already claimed the origin); organic is the
+   * default only when neither produced a touch. A capture failure never drops a
+   * customer message, but it is logged, not swallowed.
    */
-  const recordAttribution = (event: { chatId: string; timestampMs: number; attribution?: CtwaAttribution }): void => {
-    if (!captureAttribution || !attributionStore || !brandId || isWhatsAppServiceChat(event.chatId)) return;
+  const recordAttribution = (event: {
+    chatId: string; timestampMs: number; attribution?: CtwaAttribution; text?: string;
+  }): void => {
+    if ((!captureAttribution && !funnelCaptureBrandId) || !attributionStore || !brandId ||
+        isWhatsAppServiceChat(event.chatId)) return;
     const now = Date.now();
     if (event.timestampMs > now || now - event.timestampMs > 24 * 60 * 60_000) return;
     try {
       const context = { brandId, chatId: event.chatId, capturedAt: event.timestampMs };
-      if (event.attribution) captureMetaReferral(attributionStore, context, event.attribution);
-      else captureOrganic(attributionStore, context);
+      let captured = false;
+      if (event.attribution && captureAttribution) {
+        captured = captureMetaReferral(attributionStore, context, event.attribution).captured;
+      }
+      if (funnelCaptureBrandId && event.text) {
+        const bound = bindFunnelRef(attributionStore, {
+          brandId, chatId: event.chatId, text: event.text, now,
+        });
+        captured = captured || bound.bound;
+      }
+      if (!captured) captureOrganic(attributionStore, context);
     } catch {
       logEvent('warn', 'attribution_capture_failed');
     }
@@ -1369,7 +1405,7 @@ export async function createFableWhatsAppAgent(options: {
       // transcribed, other media carries its caption or a label.
       const client = metaClient;
       if (!client) throw new Error('Meta Cloud transport is not initialized');
-      recordAttribution(event);
+      recordAttribution({ ...event, text: event.media.caption });
       const { message, audio } = await metaInboundMediaMessage(event, {
         download: (mediaId, capBytes) => client.downloadMedia(mediaId, capBytes),
         transcriber: audioTranscriber,
@@ -1916,10 +1952,11 @@ export async function createFableWhatsAppAgent(options: {
     proactiveIntelligenceStore,
     ownerAgenda,
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
-    ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
+    ownerAttributionReport: (captureAttribution || funnelCaptureBrandId) && brandId && attributionStore ? {
       brandId,
       ledger: () => attributionStore.listConversions(brandId, 100),
       suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
+      captureCounts: () => attributionStore.pendingClickCounts(brandId),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
@@ -1928,6 +1965,10 @@ export async function createFableWhatsAppAgent(options: {
           return origin && origin.capturedAt > cutoff ? origin : undefined;
         });
       }
+    } : undefined,
+    funnelCapture: funnelCaptureBrandId && attributionStore ? {
+      capture: ({ surface, params, capturedAt }) =>
+        captureFunnelClick(attributionStore, { brandId: funnelCaptureBrandId, surface, params, capturedAt }),
     } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,

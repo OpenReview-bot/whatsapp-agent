@@ -295,6 +295,33 @@ export const EVENT_CATALOG = [
     ],
     sample: { proposalId: 'prop-sample', stage: 'reminded', deadlineAt: 1700000000000 },
   },
+  {
+    name: 'executive.contract_updated', version: 1, sources: ['crm'],
+    description: 'The CEO edited a delegation contract; its revision bumped and one employee re-briefing is owed. Metadata only: revision numbers, changed field names and policy bands — never contract text.',
+    fields: [
+      chat,
+      { name: 'taskKey', type: 'string', required: true },
+      { name: 'revision', type: 'number', required: true },
+      { name: 'previousRevision', type: 'number' },
+      { name: 'changedFields', type: 'array' },
+      { name: 'criticality', type: 'string', values: ['low', 'normal', 'high'] },
+      { name: 'authority', type: 'string', values: ['report_only', 'decide_within_scope', 'needs_ceo_approval'] },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', taskKey: 'command:ceo:1', revision: 2, previousRevision: 1, changedFields: ['dueAt'], criticality: 'high', authority: 'needs_ceo_approval' },
+  },
+  {
+    name: 'executive.task_escalated', version: 1, sources: ['crm'],
+    description: 'A delegated task escalated to the CEO: nudges exhausted, a check-in unanswered, repeated missed commitments, or the contract deadline passed. Metadata only: cause, counts and policy bands — never task or contract text.',
+    fields: [
+      chat,
+      { name: 'taskKey', type: 'string', required: true },
+      { name: 'cause', type: 'string', required: true, values: ['nudges_exhausted', 'check_in_unanswered', 'repeated_misses', 'contract_overdue'] },
+      { name: 'nudgeCount', type: 'number' },
+      { name: 'criticality', type: 'string', values: ['low', 'normal', 'high', 'none'] },
+      { name: 'revision', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', taskKey: 'command:ceo:1', cause: 'contract_overdue', nudgeCount: 0, criticality: 'high', revision: 2 },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];
@@ -704,6 +731,58 @@ export function mapConsensusDeadline(input: ConsensusDeadlineLike): CatalogEmiss
       proposalId: input.proposalId,
       stage: input.stage,
       deadlineAt: input.deadlineAt,
+    },
+  };
+}
+
+export interface ContractUpdatedLike {
+  chatId: string;
+  taskKey: string;
+  revision: number;
+  previousRevision: number;
+  changedFields: readonly string[];
+  criticality: 'low' | 'normal' | 'high';
+  authority: 'report_only' | 'decide_within_scope' | 'needs_ceo_approval';
+}
+
+/** Contract edits carry field names and bands only; the contract text stays in the owner panel. */
+export function mapContractUpdated(input: ContractUpdatedLike): CatalogEmission {
+  return {
+    event: 'executive.contract_updated',
+    data: {
+      chatId: input.chatId,
+      taskKey: input.taskKey,
+      revision: input.revision,
+      previousRevision: input.previousRevision,
+      changedFields: [...input.changedFields],
+      criticality: input.criticality,
+      authority: input.authority,
+    },
+  };
+}
+
+export type TaskEscalationCause = 'nudges_exhausted' | 'check_in_unanswered' | 'repeated_misses' | 'contract_overdue';
+
+export interface TaskEscalatedLike {
+  chatId: string;
+  taskKey: string;
+  cause: TaskEscalationCause;
+  nudgeCount: number;
+  criticality: 'low' | 'normal' | 'high' | null;
+  revision: number | null;
+}
+
+/** Escalations carry the cause and counts only; a contract-less task reports criticality 'none'. */
+export function mapTaskEscalated(input: TaskEscalatedLike): CatalogEmission {
+  return {
+    event: 'executive.task_escalated',
+    data: {
+      chatId: input.chatId,
+      taskKey: input.taskKey,
+      cause: input.cause,
+      nudgeCount: input.nudgeCount,
+      criticality: input.criticality ?? 'none',
+      ...(input.revision !== null ? { revision: input.revision } : {}),
     },
   };
 }

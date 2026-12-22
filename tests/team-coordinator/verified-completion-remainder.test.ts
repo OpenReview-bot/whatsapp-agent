@@ -62,7 +62,7 @@ function buildHandler(options: { intent?: string; now?: number; sent?: Array<{ c
 
 function lowCriticalityContract() {
   return {
-    deliverable: 'final report PDF', doneWhen: ['PDF in the shared folder'], dueAt: null,
+    deliverable: 'final report PDF', doneWhen: ['PDF in the shared folder'], dueAt: 2_000_000,
     authority: 'report_only' as const, scopeNotes: null, checkInEveryMinutes: null,
     verifier: 'ceo' as const, criticality: 'low' as const, revision: 1,
   };
@@ -247,7 +247,8 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
   it('auto-accepts a low-criticality claim after N hours and marks the digest', async () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const { store, memory, handler } = buildHandler({ sent });
-    store.updateSettings({ claimAutoAcceptHours: 48, digestTimes: ['10:00'], timeZone: 'UTC', notifyPolicy: 'digest_only', messageLocale: 'en' }, 0);
+    // Quiet hours off: the claim sweep is quiet-hours-gated and digestAt derives from the wall clock.
+    store.updateSettings({ claimAutoAcceptHours: 48, digestTimes: ['10:00'], timeZone: 'UTC', notifyPolicy: 'digest_only', messageLocale: 'en', quietStartHour: 0, quietEndHour: 0 }, 0);
     const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, employeeName: 'Qaswara', taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
     store.setDelegationContract(thread.id, lowCriticalityContract(), 0);
     await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
@@ -275,6 +276,30 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
     expect(store.getCompletionClaim(ref ?? '')?.verifiedBy).toBe('auto_accept');
     const digest = sent.filter((m) => m.chatId === CEO_CHAT).map((m) => m.text).join('\n');
     expect(digest).toContain('accepted without review');
+    store.close();
+  });
+
+  it('never auto-accepts a claim whose contract names a roster member as verifier', async () => {
+    const sent: Array<{ chatId: string; text: string }> = [];
+    const { store, memory, handler } = buildHandler({ sent });
+    store.updateSettings({ claimAutoAcceptHours: 1, timeZone: 'UTC', quietStartHour: 0, quietEndHour: 0 }, 0);
+    const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
+    store.setDelegationContract(thread.id, { ...lowCriticalityContract(), verifier: { rosterMemberId: 'member-1' } }, 0);
+    await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
+    const ref = store.getFollowUpThread(thread.id)?.completionClaimRef;
+    expect(ref).toBeDefined();
+    const later = (store.getCompletionClaim(ref ?? '')?.claimedAt ?? 0) + 72 * HOUR;
+
+    const autopilot = new FollowUpAutopilot({
+      store, memoryStore: memory,
+      sendDirectMessage: async (chatId: string, text: string) => { sent.push({ chatId, text }); },
+      publishSse: () => {},
+      now: () => later,
+    });
+    const result = await autopilot.tick(later);
+
+    expect(result.claimsAutoAccepted).toBe(0);
+    expect(store.getCompletionClaim(ref ?? '')?.decision).not.toBe('auto_accepted');
     store.close();
   });
 
@@ -373,10 +398,10 @@ describe('#305 remainder: migration and API surfaces', () => {
       const thread = first.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT });
       first.updateFollowUpThreadState(thread.id, { state: 'awaiting_verification', completionClaimRef: CLAIM }, 900_000);
       first.close();
-      // Roll the database back to its pre-v17 shape: no audit table, no v17 record.
+      // Roll the database back to its pre-v17 shape: no audit table, no v17+ records.
       const db = new Database(join(dir, DATA_FILES.executive.file));
       db.exec('DROP TABLE ceo_completion_claims');
-      db.prepare(`DELETE FROM schema_migrations WHERE version = 17`).run();
+      db.prepare(`DELETE FROM schema_migrations WHERE version >= 17`).run();
       db.close();
 
       const upgraded = new CeoExecutiveSettingsStore(dir);

@@ -346,6 +346,35 @@ describe('#492 transport event catalog', () => {
     expect(validateCatalogData('call.received', { chatId: '1' }).ok).toBe(false);
   });
 
+  test('#304 executive contract events carry metadata only, never contract text', async () => {
+    const { mapContractUpdated, mapTaskEscalated } = await import('../src/domain/event-catalog');
+    const updated = mapContractUpdated({
+      chatId: '201111104875@s.whatsapp.net', taskKey: 'command:ceo:1', revision: 2, previousRevision: 1,
+      changedFields: ['dueAt', 'criticality'], criticality: 'high', authority: 'needs_ceo_approval',
+    });
+    expect(updated.event).toBe('executive.contract_updated');
+    expect(validateCatalogData('executive.contract_updated', updated.data).ok).toBe(true);
+    expect(Object.keys(updated.data).toSorted()).toEqual(
+      ['authority', 'changedFields', 'chatId', 'criticality', 'previousRevision', 'revision', 'taskKey'],
+    );
+
+    const escalated = mapTaskEscalated({
+      chatId: '201111104875@s.whatsapp.net', taskKey: 'command:ceo:1', cause: 'contract_overdue',
+      nudgeCount: 0, criticality: 'high', revision: 2,
+    });
+    expect(escalated.event).toBe('executive.task_escalated');
+    expect(validateCatalogData('executive.task_escalated', escalated.data).ok).toBe(true);
+    expect(validateCatalogData('executive.task_escalated', { chatId: '1', taskKey: 't', cause: 'bogus' }).ok).toBe(false);
+    expect(validateCatalogData('executive.contract_updated', { chatId: '1', taskKey: 't' }).ok).toBe(false);
+
+    const contractLess = mapTaskEscalated({
+      chatId: '201111104875@s.whatsapp.net', taskKey: 'legacy-1', cause: 'nudges_exhausted',
+      nudgeCount: 4, criticality: null, revision: null,
+    });
+    expect(contractLess.data.criticality).toBe('none');
+    expect(validateCatalogData('executive.task_escalated', contractLess.data).ok).toBe(true);
+  });
+
   test('API rejects unknown event names, serves the catalog, and tests with a catalog sample', async () => {
     const { MemoryStore } = await import('../src/domain/memory-store');
     const { ModeratorAgent } = await import('../src/ai/moderator-agent');

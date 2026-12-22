@@ -348,4 +348,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'install-drills',
+    category: 'store',
+    ownerPaths: ['src/persistence/install-drills.ts'],
+    scopeKey: 'Drills run only on throwaway directories created per run; no account identity enters, and the clean-install drill refuses a directory that already holds data.',
+    migrationRisk: 'low',
+    migrationNote: 'Drill directories are disposable and never join a live runtime; multiplexing is unaffected because drills open no operator store.',
+    proof: 'proven',
+    negativeTest: 'tests/install-drills.test.ts :: clean-install drill refuses a directory that already holds data',
+  },
 ];

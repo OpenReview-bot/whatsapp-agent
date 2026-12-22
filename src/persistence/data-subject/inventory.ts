@@ -234,6 +234,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
   attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
+  // #463 slice b: a pending funnel click names a contact only once bound; unbound
+  // rows carry click ids under a hashed token and expire with the retention sweep.
+  attribution_pending_clicks: { kind: 'contact', columns: cols('bound_chat_id') },
   // proactive-intelligence.sqlite
   proactive_commitments: { kind: 'contact', columns: cols('chat_id', 'contact_id') },
   proactive_opportunities: { kind: 'contact', columns: cols('chat_id', 'contact_id') },
@@ -274,6 +277,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #305: completion claims a team member made and how the verifier decided them.
   ceo_completion_claims: team('completion claims by team members and their verification decisions'),
   followup_dispositions: team('why a scheduled follow-up was sent, held or dropped'),
+  ceo_contract_audit: team('the audit trail of delegation contract edits'),
   ceo_reminders: team('reminders the owner asked the assistant to bring up'),
   ceo_priorities: team('the owner’s priorities that the digest ranks work by'),
   executive_draft_edits: team('the owner’s edits to messages for team members'),
@@ -284,6 +288,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   team_roster: team('the team roster'),
   team_consensus_proposals: team('team votes'),
   team_consensus_votes: team('team votes'),
+  // #226: created only inside the rollback drill's forced-failing migration, in a throwaway
+  // drill directory, and rolled back with it; never exists in an operator data directory.
+  drill_partial: none('A synthetic id in a throwaway drill directory; no contact identifiers or messages'),
 };
 
 /** Team Coordinator tables share a prefix; they hold workspace members and tasks, not customers. */

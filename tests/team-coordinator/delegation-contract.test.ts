@@ -88,14 +88,18 @@ describe('#304 a delegated task carries a contract', () => {
     try {
       const first = new CeoExecutiveSettingsStore(dir);
       const thread = first.upsertFollowUpThread({ chatId: 'f@s.whatsapp.net', taskSummary: 'deck', ceoChatId: 'ceo@s.whatsapp.net' });
-      first.setDelegationContract(requireThread(thread).id, contract({ verifier: 'none' }));
+      // #304 remainder: 'none' persists below high; the policy raises it to the CEO on high work,
+      // so this round-trip uses signal-free terms (the shared fixture carries budget/finance words).
+      first.setDelegationContract(requireThread(thread).id, contract({
+        verifier: 'none', criticality: 'normal', scopeNotes: null, doneWhen: ['all 12 slides filled'],
+      }));
       first.close();
 
       const reopened = new CeoExecutiveSettingsStore(dir);
       try {
         const reread = reopened.getFollowUpThread('f@s.whatsapp.net');
         expect(reread?.contract?.verifier).toBe('none');
-        expect(reread?.contract?.doneWhen.length).toBe(2);
+        expect(reread?.contract?.doneWhen).toEqual(['all 12 slides filled']);
       } finally {
         reopened.close();
       }
@@ -123,8 +127,11 @@ describe('#304 the migration itself', () => {
         const columns = db.query<{ name: string; notnull: number }, []>('PRAGMA table_info(ceo_followup_threads)').all()
           .filter((column) => column.name.startsWith('contract_'));
         expect(columns.map((column) => column.name).toSorted()).toEqual([
-          'contract_authority', 'contract_checkin_minutes', 'contract_criticality', 'contract_deliverable',
-          'contract_done_when', 'contract_due_at', 'contract_revision', 'contract_scope_notes', 'contract_verifier',
+          'contract_authority', 'contract_briefed_revision',
+          'contract_briefing_draft_id',
+          'contract_briefing_draft_revision', 'contract_checkin_minutes', 'contract_criticality',
+          'contract_deliverable', 'contract_done_when', 'contract_due_at', 'contract_revision',
+          'contract_scope_notes', 'contract_verifier',
         ]);
         // Nullable: a row written before this migration must keep working, so none may be NOT NULL.
         expect(columns.every((column) => column.notnull === 0)).toBe(true);
