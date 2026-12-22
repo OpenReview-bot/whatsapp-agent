@@ -1,3 +1,4 @@
+import { authorizeExecution } from '../security/execution-authorization';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import type { Context, Hono } from 'hono';
 import { normalizeIdempotencyKey, type IdempotencyReceiptStore } from '../domain/idempotency-receipts';
@@ -1095,13 +1096,14 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         res: c.json({ error: { code: 'rate_limited', message: 'Too many requests for this API key' } }, 429),
       };
     }
-    if (requiredScope && !hasApiScope(key.scopes, requiredScope)) {
+    // #205: the v1 surface asks the same execution gate as MCP.
+    const decision = requiredScope
+      ? authorizeExecution({ kind: 'api_key', keyId: key.id, scopes: key.scopes }, { surface: 'v1', scope: requiredScope })
+      : { allowed: true as const };
+    if (!decision.allowed) {
       return {
         ok: false,
-        res: c.json(
-          { error: { code: 'forbidden', message: `Missing required scope '${requiredScope}'` } },
-          403,
-        ),
+        res: c.json({ error: { code: 'forbidden', message: decision.message } }, 403),
       };
     }
     return { ok: true, key };

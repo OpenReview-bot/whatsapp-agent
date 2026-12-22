@@ -1,3 +1,4 @@
+import { authorizeExecution, mcpPrincipal } from '../security/execution-authorization';
 import { normalizePhoneToChatId } from '../crm/phone';
 import { attachClaimGateTraces } from '../domain/rule-trace-pairing';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -148,8 +149,10 @@ function parseAsOfArg(args: Record<string, unknown> | undefined): number | undef
 }
 export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const trifecta = deps.trifectaState ?? createTrifectaState();
-  const permitsTool = (name: string) => (!deps.readOnly || isReadOnlyTool(name)) &&
-    (!deps.allowedTools || deps.allowedTools.has(name));
+  // #205: every tool listing and call asks the shared execution gate.
+  const principal = mcpPrincipal(deps);
+  const authorizeTool = (name: string) => authorizeExecution(principal, { surface: 'mcp', tool: name, readOnlyTool: isReadOnlyTool(name) });
+  const permitsTool = (name: string) => authorizeTool(name).allowed;
   // #504: catalog emissions from this process (MCP sends, CRM tools) must
   // reach the Chatwoot mirror outbox too; the main runtime owns draining.
   if (!deps.memoryStore.getCrmStore().onCatalogEventDurable) {
@@ -1262,8 +1265,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   // Call tool handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    if (!permitsTool(name)) {
-      return { isError: true, content: [{ type: 'text', text: `Tool ${name} is unavailable in read-only mode${deps.allowedTools ? '' : ' (MCP_WHATSAPP_CHANNEL=none)'}.` }] };
+    const toolAuthorization = authorizeTool(name);
+    if (!toolAuthorization.allowed) {
+      return { isError: true, content: [{ type: 'text', text: toolAuthorization.message }] };
     }
     if (deps.allowedTools && (name === 'whatsapp_list_chats' || name === 'whatsapp_get_messages' || name === 'whatsapp_search_messages')) {
       const limit = args?.limit;
