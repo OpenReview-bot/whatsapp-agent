@@ -124,6 +124,19 @@ const stores: MemoryStore[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); });
 
 describe('#212 diagnostic export route', () => {
+  test('requires the owner session when dashboard auth is on', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:' });
+    stores.push(memoryStore);
+    const server = createApiServer({
+      dashboardToken: 'test-owner-token-with-adequate-entropy-123456',
+      memoryStore,
+      whatsappClient: new WhatsAppSocketClient(),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
+      sse: new SSEBroadcaster(),
+    });
+    expect((await server.request('/api/diagnostics/export')).status).toBe(401);
+  });
+
   test('returns a redacted attachment with no upload', async () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
     stores.push(memoryStore);

@@ -4343,17 +4343,23 @@ export function createApiServer(deps: ApiDependencies): Hono {
       // Broadcast writes are serialized and awaited per subscriber behind a
       // bounded queue; a slow client is disconnected so it reconnects and
       // resyncs from the authoritative snapshot instead of growing RAM.
+      // #213: events carry `id`, so a reconnecting EventSource sends
+      // Last-Event-ID and gets the gap replayed (or `resync_required` when
+      // the gap is gone, and the client reloads its snapshot).
       unsubscribe = deps.sse.subscribeStream(
         async (msg) => {
           await stream.writeSSE({
             event: msg.event,
-            data: JSON.stringify(msg.data)
+            data: JSON.stringify(msg.data),
+            ...(msg.id ? { id: msg.id } : {}),
           });
         },
         {
           onDisconnect: () => {
             finish();
-          }
+          },
+          prelude: [{ event: 'connected', data: { timestamp: Date.now(), lastEventId: deps.sse.lastEventId } }],
+          lastEventId: c.req.header('last-event-id') ?? c.req.query('lastEventId'),
         }
       );
       if (!unsubscribe) {
@@ -4361,12 +4367,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
         resolveEndStream?.();
         return;
       }
-
-      // Send initial keep-alive
-      await stream.writeSSE({
-        event: 'connected',
-        data: JSON.stringify({ timestamp: Date.now() })
-      });
 
       // Keep alive interval; never leave more than one ping write pending.
       let pingInFlight = false;

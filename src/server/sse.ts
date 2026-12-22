@@ -64,9 +64,16 @@ export type SSEEventType =
   | 'label_sync';
 
 export interface SSEMessage {
-  event: SSEEventType;
+  event: SSEEventType | SSEControlEventType;
   data: unknown;
+  /** #213: resume cursor (`<epoch>:<seq>`); only broadcast events carry one. */
+  id?: string;
 }
+
+/** #213: stream control events, never broadcast and never replayed. */
+export type SSEControlEventType = 'connected' | 'resync_required';
+
+export type SSEResyncReason = 'expired' | 'unknown_cursor' | 'malformed_cursor';
 
 export type SSEDisconnectReason = 'overflow' | 'write_error' | 'closed';
 
@@ -75,6 +82,14 @@ export interface SSEStreamSubscriberOptions {
   maxQueueSize?: number;
   /** Invoked when the broadcaster disconnects this subscriber. */
   onDisconnect?: (reason: SSEDisconnectReason) => void;
+  /** #213: control messages queued ahead of any replay or live event. */
+  prelude?: SSEMessage[];
+  /**
+   * #213: the client's `Last-Event-ID`. Events after it are replayed from the
+   * ring buffer before live delivery; a cursor that fell out of the buffer,
+   * belongs to another process, or does not parse yields `resync_required`.
+   */
+  lastEventId?: string;
 }
 
 interface StreamSubscriber {
@@ -88,16 +103,78 @@ interface StreamSubscriber {
 
 const DEFAULT_MAX_CLIENTS = 50;
 const DEFAULT_MAX_QUEUED_PER_CLIENT = 256;
+const DEFAULT_REPLAY_EVENTS = 512;
+const DEFAULT_REPLAY_WINDOW_MS = 10 * 60_000;
+
+interface ReplayEntry {
+  seq: number;
+  at: number;
+  message: SSEMessage;
+}
 
 export class SSEBroadcaster {
   private subscribers: Set<(msg: SSEMessage) => void> = new Set();
   private streamSubscribers: Set<StreamSubscriber> = new Set();
   private readonly maxClients: number;
   private readonly maxQueuedPerClient: number;
+  // #213: bounded replay ring for reconnecting streams.
+  private readonly replay: ReplayEntry[] = [];
+  private readonly replayEvents: number;
+  private readonly replayWindowMs: number;
+  private readonly now: () => number;
+  private readonly epoch: string;
+  private seq = 0;
 
-  constructor(options: { maxClients?: number; maxQueuedPerClient?: number } = {}) {
+  constructor(options: {
+    maxClients?: number;
+    maxQueuedPerClient?: number;
+    replayEvents?: number;
+    replayWindowMs?: number;
+    now?: () => number;
+    epoch?: string;
+  } = {}) {
     this.maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS;
     this.maxQueuedPerClient = options.maxQueuedPerClient ?? DEFAULT_MAX_QUEUED_PER_CLIENT;
+    this.replayEvents = Math.max(0, options.replayEvents ?? DEFAULT_REPLAY_EVENTS);
+    this.replayWindowMs = options.replayWindowMs ?? DEFAULT_REPLAY_WINDOW_MS;
+    this.now = options.now ?? Date.now;
+    // A cursor from a previous process can never be honored: its events are gone.
+    this.epoch = options.epoch ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  /** The id the next broadcast will carry follows this one. */
+  get lastEventId(): string {
+    return `${this.epoch}:${this.seq}`;
+  }
+
+  private pruneReplay(): void {
+    const cutoff = this.now() - this.replayWindowMs;
+    while (this.replay.length > 0 && ((this.replay[0]?.at ?? 0) < cutoff || this.replay.length > this.replayEvents)) {
+      this.replay.shift();
+    }
+  }
+
+  /**
+   * Messages a reconnecting client missed, or a resync signal when the gap
+   * can no longer be filled. Never a partial replay presented as whole.
+   */
+  private resumeFrom(lastEventId: string | undefined): SSEMessage[] {
+    if (lastEventId === undefined || lastEventId === '') return [];
+    const match = /^([0-9a-z]{1,32}):(\d{1,15})$/.exec(lastEventId);
+    if (!match) return [this.resync('malformed_cursor')];
+    if (match[1] !== this.epoch) return [this.resync('unknown_cursor')];
+    const after = Number(match[2]);
+    if (after > this.seq) return [this.resync('unknown_cursor')];
+    if (after === this.seq) return [];
+    this.pruneReplay();
+    const oldest = this.replay[0]?.seq;
+    // The event right after the cursor must still be buffered.
+    if (oldest === undefined || oldest > after + 1) return [this.resync('expired')];
+    return this.replay.filter((entry) => entry.seq > after).map((entry) => entry.message);
+  }
+
+  private resync(reason: SSEResyncReason): SSEMessage {
+    return { event: 'resync_required', data: { reason, lastEventId: this.lastEventId } };
   }
 
   /** Fire-and-forget subscription for internal (non-stream) consumers. */
@@ -112,7 +189,8 @@ export class SSEBroadcaster {
    * WA-019: bounded subscription for real SSE streams. Writes are serialized
    * and awaited per subscriber; pending messages are capped at maxQueueSize
    * and a subscriber that falls behind is disconnected (it reconnects and
-   * resyncs from the authoritative snapshot). Returns null at capacity.
+   * resumes from its Last-Event-ID, or resyncs from the authoritative
+   * snapshot when the gap is gone, #213). Returns null at capacity.
    */
   subscribeStream(
     writer: (msg: SSEMessage) => Promise<void>,
@@ -121,15 +199,23 @@ export class SSEBroadcaster {
     if (this.streamSubscribers.size >= this.maxClients) {
       return null;
     }
+    // Built synchronously with the subscription, so no broadcast can slip
+    // between the replayed gap and live delivery (no loss, no duplicate).
+    const maxQueueSize = options.maxQueueSize ?? this.maxQueuedPerClient;
+    let resumed = this.resumeFrom(options.lastEventId);
+    // A gap larger than the client's queue would overflow at once: resync instead.
+    if (resumed.length >= maxQueueSize) resumed = [this.resync('expired')];
+    const initial = [...(options.prelude ?? []), ...resumed];
     const sub: StreamSubscriber = {
       writer,
-      queue: [],
+      queue: initial,
       draining: false,
       disconnected: false,
-      maxQueueSize: options.maxQueueSize ?? this.maxQueuedPerClient,
+      maxQueueSize,
       onDisconnect: options.onDisconnect
     };
     this.streamSubscribers.add(sub);
+    if (sub.queue.length > 0) void this.drain(sub);
     return () => {
       this.removeStream(sub);
     };
@@ -144,10 +230,17 @@ export class SSEBroadcaster {
   }
 
   broadcast(event: SSEEventType, data: unknown) {
-    const payload: SSEMessage = { event, data };
+    this.seq += 1;
+    const payload: SSEMessage = { event, data, id: `${this.epoch}:${this.seq}` };
+    if (this.replayEvents > 0) {
+      this.replay.push({ seq: this.seq, at: this.now(), message: payload });
+      this.pruneReplay();
+    }
+    // Internal consumers keep the plain envelope; the cursor is stream-only.
+    const plain: SSEMessage = { event, data };
     for (const sub of this.subscribers) {
       try {
-        sub(payload);
+        sub(plain);
       } catch {
         this.subscribers.delete(sub);
       }
