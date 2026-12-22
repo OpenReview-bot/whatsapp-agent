@@ -1324,12 +1324,11 @@ export class MetaCloudApi {
       })));
     // A transient failure in any lane wins over a permanent one elsewhere, so
     // the archive row stays on the retry ladder for the lane that can recover.
-    const failures = settled
-      .filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected')
-      .map((outcome): unknown => outcome.reason);
-    if (failures.length > 0) {
-      throw failures.find((reason) => classifyFailure(reason) !== 'permanent') ?? failures[0];
-    }
+    // Pick the rejected outcome first, then read its reason: a lane that
+    // rejects with null or undefined is still a (transient) failure.
+    const rejected = settled.filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+    const chosen = rejected.find((outcome) => classifyFailure(outcome.reason) !== 'permanent') ?? rejected[0];
+    if (chosen) throw chosen.reason;
   }
 
   private dropReasonCode(drops: MetaWebhookDrop[]): string {

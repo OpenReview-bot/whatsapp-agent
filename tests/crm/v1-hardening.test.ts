@@ -69,6 +69,14 @@ const keyRecord = (scopes: ScopedApiKeyRecord['scopes']): ScopedApiKeyRecord => 
 
 const privateFields = { facts: ['secret fact'], commitments: ['secret promise'], notes: 'private', preferredTone: 'formal', updatedAt: 1 } as const;
 
+/** Field absence, not just value absence: an empty `facts: []` would still leak the field. */
+function expectNoDossierFields(body: Record<string, unknown>): void {
+  const data = body.data;
+  if (typeof data !== 'object' || data === null) throw new Error('Expected a contact in data');
+  for (const field of ['facts', 'commitments', 'notes', 'preferredTone']) expect(Object.hasOwn(data, field)).toBe(false);
+  expect(JSON.stringify(body)).not.toMatch(/secret|private|formal/);
+}
+
 describe('#448 L2 dossier exposure is its own scope', () => {
   test('contacts:read returns identity and tags only', async () => {
     const { server, store } = app();
@@ -93,7 +101,7 @@ describe('#448 L2 dossier exposure is its own scope', () => {
     expect(status).toBe(200);
     expect(body.possibleDuplicate).toBe(true);
     expect(body.existingChatId).toBe('201001112223@c.us');
-    expect(JSON.stringify(body)).not.toMatch(/secret|private|formal/);
+    expectNoDossierFields(body);
   });
 
   test('a write-only key sees no dossier fields on a phone-field duplicate', async () => {
@@ -104,7 +112,7 @@ describe('#448 L2 dossier exposure is its own scope', () => {
     expect(body.possibleDuplicate).toBe(true);
     expect(body.ambiguous).toBe(true);
     expect(body.existingChatId).toBe('99887766@lid');
-    expect(JSON.stringify(body)).not.toMatch(/secret|private|formal/);
+    expectNoDossierFields(body);
   });
 
   test('a replayed body stored before the scope split is narrowed for a key without the dossier scope', () => {
