@@ -23,6 +23,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Vendored Skills Priority**: Invoke locally vendored skills in `.agents/plugins/gate0-preflight/` and `.agents/skills/` directly rather than speculative `npx skills use` network downloads ([FL-045](./failure-lessons/045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md)).
 
 ### 4. React, UI & Anti-Slop Standards
+
 - Wrap React trees with `react-error-boundary`; since #263 no motion or Lobe provider wraps the app ([FL-032](./failure-lessons/032-runtime-motion-provider-boundary.md) is history).
 - **Permissive Inbound Controller**: Accept both `editedText` and `replyText` on human-revision REST endpoints ([FL-005](./failure-lessons/005-api-controller-payload-desynchronization.md)).
 - **Intentional Vector UI & Accessible Modals**: Use `lucide-react` icons (no decorative stars/magic wands; `@lobehub/*` was removed in #263); modals must declare `role="dialog"`, `aria-modal="true"`, focus trap, Escape dismiss, and `overflow-y-auto` within `max-height: min(90dvh, 720px)`.
