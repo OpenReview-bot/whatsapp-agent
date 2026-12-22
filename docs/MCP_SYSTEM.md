@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 211 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 226 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -311,6 +311,28 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 | `whatsapp_update_persona_settings` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off\|first_message\|always_signature, text, identityQuestion: answer_honestly\|handoff_to_human}, reactions: on\|off, policy.defaultAction, policy.minConfidence, policy.rules). | persona, policy | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 
+### Appointment Agenda & Booking (15 tools)
+
+Verified free-slot search, one-call booking (fresh calendar check, hold, confirm, idempotent calendar write-back), reschedule/cancel, consent-gated waitlist joins, and appointment listing over the owner agenda (#461). Booking tools fail closed with a calendar-unverified error when the bound external calendar cannot be verified.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_find_free_slots` | Find verified free appointment slots for a service/provider; sync_stale with no slots when the external calendar cannot be verified. | **serviceId***, **providerId***, **fromMs***, **toMs*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_book_appointment` | Book a known direct contact in one call: fresh calendar verification, hold, confirm, calendar write-back. | **serviceId***, **providerId***, **contactId***, **startMs*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reschedule_appointment` | Move a held/confirmed appointment with fresh verification; the freed slot is offered to the waitlist. | **appointmentId***, **startMs*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_cancel_appointment` | Cancel an appointment, delete its calendar event, and offer the freed slot to the waitlist. | **appointmentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_join_waitlist` | Join a consenting known contact to the waitlist (urgency-first promotion, time-boxed offers). | **serviceId***, **providerId***, **contactId***, **earliestMs***, **latestMs***, urgency, **consent*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_appointments` | List appointments overlapping a range with calendar sync state. | **fromMs***, **toMs*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_booking_payments` | Read the booking payment slot: config by env-var name, checkout/webhook readiness, per-service prices, payment rows by honest state. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_set_booking_payments` | Configure the payment slot by env-var name only and per-service prices (optional deposit split: fixed amount or percent, balance due lead); hosted checkout links only, confirmations by signed webhook. | config, serviceId, providerId, payment | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_manage_booking_payment` | Retry a checkout link (outstanding deposit or balance leg), mark a leg paid manually, or request/complete an honest-manual refund (partial amounts supported) for one booking payment. | **action***, **appointmentId***, amountMinor | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_reminder_channels` | Read reminder channel state on every channel: per-service WhatsApp/email/SMS enablement, WhatsApp send readiness, transport readiness by env-var name, delivery counts by honest state. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_set_reminder_channels` | Configure per-service WhatsApp/email/SMS reminders and brand transports by env-var name only; WhatsApp sends through the SendLedger, unconfigured email/SMS sends fail closed. | serviceId, providerId, reminderChannels, transports | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_test_reminder_channel` | Send an owner test message proving one reminder channel end-to-end (WhatsApp tests go only to the owner's configured number, through the unified ledger, rate-limited). | channel, address | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_reminder_deliveries` | List audited reminder deliveries on every channel with honest states, attempts, failure codes, and unified SendLedger state for WhatsApp rows. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_manage_reminder_suppression` | Record/lift an email/SMS opt-out, or set a contact's reminder addresses and locale. | **action***, channel, address, reason, contactId, email, smsPhone, locale | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_reminder_optouts` | List the inbound opt-out audit trail (SMS STOP/START, email unsubscribe and reversals, owner actions) and current suppressions with sources. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
 ---
 
 ## Lethal-Trifecta Hardening (#581)
@@ -321,9 +343,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (100 tools): returns data, no side effects. Results pass through the framing serializer.
-- **exfil** (26 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`.
-- **mutate** (85 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **read** (106 tools): returns data, no side effects. Results pass through the framing serializer.
+- **exfil** (27 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
+- **mutate** (93 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

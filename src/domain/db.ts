@@ -4123,8 +4123,9 @@ export class SqliteStore {
     return this.experienceLedger;
   }
 
-  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean): OwnerAgenda {
-    return new OwnerAgenda(this.db, brand, isKnownContact);
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean,
+    deps?: ConstructorParameters<typeof OwnerAgenda>[4]): OwnerAgenda {
+    return new OwnerAgenda(this.db, brand, isKnownContact, Date.now, deps);
   }
 
   getSendLedger(): SendLedger {
@@ -4301,6 +4302,14 @@ export class SqliteStore {
     if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_reservations'").get()) return false;
     if (chatId === undefined) this.db.run('DELETE FROM agenda_reservations');
     else this.db.run('DELETE FROM agenda_reservations WHERE contact_id=?', [chatId]);
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_waitlist'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_waitlist');
+      else this.db.run('DELETE FROM agenda_waitlist WHERE contact_id=?', [chatId]);
+    }
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_payments'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_payments');
+      else this.db.run('DELETE FROM agenda_payments WHERE contact_id=?', [chatId]);
+    }
     return true;
   }
 

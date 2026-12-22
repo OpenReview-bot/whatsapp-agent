@@ -92,7 +92,22 @@ const team = (reason: string): TableEntry => ({ kind: 'team', reason });
 export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // fable_whatsapp.db: conversations
   agenda_reservations: { kind: 'contact', columns: cols('contact_id') },
-  agenda_owner_schedules: none('Owner-configured service availability; no customer identifiers'),
+  agenda_reservations_v2: { kind: 'contact', columns: cols('contact_id') },
+  agenda_owner_schedules: none('Owner-configured service availability incl. optional provider person-filter ids; no customer identifiers'),
+  agenda_calendar_bindings: none('Owner calendar binding; token env-var names and owner-configured provider person-filter ids only, no customer identifiers'),
+  agenda_waitlist: { kind: 'contact', columns: cols('contact_id') },
+  agenda_reminder_transports: none('Owner reminder transport config; env-var names only, no customer identifiers'),
+  agenda_reminder_contacts: { kind: 'contact', columns: [...cols('contact_id'), phone('sms_phone')] },
+  agenda_reminder_suppressions: { kind: 'contact', columns: [phone('address')] },
+  agenda_reminder_deliveries: { kind: 'contact', columns: [...cols('contact_id'), phone('address')] },
+  // Transient rebuild target of the v3 unification migration (renamed in place).
+  agenda_reminder_deliveries_v3: { kind: 'contact', columns: [...cols('contact_id'), phone('address')] },
+  agenda_reminder_optout_events: { kind: 'contact', columns: [phone('address')] },
+  agenda_payment_config: none('Owner booking payment slot config; env-var names only, no customer identifiers'),
+  agenda_payments: { kind: 'contact', columns: cols('contact_id') },
+  // Transient rebuild target of the v2 deposit-split migration (renamed in place).
+  agenda_payments_v2: { kind: 'contact', columns: cols('contact_id') },
+  agenda_payment_events: none('Payment webhook replay ledger; provider event ids and booking references only, no customer identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #578: the FTS5 index over message text. Rows carry chat_id so erasure can

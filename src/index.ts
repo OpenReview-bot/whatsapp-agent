@@ -20,7 +20,7 @@ import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-con
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
-import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
+import { ProactiveIntelligenceStore, deterministicOpportunityId } from './agent/proactive-intelligence-store';
 import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
 import { ProactiveCoordinator } from './agent/proactive-coordinator';
 import { BroadcastComposer } from './agent/broadcast-composer';
@@ -2417,6 +2417,51 @@ export async function createFableWhatsAppAgent(options: {
       ? (chatId: string, messageId: string, emoji: string) => whatsappClient.sendReaction(chatId, messageId, emoji)
       : undefined;
 
+  // #461 remainder: agenda reminder template sends re-verify at dispatch
+  // against live agenda state — the delivery is still live, the booking
+  // still stands at the same start, the configured template still matches
+  // the intent, and the synced registry still calls it approved. Agenda
+  // fails closed with no synced approval record. Reminders are
+  // transactional (the customer booked), so proactive quiet hours do not
+  // gate them; relevance expires at the appointment start.
+  const agendaForTemplateVerify: { current?: ReturnType<MemoryStore['createOwnerAgenda']> } = {};
+  const verifyAgendaTemplateAuthorization = async (
+    intent: SendIntent, now: number
+  ): Promise<VerifiedTemplateAuthorization> => {
+    const agenda = agendaForTemplateVerify.current;
+    if (!agenda || intent.sourceKind !== 'autopilot' || intent.actionKind !== 'template' ||
+        !intent.template || !intent.templateEligibility) {
+      throw new Error('Trusted agenda template authorization is unavailable');
+    }
+    const context = agenda.reminderDispatchContext(intent.sourceId);
+    if (!context) throw new Error('Agenda reminder delivery no longer exists');
+    const { delivery, reservation } = context;
+    const configured = agenda.reminderTransports().whatsappTemplate;
+    const record = memoryStore.getMetaTemplateStore().getTemplate(intent.template.name, intent.template.languageCode);
+    if (delivery.kind !== 'reminder' || delivery.channel !== 'whatsapp' ||
+        delivery.contactId !== intent.chatId ||
+        reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs ||
+        reservation.startMs <= now ||
+        !configured || configured.name !== intent.template.name ||
+        configured.languageCode !== intent.template.languageCode ||
+        !record || record.status !== 'approved' || record.missingSince !== undefined ||
+        intent.templateEligibility.consentRef !== `agenda-booking:${reservation.id}` ||
+        intent.templateEligibility.optedInAtMs !== delivery.createdAtMs ||
+        intent.templateEligibility.sourceWorkflowId !== 'agenda-reminder') {
+      throw new Error('Agenda reminder consent, booking or template authorization revoked');
+    }
+    return {
+      consentRef: intent.templateEligibility.consentRef,
+      optedInAtMs: delivery.createdAtMs,
+      approvedTemplate: { name: record.name, languageCode: record.language },
+      sourceWorkflowId: 'agenda-reminder',
+      relevant: true,
+      relevanceVerifiedAtMs: now,
+      relevanceExpiresAtMs: Math.min(reservation.startMs, now + 5 * 60_000),
+      quietHours: { from: 0, to: 0, timeZone: 'UTC' },
+    };
+  };
+
   // The template ledger rechecks fresh owner evidence after the durable intent is claimed.
   // A scheduled trigger, including its original consent reference, never proves eligibility.
   const verifyProactiveTemplateAuthorization = async (
@@ -2577,8 +2622,10 @@ export async function createFableWhatsAppAgent(options: {
         statusJidList: request.statusJidList,
       }),
     } : undefined,
-    verifyTemplateEligibility: metaClient && options.proactiveEligibility
-      ? verifyProactiveTemplateAuthorization
+    verifyTemplateEligibility: metaClient
+      ? (intent, now) => intent.sourceId.startsWith('rem:')
+        ? verifyAgendaTemplateAuthorization(intent, now)
+        : verifyProactiveTemplateAuthorization(intent, now)
       : undefined,
     prepareText: async (intent, inboundId) => {
       const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
@@ -3073,8 +3120,149 @@ export async function createFableWhatsAppAgent(options: {
       const phone = jid.split('@')[0];
       if (ceoSettings.listRoster(true).some(member => member.phone.replace(/\D/g, '') === phone)) return false;
       return transportMode !== 'meta-cloud' || recipientDirectory?.resolve({ brandId, jid })?.kind === 'direct';
+    }, {
+      salesPipeline: capabilities.salesPipeline,
+      // #461 reminder channels: global engagement opt-out suppresses
+      // email/SMS too; copy locale follows the chat's Arabic signal.
+      isContactOptedOut: (jid) => capabilities.followups.isOptedOut(brandId, jid),
+      // #461 ledger unification: WhatsApp reminders send through the
+      // SendLedger under the agenda delivery id as source identity.
+      whatsappReminder: {
+        transportKind: metaClient ? 'meta-cloud' as const : 'baileys' as const,
+        lastInboundAtMs: (chatId) => lastInboundAtMs(chatId),
+        templateRegistry: (name, languageCode) => {
+          const record = memoryStore.getMetaTemplateStore().getTemplate(name, languageCode);
+          return record ? {
+            status: record.status,
+            missing: record.missingSince !== undefined,
+            bodyVariableCount: record.bodyVariableCount,
+            headerVariableCount: record.headerVariableCount,
+            headerFormat: record.headerFormat,
+            urlButtonVariable: record.buttons?.some(b => b.urlHasVariable) ?? false,
+          } : undefined;
+        },
+        submit: async ({ deliveryId, chatId, text, revision, expiresAtMs }) => {
+          const result = await sendIntents.sendSystemText({
+            sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
+            actionKind: 'text', chatId, text,
+            policyRevision: moderatorAgent.getPolicy().version, expiresAt: expiresAtMs,
+          });
+          return {
+            intentId: result.intent.id, state: result.intent.state,
+            nativeMessageId: result.intent.nativeMessageId ?? null, route: 'text' as const,
+          };
+        },
+        // #461 remainder: out-of-window reminders ride the approved
+        // template. Only exposed when the template transport can actually
+        // dispatch (Meta + recipient directory); otherwise the agenda
+        // holds with template_unapproved instead of burning retries.
+        ...(metaClient && recipientDirectory ? {
+          submitTemplate: async ({ deliveryId, chatId, text, revision, expiresAtMs, nowMs, template }) => {
+            const context = agendaForTemplateVerify.current?.reminderDispatchContext(deliveryId);
+            const result = await sendIntents.sendTemplate({
+              sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
+              actionKind: 'template', chatId, text,
+              policyRevision: moderatorAgent.getPolicy().version,
+              // Template intents cap at a 1h TTL; dispatch is immediate and
+              // retries re-submit under fresh revisions.
+              expiresAt: Math.min(expiresAtMs, nowMs + 55 * 60_000),
+              template,
+              templateEligibility: {
+                consentRef: `agenda-booking:${context?.reservation.id ?? deliveryId}`,
+                optedInAtMs: context?.delivery.createdAtMs ?? nowMs,
+                sourceWorkflowId: 'agenda-reminder',
+                relevanceVerifiedAtMs: nowMs,
+                quietHours: { from: 0, to: 0, timeZone: 'UTC' },
+              },
+            });
+            return {
+              intentId: result.intent.id, state: result.intent.state,
+              nativeMessageId: result.intent.nativeMessageId ?? null, route: 'template' as const,
+              policyDenied: memoryStore.getSendLedger().getEvents(result.intent.id)
+                .some(e => e.reason === 'template_policy_denied'),
+            };
+          },
+        } : {}),
+        lookupBySource: ({ deliveryId, revision }) => {
+          for (const actionKind of ['template', 'text'] as const) {
+            const saved = memoryStore.getSendLedger().getBySource({
+              sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision, actionKind,
+            });
+            if (saved) return {
+              intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
+              route: actionKind,
+              policyDenied: memoryStore.getSendLedger().getEvents(saved.id)
+                .some(e => e.reason === 'template_policy_denied'),
+            };
+          }
+          return undefined;
+        },
+        lookupById: (intentId) => {
+          const saved = memoryStore.getSendLedger().getIntent(intentId);
+          return saved ? {
+            intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
+            route: saved.actionKind === 'template' ? 'template' as const : 'text' as const,
+            policyDenied: memoryStore.getSendLedger().getEvents(saved.id)
+              .some(e => e.reason === 'template_policy_denied'),
+          } : undefined;
+        },
+      },
+      // Backfill: what the pre-unification proactive path already did
+      // with this reservation's reminder (opportunity → follow-up/draft).
+      legacyWhatsAppReminder: (reservationId, contactId) => {
+        const opportunity = proactiveIntelligenceStore.getOpportunity(
+          deterministicOpportunityId('reservation_upcoming', learningBrandId, contactId, `res:${reservationId}`));
+        if (!opportunity) return { state: 'none' as const };
+        if (opportunity.state === 'sent') {
+          const trigger = capabilities.followups.getByWorkflow(learningBrandId, opportunity.id);
+          const intent = trigger ? memoryStore.getSendLedger().getBySource({
+            sourceKind: 'autopilot', sourceId: `a08:${trigger.triggerId}`,
+            sourceRevision: 1, actionKind: 'template',
+          }) : undefined;
+          return { state: 'sent' as const, intentId: intent?.id ?? null };
+        }
+        if (opportunity.state === 'drafted') {
+          const draftId = `draft_proactive_${opportunity.id}`;
+          const outcome = memoryStore.getDraftOutcome(draftId);
+          if (outcome === 'sent') {
+            const intent = memoryStore.getSendLedger().getBySource({
+              sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: 'text',
+            }) ?? memoryStore.getSendLedger().getBySource({
+              sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: 'voice',
+            });
+            return { state: 'sent' as const, intentId: intent?.id ?? null };
+          }
+          return outcome === 'waiting'
+            ? { state: 'draft_pending' as const }
+            : { state: 'none' as const };
+        }
+        return { state: 'none' as const };
+      },
+      contactLocale: (jid) => {
+        const chat = memoryStore.getChat(jid);
+        return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
+      },
+      contactName: (jid) => memoryStore.getChat(jid)?.name?.trim() || null,
+      onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
+        type: event.type, appointmentId: event.appointment.id,
+        status: event.appointment.status, startMs: event.appointment.startMs,
+        meetingState: event.appointment.meetingState, meetingUrl: event.appointment.meetingUrl,
+      }),
     })
     : undefined;
+  // #461: hold expiry, waitlist promotion, no-show marking and calendar
+  // write-back retries run on a 60s tick instead of lazy on-access expiry.
+  let agendaTickTimer: ReturnType<typeof setInterval> | undefined;
+  if (ownerAgenda && options.autoConnect) {
+    agendaTickTimer = setInterval(() => {
+      void ownerAgenda.tick().catch((error) => {
+        logEvent('warn', 'agenda_tick_failed', { error: describeError(error) });
+      });
+    }, 60_000);
+    agendaTickTimer.unref();
+  }
+
+  agendaForTemplateVerify.current = ownerAgenda;
 
   const proactiveCoordinator = new ProactiveCoordinator({
     brandId: learningBrandId,
@@ -3083,7 +3271,11 @@ export async function createFableWhatsAppAgent(options: {
     proposals: capabilities.proposals,
     salesPipeline: capabilities.salesPipeline,
     ordersStore: capabilities.salesOrders,
+    agendaReservations: ownerAgenda,
     followups: capabilities.followups,
+    // #461 unification: with the agenda live, its ledger owns WhatsApp
+    // reservation reminders; the proactive sweep stands down for them.
+    agendaOwnsWhatsAppReminders: ownerAgenda !== undefined,
     worldModel: jepaWorldModel,
     publishSse: (event, data) => sse.broadcast(event, data),
   });
@@ -3356,6 +3548,7 @@ export async function createFableWhatsAppAgent(options: {
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();
+    if (agendaTickTimer) clearInterval(agendaTickTimer);
     proactiveAbort?.abort();
     // WA-008: drain and retry outstanding learning-state writes before closing stores.
     await dualMemoryManager.flushPendingWrites();
@@ -3398,6 +3591,7 @@ export async function createFableWhatsAppAgent(options: {
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();
+    if (agendaTickTimer) clearInterval(agendaTickTimer);
     proactiveAbort?.abort();
   });
   const unregBurst = defaultLifecycle.register('burst_queue', 'drain_queues', async () => {

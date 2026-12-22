@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 34;
+const VERSION = 35;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -46,6 +46,7 @@ const LABEL_LINKS_SQL = readFileSync(new URL('./migrations/028_label_links.sql',
 const CHATWOOT_BRIDGE_SQL = readFileSync(new URL('./migrations/029_chatwoot_bridge.sql', import.meta.url), 'utf8');
 const CHATWOOT_DEPTH_SQL = readFileSync(new URL('./migrations/030_chatwoot_depth.sql', import.meta.url), 'utf8');
 const CHATWOOT_FINAL_SQL = readFileSync(new URL('./migrations/031_chatwoot_final.sql', import.meta.url), 'utf8');
+const AGENDA_SQL = readFileSync(new URL('./migrations/035_agenda.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -97,6 +98,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(SHAREABLE_SOURCES_SQL),
     ...getMigrationStatements(LIVE_LOCATION_SQL),
     ...getMigrationStatements(LIVE_SHARE_SESSIONS_SQL),
+    ...getMigrationStatements(AGENDA_SQL),
   ];
 }
 
@@ -322,6 +324,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(34)) {
       for (const stmt of getMigrationStatements(LIVE_SHARE_SESSIONS_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [34, Date.now()]);
+      applied = true;
+    }
+    // Version 35 adds the appointment agenda tables (issue #461).
+    if (!versions.includes(35)) {
+      for (const stmt of getMigrationStatements(AGENDA_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [35, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

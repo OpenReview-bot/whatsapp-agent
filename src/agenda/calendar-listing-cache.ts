@@ -1,4 +1,5 @@
 import { isSyncStale, validateCalendarRange, type CalendarBusyResult, type CalendarProvider } from './calendar-sync';
+import { personFilterFingerprint, PERSON_FILTER_OFF, type PersonFilter } from './person-filter';
 
 interface Range {
   fromMs: number;
@@ -44,10 +45,12 @@ export class CalendarListingCache {
     for (const pending of this.active.values()) pending.cancel(new Error('Calendar availability invalidated'));
   }
 
-  async read(input: Range): Promise<CalendarBusyResult> {
+  async read(input: Range, personFilter: PersonFilter = PERSON_FILTER_OFF): Promise<CalendarBusyResult> {
     const range = Object.freeze({ fromMs: input.fromMs, toMs: input.toMs });
     validateCalendarRange(range);
-    const key = `${range.fromMs}:${range.toMs}`;
+    // The effective person filter is part of the key: two schedules sharing
+    // one provider under different filters never share a cached listing.
+    const key = `${range.fromMs}:${range.toMs}:${personFilterFingerprint(personFilter)}`;
     const prior = this.saved.get(key);
     if (prior && !isSyncStale(prior.syncedAtMs, this.now(), this.freshForMs)) return copy(prior);
     this.saved.delete(key);
@@ -65,7 +68,7 @@ export class CalendarListingCache {
     this.active.set(key, { result: response.promise, cancel });
     const readProvider = async () => {
       try {
-        const found = await this.provider.fetchBusy(range, controller.signal);
+        const found = await this.provider.fetchBusy(range, controller.signal, { personFilter });
         if (controller.signal.aborted) return;
         if (isSyncStale(found.syncedAtMs, this.now(), this.freshForMs) || found.busy.length > MAX_INTERVALS ||
             found.busy.some(({ startMs, endMs }) =>

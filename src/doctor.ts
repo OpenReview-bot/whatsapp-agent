@@ -38,6 +38,23 @@ export interface DoctorProbes {
   verifyModelKey?: () => Promise<boolean>;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  /** #461: per-binding calendar credential health (static env presence or OAuth refresh exchange); never carries token material. */
+  checkCalendarBindings?: () => Promise<Array<{
+    providerId: string; kind: string; mode: string; state: string; detail: string;
+  }>>;
+  /** #461: reminder channel readiness (env-name resolution + enabled services); never carries secret values. */
+  checkReminderChannels?: () => Promise<{
+    emailConfigured: boolean; smsConfigured: boolean; servicesEnabled: number;
+    whatsappConfigured?: boolean;
+    smsInboundConfigured?: boolean; emailUnsubscribeConfigured?: boolean;
+    /** #461 remainder: out-of-window template readiness on the Meta transport. */
+    whatsappTemplateConfigured?: boolean; whatsappTemplateSendable?: boolean;
+  } | null>;
+  /** #461 remainder: booking payment slot readiness (env-name resolution); never carries secret values. */
+  checkBookingPayments?: () => Promise<{
+    configured: boolean; checkoutResolvable: boolean; webhookConfigured: boolean;
+    servicesWithTerms: number; refundsPending: number; balancesOverdue?: number;
+  } | null>;
   /** #452: local database and per-table sizes for the retention size warning. */
   storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
@@ -542,6 +559,62 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'mcp-external', section: 'live', level: 'warn', label: 'External MCP check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    if (probes.checkCalendarBindings) {
+      try {
+        for (const binding of await probes.checkCalendarBindings()) {
+          const id = `calendar-${binding.providerId}`;
+          if (binding.state === 'ok') {
+            add({ id, section: 'live', level: 'pass', label: `Calendar binding '${binding.providerId}' (${binding.kind}, ${binding.mode}) healthy` });
+          } else if (binding.state === 'revoked') {
+            add({ id, section: 'live', level: 'fail', label: `Calendar binding '${binding.providerId}' OAuth grant revoked — bookings fail closed`, detail: printable(binding.detail) });
+          } else {
+            add({ id, section: 'live', level: 'warn', label: `Calendar binding '${binding.providerId}' credential ${binding.state} — bookings fail closed until fixed`, detail: printable(binding.detail) });
+          }
+        }
+      } catch (err) {
+        add({ id: 'calendar-bindings', section: 'live', level: 'warn', label: 'Calendar binding check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    if (probes.checkReminderChannels) {
+      try {
+        const reminders = await probes.checkReminderChannels();
+        if (reminders && reminders.servicesEnabled > 0) {
+          if (reminders.emailConfigured || reminders.smsConfigured || reminders.whatsappConfigured) {
+            add({ id: 'reminder-channels', section: 'live', level: 'pass', label: `Reminder channels ready (WhatsApp ${reminders.whatsappConfigured ? 'on' : 'off'}, email ${reminders.emailConfigured ? 'configured' : 'off'}, SMS ${reminders.smsConfigured ? 'configured' : 'off'}, opt-out ingestion SMS ${reminders.smsInboundConfigured ? 'on' : 'off'} / email ${reminders.emailUnsubscribeConfigured ? 'on' : 'off'}, out-of-window template ${reminders.whatsappTemplateSendable ? 'approved' : reminders.whatsappTemplateConfigured ? 'configured but not approved' : 'not configured'}, ${reminders.servicesEnabled} service(s) enabled)` });
+            if (reminders.whatsappTemplateConfigured && !reminders.whatsappTemplateSendable) {
+              add({ id: 'reminder-template', section: 'live', level: 'warn', label: 'WhatsApp reminder template is configured but not currently approved — out-of-window reminders will hold', detail: 'Sync Meta templates and confirm the reminder template is approved' });
+            }
+          } else {
+            add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channels enabled on a service but no transport resolves — deliveries will record unconfigured', detail: 'Set the env vars named in the reminder transport config' });
+          }
+        }
+      } catch (err) {
+        add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channel check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    if (probes.checkBookingPayments) {
+      try {
+        const payments = await probes.checkBookingPayments();
+        if (payments && (payments.configured || payments.servicesWithTerms > 0)) {
+          if (payments.checkoutResolvable && payments.webhookConfigured) {
+            add({ id: 'booking-payments', section: 'live', level: 'pass', label: `Booking payments ready (hosted checkout + signed webhook resolve, ${payments.servicesWithTerms} priced service(s)${payments.refundsPending > 0 ? `, ${payments.refundsPending} refund(s) pending owner completion` : ''})` });
+          } else {
+            add({ id: 'booking-payments', section: 'live', level: 'warn', label: 'Booking payments priced or configured but the slot does not resolve — priced holds will wait payment_pending with no checkout link', detail: 'Set the env vars named in the payment slot config (checkout endpoint, API secret, webhook secret)' });
+          }
+          if (payments.refundsPending > 0) {
+            add({ id: 'booking-refunds', section: 'live', level: 'warn', label: `${payments.refundsPending} booking refund(s) pending — complete the refund at the provider, then mark it done`, detail: 'Refunds are honest-manual: the slot records refund_pending (or partially_refunded with the remainder due) until the owner completes it' });
+          }
+          if ((payments.balancesOverdue ?? 0) > 0) {
+            add({ id: 'booking-balances', section: 'live', level: 'warn', label: `${payments.balancesOverdue} deposit balance(s) overdue — bookings stay confirmed; collect the balance or cancel manually`, detail: 'An overdue balance never auto-cancels a paid booking; the balance link rides the appointment reminders' });
+          }
+        }
+      } catch (err) {
+        add({ id: 'booking-payments', section: 'live', level: 'warn', label: 'Booking payment check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
   }

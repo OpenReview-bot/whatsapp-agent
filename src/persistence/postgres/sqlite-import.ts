@@ -215,8 +215,67 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'live_share_sessions',
     ['id','chat_id','anchor_message_id','state','caption','duration_seconds','started_at','expires_at','ended_at','end_reason',
       'last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude',
-      'last_sent_at','last_update_at','source_kind','source_id','created_at','updated_at'], ['id'])
+      'last_sent_at','last_update_at','source_kind','source_id','created_at','updated_at'], ['id']),
+  // #461: the appointment agenda migrates with the main store so bookings,
+  // waitlist offers, and calendar mirror state survive the cutover. The
+  // blocked_* columns are generated on both sides and never copied.
+  table('main', 'agenda_owner_schedules',
+    ['brand_id','service_id','provider_id','config'], ['brand_id','service_id','provider_id']),
+  table('main', 'agenda_reservations',
+    ['brand_id','id','provider_id','service_id','contact_id','start_ms','end_ms','before_min','after_min',
+      'expires_ms','status','sync_state','external_event_id','sync_attempts','outcome_at_ms',
+      'meeting_state','meeting_url'],
+    ['brand_id','id']),
+  table('main', 'agenda_calendar_bindings',
+    ['brand_id','provider_id','kind','calendar_id','token_env','write_enabled',
+      'meeting_enabled','refresh_token_env','client_id_env','client_secret_env','microsoft_tenant','person_filter','updated_at_ms'],
+    ['brand_id','provider_id']),
+  table('main', 'agenda_waitlist',
+    ['brand_id','id','service_id','provider_id','contact_id','earliest_ms','latest_ms','urgency','status',
+      'offer_appointment_id','offer_expires_ms','offers_missed','created_at_ms','updated_at_ms'],
+    ['brand_id','id']),
+  // #461 remainder: reminder channel config (env names only), per-contact
+  // addresses, opt-out suppressions, and the delivery audit ledger.
+  table('main', 'agenda_reminder_transports',
+    ['brand_id','config','updated_at_ms'], ['brand_id']),
+  table('main', 'agenda_reminder_contacts',
+    ['brand_id','contact_id','email','sms_phone','locale','updated_at_ms'], ['brand_id','contact_id']),
+  table('main', 'agenda_reminder_suppressions',
+    ['brand_id','channel','address','reason','source','created_at_ms','updated_at_ms'], ['brand_id','channel','address']),
+  table('main', 'agenda_reminder_deliveries',
+    ['brand_id','id','reservation_id','contact_id','channel','lead_min','start_ms','address',
+      'state','attempts','next_attempt_ms','last_error','send_intent_id','send_revision',
+      'kind','send_route','created_at_ms','updated_at_ms'],
+    ['brand_id','id']),
+  // #461 remainder: inbound opt-out audit events (STOP/START/unsubscribe).
+  table('main', 'agenda_reminder_optout_events',
+    ['brand_id','id','channel','address','action','source','keyword','provider_message_id','created_at_ms'],
+    ['brand_id','id']),
+  // #461 remainder: booking payment slot (env-name config, payment rows
+  // with hosted checkout links, webhook replay ledger).
+  table('main', 'agenda_payment_config',
+    ['brand_id','config','updated_at_ms'], ['brand_id']),
+  table('main', 'agenda_payments',
+    ['brand_id','id','reservation_id','contact_id','service_id','provider_id','amount_minor','currency',
+      'state','checkout_url','provider_ref','attempts','last_error','paid_at_ms','deposit_minor','balance_minor',
+      'deposit_paid_at_ms','balance_checkout_url','balance_provider_ref','balance_attempts','balance_last_error',
+      'balance_due_at_ms','refunded_minor','created_at_ms','updated_at_ms'],
+    ['brand_id','id']),
+  table('main', 'agenda_payment_events',
+    ['brand_id','event_id','reservation_id','outcome','received_at_ms'], ['brand_id','event_id'])
 ];
+
+const AGENDA_TABLES = new Set([
+  'agenda_owner_schedules', 'agenda_reservations', 'agenda_calendar_bindings', 'agenda_waitlist',
+]);
+const REMINDER_TABLES = new Set([
+  'agenda_reminder_transports', 'agenda_reminder_contacts',
+  'agenda_reminder_suppressions', 'agenda_reminder_deliveries',
+  'agenda_reminder_optout_events',
+]);
+const PAYMENT_TABLES = new Set([
+  'agenda_payment_config', 'agenda_payments', 'agenda_payment_events',
+]);
 
 export interface ImportManifest {
   dataDir: string;
@@ -395,9 +454,22 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if ((spec.table === 'chatwoot_media_stage' || spec.table === 'chatwoot_sync_audit') && existing.size === 0 && isPreChatwootDepthSource(db)) return;
   if (spec.table === 'chatwoot_live_sessions' && existing.size === 0 && isPreChatwootLiveSource(db)) return;
   if (spec.table === 'live_share_sessions' && existing.size === 0 && isPreLiveShareSource(db)) return;
+  if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
+  if (REMINDER_TABLES.has(spec.table) && existing.size === 0 && isPreReminderSource(db)) return;
+  if (spec.table === 'agenda_reminder_optout_events' && existing.size === 0 && isPreOptoutSource(db)) return;
+  if (PAYMENT_TABLES.has(spec.table) && existing.size === 0 && isPrePaymentSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
-    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : CHATWOOT_DEPTH_DEFAULTS[spec.table]?.[col];
+    // Pre-v4 reminder sources have no kind column: every legacy row is a
+    // reminder (test rows arrive with v4), so default instead of NULL.
+    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col]
+      : CHATWOOT_DEPTH_DEFAULTS[spec.table]?.[col] !== undefined ? CHATWOOT_DEPTH_DEFAULTS[spec.table]?.[col]
+      : spec.table === 'agenda_reminder_deliveries' && col === 'kind' ? "'reminder'"
+      // Pre-deposit payment sources lack the split columns: full-amount
+      // rows carry zero balance/attempts/refunded, never NULL.
+      : spec.table === 'agenda_payments' &&
+        (col === 'balance_minor' || col === 'balance_attempts' || col === 'refunded_minor') ? '0'
+      : undefined;
     return `${fallback ?? 'NULL'} AS ${quoted(col)}`;
   }).join(', ');
   const keys = spec.primaryKey.map(quoted).join(', ');
@@ -642,6 +714,42 @@ function isPreLiveShareSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 24;
 }
+function isPreAgendaSource(db: Database): boolean {
+  // The agenda tables exist only after the owner agenda first ran; a source
+  // with no agenda.* schema version record predates it, while a recorded
+  // version without its table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store LIKE 'agenda.%'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+function isPreOptoutSource(db: Database): boolean {
+  // Opt-out events arrive with agenda.reminders v2; a source recorded at
+  // v1 (or with no reminder store at all) predates the table, while a v2
+  // record without it is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations WHERE store = 'agenda.reminders'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) < 2;
+}
+function isPrePaymentSource(db: Database): boolean {
+  // Payment tables arrive with the agenda.payments store; a source whose
+  // agenda ran before that store existed has no version record for it,
+  // while a recorded version without its tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.payments'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+function isPreReminderSource(db: Database): boolean {
+  // Reminder tables arrive with the agenda.reminders store; a source whose
+  // agenda ran before that store existed has no version record for it,
+  // while a recorded version without its tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.reminders'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -683,6 +791,10 @@ function assertSourceTables(db: Database, filename: string): void {
     if ((expected === 'chatwoot_media_stage' || expected === 'chatwoot_sync_audit') && !found.has(expected) && isPreChatwootDepthSource(db)) continue;
     if (expected === 'chatwoot_live_sessions' && !found.has(expected) && isPreChatwootLiveSource(db)) continue;
     if (expected === 'live_share_sessions' && !found.has(expected) && isPreLiveShareSource(db)) continue;
+    if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
+    if (REMINDER_TABLES.has(expected) && !found.has(expected) && isPreReminderSource(db)) continue;
+    if (expected === 'agenda_reminder_optout_events' && !found.has(expected) && isPreOptoutSource(db)) continue;
+    if (PAYMENT_TABLES.has(expected) && !found.has(expected) && isPrePaymentSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

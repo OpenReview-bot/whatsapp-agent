@@ -164,6 +164,12 @@ export interface SendIntentInput {
    * gate derives the class from the intent shape.
    */
   sendClass?: 'reply' | 'initiated';
+  /**
+   * #461: owner-configured transactional text (agenda reminders). The
+   * customer booked and the owner enabled the channel, so the per-chat
+   * autopilot-mode gate for conversational replies does not apply.
+   */
+  transactional?: boolean;
   simulatedDelayMs?: number;
   /**
    * #508: durable earliest dispatch instant (the reply-delay deadline minus
@@ -389,6 +395,7 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
   if (input.sendClass) parts.push(input.sendClass);
+  if (input.transactional) parts.push('transactional');
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -556,7 +563,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll, imageBase64, location, contact, live } = data;
+    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll, imageBase64, location, contact, live, transactional } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -639,6 +646,7 @@ export class SendLedger {
         (pacing !== undefined && (sourceKind !== 'autopilot' || !isPacingRecord(pacing))) ||
         (afterIntentId !== undefined && (sourceKind !== 'autopilot' ||
           typeof afterIntentId !== 'string' || afterIntentId.length === 0 || afterIntentId.length > 120)) ||
+        (transactional !== undefined && (transactional !== true || sourceKind !== 'autopilot' || actionKind !== 'text')) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
@@ -676,6 +684,7 @@ export class SendLedger {
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isPacingRecord(pacing) ? { pacing } : {}),
       ...(typeof afterIntentId === 'string' ? { afterIntentId } : {}),
+      ...(transactional === true ? { transactional } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       ...(typeof promptHash === 'string' ? { promptHash } : {}),
       ...(Array.isArray(promptVersionIds) ? { promptVersionIds: promptVersionIds.filter((id): id is string => typeof id === 'string') } : {}),
@@ -993,6 +1002,9 @@ export class SendLedger {
     if (input.sendClass !== undefined && input.sendClass !== 'reply' && input.sendClass !== 'initiated') {
       throw new Error('Invalid outbound send class');
     }
+    if (input.transactional && (input.sourceKind !== 'autopilot' || input.actionKind !== 'text')) {
+      throw new Error('Transactional marker requires an autopilot text intent');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -1012,6 +1024,7 @@ export class SendLedger {
         answeredIngress: input.answeredIngress,
         ...(input.pacing ? { pacing: input.pacing } : {}),
         ...(input.afterIntentId ? { afterIntentId: input.afterIntentId } : {}),
+        ...(input.transactional ? { transactional: true } : {}),
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.actionKind === 'status' ? { status: input.status } : {}),

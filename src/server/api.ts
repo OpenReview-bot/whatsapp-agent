@@ -4514,6 +4514,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     jepaWorldModel: deps.jepaWorldModel,
     broadcastOrchestrator: deps.broadcastOrchestrator,
     statusService: deps.statusService,
+    ownerAgenda: deps.ownerAgenda,
     ceoSettings: deps.ceoSettings,
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,

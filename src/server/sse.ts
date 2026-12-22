@@ -34,6 +34,7 @@ export type SSEEventType =
   | 'security_alert'
   | 'transport_alert'
   | 'proactive_updated'
+  | 'agenda_updated'
   | 'transport_alert_resolved'
   // #453: CRM webhook operator alerts reach the owner live, mirroring
   // transport_alert; internal cockpit events, never webhook payloads.

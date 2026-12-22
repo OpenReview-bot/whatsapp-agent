@@ -664,8 +664,9 @@ export class MemoryStore {
     return this.sqlite;
   }
 
-  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean) {
-    return this.sqlite.createOwnerAgenda(brand, isKnownContact);
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean,
+    deps?: Parameters<SqliteStore['createOwnerAgenda']>[2]) {
+    return this.sqlite.createOwnerAgenda(brand, isKnownContact, deps);
   }
 
   getSendLedger() {

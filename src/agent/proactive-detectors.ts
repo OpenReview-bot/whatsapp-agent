@@ -33,6 +33,7 @@ export interface DetectionInputs {
   proposals?: SalesProposal[];
   deals?: SalesDealState[];
   reservations?: AgendaReservation[];
+  noShows?: AgendaReservation[];
   orders?: SalesOrder[];
   commitments?: CommitmentRecord[];
   chatsById?: Map<string, ChatSummary>;
@@ -109,6 +110,7 @@ export function detectProactiveOpportunities(input: DetectionInputs): Opportunit
     proposals = [],
     deals = [],
     reservations = [],
+    noShows = [],
     orders = [],
     commitments = [],
     chatsById = new Map<string, ChatSummary>(),
@@ -215,13 +217,44 @@ export function detectProactiveOpportunities(input: DetectionInputs): Opportunit
       sourceRef: `res:${r.id}`,
       title: ar ? `تذكير بموعد قريب (خلال ${hoursAway} س)` : `Upcoming reservation reminder (${hoursAway}h)`,
       reason: `Confirmed reservation starts in ${hoursAway}h`,
-      suggestedMessage: ar
+      suggestedMessage: (ar
         ? `تذكير لطيف بموعدك المؤكد معنا خلال ${hoursAway} ساعة. لو حابب تأكد أو تعدل الموعد بلغنا.`
-        : `Friendly reminder about your confirmed appointment in ${hoursAway} hours. Let us know if you need any changes.`,
+        : `Friendly reminder about your confirmed appointment in ${hoursAway} hours. Let us know if you need any changes.`)
+        + (r.meetingState === 'created' && r.meetingUrl
+          ? (ar ? `\nرابط الاجتماع: ${r.meetingUrl}` : `\nJoin link: ${r.meetingUrl}`)
+          : ''),
       estimatedValue: 150,
       priorityScore: 92,
       dueAt: now,
       expiresAt: r.startMs,
+    });
+  }
+
+  // 4b. No-show reactivation (#461): a missed appointment is an at-risk signal
+  // with a concrete, low-pressure next step — offer a new slot.
+  for (const r of noShows) {
+    if (r.status !== 'no_show') continue;
+    const chatId = r.contactId;
+    if (!isDirectCustomerChat(chatId, isExcludedChat)) continue;
+    const sinceOutcome = now - (r.outcomeAtMs ?? r.endMs);
+    if (sinceOutcome < 0 || sinceOutcome > 7 * DAY_MS) continue;
+
+    const chat = chatsById.get(chatId);
+    const ar = isArabicChat(chat);
+    candidates.push({
+      kind: 'reservation_no_show',
+      chatId,
+      contactId: chatId,
+      sourceRef: `noshow:${r.id}`,
+      title: ar ? 'إعادة جدولة بعد عدم الحضور' : 'Rebook after a missed appointment',
+      reason: `Confirmed reservation ended as no_show ${Math.round(sinceOutcome / HOUR_MS)}h ago`,
+      suggestedMessage: ar
+        ? 'أهلاً بك، لاحظنا إن موعدك فاتنا النهارده. لو حابب نعيد جدولة الموعد في وقت يناسبك، بلغنا واحنا نرتب لك أقرب وقت متاح.'
+        : 'Hi there, we missed you at your appointment today. If you would like to rebook, let us know and we will arrange the nearest available slot.',
+      estimatedValue: 150,
+      priorityScore: 88,
+      dueAt: now,
+      expiresAt: now + 7 * DAY_MS,
     });
   }
 

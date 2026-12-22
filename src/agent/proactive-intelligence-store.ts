@@ -41,6 +41,7 @@ export const OPPORTUNITY_KINDS = [
   'stalled_stage',
   'ghosting_risk',
   'reservation_upcoming',
+  'reservation_no_show',
   'post_purchase',
   'commitment_due',
 ] as const;

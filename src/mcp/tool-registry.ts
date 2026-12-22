@@ -27,6 +27,7 @@ import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { GroupAdminService } from '../agent/group-admin-service';
 import type { LabelSyncService } from '../crm/label-sync-service';
+import type { OwnerAgenda } from '../agenda/owner-agenda';
 import type { McpClientManager } from './client-manager';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { isRecord } from './records';
@@ -65,6 +66,7 @@ export interface McpToolContext {
   /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
   groupAdmin?: GroupAdminService;
   statusService?: StatusService;
+  ownerAgenda?: OwnerAgenda;
   ceoSettings?: CeoExecutiveSettingsStore;
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;
