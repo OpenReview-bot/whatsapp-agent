@@ -3,7 +3,17 @@ import { runMigrations } from '../persistence/sqlite/migrations';
 import { isRecord } from '../domain/sqlite-values';
 import type { UnpricedUsagePolicy } from './usage-ledger';
 
-export type BudgetScopeType = 'workspace' | 'account' | 'channel';
+export type BudgetScopeType = 'workspace' | 'account' | 'channel' | 'agent';
+
+/**
+ * #215: the agents that spend model calls and can carry their own budget. Each one records its
+ * usage under this id, so a per-agent policy counts only that agent's spend.
+ */
+export const BUDGET_AGENT_IDS = ['moderator', 'capabilities', 'reflection', 'flywheel_judge', 'team', 'broadcast'] as const;
+export type BudgetAgentId = typeof BUDGET_AGENT_IDS[number];
+export function isBudgetAgentId(value: unknown): value is BudgetAgentId {
+  return typeof value === 'string' && (BUDGET_AGENT_IDS as readonly string[]).includes(value);
+}
 export type BudgetWindowKind = 'daily' | 'monthly';
 export type BudgetThresholdType = 'warn' | 'hard_stop' | 'unpriced_model';
 export type BudgetIncidentStatus = 'open' | 'acknowledged' | 'resolved';
@@ -58,7 +68,7 @@ export function budgetWindowStart(windowKind: BudgetWindowKind, now: number): nu
     : Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1);
 }
 
-const isScopeType = (value: unknown): value is BudgetScopeType => value === 'workspace' || value === 'account' || value === 'channel';
+const isScopeType = (value: unknown): value is BudgetScopeType => value === 'workspace' || value === 'account' || value === 'channel' || value === 'agent';
 const isWindowKind = (value: unknown): value is BudgetWindowKind => value === 'daily' || value === 'monthly';
 const isThreshold = (value: unknown): value is BudgetThresholdType => value === 'warn' || value === 'hard_stop' || value === 'unpriced_model';
 const isStatus = (value: unknown): value is BudgetIncidentStatus => value === 'open' || value === 'acknowledged' || value === 'resolved';
@@ -316,8 +326,9 @@ export class BudgetPolicyStore {
   }
 
   /**
-   * #215: admission against every policy that applies to one turn: the workspace policy and the
-   * account policy for its account, each in both daily and monthly windows, each checked against
+   * #215: admission against every policy that applies to one turn: the workspace policy, the
+   * account policy for its account and the agent policy for the spending agent, each in both daily
+   * and monthly windows, each checked against
    * spend inside its own window. All succeed or none hold a reservation: when a later policy denies,
    * the reservations already taken are released. No applicable policy means allowed.
    */
@@ -325,7 +336,10 @@ export class BudgetPolicyStore {
     input: {
       workspaceId?: string;
       accountId: string;
-      spendSince: (windowStart: number) => number;
+      /** The agent spending; its own `agent` policy applies too. */
+      agentId?: string;
+      /** Recorded spend since the window start; an `agent` scope asks for that agent's spend only. */
+      spendSince: (windowStart: number, scope: { scopeType: BudgetScopeType; scopeId: string }) => number;
       estimatedCostMicroUsd: number;
       isModelPriced: boolean;
     },
@@ -335,6 +349,7 @@ export class BudgetPolicyStore {
     const scopes: Array<{ scopeType: BudgetScopeType; scopeId: string }> = [
       { scopeType: 'workspace', scopeId: workspaceId },
       { scopeType: 'account', scopeId: input.accountId },
+      ...(input.agentId ? [{ scopeType: 'agent' as const, scopeId: input.agentId }] : []),
     ];
     const reservationIds: string[] = [];
     let warnIncident: BudgetIncident | undefined;
@@ -343,7 +358,7 @@ export class BudgetPolicyStore {
         if (!this.policies.has(this.policyKey(workspaceId, scope.scopeType, scope.scopeId, windowKind))) continue;
         const outcome = this.reserve({
           workspaceId, ...scope, windowKind,
-          observedSpendMicroUsd: input.spendSince(budgetWindowStart(windowKind, now)),
+          observedSpendMicroUsd: input.spendSince(budgetWindowStart(windowKind, now), scope),
           estimatedCostMicroUsd: input.estimatedCostMicroUsd,
           isModelPriced: input.isModelPriced,
         }, now);

@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono';
 import type { AutonomousRunBrake } from '../agent/run-brake';
+import { BUDGET_AGENT_IDS, isBudgetAgentId } from '../ai/budget-policy-store';
 import type {
   BudgetPolicyStore,
   BudgetScopeType,
@@ -29,7 +30,7 @@ export interface ControlPlaneRouteDeps {
   isOwnerSession?: (c: Context) => boolean;
 }
 
-const VALID_SCOPE_TYPES = new Set<string>(['workspace', 'account', 'channel']);
+const VALID_SCOPE_TYPES = new Set<string>(['workspace', 'account', 'channel', 'agent']);
 const VALID_WINDOW_KINDS = new Set<string>(['daily', 'monthly']);
 const VALID_UNPRICED_POLICIES = new Set<string>(['warn', 'block']);
 const VALID_QUEUE_KEYS = new Set<string>(['replies', 'spend', 'rules', 'safety', 'tools']);
@@ -118,6 +119,10 @@ export function registerControlPlaneRoutes(app: Hono, deps: ControlPlaneRouteDep
     const limitMicroUsd = typeof body.limitMicroUsd === 'number' ? body.limitMicroUsd : NaN;
     if (!scopeId || !Number.isFinite(limitMicroUsd) || limitMicroUsd < 0) {
       return c.json({ error: 'Invalid scopeId or limitMicroUsd' }, 400);
+    }
+    // #215: an agent budget only means something for an agent that records its own usage.
+    if (body.scopeType === 'agent' && !isBudgetAgentId(scopeId)) {
+      return c.json({ error: `Unknown agent; one of ${BUDGET_AGENT_IDS.join(', ')}` }, 400);
     }
     const policy = deps.budgetPolicies.upsertPolicy({
       workspaceId: deps.budgetWorkspaceId ?? 'default',

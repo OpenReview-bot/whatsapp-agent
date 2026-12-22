@@ -1456,7 +1456,10 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         {
           workspaceId,
           accountId: workspaceId,
-          spendSince: (since) => this.usageLedger?.getAccountSpendMicroUsd(workspaceId, { billedOnly: true, since }) ?? 0,
+          agentId: 'moderator',
+          spendSince: (since, scope) => this.usageLedger?.getAccountSpendMicroUsd(workspaceId, {
+            billedOnly: true, since, ...(scope.scopeType === 'agent' ? { agentId: scope.scopeId } : {}),
+          }) ?? 0,
           estimatedCostMicroUsd: 0,
           isModelPriced,
         },
@@ -1489,6 +1492,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       if (!turnPrompt || options.dryRun) return;
       this.usageLedger?.record({
         accountId: this.brandId ?? 'default',
+        agentId: 'moderator',
         provider: this.provider.id,
         model: turnActiveModel,
         promptTokens: turnUsage.promptTokens,

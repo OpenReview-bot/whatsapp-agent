@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import { isRecord } from '../domain/sqlite-values';
 
 const MAX_USAGE_RECORDS = 10_000;
@@ -32,6 +32,8 @@ export type TokenUsageStatus = 'reported' | 'partial' | 'unknown';
 export interface AiUsageRecord {
   id: string;
   accountId: string;
+  /** #215: the agent that spent this call (moderator, team, broadcast, ...); absent on older records. */
+  agentId?: string;
   provider: string;
   model: string;
   billingType: BillingType;
@@ -124,7 +126,7 @@ function usageFromRow(row: unknown): AiUsageRecord | undefined {
   const { id, account_id: accountId, provider, model, billing_type: billingType, prompt_tokens: promptTokens,
     completion_tokens: completionTokens, token_usage: tokenUsage, cost_micro_usd: cost, accounting_status: accountingStatus,
     accounting_attempts: attempts, accounting_last_error: lastError, execution_delivery_id: deliveryId, created_at: createdAt,
-    prompt_hash: promptHash, prompt_version_ids: versionIds } = row;
+    prompt_hash: promptHash, prompt_version_ids: versionIds, agent_id: agentId } = row;
   if (typeof id !== 'string' || typeof accountId !== 'string' || typeof provider !== 'string' || typeof model !== 'string' ||
       !isBillingType(billingType) || !isTokenUsage(tokenUsage) || typeof cost !== 'number' || !isAccountingStatus(accountingStatus) ||
       typeof attempts !== 'number' || typeof createdAt !== 'number') return undefined;
@@ -138,6 +140,7 @@ function usageFromRow(row: unknown): AiUsageRecord | undefined {
     promptTokens: typeof promptTokens === 'number' ? promptTokens : null,
     completionTokens: typeof completionTokens === 'number' ? completionTokens : null,
     tokenUsage, costMicroUsd: cost, accountingStatus, accountingAttempts: attempts, createdAt,
+    ...(typeof agentId === 'string' ? { agentId } : {}),
     ...(typeof lastError === 'string' ? { accountingLastError: lastError } : {}),
     ...(typeof deliveryId === 'string' ? { executionDeliveryId: deliveryId } : {}),
     ...(typeof promptHash === 'string' ? { promptHash } : {}),
@@ -185,6 +188,10 @@ export class AiUsageLedger {
         db.run('CREATE INDEX IF NOT EXISTS idx_ai_usage_account_time ON ai_usage_records(account_id, created_at)');
         db.run('CREATE INDEX IF NOT EXISTS idx_ai_usage_accounting ON ai_usage_records(accounting_status)');
       } },
+      { version: 2, name: 'agent_id', up: () => {
+        addColumnIfMissing(db, 'ai_usage_records', 'agent_id', 'agent_id TEXT');
+        db.run('CREATE INDEX IF NOT EXISTS idx_ai_usage_agent_time ON ai_usage_records(account_id, agent_id, created_at)');
+      } },
     ]);
   }
 
@@ -202,11 +209,11 @@ export class AiUsageLedger {
   private persist(rec: AiUsageRecord): void {
     this.db?.query(`
       INSERT INTO ai_usage_records (id, account_id, provider, model, billing_type, prompt_tokens, completion_tokens, token_usage,
-        cost_micro_usd, accounting_status, accounting_attempts, accounting_last_error, execution_delivery_id, created_at, prompt_hash, prompt_version_ids)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cost_micro_usd, accounting_status, accounting_attempts, accounting_last_error, execution_delivery_id, created_at, prompt_hash, prompt_version_ids, agent_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(rec.id, rec.accountId, rec.provider, rec.model, rec.billingType, rec.promptTokens, rec.completionTokens, rec.tokenUsage,
       rec.costMicroUsd, rec.accountingStatus, rec.accountingAttempts, rec.accountingLastError ?? null, rec.executionDeliveryId ?? null,
-      rec.createdAt, rec.promptHash ?? null, rec.promptVersionIds ? JSON.stringify(rec.promptVersionIds) : null);
+      rec.createdAt, rec.promptHash ?? null, rec.promptVersionIds ? JSON.stringify(rec.promptVersionIds) : null, rec.agentId ?? null);
   }
 
   isModelPriced(model: string): boolean {
@@ -225,6 +232,7 @@ export class AiUsageLedger {
   record(
     input: {
       accountId: string;
+      agentId?: string;
       provider: string;
       model: string;
       /** Provider-reported counts; null (or an invalid number) records an honest unknown. */
@@ -266,6 +274,7 @@ export class AiUsageLedger {
     const rec: AiUsageRecord = {
       id: `use_${crypto.randomUUID()}`,
       accountId: input.accountId,
+      ...(input.agentId ? { agentId: input.agentId } : {}),
       provider: input.provider,
       model: input.model,
       billingType,
@@ -324,19 +333,21 @@ export class AiUsageLedger {
   }
 
   /** Recorded spend for one account; `since` limits it to records at or after that time (a budget window). */
-  getAccountSpendMicroUsd(accountId: string, options?: { billedOnly?: boolean; since?: number }): number {
+  getAccountSpendMicroUsd(accountId: string, options?: { billedOnly?: boolean; since?: number; agentId?: string }): number {
     const billedOnly = options?.billedOnly ?? false;
     const since = options?.since ?? 0;
+    const agentId = options?.agentId;
     if (this.db) {
       const row: unknown = this.db.query(`
         SELECT COALESCE(SUM(cost_micro_usd), 0) AS total FROM ai_usage_records
-        WHERE account_id = ? AND created_at >= ? ${billedOnly ? "AND billing_type = 'api'" : ''}
-      `).get(accountId, since);
+        WHERE account_id = ? AND created_at >= ? ${billedOnly ? "AND billing_type = 'api'" : ''} ${agentId ? 'AND agent_id = ?' : ''}
+      `).get(...(agentId ? [accountId, since, agentId] : [accountId, since]));
       return isRecord(row) && typeof row.total === 'number' ? row.total : 0;
     }
     let total = 0;
     for (const r of this.records) {
       if (r.accountId !== accountId || r.createdAt < since) continue;
+      if (agentId && r.agentId !== agentId) continue;
       if (billedOnly && r.billingType !== 'api') continue;
       total += r.costMicroUsd;
     }
