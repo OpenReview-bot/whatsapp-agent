@@ -439,6 +439,8 @@ export interface StoreConnectionDto {
   provider: string;
   enabled: boolean;
   createdAt: number;
+  /** #464: store API credentials are saved (write-only; never returned). */
+  apiCredentialsConfigured?: boolean;
 }
 
 export interface SalesQualificationDto {
@@ -768,6 +770,13 @@ export const salesAgentApi = {
   },
   assignOrder(scope: BrandScope, orderId: string, target: { chatId?: string; phone?: string }) {
     return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/assign'), (v): v is { order: SalesOrderDto } => isRecordObj(v) && isRecordObj(v.order), 'POST', target);
+  },
+  /** #464: write-only store API credentials; the token is never sent back. */
+  saveStoreApiCredentials(scope: BrandScope, provider: string, storeId: string, accessToken: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections/' + encodeURIComponent(provider) + '/api-credentials'), (v): v is { connection: StoreConnectionDto } => isRecordObj(v) && isRecordObj(v.connection), 'PUT', { storeId, accessToken });
+  },
+  clearStoreApiCredentials(scope: BrandScope, provider: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections/' + encodeURIComponent(provider) + '/api-credentials'), (v): v is { connection: StoreConnectionDto } => isRecordObj(v) && isRecordObj(v.connection), 'DELETE');
   },
   deleteStoreConnection(scope: BrandScope, provider: string) {
     return brandRequest(scope, brandPath(scope, '/sales/store/connections/' + encodeURIComponent(provider)), (v): v is { deleted: boolean } => isRecordObj(v) && v.deleted === true, 'DELETE');

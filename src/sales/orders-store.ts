@@ -224,6 +224,12 @@ export class SalesOrdersStore {
           ON store_webhook_events(brand_id, provider, event_type, status, received_at DESC, id DESC)`);
         db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_brand_order_key ON sales_orders(brand_id, provider, order_key)');
       } },
+      // #464: write-only store API credentials beside the webhook secret; the
+      // token is sealed (AES-256-GCM) before it is written.
+      { version: 3, name: 'store-api-credentials', up: (db) => {
+        db.run('ALTER TABLE store_connections ADD COLUMN api_store_id TEXT');
+        db.run('ALTER TABLE store_connections ADD COLUMN api_token_sealed TEXT');
+      } },
     ]);
     const key = this.db.query<{ secret: string }, []>('SELECT secret FROM store_order_privacy_key WHERE singleton = 1').get();
     if (!key) throw new Error('Store order privacy key missing');
@@ -258,13 +264,37 @@ export class SalesOrdersStore {
   }
 
   listStoreConnections(brandId: string): StoreConnection[] {
-    const rows = this.db.query<{ id: string; brand_id: string; provider: string; enabled: number; created_at: number }, [string]>(
-      'SELECT id, brand_id, provider, enabled, created_at FROM store_connections WHERE brand_id=? ORDER BY provider ASC LIMIT 50'
+    const rows = this.db.query<{ id: string; brand_id: string; provider: string; enabled: number; created_at: number; configured: number }, [string]>(
+      `SELECT id, brand_id, provider, enabled, created_at,
+         (api_store_id IS NOT NULL AND api_token_sealed IS NOT NULL) AS configured
+       FROM store_connections WHERE brand_id=? ORDER BY provider ASC LIMIT 50`
     ).all(brandId);
     return rows.map((row) => ({
       id: row.id, brandId: row.brand_id, provider: row.provider,
       enabled: row.enabled === 1, createdAt: row.created_at,
+      apiCredentialsConfigured: row.configured === 1,
     }));
+  }
+
+  /** #464: stores the API store id and an already-sealed token on an existing connection. */
+  setStoreApiCredentials(brandId: string, provider: string, storeId: string, sealedToken: string): boolean {
+    const res = this.db.query('UPDATE store_connections SET api_store_id=?, api_token_sealed=? WHERE brand_id=? AND provider=?')
+      .run(storeId, sealedToken, brandId.trim(), provider.trim().toLowerCase());
+    return res.changes === 1;
+  }
+
+  clearStoreApiCredentials(brandId: string, provider: string): boolean {
+    const res = this.db.query('UPDATE store_connections SET api_store_id=NULL, api_token_sealed=NULL WHERE brand_id=? AND provider=?')
+      .run(brandId.trim(), provider.trim().toLowerCase());
+    return res.changes === 1;
+  }
+
+  /** Internal: the store id and sealed token. Never serialized to API responses. */
+  getStoreApiCredentials(brandId: string, provider: string): { storeId: string; sealedToken: string } | null {
+    const row = this.db.query<{ api_store_id: string | null; api_token_sealed: string | null }, [string, string]>(
+      'SELECT api_store_id, api_token_sealed FROM store_connections WHERE brand_id=? AND provider=? AND enabled=1 LIMIT 1'
+    ).get(brandId, provider.trim().toLowerCase());
+    return row?.api_store_id && row.api_token_sealed ? { storeId: row.api_store_id, sealedToken: row.api_token_sealed } : null;
   }
 
   deleteStoreConnection(brandId: string, provider: string): boolean {

@@ -192,7 +192,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'sales',
     category: 'store',
-    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts'],
+    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts'],
     scopeKey: 'brand_id throughout orders, catalog, pipeline, and proposals.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete; order confirmation sends must route through the owning account\'s transport (composes with send-ledger).',

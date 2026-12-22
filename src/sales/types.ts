@@ -244,6 +244,8 @@ export interface StoreConnection {
   provider: string;
   enabled: boolean;
   createdAt: number;
+  /** #464: store API credentials are saved (write-only; the values are never returned). */
+  apiCredentialsConfigured: boolean;
 }
 
 /** One store webhook delivery as the owner sees it: metadata only, never the payload. */
