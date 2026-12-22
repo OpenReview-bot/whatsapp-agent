@@ -963,6 +963,11 @@ export const responseContracts = {
         reason: string, window: optional(oneOf('minute', 'hour', 'day')), at: number,
       })),
       heldCount: number,
+      metaTier: optional(fields({
+        state: oneOf('reported', 'not_reported', 'unavailable'),
+        limitPerDay: nullable(number), unlimited: boolean, initiatedChatsDay: number,
+        remainingDay: nullable(number), nearLimit: boolean,
+      })),
     }),
   }),
   calls: fields({

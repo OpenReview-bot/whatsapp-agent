@@ -59,7 +59,7 @@ import { renderPollSummary, validatePollPayload, type PollResults } from '../dom
 import { mapPollClosed } from '../domain/event-catalog';
 import { PollUnavailableError, ReconcileRefusal } from '../domain/send-intent-service';
 import { SendIntentService } from '../domain/send-intent-service';
-import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../domain/outbound-budget';
+import { BAILEYS_ACCOUNT_KEY, metaAccountKey, OutboundGate, outboundPolicyFromPersona, type OutboundMetaTierInput } from '../domain/outbound-budget';
 import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { registerVerificationRoutes } from './verification-routes';
 import {
@@ -359,6 +359,8 @@ export interface ApiDependencies {
   }) => void;
   /** #413: background Meta health poll interval; defaults to 5 minutes. Tests may raise it. */
   metaPhoneHealthPollMs?: number;
+  /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
+  metaPhoneNumberId?: string;
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
@@ -1246,8 +1248,27 @@ export function createApiServer(deps: ApiDependencies): Hono {
     hasPriorInbound: (chatId) => deps.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
   });
 
+  // #719: on Meta Cloud the number health is the Meta number's: its recorded sends beside the
+  // messaging tier Meta reports. The tier comes from the cached phone health; a failed or pending
+  // lookup is reported as unavailable, never as a tier.
+  const metaTierInput = (): OutboundMetaTierInput => {
+    if (deps.metaPhoneHealth && (!metaHealthCache || Date.now() - metaHealthCache.atMs >= META_HEALTH_TTL_MS)) {
+      void refreshMetaHealth();
+    }
+    if (!metaHealthCache?.ok || !lastGoodMetaHealth) return { state: 'unavailable', limit: null };
+    return { state: lastGoodMetaHealth.messagingLimitState, limit: lastGoodMetaHealth.messagingLimit };
+  };
+  const outboundAccount = (): { accountKey: string; metaTier?: OutboundMetaTierInput } =>
+    deps.transportMode === 'meta-cloud' && deps.metaPhoneNumberId
+      ? { accountKey: metaAccountKey(deps.metaPhoneNumberId), metaTier: metaTierInput() }
+      : { accountKey: BAILEYS_ACCOUNT_KEY };
+  const outboundHealth = () => {
+    const account = outboundAccount();
+    return outboundGateFor().health(account.accountKey, undefined, account.metaTier);
+  };
+
   app.get('/api/outbound/health', (c) => {
-    return c.json({ outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY) });
+    return c.json({ outbound: outboundHealth() });
   });
 
   app.post('/api/outbound/pause', (c) => {
@@ -1297,7 +1318,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         transportHealth,
         webhookAlerts,
         draftOutcomes,
-        outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
+        outbound: outboundHealth(),
         ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
@@ -1316,7 +1337,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       webhookAlerts,
       // #257: number health (budget remaining, warm-up day, pause state)
       // rides the dashboard status the owner already watches.
-      outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
+      outbound: outboundHealth(),
       // #493: verification cache health where the owner already looks.
       verification: verification.stats(),
       ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
@@ -4518,6 +4539,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,
     mediaRetrieval: deps.mediaRetrieval,
+    outboundAccount,
     sse: deps.sse,
     historyBackfill: deps.historyBackfill,
     transportMode: deps.transportMode,

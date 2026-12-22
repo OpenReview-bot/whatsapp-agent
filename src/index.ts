@@ -4019,6 +4019,8 @@ export async function createFableWhatsAppAgent(options: {
     // #413: phone quality + messaging tier on the status surface, with
     // transitions pushed to the operator cockpit as they happen.
     metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
+    // #719: Meta sends are recorded under this number's account key; health mirrors its tier.
+    metaPhoneNumberId: transportMode === 'meta-cloud' ? metaConfig.phoneNumberId : undefined,
     onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
       sse.broadcast('meta_phone_health_transition', {
         atMs,
