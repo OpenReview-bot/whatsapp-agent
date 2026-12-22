@@ -57,7 +57,7 @@ import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import { renderPollSummary, validatePollPayload, type PollResults } from '../domain/poll-message';
 import { mapPollClosed } from '../domain/event-catalog';
-import { PollUnavailableError } from '../domain/send-intent-service';
+import { PollUnavailableError, ReconcileRefusal } from '../domain/send-intent-service';
 import { SendIntentService } from '../domain/send-intent-service';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../domain/outbound-budget';
 import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
@@ -2881,8 +2881,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
       };
       return success ? c.json(payload) : c.json(payload, 202);
     } catch (error: unknown) {
+      // #215: a retry the evidence check refused says why, with the evidence it found.
+      if (error instanceof ReconcileRefusal) return c.json({ error: error.message, code: error.code, evidence: error.evidence }, 409);
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 409);
     }
+  });
+
+  // #215 (AC-20, decision 5A): the evidence check on its own. It never resends; a send the chat
+  // shows as delivered is reconciled as accepted, anything else is reported as it stands.
+  app.post('/api/send-intents/:intentId/reconcile', async (c) => {
+    const body: unknown = await c.req.json().catch(() => ({}));
+    if (!isRecord(body) || body.confirm !== true) return c.json({ error: 'Explicit reconcile confirmation is required' }, 400);
+    const intentId = c.req.param('intentId');
+    const reconcile = getDelivery().reconcileUncertain(intentId);
+    const view = sendOperationView(deps.memoryStore.getSendLedger(), intentId);
+    if (!view) return c.json({ error: 'Operation not found' }, 404);
+    return c.json({ reconcile, operation: view });
   });
 
   app.post('/api/chats/:chatId/mode', async (c) => {

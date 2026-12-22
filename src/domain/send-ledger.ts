@@ -1452,6 +1452,43 @@ export class SendLedger {
    * record the ID so receipts correlate and nobody retries a message that was delivered.
    * Only the interrupted attempt itself qualifies, and only while the intent is still uncertain.
    */
+  /**
+   * #215 (AC-20): an uncertain send that evidence shows did land (its own message seen in the chat)
+   * becomes accepted with that native id, so receipts correlate and nobody resends it. A retry child
+   * that has not started is withdrawn, as with a late transport acceptance.
+   */
+  reconcileFromEvidence(id: string, nativeMessageId: string, now = Date.now()): SendIntent | undefined {
+    return this.atomic(() => {
+      const intent = this.getIntent(id);
+      if (!intent || intent.state !== 'uncertain' || !nativeMessageId) return undefined;
+      const changed = this.db.prepare(`
+        UPDATE send_intents SET state='accepted', native_message_id=?, updated_at=? WHERE id=? AND state='uncertain'
+      `).run(nativeMessageId, Math.max(now, intent.updatedAt), id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, 'uncertain', 'accepted', 'reconciled_from_evidence', Math.max(now, intent.updatedAt));
+      const retry = this.db.prepare('SELECT id, state FROM send_intents WHERE parent_intent_id=? LIMIT 1').get(id);
+      const child = retry === null ? null : readRow(retry);
+      if (child?.state === 'queued') {
+        const childId = readText(child, 'id');
+        this.db.prepare(`UPDATE send_intents SET state='failed', updated_at=? WHERE id=? AND state='queued'`).run(now, childId);
+        this.event(childId, 'queued', 'failed', 'superseded_by_reconciliation', now);
+      }
+      return this.getIntent(id);
+    });
+  }
+
+  /** Records that an evidence check ran on an uncertain send, with its verdict, without changing state. */
+  recordReconcileCheck(id: string, verdict: string, now = Date.now()): void {
+    const intent = this.getIntent(id);
+    if (!intent || intent.state !== 'uncertain') return;
+    this.event(id, 'uncertain', 'uncertain', `reconcile_${verdict}`, now);
+  }
+
+  /** True when a native message id already belongs to some intent in this chat. */
+  nativeIdClaimed(chatId: string, nativeMessageId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM send_intents WHERE chat_id=? AND native_message_id=? LIMIT 1').get(chatId, nativeMessageId) !== null;
+  }
+
   private lateAcceptance(id: string, attemptId: string, nativeMessageId: string, now: number): SendIntent | undefined {
     return this.atomic(() => {
       const intent = this.getIntent(id);
