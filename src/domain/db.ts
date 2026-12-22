@@ -19,6 +19,7 @@ import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
 import { PredictiveScoreStore } from '../sales/predictive-scorer';
+import { IntegrationDraftStore } from '../integrations/manifest-drafts';
 import { EnterpriseMemoryStore } from './enterprise-memory';
 import { AspectMemoryStore } from './aspect-memory';
 import { ExperienceEvolutionLedger } from './experience-ledger';
@@ -895,6 +896,7 @@ export class SqliteStore {
   private enterpriseMemory: EnterpriseMemoryStore;
   private entityGraph: EntityGraphStore;
   private predictiveScores: PredictiveScoreStore;
+  private integrationDrafts: IntegrationDraftStore;
   private mclBus: MetadataChangeLogBus;
   private aspectMemory: AspectMemoryStore;
   private experienceLedger: ExperienceEvolutionLedger;
@@ -941,6 +943,7 @@ export class SqliteStore {
       this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
       this.entityGraph = new EntityGraphStore(this.db);
       this.predictiveScores = new PredictiveScoreStore(this.db);
+      this.integrationDrafts = new IntegrationDraftStore(this.db);
       this.mclBus = new MetadataChangeLogBus();
       this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
       this.experienceLedger = new ExperienceEvolutionLedger(this.db);
@@ -4118,6 +4121,11 @@ export class SqliteStore {
 
   getPredictiveScoreStore(): PredictiveScoreStore {
     return this.predictiveScores;
+  }
+
+  /** #221 slice 2: imported integration manifest drafts. */
+  getIntegrationDraftStore(): IntegrationDraftStore {
+    return this.integrationDrafts;
   }
 
   getMclBus(): MetadataChangeLogBus {
