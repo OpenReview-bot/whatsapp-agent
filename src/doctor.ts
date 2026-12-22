@@ -15,6 +15,8 @@ import {
   type EgressProxyProbeResult,
 } from './transport/egress-proxy';
 
+import type { OwnerProbe } from './observability/owner-probe';
+
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
   id: string;
@@ -35,6 +37,8 @@ export interface DoctorProbes {
   gcloudAuthenticated: () => Promise<boolean>;
   /** True when a paired Baileys session is saved. */
   sessionPaired: () => boolean;
+  /** #201 slice 1: the running agent's live state from its readiness endpoint; absent means not probed. */
+  ownerProbe?: () => Promise<OwnerProbe>;
   /** Verifies SQLite writeability and commit capability; false means the write did not commit. */
   testStorageWrite?: () => boolean;
   /** Verifies Baileys connection validator patch is applied */
@@ -564,6 +568,20 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         : { id: 'transport', section: 'live', level: 'fail', label: 'No paired WhatsApp session', detail: 'Run `bun run cli pair`.' });
     } else {
       add({ id: 'transport', section: 'live', level: 'fail', label: `Unknown WHATSAPP_TRANSPORT "${printable(transport)}"`, detail: 'Use baileys or meta-cloud.' });
+    }
+
+    // #201 slice 1: the session file says paired; only the running agent knows
+    // whether the channel is live. Not running is a warning: doctor often runs
+    // before the first start.
+    if (probes.ownerProbe) {
+      const owner = await probes.ownerProbe();
+      if (!owner.reachable) {
+        add({ id: 'agent-process', section: 'live', level: 'warn', label: `Agent is not running at ${owner.address}`, detail: 'Live WhatsApp connection state was not checked. Start the agent with `bun run dev` (or your service manager) and run doctor again.' });
+      } else if (owner.ready) {
+        add({ id: 'agent-process', section: 'live', level: 'pass', label: `Agent is running at ${owner.address}; ${owner.transportMode} channel ready (${printable(owner.transportState)})` });
+      } else {
+        add({ id: 'agent-process', section: 'live', level: 'warn', label: `Agent is running at ${owner.address}, but its ${owner.transportMode} channel is not ready (${printable(owner.transportState)})`, detail: 'Open the dashboard health view, or read the failures in /readyz, for the cause and the runbook.' });
+      }
     }
 
     // #494: proxy reachability is a live fact, proven by tunnelling to

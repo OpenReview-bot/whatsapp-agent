@@ -35,6 +35,7 @@ import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactM
 import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
+import { pairRefusal, probeOwner } from './observability/owner-probe';
 import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
 import { FastDecisionRunner } from './ai/fast-decision/runner';
@@ -126,6 +127,7 @@ async function doctor(flags: string[]) {
       if (!project.trim()) throw new Error('no Google Cloud project is set');
       return true;
     },
+    ownerProbe: () => probeOwner({ env: process.env }),
     sessionPaired: () => {
       try {
         const creds = JSON.parse(readFileSync(join(dataDir, DATA_DIRECTORIES.session.dir, 'creds.json'), 'utf8'));
@@ -449,6 +451,13 @@ async function simulate(rawArgs: string[]) {
 }
 
 async function pair(phoneNumber?: string) {
+  // #201 slice 1: a running agent owns the session; never start a second socket beside it.
+  const refusal = pairRefusal(await probeOwner({ env: process.env }));
+  if (refusal) {
+    console.error(refusal);
+    process.exitCode = 1;
+    return;
+  }
   console.log('📱 [WhatsApp Pairing] Starting WhatsApp companion client...');
   const client = new WhatsAppSocketClient({
     sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir),
@@ -464,7 +473,17 @@ async function pair(phoneNumber?: string) {
       }
     }
   });
-  await client.start(phoneNumber);
+  try {
+    await client.start(phoneNumber);
+  } catch (error) {
+    // The session lock refuses a second socket; say what to do instead of a stack trace.
+    if (error instanceof Error && error.message.includes('already owned')) {
+      console.error('Another running agent owns the WhatsApp session. Pair from its dashboard, or stop it first and run this again.');
+      process.exitCode = 1;
+      return;
+    }
+    throw error;
+  }
 }
 
 function appVersion(): string {
