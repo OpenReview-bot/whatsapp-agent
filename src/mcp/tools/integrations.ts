@@ -35,7 +35,7 @@ export const integrationTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_integration_draft',
-    description: 'Read one imported integration manifest draft by id: the parsed manifest, its digests, and the static risk review. Read-only.',
+    description: 'Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, and the latest sandbox verification of that exact manifest (null when none ran). Read-only.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -44,9 +44,11 @@ export const integrationTools: McpToolDefinition[] = [
       required: ['draftId'],
     },
     handler: async (args, ctx) => {
-      const draft = ctx.memoryStore.getIntegrationDraftStore().get(requiredString(args.draftId, 'draftId'));
+      const drafts = ctx.memoryStore.getIntegrationDraftStore();
+      const draftId = requiredString(args.draftId, 'draftId');
+      const draft = drafts.get(draftId);
       if (!draft) throw new Error('Integration draft not found');
-      return { draft };
+      return { draft, latestVerification: drafts.latestVerification(draftId) ?? null };
     },
   },
 ];

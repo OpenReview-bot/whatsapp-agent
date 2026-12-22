@@ -158,6 +158,7 @@ import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
+import { SandboxVerifier } from '../integrations/sandbox-verify';
 import { AutonomousRunBrake } from '../agent/run-brake';
 import { BudgetPolicyStore } from '../ai/budget-policy-store';
 import { DecisionQueueStore } from '../domain/decision-queues';
@@ -362,6 +363,8 @@ export interface ApiDependencies {
   metaPhoneHealthPollMs?: number;
   /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
   metaPhoneNumberId?: string;
+  /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
+  integrationVerifier?: SandboxVerifier;
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
@@ -699,7 +702,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
   // #221 slice 2: owner import of integration specs as drafts (no network, nothing activated).
   if (dashboardToken.trim()) {
-    registerIntegrationDraftRoutes(app, { drafts: () => deps.memoryStore.getIntegrationDraftStore() }, isVerifiedDashboardOwner);
+    registerIntegrationDraftRoutes(app, { drafts: () => deps.memoryStore.getIntegrationDraftStore(), verifier: deps.integrationVerifier ?? new SandboxVerifier() }, isVerifiedDashboardOwner);
   }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for

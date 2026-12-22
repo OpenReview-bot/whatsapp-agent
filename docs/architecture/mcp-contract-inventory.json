@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 250,
-      "toolListJsonBytes": 156309,
+      "toolListJsonBytes": 156386,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -269,7 +269,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 117,
-      "toolListJsonBytes": 60921,
+      "toolListJsonBytes": 60998,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -418,7 +418,7 @@
         "funnelEngine"
       ],
       "count": 251,
-      "toolListJsonBytes": 157113,
+      "toolListJsonBytes": 157190,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -682,7 +682,7 @@
         "funnelEngine"
       ],
       "count": 251,
-      "toolListJsonBytes": 157113,
+      "toolListJsonBytes": 157190,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -944,7 +944,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 250,
-      "toolListJsonBytes": 156309,
+      "toolListJsonBytes": 156386,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1205,7 +1205,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 250,
-      "toolListJsonBytes": 156309,
+      "toolListJsonBytes": 156386,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -5250,7 +5250,7 @@
       },
       "schema": {
         "name": "whatsapp_get_integration_draft",
-        "description": "Read one imported integration manifest draft by id: the parsed manifest, its digests, and the static risk review. Read-only.",
+        "description": "Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, and the latest sandbox verification of that exact manifest (null when none ran). Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
