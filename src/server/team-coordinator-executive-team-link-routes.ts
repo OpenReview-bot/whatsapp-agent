@@ -13,6 +13,7 @@ import type { Context, Hono } from 'hono';
 import { readRequestBodyTextWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import { isTeamCoordinatorId } from '../agent/team-coordinator/contracts';
 import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { listPendingTeamProposals } from '../agent/team-coordinator/executive/team-bridge';
 import { isRecord, sqliteTransaction } from '../domain/sqlite-values';
 import type { TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 
@@ -101,6 +102,9 @@ export function registerExecutiveTeamLinkRoutes(
       if (thread.status !== 'active') return c.json({ error: 'FOLLOW_UP_NOT_ACTIVE' }, 409);
       const other = config.store.findActiveByTeamTask(taskId);
       if (other && other.id !== thread.id) return c.json({ error: 'TASK_ALREADY_LINKED' }, 409);
+      if (config.store.listActiveLinkedThreads(thread.chatId).some(linked => linked.id !== thread.id)) {
+        return c.json({ error: 'CHAT_ALREADY_LINKED' }, 409);
+      }
       const db = config.database;
       const result = sqliteTransaction(db, 'deferred', () => check(db, thread.chatId, projectId, objectiveId, taskId));
       if (result === 'project') return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
@@ -108,6 +112,28 @@ export function registerExecutiveTeamLinkRoutes(
       if (result === 'assignee') return c.json({ error: 'ASSIGNEE_MISMATCH' }, 409);
       const linked = config.store.setTeamTaskLink(thread.id, { projectId, objectiveId, taskId }, config.now?.() ?? Date.now());
       return linked ? c.json({ thread: linked }) : c.json({ error: 'FOLLOW_UP_NOT_FOUND' }, 404);
+    } catch (error) {
+      // A concurrent link took the chat or the task between the checks above and the write.
+      if (error instanceof Error && error.message === 'team_link_conflict') return c.json({ error: 'TEAM_LINK_CONFLICT' }, 409);
+      return c.json({ error: 'TEAM_LINK_UNAVAILABLE' }, 503);
+    }
+  });
+
+  // #260 slice 3: linked follow-up messages waiting for the owner's approval of their exact text,
+  // limited to projects the owner can manage.
+  app.get('/api/team-coordinator/v1/executive/team-proposals', (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!usable || !config || !owner) return c.json({ error: 'TEAM_LINK_UNAVAILABLE' }, 503);
+    if (!auth(c)) return c.json({ error: 'OWNER_AUTH_REQUIRED' }, 401);
+    if (new URL(c.req.url).search) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    try {
+      const db = config.database;
+      const items = sqliteTransaction(db, 'deferred', () => listPendingTeamProposals(db, owner.workspaceId,
+        config.now?.() ?? Date.now(), (projectId) => {
+          const scope = { ...owner, projectId };
+          return Object.is(config.canReadProject(scope, db), true) && Object.is(config.canManageProject(scope, db), true);
+        }));
+      return c.json({ items });
     } catch {
       return c.json({ error: 'TEAM_LINK_UNAVAILABLE' }, 503);
     }

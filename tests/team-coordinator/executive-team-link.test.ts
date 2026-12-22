@@ -114,6 +114,19 @@ describe('executive follow-up to Team Coordinator task link (#260 slice 3)', () 
     expect(await (await g.request(g.path(second.id), 'PUT', gLink)).json()).toEqual({ error: 'TASK_ALREADY_LINKED' });
     g.store.updateFollowUpThreadState(second.id, { status: 'completed', state: 'completed' }, now);
     expect((await g.request(g.path(second.id), 'PUT', gLink)).status).toBe(409);
+    // A second active follow-up on the same chat cannot be linked to another task either.
+    const third = g.store.createFollowUpTask({ chatId: jid, taskSummary: 'Third task', ceoChatId: '15550100000@s.whatsapp.net' }, now);
+    expect(await (await g.request(g.path(third.id), 'PUT', { ...gLink, taskId: g.otherTask })).json()).toEqual({ error: 'CHAT_ALREADY_LINKED' });
+  });
+
+  test('lists no pending proposals before any linked message was proposed', async () => {
+    const f = fixture();
+    const url = '/api/team-coordinator/v1/executive/team-proposals';
+    expect((await f.app.request(url)).status).toBe(401);
+    const res = await f.app.request(url, { headers: { 'x-owner': 'yes' } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items: [] });
+    expect((await f.app.request(url + '?all=1', { headers: { 'x-owner': 'yes' } })).status).toBe(400);
   });
 
   test('routes report unavailable without a coordinator scope', async () => {

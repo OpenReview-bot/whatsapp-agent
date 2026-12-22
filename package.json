@@ -62,7 +62,7 @@
     "@supabase/server": "^1.10.0",
     "@supabase/supabase-js": "^2.120.0",
     "@whiskeysockets/baileys": "^7.3.0",
-    "hono": "^4.13.23",
+    "hono": "^4.13.28",
     "pino": "^10.4.0",
     "qrcode": "^1.5.4"
   },

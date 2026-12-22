@@ -25,6 +25,8 @@ import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-a
 import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
+import { createExecutiveTeamRoute, ExecutiveTeamBridge, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
+import type { TeamCoordinatorApprovalRoutes } from './server/team-coordinator-approval-routes';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { ProactiveIntelligenceStore, deterministicOpportunityId } from './agent/proactive-intelligence-store';
 import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
@@ -637,10 +639,21 @@ export async function createFableWhatsAppAgent(options: {
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
   // #254: executive messages carry logical IDs, so the S01 ledger sends each one once.
+  // #260 slice 3: on Meta Cloud a chat whose follow-up the owner linked to a project task is
+  // governed by the team fence. Until the bridge is wired below, a linked chat refuses every
+  // executive send instead of taking the old path; unlinked chats and Baileys are unchanged.
+  const teamGovernedChat = (chatId: string) => transportMode === 'meta-cloud' && ceoSettings.listActiveLinkedThreads(chatId).length > 0;
+  let executiveTeamRoute: ReturnType<typeof createExecutiveTeamRoute> | undefined = transportMode === 'meta-cloud'
+    ? async (chatId) => {
+      if (teamGovernedChat(chatId)) throw new ExecutiveTeamSendError('team_unavailable');
+      return false;
+    }
+    : undefined;
   const executiveSenders = createExecutiveSenders({
     getService: () => deferredServices.sendIntents,
     getLedger: () => memoryStore.getSendLedger(),
     policyRevision: () => moderatorAgent.getPolicy().version,
+    teamRoute: () => executiveTeamRoute,
   });
   const sendExecutiveText = executiveSenders.sendText;
   const conflictMediator = new ConflictMediator({
@@ -679,6 +692,7 @@ export async function createFableWhatsAppAgent(options: {
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
     memoryStore,
+    teamGovernedChat,
     consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
@@ -702,6 +716,7 @@ export async function createFableWhatsAppAgent(options: {
     publishSse: (event, data) => sse.broadcast(event, data),
     conflictMediator,
     assistantName: () => moderatorAgent.getPersona().name,
+    teamGovernedChat,
   });
   try {
     const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
@@ -2780,6 +2795,7 @@ export async function createFableWhatsAppAgent(options: {
   const sendIntents = new SendIntentService({
     memoryStore,
     verifyTeamDelivery: (intent, db, at) => teamDeliveryVerifier?.(intent, db, at) === true,
+    teamGovernedChat,
     // #211: the same opt-out records conversions honour, rechecked at dispatch.
     consent: (chatId) => conversionSuppression(brandId ?? 'default', chatId),
     quietHours: () => proactiveQuietHours,
@@ -3346,6 +3362,7 @@ export async function createFableWhatsAppAgent(options: {
     }
   }
   const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
+  let executiveTeamApproval: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'> | undefined;
   // #260 slice 2: live team follow-up facts. Every owner control starts closed (shadow mode,
   // sensitive risk, no release approval, no escalation, no opt-in), so this changes nothing
   // until the owner turns each piece on.
@@ -3368,6 +3385,39 @@ export async function createFableWhatsAppAgent(options: {
         },
       });
       teamDeliveryVerifier = createProductionTeamDeliveryVerifier({ authority, directory: recipientDirectory, facts, database: host.database });
+      // #260 slice 3: executive follow-ups the owner linked to a project task send through the
+      // fence, each message held for the owner's approval of its exact text.
+      const bridge = new ExecutiveTeamBridge({
+        authority, directory: recipientDirectory, database: host.database, facts,
+        ledger: () => memoryStore.getSendLedger(),
+        dispatch: (intentId) => {
+          const service = deferredServices.sendIntents;
+          if (!service) throw new Error('Send service not initialized');
+          return service.dispatch(intentId);
+        },
+      });
+      executiveTeamRoute = createExecutiveTeamRoute({
+        bridge, linkedThreads: (chatId) => ceoSettings.listActiveLinkedThreads(chatId), ledger: () => memoryStore.getSendLedger(),
+      });
+      executiveTeamApproval = {
+        directory: recipientDirectory, authority, canDecideProject: host.canReadProject,
+        resolveApproval: (scope, _db, now) => {
+          const resolved = bridge.resolve(scope.approvalId, now);
+          return resolved?.input.team.projectId === scope.projectId ? resolved : undefined;
+        },
+        onDecided: (approvalId, state, now) => {
+          if (state === 'rejected') {
+            try { bridge.markRejected(approvalId, now); } catch (error) {
+              logEvent('warn', 'executive_team_reject_record_failed', { error: describeError(error) });
+            }
+            return;
+          }
+          // The next autopilot retry releases it too if this attempt fails.
+          void bridge.release(approvalId, now).catch((error: unknown) => {
+            logEvent('warn', 'executive_team_release_failed', { error: describeError(error) });
+          });
+        },
+      };
     } catch (error) {
       logEvent('warn', 'team_delivery_facts_unavailable', { error: describeError(error) });
     }
@@ -3405,6 +3455,7 @@ export async function createFableWhatsAppAgent(options: {
     teamCoordinatorRoster: true,
     teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
     teamCoordinatorRuntimeControls: { canManageProject: host.canReadProject },
+    ...(executiveTeamApproval ? { teamCoordinatorApproval: executiveTeamApproval } : {}),
     teamCoordinatorExecutiveLink: { canManageProject: host.canReadProject },
     teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
     ...(productionDraftMount ? {

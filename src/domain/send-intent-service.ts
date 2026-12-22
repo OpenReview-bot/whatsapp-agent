@@ -337,6 +337,11 @@ export class SendIntentService {
       claimEvidence?: () => ClaimEvidence | undefined;
     };
     verifyTeamDelivery?: TeamDeliveryVerifier;
+    /**
+     * #260 slice 3: true for a chat governed by the team fence. An executive draft to such a chat
+     * is never approved as an ordinary draft send, so it cannot skip the project's checks.
+     */
+    teamGovernedChat?: (chatId: string) => boolean;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
     /** #622: reads a configured share payload from settings by selection id. */
     resolveSharePayload?: (selection: ShareSelection) => { location: LocationPayload } | { contact: ContactCardPayload } | undefined;
@@ -1804,9 +1809,14 @@ export class SendIntentService {
     created: boolean; result?: SendResult;
     /** #495: approval refused because the answered message was edited or deleted after the draft. */
     fenced?: 'answered_message_edited' | 'answered_message_deleted';
+    /** #260 slice 3: an executive draft to a team-governed chat; the draft stays pending. */
+    teamGoverned?: true;
   }> {
     const draft = this.options.memoryStore.getDraft(draftId);
     if (!draft) return { created: false };
+    if (draft.status === 'pending' && draft.executive && this.options.teamGovernedChat?.(draft.chatId)) {
+      return { created: false, teamGoverned: true };
+    }
     // #415: an expired held draft never becomes a send, even if approval raced the sweep.
     if (draft.status === 'expired' || (draft.status === 'pending' && draft.expiresAt !== undefined && draft.expiresAt <= Date.now())) {
       if (draft.status === 'pending') this.options.memoryStore.updateDraftStatus(draftId, 'expired');

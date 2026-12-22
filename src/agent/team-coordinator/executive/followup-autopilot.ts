@@ -25,6 +25,8 @@ export interface FollowUpAutopilotDeps {
     Partial<Pick<MemoryStore, 'getChat' | 'saveChat' | 'getMessages'>>;
   /** #254: logicalId names the message, so a retry of the same nudge or digest is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
+  /** #260 slice 3: true for a chat governed by the team fence (a linked follow-up on Meta Cloud). */
+  teamGovernedChat?: (chatId: string) => boolean;
   publishSse: (event: SSEEventType, data: unknown) => void;
   now?: () => number;
   /** #295: runs the mediator again on waits whose time has passed. */
@@ -554,7 +556,10 @@ export class FollowUpAutopilot {
   ): Promise<boolean | { draftId: string }> {
     const label = step.kind === 'nudge' ? `متابعة تلقائية #${step.number}`
       : step.kind === 'check_in' ? 'سؤال بعد فوات الميعاد' : 'تحديث شروط المهمة';
-    if (executionMode === 'approval') {
+    // #260 slice 3: a follow-up linked to a project task already waits for the owner's approval of
+    // the exact text on the team path, so it never becomes an ordinary draft that could go out
+    // without the project's checks.
+    if (executionMode === 'approval' && !this.deps.teamGovernedChat?.(thread.chatId)) {
       const draftId = `autopilot_${step.kind}_${crypto.randomUUID()}`;
       saveExecutiveDraft(this.deps, {
         id: draftId,

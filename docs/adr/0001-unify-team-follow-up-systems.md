@@ -143,8 +143,15 @@ project mode) would be a maintainer design decision, not an implementation detai
    active enrollment on the follow-up's chat, a live grant covering `ask`, host runtime facts),
    holds it until the owner approves that exact text, then queues it with `queueTeamText` and
    dispatches it through the fence. Proposals are keyed by the executive logical message id
-   (`tc_executive_team_proposals`). Wiring the bridge into the executive sender and the
-   production approval routes is the next step.
+   (`tc_executive_team_proposals`).
+   Fourth step: on a Meta Cloud host the executive sender routes every message for a chat with
+   a linked follow-up through the bridge and never falls back to the old path; a message
+   waiting for approval fails the attempt with `team_approval_pending` and the autopilot's retry
+   reuses the proposal. The production approval route is mounted, `GET
+   /api/team-coordinator/v1/executive/team-proposals` lists what waits, and an approval releases
+   the send. Unlinked follow-ups, and every follow-up on Baileys, keep the existing path.
+   Still open for the fenced path to send on Meta Cloud: production enrollment and grant
+   issuance on the Meta host (today both are wired only for the Baileys participant authority).
 4. **Slice 4:** UI consolidation to one panel; retire project-mode outbound code and the
    experimental modules the keep/drop review rejects; end-to-end scenario test (CEO command →
    three employees contacted → replies reconciled → conflict surfaced → digest sent).

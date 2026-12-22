@@ -2297,9 +2297,27 @@ export class CeoExecutiveSettingsStore {
     if (![link.projectId, link.objectiveId, link.taskId].every(value => typeof value === 'string' && value.trim().length > 0)) {
       throw new TypeError('invalid_team_task_link');
     }
-    this.db.query(`UPDATE ceo_followup_threads SET tc_project_id = ?, tc_objective_id = ?, tc_task_id = ?, tc_linked_at = ?
-      WHERE id = ?`).run(link.projectId, link.objectiveId, link.taskId, now, existing.id);
+    // One linked active follow-up per chat, and one per task: checked and written together.
+    this.db.transaction(() => {
+      const clash = this.db.query(`SELECT 1 FROM ceo_followup_threads WHERE status = 'active' AND tc_task_id IS NOT NULL
+        AND id <> ? AND (chat_id = ? OR tc_task_id = ?) LIMIT 1`).get(existing.id, existing.chatId, link.taskId);
+      if (clash) throw new Error('team_link_conflict');
+      this.db.query(`UPDATE ceo_followup_threads SET tc_project_id = ?, tc_objective_id = ?, tc_task_id = ?, tc_linked_at = ?
+        WHERE id = ?`).run(link.projectId, link.objectiveId, link.taskId, now, existing.id);
+    }).immediate();
     return this.getFollowUpThread(existing.id);
+  }
+
+  /**
+   * #260 slice 3: the active follow-ups on a chat that are linked to a Team Coordinator task. The
+   * link route allows one per chat; more than one means the caller must fail closed, never pick.
+   */
+  listActiveLinkedThreads(chatId: string): CeoFollowUpThread[] {
+    return this.db.query(`SELECT * FROM ceo_followup_threads WHERE chat_id = ? AND status = 'active'
+      AND tc_task_id IS NOT NULL ORDER BY id`).all(chatId).flatMap((row) => {
+      const mapped = this.mapFollowUpRow(row);
+      return mapped ? [mapped] : [];
+    });
   }
 
   /** #260 slice 3: the active follow-up already linked to a Team Coordinator task, if any. */

@@ -13,13 +13,21 @@ export interface ExecutiveSenderDeps {
   getService: () => SendIntentService | undefined;
   getLedger: () => SendLedger;
   policyRevision: () => number;
+  /**
+   * #260 slice 3: the team route for chats whose follow-up the owner linked to a Team
+   * Coordinator task. It returns true when it delivered the message, false when the chat is not
+   * linked, and throws when a linked message is waiting for approval or was refused.
+   */
+  teamRoute?: () => ((chatId: string, text: string, logicalId: string, actionKind: 'text' | 'voice') => Promise<boolean>) | undefined;
 }
 
 export function createExecutiveSenders(deps: ExecutiveSenderDeps): { sendText: ExecutiveSend; sendVoice: ExecutiveSend } {
   const send = async (actionKind: 'text' | 'voice', chatId: string, text: string, logicalId: string): Promise<void> => {
+    if (!logicalId.trim()) throw new Error('Executive send requires a logical message ID');
+    const teamRoute = deps.teamRoute?.();
+    if (teamRoute && await teamRoute(chatId, text, logicalId, actionKind)) return;
     const service = deps.getService();
     if (!service) throw new Error('Send service not initialized');
-    if (!logicalId.trim()) throw new Error('Executive send requires a logical message ID');
     const input: SendIntentInput = {
       sourceKind: 'autopilot',
       sourceId: `${actionKind === 'voice' ? 'exec_voice' : 'exec'}:${logicalId}`,

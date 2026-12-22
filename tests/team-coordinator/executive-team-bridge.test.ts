@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TeamApprovalStore } from '../../src/agent/team-coordinator/approval-store';
 import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
-import { ExecutiveTeamBridge, teamIdFor } from '../../src/agent/team-coordinator/executive/team-bridge';
+import { Hono } from 'hono';
+import { createExecutiveSenders } from '../../src/agent/team-coordinator/executive/executive-sender';
+import {
+  createExecutiveTeamRoute, ExecutiveTeamBridge, ExecutiveTeamSendError, listPendingTeamProposals, teamIdFor,
+} from '../../src/agent/team-coordinator/executive/team-bridge';
+import { registerTeamCoordinatorApprovalRoutes } from '../../src/server/team-coordinator-approval-routes';
 import { createProductionTeamDeliveryVerifier } from '../../src/agent/team-coordinator/live-delivery';
 import { TeamPolicyStore } from '../../src/agent/team-coordinator/policy-store';
 import { TeamCoordinatorRepository } from '../../src/agent/team-coordinator/repository';
@@ -21,7 +26,7 @@ const jid = '15550100123@s.whatsapp.net';
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).toReversed()) close(); });
 
-interface Options { grant?: boolean; enable?: boolean; enrolledJid?: string }
+interface Options { grant?: boolean; enable?: boolean; enrolledJid?: string; ttlMs?: number }
 
 function fixture(options: Options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'tc-exec-bridge-'));
@@ -76,7 +81,7 @@ function fixture(options: Options = {}) {
     sendText: async () => ({ messageId: `synthetic-${++calls}` }),
   });
   const bridge = new ExecutiveTeamBridge({ authority, directory, database: db, facts,
-    ledger: () => memory.getSendLedger(), dispatch: (intentId) => service.dispatch(intentId, now + 1000) });
+    ledger: () => memory.getSendLedger(), dispatch: (intentId) => service.dispatch(intentId, now + 1000), ttlMs: options.ttlMs });
   const executive = new CeoExecutiveSettingsStore(':memory:');
   cleanup.push(() => executive.close());
   const created = executive.createFollowUpTask({ chatId: jid, taskSummary: 'Send the launch deck',
@@ -84,13 +89,13 @@ function fixture(options: Options = {}) {
   const thread = executive.setTeamTaskLink(created.id, { projectId: scope.projectId, objectiveId: scope.objectiveId, taskId }, now);
   if (!thread) throw new Error('link failed');
   const approvals = new TeamApprovalStore(db, authority, directory);
-  const decide = (approvalId: string, decision: 'approve' | 'reject') => {
-    const resolved = bridge.resolve(approvalId, now + 10);
+  const decide = (approvalId: string, decision: 'approve' | 'reject', at = now + 10) => {
+    const resolved = bridge.resolve(approvalId, at);
     if (!resolved) throw new Error('unresolved');
     return approvals.decide(owner, resolved.input, { mutationId: id(), expectedRevision: 0, decision },
-      { ...resolved.runtime, now: now + 10 });
+      { ...resolved.runtime, now: at });
   };
-  return { bridge, thread, executive, created, decide, calls: () => calls, memory };
+  return { bridge, thread, executive, created, decide, calls: () => calls, memory, db, scope, owner, authority, directory, service };
 }
 
 describe('executive team bridge (#260 slice 3)', () => {
@@ -141,6 +146,99 @@ describe('executive team bridge (#260 slice 3)', () => {
     expect(closed.bridge.pendingForThread(closed.thread.id)).toEqual([]);
     const blank = fixture();
     expect(blank.bridge.propose(blank.thread, '   ', 'e', now)).toEqual({ kind: 'refused', reason: 'invalid_text' });
+  });
+
+  test('the executive sender routes a linked chat through the bridge and never falls back', async () => {
+    const f = fixture();
+    let clock = now + 1;
+    const route = createExecutiveTeamRoute({ bridge: f.bridge, ledger: () => f.memory.getSendLedger(), now: () => clock,
+      linkedThreads: (chatId) => f.executive.listActiveLinkedThreads(chatId) });
+    let legacy = 0;
+    const senders = createExecutiveSenders({
+      getService: () => { legacy++; return f.service; }, getLedger: () => f.memory.getSendLedger(), policyRevision: () => 1,
+      teamRoute: () => route,
+    });
+    const pending = await senders.sendText(jid, 'Any update on the deck?', 'nudge:7').catch((error: unknown) => error);
+    expect(pending).toBeInstanceOf(ExecutiveTeamSendError);
+    expect(pending instanceof ExecutiveTeamSendError ? pending.reason : '').toBe('team_approval_pending');
+    expect(legacy).toBe(0);
+    const voice = await senders.sendVoice(jid, 'Any update on the deck?', 'nudge:7v').catch((error: unknown) => error);
+    expect(voice instanceof ExecutiveTeamSendError ? voice.reason : '').toBe('team_voice_unsupported');
+
+    // The owner approves; the next retry of the same logical message releases and sends it once.
+    f.decide(teamIdFor('approval', 'nudge:7'), 'approve', now + 10);
+    clock = now + 20;
+    await senders.sendText(jid, 'Any update on the deck?', 'nudge:7');
+    expect(f.calls()).toBe(1);
+    await senders.sendText(jid, 'Any update on the deck?', 'nudge:7');
+    expect(f.calls()).toBe(1);
+    expect(legacy).toBe(0);
+
+    // A chat with no linked follow-up takes the existing executive path.
+    expect(await route('15550100777@s.whatsapp.net', 'hello', 'x:1', 'text')).toBe(false);
+  });
+
+  test('the owner approval route releases the approved send and lists what waits', async () => {
+    const f = fixture();
+    const proposed = f.bridge.propose(f.thread, 'Can you share the deck today?', 'nudge:9', now);
+    if (proposed.kind !== 'proposed') throw new Error('expected a proposal');
+    const listed = listPendingTeamProposals(f.db, f.scope.workspaceId, now + 1);
+    expect(listed).toEqual([{ approvalId: proposed.approvalId, digest: proposed.digest, projectId: f.scope.projectId,
+      threadId: f.thread.id, chatId: jid, text: 'Can you share the deck today?', expiresAt: expect.any(Number), createdAt: now }]);
+    const released: Promise<unknown>[] = [];
+    const app = new Hono();
+    registerTeamCoordinatorApprovalRoutes(app, () => true, {
+      database: f.db, directory: f.directory, authority: f.authority, now: () => now + 10,
+      dashboardOwner: { workspaceId: f.owner.workspaceId, actorId: f.owner.actorId },
+      canDecideProject: (scope) => scope.projectId === f.scope.projectId,
+      resolveApproval: (scope, _db, at) => f.bridge.resolve(scope.approvalId, at),
+      onDecided: (approvalId, state, at) => { if (state === 'approved') released.push(f.bridge.release(approvalId, at)); },
+    });
+    const res = await app.request(`/api/team-coordinator/v1/approvals/${proposed.approvalId}/decide`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: f.scope.projectId, digest: proposed.digest, mutationId: id(), expectedRevision: 0, decision: 'approve' }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: proposed.approvalId, state: 'approved' });
+    await Promise.all(released);
+    expect(f.calls()).toBe(1);
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 20)).toEqual([]);
+  });
+
+  test('an unanswered proposal expires and is asked again as a new revision', () => {
+    const f = fixture({ ttlMs: 60_000 });
+    const first = f.bridge.propose(f.thread, 'Any news?', 'nudge:e', now);
+    if (first.kind !== 'proposed') throw new Error('expected a proposal');
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 60_001)).toEqual([]);
+    const second = f.bridge.propose(f.thread, 'Any news?', 'nudge:e', now + 60_001);
+    expect(second).toMatchObject({ kind: 'proposed', state: 'pending', approvalId: teamIdFor('approval', 'nudge:e#2') });
+    expect(f.bridge.outcome('nudge:e')).toEqual({ state: 'pending', intentId: null });
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 60_002).map(item => item.approvalId))
+      .toEqual([teamIdFor('approval', 'nudge:e#2')]);
+    // Projects the owner cannot manage never use up the list.
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 60_002, () => false)).toEqual([]);
+  });
+
+  test('two linked follow-ups on one chat fail closed, and an unlinked chat never resends a delivered message', async () => {
+    const f = fixture();
+    const route = (threads: () => ReturnType<typeof f.executive.listActiveLinkedThreads>) => createExecutiveTeamRoute({
+      bridge: f.bridge, ledger: () => f.memory.getSendLedger(), now: () => now + 20, linkedThreads: threads });
+    const conflict = await route(() => [f.thread, f.thread])(jid, 'x', 'c:1', 'text').catch((error: unknown) => error);
+    expect(conflict instanceof ExecutiveTeamSendError ? conflict.reason : '').toBe('team_link_conflict');
+    const second = f.executive.createFollowUpTask({ chatId: jid, taskSummary: 'Other', ceoChatId: '15550100000@s.whatsapp.net' }, now);
+    expect(() => f.executive.setTeamTaskLink(second.id, { projectId: f.scope.projectId, objectiveId: f.scope.objectiveId, taskId: id() }, now))
+      .toThrow('team_link_conflict');
+
+    const proposed = f.bridge.propose(f.thread, 'Deck status?', 'nudge:u', now);
+    if (proposed.kind !== 'proposed') throw new Error('expected a proposal');
+    // Only proposed: it never reached the chat, so an unlinked chat may send it the old way.
+    expect(await route(() => [])(jid, 'Deck status?', 'nudge:u', 'text')).toBe(false);
+    f.decide(proposed.approvalId, 'approve');
+    await f.bridge.release(proposed.approvalId, now + 20);
+    expect(f.calls()).toBe(1);
+    // Delivered on the team path: after an unlink it counts as sent and is not sent again.
+    expect(await route(() => [])(jid, 'Deck status?', 'nudge:u', 'text')).toBe(true);
+    expect(f.calls()).toBe(1);
   });
 
   test('derived ids are stable and shaped like coordinator ids', () => {

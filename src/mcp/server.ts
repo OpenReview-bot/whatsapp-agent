@@ -2107,6 +2107,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           }
         }
         const approved = await getDelivery().approveDraft(draftId, editedText);
+        if (approved.teamGoverned) {
+          throw new Error(`Draft ${draftId} is for a chat that follows a project task; approve its messages on the team proposals list`);
+        }
         // #495: approval fails closed when the answered message was
         // edited or deleted after the draft was written.
         if (approved.fenced) {
