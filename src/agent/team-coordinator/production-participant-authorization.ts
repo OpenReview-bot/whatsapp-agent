@@ -30,7 +30,13 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
  private activeConsentProof:ConsentEvidence|undefined;
  private policyStore:TeamPolicyStore|undefined;
  private onboardingService:ContactOnboardingService|undefined;
- constructor(private readonly host:ProductionTeamCoordinatorHost,identityPath:string,private readonly receivingAccount:()=>string|undefined){
+ /**
+  * `brandId` names the identity namespace for team bindings. Baileys keeps its own `tc-<account>`
+  * namespace; the Meta Cloud host passes the send service's brand so team bindings revalidate at
+  * the send fence (#260 slice 3).
+  */
+ constructor(private readonly host:ProductionTeamCoordinatorHost,identityPath:string,private readonly receivingAccount:()=>string|undefined,
+  private readonly options:{brandId?:string}={}){
   if(!host.dashboardOwner||!host.coordinatorId)throw Error('Team owner not provisioned');
   this.owner=host.dashboardOwner;this.db=host.database;
   runMigrations(this.db,'team_coordinator.host.participants',[{version:1,name:'baseline',up:()=>{
@@ -100,7 +106,7 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
    return 'ready';
   });
  }
- private brand(account:Account){return 'tc-'+account.account_id;}
+ private brand(account:Account){return this.options.brandId??'tc-'+account.account_id;}
  policy():TeamPolicyStore|undefined{
   const account=this.account();
   const coordinatorId=this.host.coordinatorId;

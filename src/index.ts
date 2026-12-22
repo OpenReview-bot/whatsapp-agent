@@ -739,6 +739,10 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   let participantAuthorization: ProductionParticipantAuthorization | undefined;
+  // #260 slice 3: the Meta Cloud number as a WhatsApp jid, read from the phone health endpoint at
+  // start. Team consent messages (TC-ID / TC-CONSENT / TC-REVOKE) are accepted only while it is known.
+  let metaReceivingAccount: string | undefined;
+  const TEAM_PROVIDER_COMMAND = /^TC-(?:ID|CONSENT|REVOKE)(?:\s|$)/;
   // Track newly observed chats so CRM 'new_contact' automations fire on their first burst.
   const newContactChats = new Set<string>();
 
@@ -2454,6 +2458,19 @@ export async function createFableWhatsAppAgent(options: {
       });
       return;
     }
+    if (event.kind === 'inbound_text' && participantAuthorization && TEAM_PROVIDER_COMMAND.test(event.text)) {
+      // #260 slice 3: reserved team consent commands never enter the reply path. They reach the
+      // participant authority only after the webhook's signature, WABA and phone-number checks.
+      if (event.text.length <= 256 && metaReceivingAccount && /^\d{8,15}@s\.whatsapp\.net$/.test(event.chatId)) {
+        try {
+          participantAuthorization?.accept({ accountJid: metaReceivingAccount, phoneJid: event.chatId, lidJid: null,
+            messageId: event.nativeMessageId, observedAt: event.timestampMs, text: event.text });
+        } catch (err) {
+          logEvent('warn', 'team_provider_message_error', { error: describeError(err) });
+        }
+      }
+      return;
+    }
     if (event.kind === 'inbound_text') {
       recordAttribution(event);
       await handleInboundMessage({
@@ -3355,6 +3372,22 @@ export async function createFableWhatsAppAgent(options: {
             productionHost.authorization=participantAuthorization;
           }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
         }
+        // #260 slice 3: the same participant authority on Meta Cloud (enrollment, consent, grants),
+        // with consent messages from the signed webhook and bindings in the send service's brand.
+        if(configuredHost.dashboardOwner&&metaClient&&transportMode==='meta-cloud'&&brandId){
+          try{
+            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,DATA_FILES.contactIdentity.file),()=>metaReceivingAccount,{brandId});
+            productionHost.authorization=participantAuthorization;
+            // A supplied fetch (a test seam) makes the lookup safe without connecting anything else.
+            if(options.autoConnect!==false||options.metaCloud?.fetch){
+              void metaClient.fetchPhoneHealth().then((health)=>{
+                const digits=health.displayPhoneNumber?.replace(/\D/g,'');
+                if(digits&&/^\d{8,15}$/.test(digits))metaReceivingAccount=`${digits}@s.whatsapp.net`;
+                return metaReceivingAccount;
+              }).catch((error:unknown)=>logEvent('warn','team_meta_receiving_account_unavailable',{error:describeError(error)}));
+            }
+          }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
+        }
       } catch (error) {
         productionHost = { state: 'unavailable' };
         logEvent('warn', 'team_production_host_unavailable', { error: describeError(error) });
@@ -3366,10 +3399,16 @@ export async function createFableWhatsAppAgent(options: {
   // #260 slice 2: live team follow-up facts. Every owner control starts closed (shadow mode,
   // sensitive risk, no release approval, no escalation, no opt-in), so this changes nothing
   // until the owner turns each piece on.
-  if (host?.dashboardOwner && host.coordinatorId && transportMode === 'meta-cloud' && recipientDirectory && brandId) {
+  // #260 slice 3: the fence uses the participant authority's identity (its bound transport account
+  // and brand), so enrollments, grants and approvals it records are the ones the fence reads. Until
+  // the owner binds the Meta number, linked chats keep refusing executive sends.
+  const metaTeamAuthority = transportMode === 'meta-cloud' ? participantAuthorization?.policy()?.authority : undefined;
+  if (host?.dashboardOwner && host.coordinatorId && transportMode === 'meta-cloud' && recipientDirectory && brandId && !metaTeamAuthority) {
+    logEvent('info', 'team_meta_fence_waiting_for_binding', {});
+  }
+  if (host?.dashboardOwner && host.coordinatorId && metaTeamAuthority && recipientDirectory && brandId) {
     try {
-      const authority = { workspaceId: host.dashboardOwner.workspaceId, ownerId: host.dashboardOwner.actorId,
-        coordinatorId: host.coordinatorId, brandId, transportAccountId: metaConfig.phoneNumberId };
+      const authority = metaTeamAuthority;
       const facts = createTeamRuntimeFactsPort({
         authority, directory: recipientDirectory, database: host.database, transport: 'meta-cloud',
         chatMode: (chatId) => memoryStore.getChat(chatId)?.agentMode,

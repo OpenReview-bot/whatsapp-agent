@@ -150,8 +150,13 @@ project mode) would be a maintainer design decision, not an implementation detai
    reuses the proposal. The production approval route is mounted, `GET
    /api/team-coordinator/v1/executive/team-proposals` lists what waits, and an approval releases
    the send. Unlinked follow-ups, and every follow-up on Baileys, keep the existing path.
-   Still open for the fenced path to send on Meta Cloud: production enrollment and grant
-   issuance on the Meta host (today both are wired only for the Baileys participant authority).
+   Fifth step: the Meta Cloud host runs the same participant authority as Baileys (account
+   binding, `TC-ID` identity probes, `TC-CONSENT` / `TC-REVOKE` consent messages, enrollment,
+   project policy revision and grants). Consent commands come from the signed webhook and never
+   enter the reply path; the receiving number is read from the phone health lookup. Team
+   bindings use the send service's brand so they revalidate at the fence, and the fence, bridge
+   and approval route take their authority from the participant authority once the number is
+   bound (a restart after the first bind picks it up). Slice 3 is complete; slice 4 remains.
 4. **Slice 4:** UI consolidation to one panel; retire project-mode outbound code and the
    experimental modules the keep/drop review rejects; end-to-end scenario test (CEO command →
    three employees contacted → replies reconciled → conflict surfaced → digest sent).
