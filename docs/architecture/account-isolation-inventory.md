@@ -14,8 +14,8 @@ and #215 (scoped admission and budgets).
 ## Verdict at baseline
 
 - Scopes inventoried: 37
-- Proven by negative test: 12
-- Blocking multiplexing (partial or unproven): 25
+- Proven by negative test: 13
+- Blocking multiplexing (partial or unproven): 24
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -53,7 +53,7 @@ whose denial is exercised by a test.
 | flywheel | store | partial | medium | blocked |
 | proactive-workers | worker | partial | high | blocked |
 | team-coordinator | store | partial | medium | blocked |
-| owner-credentials | credential | partial | high | blocked |
+| owner-credentials | credential | proven | medium | ready |
 | connector-credentials | credential | partial | high | blocked |
 | caches | cache | unproven | medium | blocked |
 | data-subject-exports | export | proven | medium | ready |
@@ -258,9 +258,9 @@ whose denial is exercised by a test.
 ### owner-credentials
 
 - Owner: `src/server/dashboard-auth.ts`, `src/server/runtime-attach.ts`
-- Scope key today: One owner session principal (wa_owner_session); attach write grants are HMAC proofs over a per-process key.
-- Migration risk: high — A second account has no principal today: typed principals and per-grant revocation are #205's decision, and this scope blocks multiplexing until they land.
-- Proof: partial — no negative test yet; blocks multiplexing
+- Scope key today: One owner session per process; a process bound to a registered account names its session cookie after that account and signs attach grants over the account id (#219). A request that names another account is refused before any route runs.
+- Migration risk: medium — Process per account (#505): each account keeps its own principals. Per-grant revocation and finer principal tiers stay with #205.
+- Proof: proven — negative test: `tests/account-scope.test.ts :: denies a read, a write, an export and an event stream addressed to another account`
 
 ### connector-credentials
 

@@ -159,6 +159,7 @@ import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
 import { registerAccountRoutes } from '../accounts/routes';
+import { registerAccountScope } from '../accounts/request-scope';
 import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
 import type { AccountRegistry } from '../accounts/account-registry';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
@@ -691,7 +692,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
-  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning, deps.accountId);
+  // #219: a request that names another account is refused before any route runs (after the owner gate).
+  registerAccountScope(app, { registry: () => deps.accountRegistry, accountId: deps.accountId });
+  app.get('/api/account/current', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const account = deps.accountId ? deps.accountRegistry?.get(deps.accountId) : undefined;
+    return c.json({ account: account ? { id: account.id, alias: account.alias, label: account.label, transport: account.transport } : null });
+  });
   if (deps.ownerAgenda && dashboardToken.trim()) {
     registerOwnerAgendaRoutes(app, deps.ownerAgenda, isVerifiedDashboardOwner, deps.ownerAgenda.publicBooking());
     registerPublicBookingRoutes(app, deps.ownerAgenda.publicBooking());
