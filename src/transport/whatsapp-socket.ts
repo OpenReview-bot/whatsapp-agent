@@ -24,6 +24,7 @@ import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
+import { MediaRetrievalError, type MediaDescriptor, type MediaDescriptorInput, type MediaKind } from '../domain/media-descriptor';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -79,7 +80,11 @@ export interface TransportLiveness {
   lastReceiptAt: number | null;
 }
 
-/** #495: a sender edited a message; `text` is the corrected text. */
+/**
+ * #495: a sender edited a message; `text` is the corrected text. Stored-history
+ * correction, replan and dispatch fencing consume these events, and dossier
+ * re-extraction (#625) consumes them for fact lifecycle transitions.
+ */
 export interface WhatsAppMessageEditEvent {
   chatId: string;
   messageId: string;
@@ -164,6 +169,8 @@ export const MAX_QR_CYCLES = 20;
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
   /** #331: optional so a provider without read receipts (and a test fake) can leave it out. */
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
+  /** #579: optional; asks the sender's phone to re-upload expired media. */
+  updateMediaMessage?: (message: WAMessage) => Promise<WAMessage>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
   /** #501: optional like rejectCall; group operations fail honestly when a port leaves them out. */
@@ -192,6 +199,12 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
     participants: string[],
     action: 'approve' | 'reject',
   ) => Promise<Array<{ jid?: string; status?: string }>>;
+  /** #580: optional like readMessages; fetchOlderHistory fails honestly when a port leaves it out. */
+  fetchMessageHistory?: (
+    count: number,
+    oldestMsgKey: { remoteJid: string; id: string; fromMe?: boolean; participant?: string },
+    oldestMsgTimestampMs: number
+  ) => Promise<string>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -215,11 +228,20 @@ type PairingSnapshot = Omit<PairingState, 'qrDataUrl' | 'pairingCode' | 'error'>
   error: string | null;
 };
 
+/** #580: delivery metadata for one parsed inbound message. */
+export interface WhatsAppDeliveryMetadata {
+  historical: boolean;
+  /** Set only for history-sync deliveries: 'fetch' when an on-demand older-history request produced them. */
+  historySource?: 'history' | 'fetch';
+  /** Chat name carried by the history sync (group subject / contact name), when present. */
+  nameHint?: string;
+}
+
 export type WhatsAppSocketOptions = {
   sessionDir?: string;
   audioTranscriber?: AudioTranscriber;
   onStateChange?: (state: PairingSnapshot) => void;
-  onMessage?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
+  onMessage?: (message: ChatMessage, metadata?: WhatsAppDeliveryMetadata) => void;
   onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
@@ -246,6 +268,8 @@ export type WhatsAppSocketOptions = {
   /** WA-013/WA-014 test seams; production defaults preserve the current Baileys wiring. */
   versionProvider?: () => Promise<{ version: [number, number, number] }>;
   reconnectDelays?: { baseMs: number; maxMs: number };
+  /** #580 test seam: how long a history batch may stay quiet / run before it settles. */
+  historyFetchTiming?: { quietMs?: number; timeoutMs?: number };
   /** WA-017 test seam: media download as a stream so byte caps are enforced during
    * transfer. Production default preserves Baileys downloadMediaMessage behavior. */
   mediaDownloader?: (message: WAMessage) => Promise<Readable>;
@@ -274,6 +298,107 @@ export interface BaileysParseOutcome {
 }
 
 const STRIPPED_RAW_KEYS = new Set(['jpegThumbnail', 'mediaKey']);
+
+/**
+ * #579: extracts the durable media descriptor from an unwrapped Baileys
+ * message — everything a later on-demand download needs, captured at
+ * ingest without fetching bytes. A message whose media key is absent
+ * (an archived replay: keys never reach the archive) yields a
+ * descriptor honestly marked `missing_key` instead of a false promise.
+ */
+function longToNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'object' && value !== null && 'low' in value && 'high' in value) {
+    const low = (value as { low: unknown }).low;
+    const high = (value as { high: unknown }).high;
+    if (typeof low === 'number' && typeof high === 'number') return low + high * 4_294_967_296;
+  }
+  return undefined;
+}
+
+function bytesToHex(value: unknown): string | undefined {
+  return value instanceof Uint8Array && value.length > 0 ? Buffer.from(value).toString('hex') : undefined;
+}
+
+function bytesToBase64(value: unknown): string | undefined {
+  return value instanceof Uint8Array && value.length > 0 ? Buffer.from(value).toString('base64') : undefined;
+}
+
+interface BaileysMediaFields {
+  url?: unknown; directPath?: unknown; mediaKey?: unknown; fileEncSha256?: unknown;
+  fileSha256?: unknown; fileLength?: unknown; mimetype?: unknown; fileName?: unknown;
+  width?: unknown; height?: unknown; seconds?: unknown; jpegThumbnail?: unknown;
+}
+
+export function extractBaileysMediaDescriptor(
+  message: proto.IMessage | null | undefined,
+  opts: { viewOnce?: boolean } = {}
+): MediaDescriptorInput | undefined {
+  if (!message) return undefined;
+  const candidates: Array<{ kind: MediaKind; fields: BaileysMediaFields | null | undefined }> = [
+    { kind: 'image', fields: message.imageMessage },
+    { kind: 'video', fields: message.videoMessage },
+    { kind: 'audio', fields: message.audioMessage },
+    { kind: 'document', fields: message.documentMessage },
+    { kind: 'sticker', fields: message.stickerMessage },
+  ];
+  const found = candidates.find((c) => c.fields);
+  if (!found?.fields) return undefined;
+  const f = found.fields;
+  const mediaKey = bytesToBase64(f.mediaKey);
+  const directPath = typeof f.directPath === 'string' && f.directPath ? f.directPath : undefined;
+  const url = typeof f.url === 'string' && f.url ? f.url : undefined;
+  const viewOnce = opts.viewOnce === true;
+  return {
+    kind: found.kind,
+    transport: 'baileys',
+    ...(typeof f.mimetype === 'string' && f.mimetype ? { mimetype: f.mimetype } : {}),
+    ...(typeof f.fileName === 'string' && f.fileName ? { fileName: f.fileName } : {}),
+    ...(longToNumber(f.fileLength) !== undefined ? { sizeBytes: longToNumber(f.fileLength) } : {}),
+    ...(typeof f.width === 'number' ? { width: f.width } : {}),
+    ...(typeof f.height === 'number' ? { height: f.height } : {}),
+    ...(typeof f.seconds === 'number' ? { durationSeconds: f.seconds } : {}),
+    ...(bytesToHex(f.fileSha256) ? { sha256: bytesToHex(f.fileSha256) } : {}),
+    ...(viewOnce ? { viewOnce: true } : {}),
+    ...(!mediaKey || (!directPath && !url) ? { unavailableReason: 'missing_key' as const } : {}),
+    ...(f.jpegThumbnail instanceof Uint8Array && f.jpegThumbnail.length > 0 ? { thumbnail: f.jpegThumbnail } : {}),
+    retrieval: {
+      transport: 'baileys',
+      ...(directPath ? { directPath } : {}),
+      ...(url ? { url } : {}),
+      ...(mediaKey ? { mediaKey } : {}),
+      ...(bytesToHex(f.fileEncSha256) ? { fileEncSha256: bytesToHex(f.fileEncSha256) } : {}),
+    },
+  };
+}
+
+/** Rebuilds the minimal WAMessage Baileys needs to re-download from a descriptor. */
+function baileysMessageFromDescriptor(descriptor: MediaDescriptor): WAMessage {
+  if (descriptor.retrieval.transport !== 'baileys') {
+    throw new MediaRetrievalError('transport_unavailable', 'Descriptor does not carry Baileys retrieval material');
+  }
+  const r = descriptor.retrieval;
+  const media = {
+    ...(r.url ? { url: r.url } : {}),
+    ...(r.directPath ? { directPath: r.directPath } : {}),
+    ...(r.mediaKey ? { mediaKey: Buffer.from(r.mediaKey, 'base64') } : {}),
+    ...(r.fileEncSha256 ? { fileEncSha256: Buffer.from(r.fileEncSha256, 'hex') } : {}),
+    ...(descriptor.sha256 ? { fileSha256: Buffer.from(descriptor.sha256, 'hex') } : {}),
+    ...(descriptor.sizeBytes !== undefined ? { fileLength: descriptor.sizeBytes } : {}),
+    ...(descriptor.mimetype ? { mimetype: descriptor.mimetype } : {}),
+    ...(descriptor.fileName ? { fileName: descriptor.fileName } : {}),
+  };
+  const message: proto.IMessage =
+    descriptor.kind === 'image' ? { imageMessage: media } :
+    descriptor.kind === 'video' ? { videoMessage: media } :
+    descriptor.kind === 'audio' ? { audioMessage: media } :
+    descriptor.kind === 'sticker' ? { stickerMessage: media } :
+    { documentMessage: media };
+  return {
+    key: { remoteJid: descriptor.chatId, id: descriptor.messageId, fromMe: false },
+    message,
+  };
+}
 
 /**
  * JSON-safe copy of a raw WAMessage for the inbound archive: media bytes
@@ -354,7 +479,19 @@ export class WhatsAppSocketClient {
   private audioTranscriber?: AudioTranscriber;
   private onStateChange?: (state: PairingSnapshot) => void;
   private readonly onTeamProviderMessage?: (event: TeamProviderMessage) => void;
-  private onMessageCallback?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
+  private onMessageCallback?: (message: ChatMessage, metadata?: WhatsAppDeliveryMetadata) => void;
+  // #580: in-flight older-history fetches, keyed by canonical chat id. A
+  // batch settles when its count arrives, when the stream stays quiet, on
+  // timeout, or when the socket generation that issued it retires.
+  private readonly pendingHistoryFetches = new Map<string, {
+    requested: number;
+    received: number;
+    generation: number;
+    quietTimer: ReturnType<typeof setTimeout> | null;
+    hardTimer: ReturnType<typeof setTimeout>;
+    resolve: (result: { requested: number; received: number; outcome: 'settled' | 'timeout' | 'generation_changed' }) => void;
+  }>();
+  private readonly historyFetchTiming: { quietMs: number; timeoutMs: number };
   private onReactionCallback?: (reaction: WhatsAppReactionEvent) => void;
   private onDroppedMessageCallback?: WhatsAppSocketOptions['onDroppedMessage'];
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
@@ -495,6 +632,10 @@ export class WhatsAppSocketClient {
     });
     this.resolveLinkPreview = options.resolveLinkPreview;
     this.reconnectDelays = options.reconnectDelays ?? { baseMs: 500, maxMs: 15_000 };
+    this.historyFetchTiming = {
+      quietMs: options.historyFetchTiming?.quietMs ?? 1500,
+      timeoutMs: options.historyFetchTiming?.timeoutMs ?? 30_000,
+    };
     this.egressProxyResolution = options.egressProxy ?? { kind: 'none' };
     if (this.egressProxyResolution.kind === 'configured') {
       this.egressProxyAgent = createEgressProxyAgent(this.egressProxyResolution.config, {
@@ -518,14 +659,43 @@ export class WhatsAppSocketClient {
     const agent = this.egressProxyAgent;
     const resolution = this.egressProxyResolution;
     this.mediaDownloader = options.mediaDownloader
-      ?? ((message) => downloadMediaMessage(message, 'stream', agent && resolution.kind === 'configured'
-        ? { options: egressProxyFetchOptions(agent, resolution.config) }
-        : {}));
+      ?? ((message) => {
+        const updateMediaMessage = this.sock?.updateMediaMessage;
+        return downloadMediaMessage(message, 'stream', agent && resolution.kind === 'configured'
+          ? { options: egressProxyFetchOptions(agent, resolution.config) }
+          : {}, updateMediaMessage
+          // #579: an expired CDN object triggers a re-upload request to the
+          // sender's phone before the download is declared expired.
+          ? { reuploadRequest: (m) => updateMediaMessage(m), logger: pino({ level: 'warn' }) }
+          : undefined);
+      });
   }
 
   /** #494: credential-free proxy facts for readiness, status and doctor surfaces. */
   getEgressProxyStatus(): EgressProxyStatus {
     return egressProxyStatus(this.egressProxyResolution, this.egressProxyOutcome);
+  }
+
+  /**
+   * #579: re-downloads a message's media from its durable descriptor,
+   * through the same fetchAgent egress (#494) as ingest downloads. A
+   * CDN object WhatsApp no longer serves (after a re-upload attempt)
+   * maps to the typed `expired` failure; anything else is a transport
+   * outage the descriptor survives.
+   */
+  async downloadMediaStream(descriptor: MediaDescriptor): Promise<Readable> {
+    if (descriptor.retrieval.transport !== 'baileys' || !descriptor.retrieval.mediaKey) {
+      throw new MediaRetrievalError('expired', 'This media can no longer be retrieved (its retrieval key was not retained)');
+    }
+    try {
+      return await this.mediaDownloader(baileysMessageFromDescriptor(descriptor));
+    } catch (error) {
+      const status = isRecord(error) ? error.status : undefined;
+      if (status === 404 || status === 410 || status === 416) {
+        throw new MediaRetrievalError('expired', 'WhatsApp no longer serves this media');
+      }
+      throw error;
+    }
   }
 
   /** Trust the current authenticated socket, never a browser or parsed chat identity. */
@@ -1110,9 +1280,21 @@ export class WhatsAppSocketClient {
       });
 
       // Handle continuous history harvest synced from phone
-      sock.ev.on('messaging-history.set', async ({ messages: historyMessages }) => {
+      sock.ev.on('messaging-history.set', async ({ messages: historyMessages, chats, contacts }) => {
         if (generation !== this.socketGeneration) return;
         if (!historyMessages || !Array.isArray(historyMessages)) return;
+        // #580: the sync carries chat names (group subjects, contact names)
+        // that name history-only chats without overwriting owner-set names.
+        const nameHints = new Map<string, string>();
+        for (const chat of chats ?? []) {
+          if (chat.id && chat.name) nameHints.set(jidNormalizedUser(chat.id), chat.name);
+        }
+        for (const contact of contacts ?? []) {
+          const name = contact.name ?? contact.notify;
+          if (contact.id && name && !nameHints.has(jidNormalizedUser(contact.id))) {
+            nameHints.set(jidNormalizedUser(contact.id), name);
+          }
+        }
         for (const raw of historyMessages) {
           if (raw.key?.remoteJid === 'status@broadcast') continue;
           if (!raw.message) {
@@ -1127,8 +1309,24 @@ export class WhatsAppSocketClient {
           try {
             const outcome = await this.parseIncomingMessageDetailed(raw, true);
             if (outcome.message && !outcome.dropReason) {
-              this.onMessageCallback?.(outcome.message, { historical: true });
+              // #580: results of an on-demand fetch are tagged so the store
+              // records fetch provenance and the batch settles on arrival.
+              const fetching = this.pendingHistoryFetches.has(outcome.message.chatId);
+              const nameHint = raw.key?.remoteJid
+                ? nameHints.get(jidNormalizedUser(raw.key.remoteJid)) ?? nameHints.get(outcome.message.chatId)
+                : undefined;
+              this.onMessageCallback?.(outcome.message, {
+                historical: true,
+                historySource: fetching ? 'fetch' : 'history',
+                ...(nameHint ? { nameHint } : {}),
+              });
+              // After delivery: a settling batch must observe the ingest.
+              this.noteHistoryArrival(outcome.message.chatId);
             } else if (outcome.dropReason) {
+              // Dropped payloads still count toward the batch the server
+              // sent: exhaustion is about what WhatsApp returned, not what
+              // parsed. Unresolved-LID drops cannot be attributed safely.
+              if (outcome.message) this.noteHistoryArrival(outcome.message.chatId);
               this.reportDrop(raw, true, outcome.dropReason);
             }
           } catch (err) {
@@ -1421,6 +1619,9 @@ export class WhatsAppSocketClient {
 
     const message = this.unwrapMessage(rawMessage);
     if (!message) return { dropReason: 'missing_message_body' };
+    // #579: view-once media keeps its descriptor but refuses lazy re-download.
+    const viewOnce = Boolean(rawMessage.viewOnceMessage || rawMessage.viewOnceMessageV2 ||
+      rawMessage.ephemeralMessage?.message?.viewOnceMessage || rawMessage.ephemeralMessage?.message?.viewOnceMessageV2);
 
     // Handle reaction messages without creating phantom message bubbles
     if (message.reactionMessage) {
@@ -1539,6 +1740,10 @@ export class WhatsAppSocketClient {
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+    } else if (message.stickerMessage) {
+      // #579: stickers join the media pipeline with a durable descriptor.
+      type = 'other';
+      text = '🏷️ [ملصق]';
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1590,6 +1795,9 @@ export class WhatsAppSocketClient {
         } else if (qMsg.documentMessage) {
           quotedText = `📄 ${qMsg.documentMessage.fileName || 'مستند'}`;
           quotedType = 'document';
+        } else if (qMsg.stickerMessage) {
+          quotedText = '🏷️ ملصق';
+          quotedType = 'other';
         }
       }
 
@@ -1620,6 +1828,9 @@ export class WhatsAppSocketClient {
       durationSeconds,
       waveformPresent: waveform !== undefined ? true : type === 'audio' ? false : undefined,
       waveform,
+      // #579: the durable descriptor travels with the message into the store;
+      // bytes stay lazy (audio already downloaded above seeds the cache).
+      media: extractBaileysMediaDescriptor(message, { viewOnce }),
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),
@@ -1902,6 +2113,101 @@ export class WhatsAppSocketClient {
       jid: typeof entry.jid === 'string' ? entry.jid : '',
       status: typeof entry.status === 'string' ? entry.status : 'unknown',
     }));
+  }
+
+  /**
+   * #580: request one bounded batch of older history anchored at the
+   * oldest stored message. Results stream back through
+   * `messaging-history.set` and are delivered as fetch-sourced historical
+   * messages; the returned promise settles when the batch completes, the
+   * stream goes quiet, the batch times out, or this socket generation
+   * retires. Single-flight per chat.
+   */
+  async fetchOlderHistory(
+    chatId: string,
+    count: number,
+    anchor: { id: string; timestamp: number; fromMe: boolean; participant?: string }
+  ): Promise<{ requested: number; received: number; outcome: 'settled' | 'timeout' | 'generation_changed' }> {
+    if (!Number.isInteger(count) || count < 1 || count > 100) {
+      throw new RangeError('count must be an integer between 1 and 100');
+    }
+    if (!anchor.id || !Number.isFinite(anchor.timestamp) || anchor.timestamp <= 0) {
+      throw new RangeError('a valid anchor message is required');
+    }
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
+    if (!socketAtEntry.fetchMessageHistory) {
+      throw Object.assign(new Error('Older-history fetch is not supported by this socket'), {
+        code: 'HISTORY_FETCH_UNSUPPORTED',
+      });
+    }
+    if (this.pendingHistoryFetches.has(chatId)) {
+      throw Object.assign(new Error('A history fetch for this chat is already running'), {
+        code: 'HISTORY_FETCH_IN_FLIGHT',
+      });
+    }
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    const settled = new Promise<{ requested: number; received: number; outcome: 'settled' | 'timeout' | 'generation_changed' }>((resolve) => {
+      const hardTimer = setTimeout(() => this.settleHistoryFetch(chatId, 'timeout'), this.historyFetchTiming.timeoutMs);
+      hardTimer.unref?.();
+      this.pendingHistoryFetches.set(chatId, {
+        requested: count, received: 0, generation: generationAtEntry,
+        quietTimer: null, hardTimer, resolve,
+      });
+    });
+    try {
+      await socketAtEntry.fetchMessageHistory(count, {
+        remoteJid: targetJid,
+        id: anchor.id,
+        fromMe: anchor.fromMe,
+        ...(anchor.participant ? { participant: this.transportJids.get(anchor.participant) || anchor.participant } : {}),
+      }, anchor.timestamp);
+    } catch (err) {
+      const pending = this.pendingHistoryFetches.get(chatId);
+      if (pending) {
+        clearTimeout(pending.hardTimer);
+        if (pending.quietTimer) clearTimeout(pending.quietTimer);
+        this.pendingHistoryFetches.delete(chatId);
+      }
+      this.assertCurrentSocket(socketAtEntry, generationAtEntry);
+      throw err;
+    }
+    return settled;
+  }
+
+  /** Count one delivered history message toward its chat's pending batch. */
+  private noteHistoryArrival(chatId: string): void {
+    const pending = this.pendingHistoryFetches.get(chatId);
+    if (!pending) return;
+    if (pending.generation !== this.socketGeneration) {
+      this.settleHistoryFetch(chatId, 'generation_changed');
+      return;
+    }
+    pending.received += 1;
+    if (pending.received >= pending.requested) {
+      this.settleHistoryFetch(chatId, 'settled');
+      return;
+    }
+    if (pending.quietTimer) clearTimeout(pending.quietTimer);
+    pending.quietTimer = setTimeout(() => this.settleHistoryFetch(chatId, 'settled'), this.historyFetchTiming.quietMs);
+    pending.quietTimer.unref?.();
+  }
+
+  private settleHistoryFetch(chatId: string, outcome: 'settled' | 'timeout' | 'generation_changed'): void {
+    const pending = this.pendingHistoryFetches.get(chatId);
+    if (!pending) return;
+    this.pendingHistoryFetches.delete(chatId);
+    clearTimeout(pending.hardTimer);
+    if (pending.quietTimer) clearTimeout(pending.quietTimer);
+    pending.resolve({ requested: pending.requested, received: pending.received, outcome });
+  }
+
+  /** Retiring a generation interrupts every batch it issued. */
+  private settleAllHistoryFetches(): void {
+    // Deleting the current key during Map iteration is safe.
+    for (const chatId of this.pendingHistoryFetches.keys()) {
+      this.settleHistoryFetch(chatId, 'generation_changed');
+    }
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {
@@ -2205,6 +2511,8 @@ export class WhatsAppSocketClient {
   }
 
   private async retireSocket(socket: WhatsAppSocketPort, failureEvent: string): Promise<void> {
+    // #580: batches this generation issued can never complete now.
+    this.settleAllHistoryFetches();
     this.activeTeardowns++;
     try {
       socket.ev.removeAllListeners('connection.update');

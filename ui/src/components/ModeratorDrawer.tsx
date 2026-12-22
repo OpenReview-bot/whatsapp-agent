@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
 import { ModelIcon } from '@lobehub/icons';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
-import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona } from '../api/types';
+import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, DossierFactRecord, ModeratorPersona } from '../api/types';
 import { api } from '../api/client';
 import { RuleTraceNote } from './RuleTraceNote';
 import { ClaimGateNote } from './ClaimGateNote';
@@ -62,6 +62,43 @@ function contactLabel(chatId: string, contacts: ModeratorDrawerProps['contacts']
 
 function confidenceLabel(value: number): string {
   return Math.round(Math.max(0, Math.min(1, value)) * 100).toString() + '%';
+}
+
+/** #625: provenance label for one dossier record (source messages, operator, or legacy unknown). */
+function provenanceLabel(record: DossierFactRecord, tr: (arabic: string, english: string) => string): string {
+  if (record.provenance === 'operator') return tr('أضافها المشغّل', 'Added by operator');
+  if (record.provenance === 'unknown') return tr('مصدر غير موثّق (سجل قديم)', 'Unverified source (legacy)');
+  const count = record.sourceMessageIds.length;
+  return count === 1
+    ? tr('من رسالة واحدة', 'From 1 message')
+    : tr(`من ${count} رسائل`, `From ${count} messages`);
+}
+
+/** #625: one dossier record row — active/stale show text; retracted tombstones never do. */
+export function DossierRecordRow({ record, tr }: { record: DossierFactRecord; tr: (arabic: string, english: string) => string }) {
+  if (record.status === 'retracted' || record.status === 'superseded') {
+    const reason = record.status === 'superseded'
+      ? tr('استُبدلت بعد إعادة الاستخراج', 'Superseded after re-extraction')
+      : record.retractReason === 'source_deleted'
+        ? tr('سُحبت: حُذفت رسالة المصدر', 'Retracted: source message deleted')
+        : record.retractReason === 'support_vanished'
+          ? tr('سُحبت: لم يعد النص المصحح يدعمها', 'Retracted: corrected text no longer supports it')
+          : tr('سُحبت', 'Retracted');
+    return (
+      <p className="wa-memory-item wa-memory-retracted" key={record.id}>
+        <span aria-hidden="true">🚫</span> {reason}
+      </p>
+    );
+  }
+  return (
+    <p className="wa-memory-item" dir="auto" key={record.id}>
+      {record.text}
+      <span className="wa-memory-provenance"> · {provenanceLabel(record, tr)}</span>
+      {record.status === 'stale' && (
+        <span className="wa-memory-stale"> · {tr('قيد إعادة التحقق بعد تعديل/حذف رسالة المصدر', 'Re-verifying after source edit/delete')}</span>
+      )}
+    </p>
+  );
 }
 
 export function ModeratorDrawer({
@@ -186,6 +223,15 @@ export function ModeratorDrawer({
       setDossier(response.dossier);
       if (type === 'fact') { setNewFact(''); setAddingFact(false); }
       else { setNewCommitment(''); setAddingCommitment(false); }
+    });
+  };
+
+  const reextractDossier = () => {
+    if (!selectedChatId) return;
+    void runMemoryAction(async () => {
+      const response = await api.reextractDossier(selectedChatId);
+      if (!response.success) throw new Error(tr('تعذّرت إعادة الاستخراج', 'Re-extraction failed'));
+      setDossier(response.dossier);
     });
   };
 
@@ -421,8 +467,15 @@ export function ModeratorDrawer({
                     <span><BookOpenText size={15} /> {tr('معلومات محفوظة', 'Saved facts')}</span>
                     <button type="button" disabled={memoryBusy} aria-expanded={addingFact} onClick={() => setAddingFact(!addingFact)} aria-label={tr('إضافة معلومة', 'Add fact')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
                   </div>
-                  {Array.from(new Set(dossier?.facts), (fact) => <p className="wa-memory-item" dir="auto" key={fact}>{fact}</p>)}
-                  {!dossier?.facts?.length && <p className="wa-agent-hint">{tr('مافيش معلومات محفوظة لسه', 'No saved facts yet')}</p>}
+                  {[...(dossier?.factRecords ?? []), ...(dossier?.commitmentRecords ?? [])].some((record) => record.status === 'stale') && (
+                    <button type="button" className="wa-memory-reextract" disabled={memoryBusy} onClick={reextractDossier}>
+                      {tr('إعادة استخراج المعلومات من الرسائل المصححة', 'Re-extract facts from corrected messages')}
+                    </button>
+                  )}
+                  {dossier?.factRecords?.length
+                    ? dossier.factRecords.map((record) => <DossierRecordRow key={record.id} record={record} tr={tr} />)
+                    : Array.from(new Set(dossier?.facts), (fact) => <p className="wa-memory-item" dir="auto" key={fact}>{fact}</p>)}
+                  {!dossier?.facts?.length && !dossier?.factRecords?.some((record) => record.status === 'stale') && <p className="wa-agent-hint">{tr('مافيش معلومات محفوظة لسه', 'No saved facts yet')}</p>}
                   {addingFact && (
                     <form className="wa-memory-form" onSubmit={(event) => addEntry(event, 'fact')}>
                       <input disabled={memoryBusy} value={newFact} onChange={(event) => setNewFact(event.target.value)} placeholder={tr('اكتب معلومة جديدة', 'Add a new fact')} aria-label={tr('معلومة جديدة', 'New fact')} />
@@ -435,8 +488,10 @@ export function ModeratorDrawer({
                     <span><CalendarCheck size={15} /> {tr('الوعود والالتزامات', 'Commitments')}</span>
                     <button type="button" disabled={memoryBusy} aria-expanded={addingCommitment} onClick={() => setAddingCommitment(!addingCommitment)} aria-label={tr('إضافة التزام', 'Add commitment')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
                   </div>
-                  {Array.from(new Set(dossier?.commitments), (item) => <p className="wa-memory-item" dir="auto" key={item}><CheckCircle2 size={15} />{item}</p>)}
-                  {!dossier?.commitments?.length && <p className="wa-agent-hint">{tr('مافيش التزامات محفوظة لسه', 'No saved commitments yet')}</p>}
+                  {dossier?.commitmentRecords?.length
+                    ? dossier.commitmentRecords.map((record) => <DossierRecordRow key={record.id} record={record} tr={tr} />)
+                    : Array.from(new Set(dossier?.commitments), (item) => <p className="wa-memory-item" dir="auto" key={item}><CheckCircle2 size={15} />{item}</p>)}
+                  {!dossier?.commitments?.length && !dossier?.commitmentRecords?.some((record) => record.status === 'stale') && <p className="wa-agent-hint">{tr('مافيش التزامات محفوظة لسه', 'No saved commitments yet')}</p>}
                   {addingCommitment && (
                     <form className="wa-memory-form" onSubmit={(event) => addEntry(event, 'commitment')}>
                       <input disabled={memoryBusy} value={newCommitment} onChange={(event) => setNewCommitment(event.target.value)} placeholder={tr('اكتب التزام جديد', 'Add a commitment')} aria-label={tr('التزام جديد', 'New commitment')} />

@@ -26,11 +26,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
-    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at'], ['id'], true),
+    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at','provenance'], ['id'], true),
   table('main', 'message_edits',
     ['id','chat_id','message_id','kind','previous_text','new_text','actor','edited_at','created_at'], ['id'], true),
   table('main', 'contact_dossiers',
-    ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
+    ['chat_id','name','phone','stage','facts_json','commitments_json','facts_meta_json','commitments_meta_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
+  table('main', 'dossier_fact_audit',
+    ['id','chat_id','record_id','kind','action','detail_json','created_at'], ['id'], true),
   table('main', 'drafts',
     ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at','intent','gate_json'], ['id'], true),
   table('main', 'contact_memories',
@@ -124,7 +126,20 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
   // #320 backfill: the run ledger migrates too, so the audit of what was paired survives.
   table('main', 'claim_backfill_runs',
-    ['id','actor','dry_run','started_at','finished_at','batch_size','cursor','next_cursor','done','counts_json'], ['id'], true)
+    ['id','actor','dry_run','started_at','finished_at','batch_size','cursor','next_cursor','done','counts_json'], ['id'], true),
+  // #579: media descriptors migrate with the main store so lazy retrieval
+  // by message reference survives the cutover.
+  table('main', 'media_descriptors',
+    ['chat_id','message_id','kind','transport','state','mimetype','file_name','size_bytes','width','height',
+      'duration_seconds','sha256','view_once','unavailable_reason','thumbnail_sha256','cached_sha256',
+      'cached_bytes','last_access_at','retrieval_json','created_at','updated_at'],
+    ['chat_id','message_id'], true),
+  // #580: coverage watermarks and backfill anchors migrate with the main
+  // store so a cutover keeps backfill progress and completeness proof.
+  table('main', 'history_coverage',
+    ['chat_id','oldest_message_id','oldest_message_at','newest_message_at','message_count','state','last_sync_at','last_source',
+      'backfill_status','backfill_anchor_id','backfill_anchor_at','backfill_batches','backfill_fetched','backfill_updated_at','backfill_error'],
+    ['chat_id'], true)
 ];
 
 export interface ImportManifest {
@@ -177,11 +192,14 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   messages: ['timestamp','is_from_me','edited_at','edit_count','deleted_at'],
   message_edits: ['edited_at','created_at'],
   contact_dossiers: ['updated_at'],
+  dossier_fact_audit: ['created_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
   draft_outcomes: ['model_confidence','min_confidence','edit_ratio','reply_latency_ms','decided_at','created_at'],
   rule_windows: ['turns_remaining','continuous_turns','last_fired_at','updated_at'],
   claim_backfill_runs: ['dry_run','started_at','finished_at','batch_size','done'],
+  media_descriptors: ['size_bytes','width','height','duration_seconds','view_once','cached_bytes','last_access_at','created_at','updated_at'],
+  history_coverage: ['oldest_message_at','newest_message_at','message_count','last_sync_at','backfill_anchor_at','backfill_batches','backfill_fetched','backfill_updated_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -250,6 +268,9 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'rule_windows' && existing.size === 0 && isPreRuleWindowsSource(db)) return;
   if (spec.table === 'claim_gate_traces' && existing.size === 0 && isPreClaimGateTraceSource(db)) return;
   if (spec.table === 'claim_backfill_runs' && existing.size === 0 && isPreClaimBackfillSource(db)) return;
+  if (spec.table === 'media_descriptors' && existing.size === 0 && isPreMediaDescriptorSource(db)) return;
+  if (spec.table === 'dossier_fact_audit' && existing.size === 0 && isPreDossierProvenanceSource(db)) return;
+  if (spec.table === 'history_coverage' && existing.size === 0 && isPreHistoryCoverageSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -383,6 +404,36 @@ function isPreClaimBackfillSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 15;
 }
+function isPreMediaDescriptorSource(db: Database): boolean {
+  // A source the #579 app never opened records memory.core below version 18
+  // (or has no version record at all); version 18 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 18;
+}
+function isPreDossierProvenanceSource(db: Database): boolean {
+  // A source the #625 app never opened records memory.core below version 19
+  // (or has no version record at all); version 19 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 19;
+}
+function isPreHistoryCoverageSource(db: Database): boolean {
+  // A source the #580 app never opened records memory.core below version 20
+  // (or has no version record at all); version 20 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 20;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -412,15 +463,22 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'rule_windows' && !found.has(expected) && isPreRuleWindowsSource(db)) continue;
     if (expected === 'claim_gate_traces' && !found.has(expected) && isPreClaimGateTraceSource(db)) continue;
     if (expected === 'claim_backfill_runs' && !found.has(expected) && isPreClaimBackfillSource(db)) continue;
+    if (expected === 'media_descriptors' && !found.has(expected) && isPreMediaDescriptorSource(db)) continue;
+    if (expected === 'dossier_fact_audit' && !found.has(expected) && isPreDossierProvenanceSource(db)) continue;
+    if (expected === 'history_coverage' && !found.has(expected) && isPreHistoryCoverageSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
   // newly introduced one that has zero rows. Only SQLite bookkeeping, the schema
-  // version record and the rebuildable knowledge FTS5 virtual table/shadow tables are exempt.
+  // version record and the rebuildable FTS5 virtual tables/shadow tables are
+  // exempt: knowledge_fts (#578: message_search_fts too — the Postgres side
+  // rebuilds its vector from messages in migration 009).
   const unknown = [...found].filter(name =>
     !known.has(name) && !name.startsWith('sqlite_') && name !== 'schema_migrations' &&
     !(filename === DATA_FILES.knowledge.file &&
-      (name === 'knowledge_fts' || name.startsWith('knowledge_fts_')))
+      (name === 'knowledge_fts' || name.startsWith('knowledge_fts_'))) &&
+    !(filename === DATA_FILES.main.file &&
+      (name === 'message_search_fts' || name.startsWith('message_search_fts_')))
   );
   if (unknown.length) {
     throw new Error(`Unaccounted SQLite tables in ${filename}: ${unknown.toSorted().join(', ')}; extend the PostgreSQL schema and importer before migration`);

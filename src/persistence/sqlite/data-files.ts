@@ -131,6 +131,8 @@ export const DATA_DIRECTORIES = {
   session: { dir: 'session', holds: 'the WhatsApp session keys (Baileys); whoever has them can use the number' },
   learning: { dir: 'learning', holds: 'the workbook and notebook of learned rules' },
   assistantConfig: { dir: 'assistant-config', holds: 'the assistant persona and policy' },
+  // #579: lazily downloaded media bytes, content-hash keyed; descriptors in the main database own their lifecycle.
+  mediaCache: { dir: 'media-cache', holds: 'cached WhatsApp media bytes fetched on demand, named by content hash' },
 } as const;
 
 /** State files that are not SQLite, at the top of the data directory. */

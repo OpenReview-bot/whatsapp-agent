@@ -34,6 +34,22 @@ export interface InteractiveSelection {
   promptIntentId?: string;
 }
 
+/** #579: durable media descriptor metadata riding on message reads. */
+export interface MediaAffordance {
+  available: boolean;
+  kind: 'image' | 'video' | 'audio' | 'document' | 'sticker';
+  state: 'available' | 'cached' | 'expired' | 'revoked' | 'too_large';
+  messageId: string;
+  chatId: string;
+  mimetype?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  hasThumbnail?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -44,6 +60,8 @@ export interface ChatMessage {
   isFromMe: boolean;
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
+  /** #579: lazy-media affordance; bytes load on demand through the media endpoint. */
+  mediaAffordance?: MediaAffordance;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
@@ -63,6 +81,67 @@ export interface ChatMessage {
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
   claimGate?: ClaimGateTrace;
+}
+
+/** #578: one cross-chat search hit, shaped by the server search core. */
+export interface MessageSearchHit {
+  messageId: string;
+  id: string;
+  chatId: string;
+  chatName?: string;
+  senderJid: string;
+  sender: string;
+  from: string;
+  senderName: string;
+  nameSource: 'owner' | 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
+  provenance: { origin: 'customer' | 'owner' | 'agent' | 'system'; chatId: string; messageId: string };
+  timestamp: string;
+  timestampMs: number;
+  isFromMe: boolean;
+  type: ChatMessage['type'];
+  text: string;
+  transcription?: string;
+  mediaAvailable: boolean;
+  media?: { kind: ChatMessage['type']; messageId: string; chatId: string };
+  quotedMessageId?: string;
+  reactions?: string[];
+  status?: ChatMessage['status'];
+  edited: boolean;
+  deleted: boolean;
+  historical: boolean;
+  isAnchor?: true;
+  context?: { messages: MessageSearchHit[]; hasMoreBefore: boolean; hasMoreAfter: boolean };
+}
+
+export interface MessageSearchPage {
+  hits: MessageSearchHit[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  limit: number;
+  queryTokens: string[];
+  index: 'fts5';
+}
+
+export interface MessageContextResult {
+  anchor: MessageSearchHit;
+  messages: MessageSearchHit[];
+  hasMoreBefore: boolean;
+  hasMoreAfter: boolean;
+}
+
+export interface MessageSearchQuery {
+  q?: string;
+  matchMode?: 'all' | 'any';
+  chatId?: string;
+  senderJid?: string;
+  senderPhone?: string;
+  after?: number;
+  before?: number;
+  direction?: 'incoming' | 'outgoing';
+  type?: ChatMessage['type'];
+  hasMedia?: boolean;
+  limit?: number;
+  cursor?: string;
 }
 
 /** #419: conversation lifecycle status, independent of agentMode. */
@@ -287,6 +366,21 @@ export interface RuleWindowView {
   lastFiredAt: number;
 }
 
+/** #625: one dossier fact/commitment with provenance and correction lifecycle. */
+export interface DossierFactRecord {
+  id: string;
+  text: string;
+  sourceMessageIds: string[];
+  provenance: 'extraction' | 'operator' | 'unknown';
+  status: 'active' | 'stale' | 'retracted' | 'superseded';
+  createdAt: number;
+  updatedAt: number;
+  staleSince?: number;
+  retractedAt?: number;
+  retractReason?: 'source_edited' | 'source_deleted' | 'support_vanished' | 'operator';
+  supersededById?: string;
+}
+
 export interface ContactDossier {
   chatId: string;
   name: string;
@@ -294,6 +388,8 @@ export interface ContactDossier {
   stage?: 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
   facts: string[];
   commitments: string[];
+  factRecords?: DossierFactRecord[];
+  commitmentRecords?: DossierFactRecord[];
   preferredTone?: string;
   notes?: string;
   updatedAt: number;

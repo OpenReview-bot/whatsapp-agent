@@ -514,3 +514,36 @@
 .wa-app .saas-shell .wa-rule-trace-windows { display:flex; flex-direction:column; gap:4px; padding-block-start:6px; border-block-start:1px solid var(--mode-copilot-border); }
 .wa-app .saas-shell .wa-rule-windows { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; padding:8px 12px; border-block-end:1px solid var(--mode-copilot-border); background:var(--mode-copilot-bg); color:var(--mode-copilot-text); font-size:12px; }
 .wa-app .saas-shell .wa-rule-windows-item { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
+
+/* #578: global message search in the inbox column. Flat rows, no nested cards. */
+.saas-shell .wa-inbox-modes { display:flex; gap:12px; margin-block:12px 4px; }
+.saas-shell .wa-message-search { margin-block-start:12px; }
+.saas-shell .wa-message-search-filters { display:flex; flex-wrap:wrap; gap:8px; margin-block-start:10px; align-items:end; }
+.saas-shell .wa-message-search-filters label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--fy-readable-muted); }
+.saas-shell .wa-message-search-filters select,
+.saas-shell .wa-message-search-filters input[type="date"] { min-height:36px; font-size:13px; padding:4px 8px; border:1px solid var(--border); border-radius:6px; background:var(--bg-surface); color:var(--fy-text); }
+.saas-shell .wa-message-search-media { flex-direction:row; align-items:center; min-height:36px; }
+.saas-shell .wa-message-search-submit { min-height:36px; padding:4px 14px; font-size:13px; font-weight:600; border:1px solid var(--border); border-radius:6px; background:var(--fy-soft); color:var(--fy-text); cursor:pointer; }
+.saas-shell .wa-message-search-submit:disabled { opacity:0.6; cursor:default; }
+.saas-shell .wa-message-search-error { font-size:13px; margin-block:10px 0; }
+.saas-shell .wa-message-search-results { margin-block-start:8px; }
+.saas-shell .wa-message-hit { padding:10px 2px; border-block-end:1px solid var(--border); }
+.saas-shell .wa-message-hit-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; }
+.saas-shell .wa-message-hit-head strong { font-size:13px; }
+.saas-shell .wa-message-hit-chat { color:var(--fy-readable-muted); }
+.saas-shell .wa-message-hit-head time { color:var(--fy-readable-muted); font-variant-numeric:tabular-nums; }
+.saas-shell .wa-message-hit-text { font-size:13px; line-height:1.55; margin-block:6px 0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.saas-shell .wa-message-hit-text mark { background:var(--fy-soft); color:inherit; padding-inline:1px; border-radius:2px; }
+.saas-shell .wa-message-hit-transcription { font-size:12px; color:var(--fy-readable-muted); margin-block:4px 0; overflow-wrap:anywhere; }
+.saas-shell .wa-message-hit-actions { display:flex; gap:8px; margin-block-start:8px; }
+.saas-shell .wa-message-hit-actions button { display:inline-flex; align-items:center; gap:4px; min-height:32px; padding:2px 10px; font-size:12px; border:1px solid var(--border); border-radius:999px; background:transparent; color:var(--fy-text); cursor:pointer; }
+.saas-shell .wa-message-hit-actions button:hover { background:var(--muted); }
+.saas-shell .wa-message-hit-note { font-size:12px; color:var(--fy-readable-muted); margin-block:8px 0; }
+.saas-shell .wa-message-context { list-style:none; margin-block:8px 0; padding:8px 10px; border-inline-start:2px solid var(--border); display:flex; flex-direction:column; gap:6px; }
+.saas-shell .wa-message-context li { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; font-size:12px; overflow-wrap:anywhere; }
+.saas-shell .wa-message-context li.is-anchor { background:var(--fy-soft); border-radius:4px; padding:2px 6px; }
+.saas-shell .wa-message-context-sender { font-weight:600; }
+.saas-shell .wa-message-context time { color:var(--fy-readable-muted); font-variant-numeric:tabular-nums; }
+.saas-shell .wa-message-context-more { color:var(--fy-readable-muted); }
+.saas-shell .wa-message-search-more { width:100%; min-height:40px; margin-block-start:8px; font-size:13px; font-weight:600; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--fy-text); cursor:pointer; }
+.saas-shell .wa-message-search-more:hover { background:var(--muted); }

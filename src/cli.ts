@@ -65,6 +65,15 @@ async function doctor(flags: string[]) {
     testStorageWrite: () => new MemoryStore({ dataDir }).verifyWriteCommit(),
     // #452: per-table sizes for the retention growth warning.
     storageSize: () => new MemoryStore({ dataDir }).getTableSizeBreakdown(),
+    // #580: per-chat history coverage watermark rollup.
+    historyCoverage: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        return store.getHistoryCoverageRollup();
+      } finally {
+        store.close();
+      }
+    },
     baileysPatched: () => {
       try {
         const content = readFileSync('./node_modules/@whiskeysockets/baileys/lib/Utils/validate-connection.js', 'utf8');

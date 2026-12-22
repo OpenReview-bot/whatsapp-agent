@@ -4,7 +4,7 @@ import { isNativeChoiceReceipt } from './interactive-message';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimBackfillRunRecord, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
 import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
@@ -25,7 +25,25 @@ import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
 import { GroupStore } from './group-store';
 import { DraftOutcomeStore, ensureDraftOutcomesSchema } from './draft-outcomes';
+import { MediaCache } from './media-cache';
+import { MEDIA_CAPS, mediaAffordance, type MediaDescriptor } from './media-descriptor';
+import { MediaDescriptorStore, createMediaDescriptorTable } from './media-descriptor-store';
 import { scrubCredentials } from './learning-memory';
+import {
+  buildFtsMatch,
+  clampContextCount,
+  decodeSearchCursor,
+  encodeSearchCursor,
+  MessageSearchError,
+  messageSearchBody,
+  normalizeSearchFilters,
+  resolveMessageAnchor,
+  shapeMessageHit,
+  type MessageContextResult,
+  type MessageSearchFilters,
+  type MessageSearchPage,
+  type ResolvedMessageRow,
+} from './message-search';
 import { validateReadOnlySql } from './sql-guardrail';
 import {
   buildChatExcerpt,
@@ -47,11 +65,18 @@ import type {
   ChatSummary,
   ContactDossier,
   ContactStage,
+  DossierFactProvenance,
+  DossierFactRecord,
   ConversationLifecycleEvent,
   ConversationLifecycleEventKind,
   ConversationMetrics,
   ConversationStatus,
-  GroupPolicy
+  GroupPolicy,
+  SenderChatActivity,
+  SenderNameEvidence,
+  HistoryCoverage,
+  HistoryCoverageRollup,
+  MessageIngestProvenance
 , DecisionRuleTrace, PromptStamp } from './types';
 import { GROUP_POLICIES } from './types';
 import {
@@ -63,7 +88,7 @@ import {
 } from './conversation-lifecycle';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
-import { dataFilePath } from '../persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from '../persistence/sqlite/data-files';
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import {
   collectStorageSizes,
@@ -326,12 +351,16 @@ function decodeMessage(value: unknown): ChatMessage {
     durationSeconds: typeof row.duration_seconds === 'number' ? row.duration_seconds : undefined,
     waveformPresent: typeof row.waveform_present === 'number' ? row.waveform_present === 1 : undefined,
     status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read'),
-    // #495: correction state; absent on rows read before the migration ran.
+    // #495 (#627): correction state; absent on rows read before that migration ran.
     editedAt: row.edited_at === undefined || row.edited_at === null ? undefined : numberColumn(row, 'edited_at'),
     editCount: row.edit_count === undefined || row.edit_count === null ? undefined : numberColumn(row, 'edit_count'),
     deletedAt: row.deleted_at === undefined || row.deleted_at === null ? undefined : numberColumn(row, 'deleted_at')
   };
   if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
+  const provenance = row.provenance;
+  if (provenance === 'live' || provenance === 'history' || provenance === 'fetch') {
+    message.ingestProvenance = provenance;
+  }
   return message;
 }
 
@@ -422,6 +451,127 @@ function decodePromptStamp(value: unknown): PromptStamp | undefined {
       layer === 'platform' || layer === 'tenant' || layer === 'campaign')
     : [];
   return { hash: value.hash, layers, ...(degraded.length > 0 ? { degraded } : {}) };
+}
+
+// --- #625 dossier fact provenance -------------------------------------------
+
+export type DossierRecordKind = 'fact' | 'commitment';
+
+export interface DossierCorrectionOutcome {
+  changed: boolean;
+  staled: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
+  retracted: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
+  surviving: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
+}
+
+export interface DossierReextractionOutcome {
+  reactivated: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
+  retracted: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
+  added: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
+}
+
+export interface DossierFactAuditEntry {
+  id: string;
+  chatId: string;
+  recordId: string;
+  kind: DossierRecordKind;
+  action: string;
+  detail: Record<string, unknown>;
+  createdAt: number;
+}
+
+export interface DossierExtractInput {
+  text: string;
+  sourceMessageIds?: string[];
+}
+
+const DOSSIER_STATUSES: ReadonlySet<string> = new Set(['active', 'stale', 'retracted', 'superseded']);
+const DOSSIER_PROVENANCES: ReadonlySet<string> = new Set(['extraction', 'operator', 'unknown']);
+const DOSSIER_RETRACT_REASONS: ReadonlySet<string> = new Set([
+  'source_edited', 'source_deleted', 'support_vanished', 'operator',
+]);
+
+/** Fact identity for re-extraction matching: whitespace/case-insensitive, never fuzzy. */
+export function normalizeDossierFactText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function isDossierFactRecord(value: unknown): value is DossierFactRecord {
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string' && typeof value.text === 'string'
+    && Array.isArray(value.sourceMessageIds)
+    && value.sourceMessageIds.every((id: unknown) => typeof id === 'string')
+    && typeof value.provenance === 'string' && DOSSIER_PROVENANCES.has(value.provenance)
+    && typeof value.status === 'string' && DOSSIER_STATUSES.has(value.status)
+    && typeof value.createdAt === 'number' && typeof value.updatedAt === 'number'
+    && (value.retractReason === undefined
+      || (typeof value.retractReason === 'string' && DOSSIER_RETRACT_REASONS.has(value.retractReason)));
+}
+
+/** Records from a meta column; legacy rows without meta synthesize unknown-provenance records. */
+function decodeDossierRecords(metaRaw: string | undefined, legacyTexts: string[], updatedAt: number): DossierFactRecord[] {
+  const parsed = parseJson(metaRaw);
+  if (Array.isArray(parsed)) {
+    const records = parsed.filter(isDossierFactRecord);
+    if (records.length > 0 || legacyTexts.length === 0) return records;
+  }
+  // Pre-#625 rows (or a meta column lost to an older writer): the texts are
+  // real but their sources are not determinable — honest `unknown`, which
+  // stales on the next correction in the chat instead of asserting forever.
+  return legacyTexts.map((text, index) => ({
+    id: `legacy:${index}:${normalizeDossierFactText(text).slice(0, 64)}`,
+    text,
+    sourceMessageIds: [],
+    provenance: 'unknown' as const,
+    status: 'active' as const,
+    createdAt: updatedAt,
+    updatedAt,
+  }));
+}
+
+function activeDossierTexts(records: DossierFactRecord[]): string[] {
+  return records.filter((record) => record.status === 'active').map((record) => record.text);
+}
+
+function newDossierRecord(
+  text: string, provenance: DossierFactProvenance, sourceMessageIds: string[], now: number,
+): DossierFactRecord {
+  return {
+    id: crypto.randomUUID(), text, sourceMessageIds: [...new Set(sourceMessageIds)],
+    provenance, status: 'active', createdAt: now, updatedAt: now,
+  };
+}
+
+/**
+ * Reconcile an operator-supplied text list (PUT dossier, MCP replace) with
+ * stored records: kept texts keep their records, removed texts retract as
+ * operator edits, new texts become operator records. Tombstones survive.
+ */
+function reconcileDossierRecords(
+  existing: DossierFactRecord[], texts: string[], now: number,
+): { records: DossierFactRecord[]; retracted: DossierFactRecord[] } {
+  const wanted = new Map<string, string>();
+  for (const text of texts) {
+    const trimmed = text.trim();
+    if (trimmed) wanted.set(normalizeDossierFactText(trimmed), trimmed);
+  }
+  const retracted: DossierFactRecord[] = [];
+  const records = existing.map((record) => {
+    if (record.status !== 'active' && record.status !== 'stale') return record;
+    if (wanted.has(normalizeDossierFactText(record.text))) return record;
+    const tombstone: DossierFactRecord = {
+      ...record, status: 'retracted', retractedAt: now, retractReason: 'operator', updatedAt: now,
+    };
+    retracted.push(tombstone);
+    return tombstone;
+  });
+  const live = new Set(records
+    .filter((record) => record.status === 'active' || record.status === 'stale')
+    .map((record) => normalizeDossierFactText(record.text)));
+  for (const [key, text] of wanted) {
+    if (!live.has(key)) records.push(newDossierRecord(text, 'operator', [], now));
+  }
+  return { records, retracted };
 }
 
 /** The id prefixes executive drafts were saved under before #308 recorded their origin. */
@@ -625,6 +775,8 @@ export class SqliteStore {
   private groupStore: GroupStore;
   private draftOutcomeStore: DraftOutcomeStore;
   private brandId: string;
+  private mediaDescriptors: MediaDescriptorStore;
+  private mediaCache?: MediaCache;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -661,6 +813,12 @@ export class SqliteStore {
       this.groupStore = new GroupStore(this.db);
       this.draftOutcomeStore = new DraftOutcomeStore(this.db);
       this.brandId = options.brandId ?? 'default';
+      this.mediaDescriptors = new MediaDescriptorStore(this.db);
+      // #579: cached media bytes live beside the database; an in-memory
+      // store keeps no byte cache (descriptors still persist in SQLite).
+      if (this.dbPath !== ':memory:') {
+        this.mediaCache = new MediaCache(join(dirname(this.dbPath), DATA_DIRECTORIES.mediaCache.dir));
+      }
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -877,7 +1035,172 @@ export class SqliteStore {
         db.run(`CREATE INDEX IF NOT EXISTS idx_claim_backfill_runs_started ON claim_backfill_runs(started_at DESC);`);
 
       } },
+      // #578/#582/#579/#625/#580 renumbered 16-20 behind v11-v15 at integration.
+      // #578: cross-chat message search. The FTS5 index holds Arabic-normalized
+      // surface tokens plus stems (messageSearchBody), keyed by messages.rowid;
+      // chat_id rides along unindexed so data-subject erasure can address rows
+      // by contact. The delete trigger keeps the index in step with every
+      // message deletion path (clear, delete chat, erasure, reset).
+      { version: 16, name: 'message_search_index', up: (db) => {
+        db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS message_search_fts USING fts5(body, chat_id UNINDEXED, tokenize='unicode61');`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_messages_time_id ON messages(timestamp DESC, id DESC);`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
+        db.run(`
+          CREATE TRIGGER IF NOT EXISTS messages_search_fts_ad AFTER DELETE ON messages BEGIN
+            DELETE FROM message_search_fts WHERE rowid = old.rowid;
+          END;
+        `);
+        // Clear first so a replayed migration (schema_migrations rolled back
+        // with the index table left behind) refills instead of colliding on
+        // FTS rowids. db.run, not prepare: an unfinalized prepared statement
+        // keeps the file locked past close() in bun:sqlite (FL-092).
+        db.run('DELETE FROM message_search_fts;');
+        const rows = db.query<{ rowid: number; chat_id: string; text: string; transcription: string | null }, []>(
+          'SELECT rowid, chat_id, text, transcription FROM messages;',
+        ).all();
+        for (const row of rows) {
+          db.run('INSERT INTO message_search_fts(rowid, body, chat_id) VALUES (?, ?, ?);', [
+            row.rowid, messageSearchBody(row.text, row.transcription ?? undefined), row.chat_id,
+          ]);
+        }
+      } },
+      // #582: contact-centric retrieval reads messages by sender (group
+      // participation, last interaction); the chat-time index cannot serve it.
+      // The index itself already exists from v10 (#578 created it for search
+      // sender filters); IF NOT EXISTS keeps this a no-op there.
+      { version: 17, name: 'sender_index', up: (db) => {
+        db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
+      } },
+      // #579: durable media descriptors for lazy retrieval by message reference.
+      // Bytes live in the content-hash cache beside the database, never in SQLite.
+      { version: 18, name: 'media_descriptors', up: (db) => {
+        createMediaDescriptorTable(db);
+      } },
+      // #625: dossier fact provenance. Facts/commitments gain per-record
+      // source messages and a stale/retracted lifecycle so a fact extracted
+      // from a message the customer later edits or deletes (#495) stops
+      // asserting retracted content. `facts_json`/`commitments_json` stay
+      // the active-only projection every existing reader already consumes;
+      // the full records (incl. tombstones) live in the meta columns, and
+      // every transition lands in dossier_fact_audit (ids/reasons only —
+      // never fact text). Mirrors PostgreSQL migration 022.
+      { version: 19, name: 'dossier_fact_provenance', up: (db) => {
+        addColumnIfMissing(db, 'contact_dossiers', 'facts_meta_json', 'facts_meta_json TEXT');
+        addColumnIfMissing(db, 'contact_dossiers', 'commitments_meta_json', 'commitments_meta_json TEXT');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS dossier_fact_audit (
+            id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            record_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            action TEXT NOT NULL,
+            detail_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_dossier_fact_audit_chat ON dossier_fact_audit(chat_id, created_at);`);
+      } },
+      // #580: per-chat history coverage watermark + message ingest provenance.
+      // Existing rows keep NULL provenance (stored before tracking) and their
+      // coverage starts `unknown`: local history exists, but no sync has yet
+      // proven how far back it reaches. Mirrors PostgreSQL migration 023.
+      { version: 20, name: 'history_coverage', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'provenance', 'provenance TEXT');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS history_coverage (
+            chat_id TEXT PRIMARY KEY,
+            oldest_message_id TEXT,
+            oldest_message_at INTEGER,
+            newest_message_at INTEGER,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL DEFAULT 'unknown',
+            last_sync_at INTEGER,
+            last_source TEXT,
+            backfill_status TEXT NOT NULL DEFAULT 'idle',
+            backfill_anchor_id TEXT,
+            backfill_anchor_at INTEGER,
+            backfill_batches INTEGER NOT NULL DEFAULT 0,
+            backfill_fetched INTEGER NOT NULL DEFAULT 0,
+            backfill_updated_at INTEGER,
+            backfill_error TEXT
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_history_coverage_state ON history_coverage(state);`);
+        db.run(`
+          INSERT OR IGNORE INTO history_coverage (chat_id, oldest_message_id, oldest_message_at, newest_message_at, message_count, state)
+          SELECT chat_id,
+            (SELECT id FROM messages m2 WHERE m2.chat_id = m.chat_id ORDER BY timestamp ASC, id ASC LIMIT 1),
+            MIN(timestamp), MAX(timestamp), COUNT(*), 'unknown'
+          FROM messages m GROUP BY chat_id;
+        `);
+      } },
     ]);
+    this.repairMessageSearchIndex();
+  }
+
+  /** Indexes one stored message row for cross-chat search (#578). */
+  private indexMessageSearchRow(rowid: number, chatId: string, text: string, transcription?: string) {
+    this.db.run('DELETE FROM message_search_fts WHERE rowid = ?;', [rowid]);
+    this.db.run('INSERT INTO message_search_fts(rowid, body, chat_id) VALUES (?, ?, ?);', [
+      rowid, messageSearchBody(text, transcription), chatId,
+    ]);
+  }
+
+  /**
+   * #495 × #578: a correction rewrites the stored text in place, so the FTS
+   * row must follow it in the same transaction — otherwise search keeps
+   * matching superseded (or deleted) text the live row no longer carries.
+   */
+  private reindexMessageSearchRow(chatId: string, messageId: string) {
+    const stored = this.db.query<{ rowid: number; text: string; transcription: string | null }, [string, string]>(
+      'SELECT rowid, text, transcription FROM messages WHERE chat_id = ? AND id = ?;',
+    ).get(chatId, messageId);
+    if (stored) this.indexMessageSearchRow(stored.rowid, chatId, stored.text, stored.transcription ?? undefined);
+  }
+
+  /**
+   * A repair, so it runs on every open (the knowledge_fts pattern): messages
+   * written by a release without the search index — or one rolled back to —
+   * are indexed without touching the messages themselves. Bounded per open so
+   * startup stays fast on a large store; the next open continues the repair.
+   */
+  private repairMessageSearchIndex() {
+    const batchSize = 2000;
+    const cap = 20000;
+    let repaired = 0;
+    while (repaired < cap) {
+      const rows = this.db.query<{ rowid: number; chat_id: string; text: string; transcription: string | null }, [number]>(`
+        SELECT m.rowid AS rowid, m.chat_id AS chat_id, m.text AS text, m.transcription AS transcription
+        FROM messages m LEFT JOIN message_search_fts f ON f.rowid = m.rowid
+        WHERE f.rowid IS NULL LIMIT ?;
+      `).all(batchSize);
+      if (rows.length === 0) return;
+      for (const row of rows) {
+        this.indexMessageSearchRow(row.rowid, row.chat_id, row.text, row.transcription ?? undefined);
+      }
+      repaired += rows.length;
+      if (rows.length < batchSize) return;
+    }
+    logEvent('warn', 'message_search_index_repair_capped', { repaired });
+  }
+
+  /** Rebuilds the whole search index from stored messages; returns rows indexed. */
+  rebuildMessageSearchIndex(): number {
+    let indexed = 0;
+    const rebuild = this.db.transaction(() => {
+      this.db.run('DELETE FROM message_search_fts;');
+      const rows = this.db.query<{ rowid: number; chat_id: string; text: string; transcription: string | null }, []>(
+        'SELECT rowid, chat_id, text, transcription FROM messages;',
+      ).all();
+      for (const row of rows) {
+        this.db.run('INSERT INTO message_search_fts(rowid, body, chat_id) VALUES (?, ?, ?);', [
+          row.rowid, messageSearchBody(row.text, row.transcription ?? undefined), row.chat_id,
+        ]);
+        indexed += 1;
+      }
+    });
+    rebuild();
+    return indexed;
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -918,6 +1241,7 @@ export class SqliteStore {
       );
     `);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_id, timestamp);`);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS contact_dossiers (
@@ -1574,7 +1898,11 @@ export class SqliteStore {
   }
 
   // --- Messages ---
-  saveMessage(msg: ChatMessage, trackLifecycle = false): {
+  saveMessage(
+    msg: ChatMessage,
+    trackLifecycle = false,
+    provenance: MessageIngestProvenance = 'live'
+  ): {
     reopened: boolean; firstInboundClaimed: boolean;
     /** #495: a buffered edit/delete that landed on this save, for event emission. */
     correction?: { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string };
@@ -1597,11 +1925,11 @@ export class SqliteStore {
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
         type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json,
-        media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present
+        media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present, provenance
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
         $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json,
-        $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present
+        $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present, $provenance
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
@@ -1612,7 +1940,13 @@ export class SqliteStore {
         media_file_name = COALESCE(excluded.media_file_name, messages.media_file_name),
         media_size_bytes = COALESCE(excluded.media_size_bytes, messages.media_size_bytes),
         duration_seconds = COALESCE(excluded.duration_seconds, messages.duration_seconds),
-        waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present);
+        waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present),
+        sender_name = COALESCE(messages.sender_name, excluded.sender_name),
+        provenance = CASE
+          WHEN messages.provenance = 'live' OR excluded.provenance = 'live' THEN 'live'
+          WHEN messages.provenance = 'fetch' OR excluded.provenance = 'fetch' THEN 'fetch'
+          ELSE COALESCE(excluded.provenance, messages.provenance)
+        END;
     `);
 
     stmt.run({
@@ -1636,11 +1970,48 @@ export class SqliteStore {
       $media_size_bytes: msg.mediaSizeBytes ?? null,
       $duration_seconds: msg.durationSeconds ?? null,
       $waveform_present: msg.waveformPresent === undefined ? null : msg.waveformPresent ? 1 : 0,
+      $provenance: provenance,
     });
 
     // #495: an edit/delete that beat its original here applies now, so the
     // stored row, the chat preview, and every later read start corrected.
     const correction = this.applyBufferedCorrection(msg);
+
+    // #578: keep the search index in step with the stored row, including a
+    // transcription merged in by the conflict update above and any correction
+    // just applied (the re-read sees the corrected text).
+    const stored = this.db.query<{ rowid: number; text: string; transcription: string | null }, [string]>(
+      'SELECT rowid, text, transcription FROM messages WHERE id = ?;',
+    ).get(msg.id);
+    if (stored) this.indexMessageSearchRow(stored.rowid, msg.chatId, stored.text, stored.transcription ?? undefined);
+
+    // #579: persist the durable media descriptor beside its message. Bytes the
+    // transport already downloaded eagerly (voice notes) seed the cache so a
+    // later lazy fetch is a hit; a descriptor whose eager download failed
+    // stays `available` for on-demand retrieval.
+    if (msg.media) {
+      try {
+        this.mediaDescriptors.upsert(msg.chatId, msg.id, msg.media, msg.timestamp);
+        if (msg.media.thumbnail && msg.media.thumbnail.length > 0 && this.mediaCache) {
+          const thumb = this.mediaCache.putSync(msg.media.thumbnail);
+          this.mediaDescriptors.setThumbnail(msg.chatId, msg.id, thumb.sha256, msg.timestamp);
+        }
+        if (msg.mediaBuffer && msg.mediaBuffer.length > 0 && this.mediaCache) {
+          const bytes = Buffer.isBuffer(msg.mediaBuffer) ? msg.mediaBuffer : Buffer.from(msg.mediaBuffer);
+          if (bytes.length <= MEDIA_CAPS[msg.media.kind]) {
+            const cached = this.mediaCache.putSync(bytes);
+            if (!msg.media.sha256 || msg.media.sha256.toLowerCase() === cached.sha256) {
+              this.mediaDescriptors.markCached(msg.chatId, msg.id, cached.sha256, cached.bytes, msg.timestamp);
+            } else if (!this.mediaDescriptors.isReferenced(cached.sha256)) {
+              this.mediaCache.remove(cached.sha256);
+            }
+          }
+        }
+      } catch (error) {
+        // Descriptor persistence must never lose the message itself.
+        logEvent('warn', 'media_descriptor_persist_failed', { error: describeErrorDetail(error) });
+      }
+    }
 
     // Automatically update or create chat summary
     const formattedPhone = phoneFromChatId(msg.chatId);
@@ -1653,6 +2024,9 @@ export class SqliteStore {
     const unread = (!msg.isFromMe ? (existing?.unreadCount ?? 0) + 1 : 0);
     const storedText = correction?.message.text ?? msg.text;
 
+    // #580: a late-arriving older message must not move the chat list
+    // backwards; the preview follows only the newest stored message.
+    const isNewest = !existing || existing.lastTimestamp === undefined || msg.timestamp >= existing.lastTimestamp;
     this.saveChat({
       id: msg.chatId,
       name: chatName,
@@ -1660,11 +2034,14 @@ export class SqliteStore {
       unreadCount: unread,
       isGroup: msg.chatId.endsWith('@g.us'),
       agentMode: existing?.agentMode ?? 'autopilot',
-      lastMessage: correction?.message.deletedAt !== undefined
-        ? DELETED_MESSAGE_PREVIEW
-        : storedText || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`),
-      lastTimestamp: msg.timestamp
+      lastMessage: isNewest
+        ? (correction?.message.deletedAt !== undefined
+          ? DELETED_MESSAGE_PREVIEW
+          : storedText || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`))
+        : existing?.lastMessage,
+      lastTimestamp: isNewest ? msg.timestamp : existing?.lastTimestamp
     });
+    this.refreshHistoryCoverage(msg.chatId, provenance, Date.now());
 
     if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false, correction };
     // The live inbound wrapper commits the message, lifecycle audit, webhook and job together.
@@ -1764,6 +2141,7 @@ export class SqliteStore {
         'UPDATE messages SET text = ?, edited_at = ?, edit_count = edit_count + 1 WHERE chat_id = ? AND id = ?;',
         [input.text, input.editedAt, chatId, messageId],
       );
+      this.reindexMessageSearchRow(chatId, messageId);
       this.refreshChatPreview(chatId);
       result = { applied: true, message: this.getMessage(chatId, messageId), previousText };
     });
@@ -1801,6 +2179,7 @@ export class SqliteStore {
         'UPDATE messages SET text = ?, transcription = NULL, deleted_at = ? WHERE chat_id = ? AND id = ?;',
         ['', input.deletedAt, chatId, messageId],
       );
+      this.reindexMessageSearchRow(chatId, messageId);
       this.refreshChatPreview(chatId);
       result = { applied: true, message: this.getMessage(chatId, messageId), previousText };
     });
@@ -1844,6 +2223,282 @@ export class SqliteStore {
     return rows.map((row) => textColumn(sqliteRow(row), 'id'));
   }
 
+  // --- #580 history coverage ---
+
+  /**
+   * Recompute the watermark aggregates from the messages table (the truth)
+   * and upsert the coverage row in the same write. State only moves toward
+   * proven: live ingest never claims completeness, a history/fetch sync
+   * proves `partial`, and only an exhausted fetch proves `complete`.
+   */
+  private refreshHistoryCoverage(chatId: string, source: MessageIngestProvenance, now: number): HistoryCoverage {
+    const aggregate = this.db.query(`
+      SELECT COUNT(*) AS c, MIN(timestamp) AS oldest_at, MAX(timestamp) AS newest_at,
+        (SELECT id FROM messages WHERE chat_id = ? ORDER BY timestamp ASC, id ASC LIMIT 1) AS oldest_id
+      FROM messages WHERE chat_id = ?;
+    `).get(chatId, chatId);
+    const row = aggregate === null ? undefined : sqliteRow(aggregate);
+    const count = row ? numberColumn(row, 'c') : 0;
+    this.db.prepare(`
+      INSERT INTO history_coverage (chat_id, oldest_message_id, oldest_message_at, newest_message_at, message_count, state, last_sync_at, last_source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(chat_id) DO UPDATE SET
+        oldest_message_id = excluded.oldest_message_id,
+        oldest_message_at = excluded.oldest_message_at,
+        newest_message_at = excluded.newest_message_at,
+        message_count = excluded.message_count,
+        state = CASE
+          WHEN history_coverage.state = 'complete' THEN 'complete'
+          WHEN excluded.last_source IN ('history', 'fetch') THEN 'partial'
+          ELSE history_coverage.state
+        END,
+        last_sync_at = excluded.last_sync_at,
+        last_source = excluded.last_source;
+    `).run(
+      chatId,
+      row ? optionalText(row, 'oldest_id') ?? null : null,
+      row ? optionalNumber(row, 'oldest_at') ?? null : null,
+      row ? optionalNumber(row, 'newest_at') ?? null : null,
+      count,
+      source === 'live' ? 'unknown' : 'partial',
+      now,
+      source
+    );
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after refresh');
+    return coverage;
+  }
+
+  private decodeHistoryCoverage(value: unknown): HistoryCoverage {
+    const row = sqliteRow(value);
+    const state = row.state;
+    const status = row.backfill_status;
+    const source = row.last_source;
+    return {
+      chatId: textColumn(row, 'chat_id'),
+      oldestMessageId: optionalText(row, 'oldest_message_id'),
+      oldestMessageAt: optionalNumber(row, 'oldest_message_at'),
+      newestMessageAt: optionalNumber(row, 'newest_message_at'),
+      messageCount: optionalNumber(row, 'message_count') ?? 0,
+      state: state === 'complete' || state === 'partial' || state === 'unknown' ? state : 'unknown',
+      lastSyncAt: optionalNumber(row, 'last_sync_at'),
+      lastSource: source === 'live' || source === 'history' || source === 'fetch' ? source : undefined,
+      backfill: {
+        status: status === 'running' || status === 'interrupted' || status === 'complete' || status === 'failed' || status === 'idle'
+          ? status : 'idle',
+        anchorMessageId: optionalText(row, 'backfill_anchor_id'),
+        anchorAt: optionalNumber(row, 'backfill_anchor_at'),
+        batchesCompleted: optionalNumber(row, 'backfill_batches') ?? 0,
+        messagesFetched: optionalNumber(row, 'backfill_fetched') ?? 0,
+        updatedAt: optionalNumber(row, 'backfill_updated_at'),
+        lastError: optionalText(row, 'backfill_error'),
+      },
+    };
+  }
+
+  /** Coverage for one chat; undefined only when the chat itself is unknown. */
+  getHistoryCoverage(chatId: string): HistoryCoverage | undefined {
+    const row = this.db.query('SELECT * FROM history_coverage WHERE chat_id = ? LIMIT 1;').get(chatId);
+    if (row !== null) return this.decodeHistoryCoverage(row);
+    if (!this.getChat(chatId)) return undefined;
+    return {
+      chatId, messageCount: 0, state: 'unknown',
+      backfill: { status: 'idle', batchesCompleted: 0, messagesFetched: 0 },
+    };
+  }
+
+  getHistoryCoverageRollup(limit = 100): HistoryCoverageRollup {
+    const safeLimit = Math.min(Math.max(1, Math.trunc(limit) || 100), 500);
+    const totals = sqliteRow(this.db.query(`
+      SELECT
+        (SELECT COUNT(*) FROM chats) AS total_chats,
+        (SELECT COUNT(*) FROM history_coverage WHERE message_count > 0) AS with_messages,
+        (SELECT COUNT(*) FROM history_coverage WHERE state = 'complete') AS complete,
+        (SELECT COUNT(*) FROM history_coverage WHERE state = 'partial') AS partial,
+        (SELECT COALESCE(SUM(message_count), 0) FROM history_coverage) AS total_messages,
+        (SELECT MIN(oldest_message_at) FROM history_coverage) AS oldest_at;
+    `).get());
+    const totalChats = numberColumn(totals, 'total_chats');
+    const complete = numberColumn(totals, 'complete');
+    const gapRows = this.db.query(`
+      SELECT c.id AS id FROM chats c
+      LEFT JOIN history_coverage h ON h.chat_id = c.id
+      WHERE COALESCE(h.state, 'unknown') != 'complete'
+      ORDER BY COALESCE(h.oldest_message_at, 0) ASC, c.id ASC
+      LIMIT ?;
+    `).all(safeLimit);
+    return {
+      totalChats,
+      chatsWithMessages: numberColumn(totals, 'with_messages'),
+      complete,
+      partial: numberColumn(totals, 'partial'),
+      unknown: totalChats - complete - numberColumn(totals, 'partial'),
+      totalMessages: numberColumn(totals, 'total_messages'),
+      oldestCoverageAt: optionalNumber(totals, 'oldest_at'),
+      gapChatIds: gapRows.map((gap) => textColumn(sqliteRow(gap), 'id')),
+      gapCount: totalChats - complete,
+    };
+  }
+
+  /** The oldest stored message: the anchor an older-history fetch starts from. */
+  getOldestMessage(chatId: string): { id: string; timestamp: number; isFromMe: boolean; sender: string } | undefined {
+    const row = this.db.query(
+      'SELECT id, timestamp, is_from_me, sender FROM messages WHERE chat_id = ? ORDER BY timestamp ASC, id ASC LIMIT 1;'
+    ).get(chatId);
+    if (row === null) return undefined;
+    const decoded = sqliteRow(row);
+    return {
+      id: textColumn(decoded, 'id'),
+      timestamp: numberColumn(decoded, 'timestamp'),
+      isFromMe: Boolean(numberColumn(decoded, 'is_from_me')),
+      sender: textColumn(decoded, 'sender'),
+    };
+  }
+
+  /**
+   * #580: the dedicated side-effect-free historical ingest. Inserts or
+   * merges by message id, never bumps unread, never creates a job, never
+   * touches the conversation lifecycle, and moves the chat preview only
+   * when the message is newer than everything stored.
+   */
+  ingestHistoricalMessage(
+    msg: ChatMessage,
+    source: 'history' | 'fetch',
+    options: { nameHint?: string; now?: number } = {}
+  ): { message?: ChatMessage; isNew: boolean; coverage: HistoryCoverage; coverageChanged: boolean } {
+    const now = options.now ?? Date.now();
+    const before = this.getHistoryCoverage(msg.chatId);
+    let result: { message?: ChatMessage; isNew: boolean; coverage: HistoryCoverage; coverageChanged: boolean } | undefined;
+    this.db.transaction(() => {
+      if ((!msg.text?.trim() && msg.type === 'text') || msg.text === '[رسالة]') {
+        const coverage = this.refreshHistoryCoverage(msg.chatId, source, now);
+        result = { isNew: false, coverage, coverageChanged: false };
+        return;
+      }
+      const existing = this.getMessage(msg.chatId, msg.id);
+      this.db.prepare(`
+        INSERT INTO messages (
+          id, chat_id, sender, sender_name, text, timestamp, is_from_me,
+          type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json, provenance
+        ) VALUES (
+          $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
+          $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json, $provenance
+        )
+        ON CONFLICT(id) DO UPDATE SET
+          sender_name = COALESCE(messages.sender_name, excluded.sender_name),
+          transcription = COALESCE(messages.transcription, excluded.transcription),
+          provenance = CASE
+            WHEN messages.provenance = 'live' OR excluded.provenance = 'live' THEN 'live'
+            WHEN messages.provenance = 'fetch' OR excluded.provenance = 'fetch' THEN 'fetch'
+            ELSE COALESCE(excluded.provenance, messages.provenance)
+          END;
+      `).run({
+        $id: msg.id,
+        $chat_id: msg.chatId,
+        $sender: msg.sender,
+        $sender_name: msg.senderName ?? null,
+        $text: msg.text,
+        $timestamp: msg.timestamp,
+        $is_from_me: msg.isFromMe ? 1 : 0,
+        $type: msg.type ?? 'text',
+        $reply_to_id: msg.replyToId ?? null,
+        $quoted_json: msg.quotedMessage ? JSON.stringify(msg.quotedMessage) : null,
+        $reactions_json: msg.reactions && msg.reactions.length > 0 ? JSON.stringify(msg.reactions) : null,
+        $transcription: msg.transcription ?? null,
+        $status: msg.status ?? (msg.isFromMe ? 'sent' : 'delivered'),
+        $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
+        $provenance: source,
+      });
+
+      const chat = this.getChat(msg.chatId);
+      const formattedPhone = phoneFromChatId(msg.chatId);
+      const isNewest = !chat || chat.lastTimestamp === undefined || msg.timestamp >= chat.lastTimestamp;
+      const preview = msg.text || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`);
+      if (!chat) {
+        // Name fallback chain: dossier name, then the sync's chat name
+        // (group subject / contact name), then the sender push name on
+        // direct chats, then the JID. A participant push name never names
+        // a group.
+        const dossierName = this.getDossier(msg.chatId)?.name;
+        const pushName = !msg.chatId.endsWith('@g.us') && !msg.isFromMe ? msg.senderName : undefined;
+        const name = dossierName || options.nameHint || pushName || formattedPhone || msg.chatId;
+        this.db.prepare(`
+          INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, group_policy)
+          VALUES (?, ?, ?, 0, ?, ?, ?, 'autopilot', CASE WHEN ? LIKE '%@g.us' THEN 'mentions_only' END);
+        `).run(msg.chatId, name, formattedPhone ?? null, preview, msg.timestamp, msg.chatId.endsWith('@g.us') ? 1 : 0, msg.chatId);
+      } else if (isNewest) {
+        this.db.prepare('UPDATE chats SET last_message = ?, last_timestamp = ? WHERE id = ?;')
+          .run(preview, msg.timestamp, msg.chatId);
+      }
+
+      const coverage = this.refreshHistoryCoverage(msg.chatId, source, now);
+      const coverageChanged = !before
+        || before.oldestMessageId !== coverage.oldestMessageId
+        || before.messageCount !== coverage.messageCount
+        || before.state !== coverage.state;
+      result = { message: this.getMessage(msg.chatId, msg.id), isNew: !existing, coverage, coverageChanged };
+    }).immediate();
+    if (result === undefined) throw new Error('Historical ingest transaction did not run');
+    return result;
+  }
+
+  /** Mark a backfill batch as started; the persisted anchor is the resume point. */
+  beginHistoryBackfill(chatId: string, now = Date.now()): HistoryCoverage {
+    const anchor = this.getOldestMessage(chatId);
+    this.refreshHistoryCoverage(chatId, 'fetch', now);
+    this.db.prepare(`
+      UPDATE history_coverage SET backfill_status = 'running', backfill_anchor_id = ?, backfill_anchor_at = ?,
+        backfill_updated_at = ?, backfill_error = NULL WHERE chat_id = ?;
+    `).run(anchor?.id ?? null, anchor?.timestamp ?? null, now, chatId);
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after backfill begin');
+    return coverage;
+  }
+
+  /**
+   * Record a settled batch. `exhausted` (the transport returned fewer
+   * messages than requested) is the only proof of `complete`; otherwise
+   * the chat stays `partial` with the new oldest message as resume anchor.
+   */
+  recordHistoryBackfillBatch(
+    chatId: string,
+    batch: { received: number; exhausted: boolean; now?: number }
+  ): HistoryCoverage {
+    const now = batch.now ?? Date.now();
+    this.refreshHistoryCoverage(chatId, 'fetch', now);
+    const anchor = this.getOldestMessage(chatId);
+    this.db.prepare(`
+      UPDATE history_coverage SET
+        state = CASE WHEN ? THEN 'complete' ELSE state END,
+        backfill_status = CASE WHEN ? THEN 'complete' ELSE 'idle' END,
+        backfill_anchor_id = ?, backfill_anchor_at = ?,
+        backfill_batches = backfill_batches + 1,
+        backfill_fetched = backfill_fetched + ?,
+        backfill_updated_at = ?, backfill_error = NULL
+      WHERE chat_id = ?;
+    `).run(
+      batch.exhausted ? 1 : 0, batch.exhausted ? 1 : 0,
+      anchor?.id ?? null, anchor?.timestamp ?? null,
+      Math.max(0, Math.trunc(batch.received) || 0), now, chatId
+    );
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after backfill batch');
+    return coverage;
+  }
+
+  /** A batch that stopped mid-flight keeps its anchor so the next fetch resumes. */
+  interruptHistoryBackfill(chatId: string, reason: string, now = Date.now()): HistoryCoverage {
+    this.refreshHistoryCoverage(chatId, 'fetch', now);
+    const anchor = this.getOldestMessage(chatId);
+    this.db.prepare(`
+      UPDATE history_coverage SET backfill_status = 'interrupted', backfill_anchor_id = ?,
+        backfill_anchor_at = ?, backfill_updated_at = ?, backfill_error = ? WHERE chat_id = ?;
+    `).run(anchor?.id ?? null, anchor?.timestamp ?? null, now, reason.slice(0, 200), chatId);
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after backfill interrupt');
+    return coverage;
+  }
+
   updateMessageStatus(chatId: string, messageId: string, status: NonNullable<ChatMessage['status']>): ChatMessage['status'] | undefined {
     const existing = this.getMessage(chatId, messageId);
     if (!existing) {
@@ -1863,6 +2518,20 @@ export class SqliteStore {
     return next;
   }
 
+  /** #579: attaches descriptor affordances (metadata only) to media messages in place. */
+  private attachMediaAffordances(messages: ChatMessage[]): ChatMessage[] {
+    const mediaIds = messages.filter((m) => m.type !== 'text' && m.type !== 'call').map((m) => m.id);
+    if (mediaIds.length === 0) return messages;
+    const chatId = messages[0]?.chatId;
+    if (!chatId) return messages;
+    const descriptors = this.mediaDescriptors.listForChat(chatId, mediaIds);
+    for (const message of messages) {
+      const descriptor = descriptors.get(message.id);
+      if (descriptor) message.mediaAffordance = mediaAffordance(descriptor);
+    }
+    return messages;
+  }
+
   getMessages(chatId: string, limit = 50, asOfTimestamp?: number): ChatMessage[] {
     const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
     const rows = hasCutoff
@@ -1875,7 +2544,8 @@ export class SqliteStore {
     const messages = rows.toReversed().map(decodeMessage);
     // #495: an as-of read reconstructs each message's text as it stood at
     // the cutoff, walking the audit trail; live reads show current truth.
-    return hasCutoff ? this.reconstructMessagesAsOf(chatId, messages, asOfTimestamp) : messages;
+    // #579: media affordances attach last so both paths carry descriptors.
+    return this.attachMediaAffordances(hasCutoff ? this.reconstructMessagesAsOf(chatId, messages, asOfTimestamp) : messages);
   }
 
   private reconstructMessagesAsOf(chatId: string, messages: ChatMessage[], asOf: number): ChatMessage[] {
@@ -1923,7 +2593,281 @@ export class SqliteStore {
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
+    if (row === null) return undefined;
+    return this.attachMediaAffordances([decodeMessage(row)])[0];
+  }
+
+  /** #579: the durable media descriptor store beside the messages table. */
+  getMediaDescriptorStore(): MediaDescriptorStore {
+    return this.mediaDescriptors;
+  }
+
+  getMediaCache(): MediaCache | undefined {
+    return this.mediaCache;
+  }
+
+  getMediaDescriptor(chatId: string, messageId: string): MediaDescriptor | undefined {
+    return this.mediaDescriptors.get(chatId, messageId);
+  }
+
+  /** #579/#495: a deleted message's media becomes unretrievable. */
+  revokeMediaDescriptor(chatId: string, messageId: string): void {
+    this.mediaDescriptors.revoke(chatId, messageId);
+  }
+
+  /** Removes cache files a descriptor deletion orphaned (content-hash dedupe aware). */
+  private removeOrphanedMediaBytes(hashes: readonly string[]): void {
+    if (!this.mediaCache) return;
+    for (const sha of hashes) {
+      if (!this.mediaDescriptors.isReferenced(sha)) this.mediaCache.remove(sha);
+    }
+  }
+
+  /** Batch-loads the chat/dossier facts hit shaping needs, two queries per page. */
+  private resolveMessageRows(messages: ChatMessage[]): ResolvedMessageRow[] {
+    const chatIds = [...new Set(messages.map((m) => m.chatId))];
+    const chats = new Map<string, { name: string; isGroup: boolean }>();
+    const dossiers = new Map<string, string>();
+    if (chatIds.length > 0) {
+      const placeholders = chatIds.map(() => '?').join(', ');
+      for (const row of this.db.query<{ id: string; name: string; is_group: number }, string[]>(
+        `SELECT id, name, is_group FROM chats WHERE id IN (${placeholders});`,
+      ).all(...chatIds)) {
+        chats.set(row.id, { name: row.name, isGroup: row.is_group === 1 });
+      }
+      for (const row of this.db.query<{ chat_id: string; name: string }, string[]>(
+        `SELECT chat_id, name FROM contact_dossiers WHERE chat_id IN (${placeholders});`,
+      ).all(...chatIds)) {
+        dossiers.set(row.chat_id, row.name);
+      }
+    }
+    return messages.map((message) => {
+      const chat = chats.get(message.chatId);
+      const row: ResolvedMessageRow = {
+        message,
+        chatIsGroup: chat?.isGroup ?? message.chatId.endsWith('@g.us'),
+      };
+      if (chat?.name) row.chatName = chat.name;
+      const dossierName = dossiers.get(message.chatId);
+      if (dossierName) row.dossierName = dossierName;
+      return row;
+    });
+  }
+
+  // --- Sender-indexed retrieval (#582) ---
+
+  /** Bounded placeholder list; values are always bound, never interpolated. */
+  private senderPlaceholders(values: readonly string[]): string {
+    return values.slice(0, 64).map(() => '?').join(',');
+  }
+
+  /**
+   * Inbound activity per chat for a contact's sender JIDs (direct + groups
+   * they actually sent in). Silent group membership leaves no stored sender
+   * evidence and is deliberately absent.
+   */
+  listSenderChatActivity(senders: readonly string[]): SenderChatActivity[] {
+    const bounded = senders.slice(0, 64);
+    if (bounded.length === 0) return [];
+    const marks = this.senderPlaceholders(bounded);
+    const rows = this.db.query(
+      `SELECT chat_id, COUNT(*) AS c, MAX(timestamp) AS last_at FROM messages
+       WHERE is_from_me = 0 AND sender IN (${marks}) GROUP BY chat_id;`,
+    ).all(...bounded);
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      const chatId = textColumn(row, 'chat_id');
+      const last = this.db.query(
+        `SELECT id, text, sender_name FROM messages
+         WHERE chat_id = ? AND is_from_me = 0 AND sender IN (${marks})
+         ORDER BY timestamp DESC, id DESC LIMIT 1;`,
+      ).get(chatId, ...bounded);
+      const lastRow = last === null ? undefined : sqliteRow(last);
+      return {
+        chatId,
+        messageCount: numberColumn(row, 'c'),
+        lastMessageId: lastRow ? textColumn(lastRow, 'id') : '',
+        lastMessageAt: numberColumn(row, 'last_at'),
+        lastText: lastRow ? textColumn(lastRow, 'text') : '',
+        lastSenderName: lastRow ? optionalText(lastRow, 'sender_name') : undefined,
+      };
+    });
+  }
+
+  /**
+   * #578: cross-chat full-text search over stored messages. Every path is
+   * index-bounded: FTS5 MATCH for text, (timestamp, id) / (sender, timestamp,
+   * id) / (chat_id, timestamp) indexes for filtered listing, and keyset
+   * cursors so pages never drift under concurrent inserts. Read-only: no
+   * mark-as-read, no writes.
+   */
+  searchMessages(filters: MessageSearchFilters = {}): MessageSearchPage {
+    const normalized = normalizeSearchFilters(filters);
+    const cursor = filters.cursor !== undefined
+      ? decodeSearchCursor(filters.cursor, normalized.fingerprint)
+      : undefined;
+    // A non-empty query that tokenizes to nothing (punctuation only) matches
+    // nothing; it must never degrade into an unfiltered listing.
+    if (filters.query?.trim() && normalized.queryTokens.length === 0) {
+      return { hits: [], nextCursor: null, hasMore: false, limit: normalized.limit, queryTokens: [], index: 'fts5' };
+    }
+
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+    let from = 'messages m';
+    if (normalized.queryTokens.length > 0) {
+      from += ' JOIN message_search_fts f ON f.rowid = m.rowid';
+      conditions.push('f.body MATCH ?');
+      params.push(buildFtsMatch(normalized.queryTokens, normalized.matchMode));
+    }
+    if (normalized.chatId !== undefined) {
+      conditions.push('m.chat_id = ?');
+      params.push(normalized.chatId);
+    }
+    if (normalized.senderCandidates !== undefined) {
+      conditions.push(`m.sender IN (${normalized.senderCandidates.map(() => '?').join(', ')})`);
+      params.push(...normalized.senderCandidates);
+    }
+    if (normalized.after !== undefined) {
+      conditions.push('m.timestamp >= ?');
+      params.push(normalized.after);
+    }
+    if (normalized.before !== undefined) {
+      conditions.push('m.timestamp <= ?');
+      params.push(normalized.before);
+    }
+    if (normalized.type !== undefined) {
+      conditions.push('m.type = ?');
+      params.push(normalized.type);
+    }
+    if (normalized.isFromMe !== undefined) {
+      conditions.push('m.is_from_me = ?');
+      params.push(normalized.isFromMe ? 1 : 0);
+    }
+    if (normalized.hasMedia !== undefined) {
+      conditions.push(normalized.hasMedia
+        ? "m.type IN ('audio', 'image', 'video', 'document')"
+        : "m.type NOT IN ('audio', 'image', 'video', 'document')");
+    }
+    if (cursor) {
+      conditions.push('(m.timestamp < ? OR (m.timestamp = ? AND m.id < ?))');
+      params.push(cursor.timestampMs, cursor.timestampMs, cursor.messageId);
+    }
+    const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
+    const rows = this.db.query(
+      `SELECT m.* FROM ${from}${where} ORDER BY m.timestamp DESC, m.id DESC LIMIT ?;`,
+    ).all(...params, normalized.limit + 1).map(decodeMessage);
+
+    const hasMore = rows.length > normalized.limit;
+    const pageRows = hasMore ? rows.slice(0, normalized.limit) : rows;
+    const hits = this.resolveMessageRows(pageRows).map(shapeMessageHit);
+    if (normalized.includeContext) {
+      for (const hit of hits) {
+        const window = this.getMessageContext(hit.messageId, {
+          before: normalized.contextBefore,
+          after: normalized.contextAfter,
+        });
+        hit.context = { messages: window.messages, hasMoreBefore: window.hasMoreBefore, hasMoreAfter: window.hasMoreAfter };
+      }
+    }
+    const last = pageRows.at(-1);
+    return {
+      hits,
+      nextCursor: hasMore && last ? encodeSearchCursor(last.timestamp, last.id, normalized.fingerprint) : null,
+      hasMore,
+      limit: normalized.limit,
+      queryTokens: normalized.queryTokens,
+      index: 'fts5',
+    };
+  }
+
+  /**
+   * #578: message-anchored context by message id alone. Neighbours are the
+   * (timestamp, id) keyset around the anchor — the same total order search
+   * pages by, and the order the Postgres mirror can reproduce — returned
+   * chronologically with the anchor marked.
+   */
+  getMessageContext(
+    messageId: string,
+    options: { chatId?: string; before?: number; after?: number } = {},
+  ): MessageContextResult {
+    const id = messageId.trim();
+    if (!id) throw new MessageSearchError('invalid_filter', 'messageId must not be empty');
+    const before = clampContextCount(options.before, 5);
+    const after = clampContextCount(options.after, 5);
+    const candidates = this.db.query('SELECT * FROM messages WHERE id = ?;').all(id).map(decodeMessage);
+    const anchor = resolveMessageAnchor(candidates, options.chatId?.trim() || undefined);
+
+    const beforeRows = this.db.query(`
+      SELECT * FROM messages WHERE chat_id = ? AND (timestamp < ? OR (timestamp = ? AND id < ?))
+      ORDER BY timestamp DESC, id DESC LIMIT ?;
+    `).all(anchor.chatId, anchor.timestamp, anchor.timestamp, anchor.id, before + 1).map(decodeMessage);
+    const afterRows = this.db.query(`
+      SELECT * FROM messages WHERE chat_id = ? AND (timestamp > ? OR (timestamp = ? AND id > ?))
+      ORDER BY timestamp ASC, id ASC LIMIT ?;
+    `).all(anchor.chatId, anchor.timestamp, anchor.timestamp, anchor.id, after + 1).map(decodeMessage);
+
+    const windowMessages = [
+      ...beforeRows.slice(0, before).toReversed(),
+      anchor,
+      ...afterRows.slice(0, after),
+    ];
+    const shaped = this.resolveMessageRows(windowMessages).map(shapeMessageHit);
+    const anchorHit = shaped.find((hit) => hit.messageId === anchor.id);
+    if (!anchorHit) throw new Error('message context window lost its anchor');
+    anchorHit.isAnchor = true;
+    return {
+      anchor: anchorHit,
+      messages: shaped,
+      hasMoreBefore: beforeRows.length > before,
+      hasMoreAfter: afterRows.length > after,
+    };
+  }
+
+  /**
+   * Most recent interaction with a contact in either direction: their inbound
+   * messages anywhere (sender match) plus any message in their direct chats.
+   * Owner sends in groups are not contact interactions and never qualify.
+   */
+  getLatestMessageForContact(
+    senders: readonly string[],
+    directChatIds: readonly string[],
+  ): ChatMessage | undefined {
+    const boundedSenders = senders.slice(0, 64);
+    const boundedChats = directChatIds.slice(0, 64);
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (boundedSenders.length > 0) {
+      clauses.push(`(is_from_me = 0 AND sender IN (${this.senderPlaceholders(boundedSenders)}))`);
+      params.push(...boundedSenders);
+    }
+    if (boundedChats.length > 0) {
+      clauses.push(`chat_id IN (${this.senderPlaceholders(boundedChats)})`);
+      params.push(...boundedChats);
+    }
+    if (clauses.length === 0) return undefined;
+    const row = this.db.query(
+      `SELECT * FROM messages WHERE ${clauses.join(' OR ')} ORDER BY timestamp DESC, id DESC LIMIT 1;`,
+    ).get(...params);
     return row === null ? undefined : decodeMessage(row);
+  }
+
+  /** Push-name evidence per sender JID, most recent first, bounded. */
+  listSenderNames(limit = 2000): SenderNameEvidence[] {
+    const safeLimit = Math.min(Math.max(1, Math.trunc(limit) || 2000), 5000);
+    const rows = this.db.query(
+      `SELECT sender, sender_name, MAX(timestamp) AS last_at FROM messages
+       WHERE is_from_me = 0 AND sender_name IS NOT NULL AND sender_name != ''
+       GROUP BY sender, sender_name ORDER BY last_at DESC LIMIT ?;`,
+    ).all(safeLimit);
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      return {
+        sender: textColumn(row, 'sender'),
+        senderName: textColumn(row, 'sender_name'),
+        lastMessageAt: numberColumn(row, 'last_at'),
+      };
+    });
   }
 
   addReaction(chatId: string, messageId: string, emoji: string) {
@@ -1948,15 +2892,30 @@ export class SqliteStore {
 
   // --- Contact Dossier (Entity Memory) ---
   saveDossier(dossier: ContactDossier) {
+    const now = dossier.updatedAt ?? Date.now();
+    // #625: records are the source of truth when supplied; a bare text list
+    // (operator PUT / legacy writers) reconciles against stored records so
+    // provenance and tombstones survive an operator edit.
+    const stored = dossier.factRecords && dossier.commitmentRecords ? undefined : this.getDossier(dossier.chatId);
+    const factReconcile = dossier.factRecords
+      ? { records: dossier.factRecords, retracted: [] as DossierFactRecord[] }
+      : reconcileDossierRecords(stored?.factRecords ?? [], dossier.facts ?? [], now);
+    const commitmentReconcile = dossier.commitmentRecords
+      ? { records: dossier.commitmentRecords, retracted: [] as DossierFactRecord[] }
+      : reconcileDossierRecords(stored?.commitmentRecords ?? [], dossier.commitments ?? [], now);
+    const factRecords = factReconcile.records;
+    const commitmentRecords = commitmentReconcile.records;
     const stmt = this.db.prepare(`
-      INSERT INTO contact_dossiers (chat_id, name, phone, stage, facts_json, commitments_json, preferred_tone, notes, updated_at)
-      VALUES ($chat_id, $name, $phone, $stage, $facts_json, $commitments_json, $preferred_tone, $notes, $updated_at)
+      INSERT INTO contact_dossiers (chat_id, name, phone, stage, facts_json, commitments_json, facts_meta_json, commitments_meta_json, preferred_tone, notes, updated_at)
+      VALUES ($chat_id, $name, $phone, $stage, $facts_json, $commitments_json, $facts_meta_json, $commitments_meta_json, $preferred_tone, $notes, $updated_at)
       ON CONFLICT(chat_id) DO UPDATE SET
         name = excluded.name,
         phone = COALESCE(excluded.phone, contact_dossiers.phone),
         stage = excluded.stage,
         facts_json = excluded.facts_json,
         commitments_json = excluded.commitments_json,
+        facts_meta_json = excluded.facts_meta_json,
+        commitments_meta_json = excluded.commitments_meta_json,
         preferred_tone = excluded.preferred_tone,
         notes = excluded.notes,
         updated_at = excluded.updated_at;
@@ -1967,14 +2926,55 @@ export class SqliteStore {
       $name: dossier.name,
       $phone: dossier.phone ?? null,
       $stage: dossier.stage ?? 'lead',
-      $facts_json: JSON.stringify(dossier.facts ?? []),
-      $commitments_json: JSON.stringify(dossier.commitments ?? []),
+      $facts_json: JSON.stringify(activeDossierTexts(factRecords)),
+      $commitments_json: JSON.stringify(activeDossierTexts(commitmentRecords)),
+      $facts_meta_json: JSON.stringify(factRecords),
+      $commitments_meta_json: JSON.stringify(commitmentRecords),
       $preferred_tone: dossier.preferredTone ?? null,
       $notes: dossier.notes ?? null,
-      $updated_at: dossier.updatedAt ?? Date.now()
+      $updated_at: now
     });
+    for (const record of factReconcile.retracted) {
+      this.recordDossierAudit(dossier.chatId, 'fact', record.id, 'retracted', { reason: 'operator' }, now);
+    }
+    for (const record of commitmentReconcile.retracted) {
+      this.recordDossierAudit(dossier.chatId, 'commitment', record.id, 'retracted', { reason: 'operator' }, now);
+    }
     // #585: the contact name/phone are part of the chat's discovery blob.
     this.refreshChatSearchText(dossier.chatId);
+  }
+
+  private recordDossierAudit(
+    chatId: string, kind: DossierRecordKind, recordId: string, action: string,
+    detail: Record<string, unknown>, now: number,
+  ): void {
+    // Audit detail carries ids/reasons/counts only — never fact text, so a
+    // retracted fact's content cannot leak through the audit trail.
+    this.db.prepare(`
+      INSERT INTO dossier_fact_audit (id, chat_id, record_id, kind, action, detail_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?);
+    `).run(crypto.randomUUID(), chatId, recordId, kind, action, JSON.stringify(detail), now);
+  }
+
+  /** #625: the dossier fact audit trail (newest last), for operator surfaces. */
+  getDossierFactAudit(chatId: string, limit = 200): DossierFactAuditEntry[] {
+    const safeLimit = Math.min(Math.max(1, Math.trunc(limit) || 200), 1000);
+    const rows = this.db.query(
+      'SELECT * FROM dossier_fact_audit WHERE chat_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?;'
+    ).all(chatId, safeLimit);
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      const detail = parseJson(optionalText(row, 'detail_json'));
+      return {
+        id: textColumn(row, 'id'),
+        chatId: textColumn(row, 'chat_id'),
+        recordId: textColumn(row, 'record_id'),
+        kind: enumColumn(row, 'kind', 'fact', 'commitment'),
+        action: textColumn(row, 'action'),
+        detail: isRecord(detail) ? detail : {},
+        createdAt: numberColumn(row, 'created_at'),
+      };
+    });
   }
 
   getDossier(chatId: string, asOfTimestamp?: number): ContactDossier | undefined {
@@ -1988,16 +2988,31 @@ export class SqliteStore {
   }
 
   private decodeDossierRow(row: Record<string, unknown>): ContactDossier {
+    const updatedAt = numberColumn(row, 'updated_at');
+    const legacyFacts = stringArray(parseJson(optionalText(row, 'facts_json'))) ?? [];
+    const legacyCommitments = stringArray(parseJson(optionalText(row, 'commitments_json'))) ?? [];
+    // Meta columns arrive with #625's migration; rows read before it ran
+    // (or written by an older build) decode as unknown-provenance records.
+    const factRecords = decodeDossierRecords(
+      row.facts_meta_json === undefined || row.facts_meta_json === null ? undefined : textColumn(row, 'facts_meta_json'),
+      legacyFacts, updatedAt,
+    );
+    const commitmentRecords = decodeDossierRecords(
+      row.commitments_meta_json === undefined || row.commitments_meta_json === null ? undefined : textColumn(row, 'commitments_meta_json'),
+      legacyCommitments, updatedAt,
+    );
     return {
       chatId: textColumn(row, 'chat_id'),
       name: textColumn(row, 'name'),
       phone: optionalText(row, 'phone'),
       stage: row.stage === null ? 'lead' : enumColumn(row, 'stage', 'lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'),
-      facts: stringArray(parseJson(optionalText(row, 'facts_json'))) ?? [],
-      commitments: stringArray(parseJson(optionalText(row, 'commitments_json'))) ?? [],
+      facts: activeDossierTexts(factRecords),
+      commitments: activeDossierTexts(commitmentRecords),
+      factRecords,
+      commitmentRecords,
       preferredTone: optionalText(row, 'preferred_tone'),
       notes: optionalText(row, 'notes'),
-      updatedAt: numberColumn(row, 'updated_at')
+      updatedAt
     };
   }
 
@@ -2010,74 +3025,90 @@ export class SqliteStore {
     return rows.map((row) => this.decodeDossierRow(sqliteRow(row)));
   }
 
-  addFactToDossier(chatId: string, fact: string) {
-    const existing: ContactDossier = this.getDossier(chatId) ?? {
+  private emptyDossier(chatId: string): ContactDossier {
+    return {
       chatId,
       name: chatId.split('@')[0] ?? chatId,
       stage: 'lead',
       facts: [],
       commitments: [],
+      factRecords: [],
+      commitmentRecords: [],
       updatedAt: Date.now()
     };
+  }
 
-    if (!existing.facts.includes(fact)) {
-      existing.facts.push(fact);
-      existing.updatedAt = Date.now();
-      this.saveDossier(existing);
-    }
+  addFactToDossier(chatId: string, fact: string) {
+    this.addOperatorDossierRecord(chatId, 'fact', fact);
   }
 
   addCommitmentToDossier(chatId: string, commitment: string) {
-    const existing: ContactDossier = this.getDossier(chatId) ?? {
-      chatId,
-      name: chatId.split('@')[0] ?? chatId,
-      stage: 'lead',
-      facts: [],
-      commitments: [],
-      updatedAt: Date.now()
-    };
-
-    if (!existing.commitments.includes(commitment)) {
-      existing.commitments.push(commitment);
-      existing.updatedAt = Date.now();
-      this.saveDossier(existing);
-    }
+    this.addOperatorDossierRecord(chatId, 'commitment', commitment);
   }
 
-  updateDossierExtracts(chatId: string, updates: { facts?: string[]; commitments?: string[]; stage?: ContactStage }) {
-    const existing: ContactDossier = this.getDossier(chatId) ?? {
-      chatId,
-      name: chatId.split('@')[0] ?? chatId,
-      stage: 'lead',
-      facts: [],
-      commitments: [],
-      updatedAt: Date.now()
+  private addOperatorDossierRecord(chatId: string, kind: DossierRecordKind, text: string) {
+    const existing = this.getDossier(chatId) ?? this.emptyDossier(chatId);
+    const records = kind === 'fact' ? (existing.factRecords ?? []) : (existing.commitmentRecords ?? []);
+    const key = normalizeDossierFactText(text);
+    if (records.some((record) => record.status === 'active' && normalizeDossierFactText(record.text) === key)) return;
+    const now = Date.now();
+    const record = newDossierRecord(text, 'operator', [], now);
+    records.push(record);
+    existing.updatedAt = now;
+    this.saveDossier(existing);
+    this.recordDossierAudit(chatId, kind, record.id, 'created', { provenance: 'operator' }, now);
+  }
+
+  updateDossierExtracts(chatId: string, updates: {
+    facts?: string[]; commitments?: string[]; stage?: ContactStage;
+    /** #625: messages that fed this extraction; stamped onto new records as support. */
+    sourceMessageIds?: string[];
+  }) {
+    this.db.transaction(() => this.updateDossierExtractsInner(chatId, updates))();
+  }
+
+  private updateDossierExtractsInner(chatId: string, updates: {
+    facts?: string[]; commitments?: string[]; stage?: ContactStage;
+    sourceMessageIds?: string[];
+  }) {
+    const existing = this.getDossier(chatId) ?? this.emptyDossier(chatId);
+    const now = Date.now();
+    const sources = [...new Set((updates.sourceMessageIds ?? []).filter((id) => typeof id === 'string' && id))];
+    let modified = false;
+
+    const mergeExtracts = (records: DossierFactRecord[], texts: string[] | undefined, kind: DossierRecordKind) => {
+      for (const raw of texts ?? []) {
+        if (typeof raw !== 'string' || !raw.trim()) continue;
+        const safe = scrubCredentials(raw.trim());
+        if (!safe) continue;
+        const key = normalizeDossierFactText(safe);
+        const live = records.find((record) =>
+          (record.status === 'active' || record.status === 'stale')
+          && normalizeDossierFactText(record.text) === key);
+        if (live) {
+          // Same fact supported by another message: widen its support so a
+          // later correction of one source cannot retract it alone (#625).
+          const merged = [...new Set([...live.sourceMessageIds, ...sources])];
+          if (merged.length !== live.sourceMessageIds.length) {
+            live.sourceMessageIds = merged;
+            live.updatedAt = now;
+            modified = true;
+          }
+          continue;
+        }
+        const record = newDossierRecord(safe, 'extraction', sources, now);
+        records.push(record);
+        modified = true;
+        this.recordDossierAudit(chatId, kind, record.id, 'created', {
+          provenance: 'extraction', sourceCount: sources.length,
+        }, now);
+      }
     };
 
-    let modified = false;
-    if (updates.facts?.length) {
-      for (const fact of updates.facts) {
-        if (typeof fact === 'string' && fact.trim()) {
-          const safeFact = scrubCredentials(fact.trim());
-          if (safeFact && !existing.facts.includes(safeFact)) {
-            existing.facts.push(safeFact);
-            modified = true;
-          }
-        }
-      }
-    }
-
-    if (updates.commitments?.length) {
-      for (const comm of updates.commitments) {
-        if (typeof comm === 'string' && comm.trim()) {
-          const safeComm = scrubCredentials(comm.trim());
-          if (safeComm && !existing.commitments.includes(safeComm)) {
-            existing.commitments.push(safeComm);
-            modified = true;
-          }
-        }
-      }
-    }
+    existing.factRecords = existing.factRecords ?? [];
+    existing.commitmentRecords = existing.commitmentRecords ?? [];
+    mergeExtracts(existing.factRecords, updates.facts, 'fact');
+    mergeExtracts(existing.commitmentRecords, updates.commitments, 'commitment');
 
     if (updates.stage && existing.stage !== updates.stage) {
       existing.stage = updates.stage;
@@ -2085,9 +3116,188 @@ export class SqliteStore {
     }
 
     if (modified) {
-      existing.updatedAt = Date.now();
+      existing.updatedAt = now;
       this.saveDossier(existing);
     }
+  }
+
+  /**
+   * #625: apply a message edit/delete (#495) to dossier provenance,
+   * synchronously and fail-safe. Edits stale every record the message
+   * supports (re-extraction decides what survives); deletes retract
+   * records whose only support was the deleted message and narrow the
+   * support of multi-source records. Operator records are immune;
+   * unknown-provenance records stale on any correction in the chat.
+   * Idempotent: tombstones are never touched twice.
+   */
+  applyDossierCorrection(
+    chatId: string, messageId: string, kind: 'edit' | 'delete', now = Date.now(),
+  ): DossierCorrectionOutcome {
+    return this.db.transaction(() => this.applyDossierCorrectionInner(chatId, messageId, kind, now))();
+  }
+
+  private applyDossierCorrectionInner(
+    chatId: string, messageId: string, kind: 'edit' | 'delete', now: number,
+  ): DossierCorrectionOutcome {
+    const outcome: DossierCorrectionOutcome = { changed: false, staled: [], retracted: [], surviving: [] };
+    const dossier = this.getDossier(chatId);
+    if (!dossier) return outcome;
+
+    const apply = (records: DossierFactRecord[], recordKind: DossierRecordKind) => {
+      for (const record of records) {
+        if (record.provenance === 'operator') continue;
+        if (record.status !== 'active' && record.status !== 'stale') continue;
+        const supports = record.sourceMessageIds.includes(messageId);
+        if (!supports && record.provenance !== 'unknown') continue;
+        if (kind === 'delete' && supports) {
+          record.sourceMessageIds = record.sourceMessageIds.filter((id) => id !== messageId);
+          if (record.sourceMessageIds.length === 0) {
+            record.status = 'retracted';
+            record.retractedAt = now;
+            record.retractReason = 'source_deleted';
+            record.staleSince = undefined;
+            record.updatedAt = now;
+            outcome.retracted.push({ kind: recordKind, record });
+            this.recordDossierAudit(chatId, recordKind, record.id, 'retracted', {
+              reason: 'source_deleted', sourceMessageId: messageId,
+            }, now);
+          } else {
+            record.updatedAt = now;
+            outcome.surviving.push({ kind: recordKind, record });
+            this.recordDossierAudit(chatId, recordKind, record.id, 'source_removed', {
+              sourceMessageId: messageId, remainingSources: record.sourceMessageIds.length,
+            }, now);
+          }
+          outcome.changed = true;
+          continue;
+        }
+        if (record.status === 'active') {
+          record.status = 'stale';
+          record.staleSince = now;
+          record.updatedAt = now;
+          outcome.staled.push({ kind: recordKind, record });
+          this.recordDossierAudit(chatId, recordKind, record.id, 'staled', {
+            reason: kind === 'edit' ? 'source_edited' : 'source_deleted',
+            sourceMessageId: messageId,
+            provenance: record.provenance,
+          }, now);
+          outcome.changed = true;
+        }
+      }
+    };
+
+    apply(dossier.factRecords ?? [], 'fact');
+    apply(dossier.commitmentRecords ?? [], 'commitment');
+    if (outcome.changed) {
+      dossier.updatedAt = now;
+      this.saveDossier(dossier);
+    }
+    return outcome;
+  }
+
+  /**
+   * #625: resolve stale records against a fresh extraction over corrected
+   * text. A stale record the corrected text still supports reactivates; one
+   * whose support vanished retracts; new extractions become active records
+   * (a 1:1 stale→new mapping in a kind links the tombstone as superseded).
+   * Active records the extraction did not mention are untouched: the window
+   * is bounded, so absence from one window is not proof of retraction.
+   */
+  resolveDossierReextraction(chatId: string, input: {
+    facts: DossierExtractInput[]; commitments: DossierExtractInput[];
+    triggerMessageIds?: string[]; now?: number;
+  }): DossierReextractionOutcome {
+    return this.db.transaction(() => this.resolveDossierReextractionInner(chatId, input))();
+  }
+
+  private resolveDossierReextractionInner(chatId: string, input: {
+    facts: DossierExtractInput[]; commitments: DossierExtractInput[];
+    triggerMessageIds?: string[]; now?: number;
+  }): DossierReextractionOutcome {
+    const now = input.now ?? Date.now();
+    const outcome: DossierReextractionOutcome = { reactivated: [], retracted: [], added: [] };
+    const dossier = this.getDossier(chatId) ?? this.emptyDossier(chatId);
+    const triggers = [...new Set(input.triggerMessageIds ?? [])];
+
+    const resolve = (records: DossierFactRecord[], extracted: DossierExtractInput[], kind: DossierRecordKind) => {
+      const stale = records.filter((record) => record.status === 'stale');
+      const extractedByKey = new Map<string, DossierExtractInput>();
+      for (const entry of extracted) {
+        if (typeof entry.text !== 'string' || !entry.text.trim()) continue;
+        const safe = scrubCredentials(entry.text.trim());
+        if (safe) extractedByKey.set(normalizeDossierFactText(safe), { ...entry, text: safe });
+      }
+      const vanished: DossierFactRecord[] = [];
+      for (const record of stale) {
+        const match = extractedByKey.get(normalizeDossierFactText(record.text));
+        if (match) {
+          record.status = 'active';
+          record.staleSince = undefined;
+          record.sourceMessageIds = [...new Set([
+            ...(match.sourceMessageIds ?? []),
+            ...record.sourceMessageIds.filter((id) => !triggers.includes(id)),
+          ])];
+          if (record.sourceMessageIds.length === 0) record.sourceMessageIds = triggers;
+          record.provenance = 'extraction';
+          record.updatedAt = now;
+          extractedByKey.delete(normalizeDossierFactText(record.text));
+          outcome.reactivated.push({ kind, record });
+          this.recordDossierAudit(chatId, kind, record.id, 'reactivated', {
+            sourceCount: record.sourceMessageIds.length,
+          }, now);
+        } else {
+          vanished.push(record);
+        }
+      }
+      const addedHere: DossierFactRecord[] = [];
+      for (const entry of extractedByKey.values()) {
+        const key = normalizeDossierFactText(entry.text);
+        const live = records.find((record) => record.status === 'active'
+          && normalizeDossierFactText(record.text) === key);
+        if (live) {
+          live.sourceMessageIds = [...new Set([...live.sourceMessageIds, ...(entry.sourceMessageIds ?? [])])];
+          live.updatedAt = now;
+          continue;
+        }
+        const record = newDossierRecord(
+          entry.text, 'extraction',
+          entry.sourceMessageIds?.length ? entry.sourceMessageIds : triggers, now,
+        );
+        records.push(record);
+        addedHere.push(record);
+        outcome.added.push({ kind, record });
+        this.recordDossierAudit(chatId, kind, record.id, 'created', {
+          provenance: 'extraction', via: 'reextraction', sourceCount: record.sourceMessageIds.length,
+        }, now);
+      }
+      for (const record of vanished) {
+        const superseded = vanished.length === 1 && addedHere.length === 1;
+        record.status = superseded ? 'superseded' : 'retracted';
+        record.retractedAt = now;
+        record.retractReason = 'support_vanished';
+        record.staleSince = undefined;
+        if (superseded) record.supersededById = addedHere[0]?.id;
+        record.updatedAt = now;
+        outcome.retracted.push({ kind, record });
+        this.recordDossierAudit(chatId, kind, record.id, superseded ? 'superseded' : 'retracted', {
+          reason: 'support_vanished',
+          ...(superseded ? { supersededById: record.supersededById } : {}),
+        }, now);
+      }
+    };
+
+    resolve(dossier.factRecords ?? [], input.facts, 'fact');
+    resolve(dossier.commitmentRecords ?? [], input.commitments, 'commitment');
+    dossier.updatedAt = now;
+    this.saveDossier(dossier);
+    return outcome;
+  }
+
+  /** #625: audit a re-extraction run that exhausted its attempts (facts stay stale, fail-safe). */
+  recordDossierReextractionFailure(chatId: string, detail: { attempts: number; triggerMessageIds: string[] }, now = Date.now()): void {
+    this.recordDossierAudit(chatId, 'fact', `reextract:${chatId}`, 'reextract_failed', {
+      attempts: detail.attempts, triggerCount: detail.triggerMessageIds.length,
+    }, now);
   }
 
   // --- Drafts ---
@@ -2705,11 +3915,28 @@ export class SqliteStore {
   ): {
     message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean; reopened: boolean; firstInboundClaimed: boolean;
     correction?: { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string };
+    coverage?: HistoryCoverage; coverageChanged?: boolean;
   } {
+    // #580: historical deliveries never enter the live persist path, whose
+    // unread bump and last-message overwrite corrupt backfilled chats.
+    if (options.historical) {
+      const ingested = this.ingestHistoricalMessage(msg, options.historical, { nameHint: options.nameHint, now });
+      return {
+        message: ingested.message, created: false, isNew: ingested.isNew,
+        reopened: false, firstInboundClaimed: false,
+        coverage: ingested.coverage, coverageChanged: ingested.coverageChanged,
+      };
+    }
     const persist = () => {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
       const existing = this.getMessage(msg.chatId, msg.id);
+      // #580: a live re-delivery of a history-first row merges provenance
+      // to live without re-running the live side effects.
+      if (existing && existing.ingestProvenance !== 'live') {
+        this.db.run("UPDATE messages SET provenance = 'live' WHERE chat_id = ? AND id = ?;", [msg.chatId, msg.id]);
+        this.refreshHistoryCoverage(msg.chatId, 'live', now);
+      }
       const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true && msg.nativeChoice === undefined);
       const message = this.getMessage(msg.chatId, msg.id);
       if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
@@ -2741,6 +3968,7 @@ export class SqliteStore {
    * Deletes a single chat and all associated data (messages, folds, drafts, dossier, memories, intents)
    */
   deleteChat(chatId: string): boolean {
+    const orphaned = this.mediaDescriptors.deleteForChat(chatId);
     const transaction = this.db.transaction(() => {
       this.deleteAgendaReservations(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
@@ -2749,16 +3977,20 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM drafts WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM draft_outcomes WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM contact_dossiers WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM dossier_fact_audit WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM contact_memories WHERE jid = ?').run(chatId);
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
-    return transaction();
+    const deleted = transaction();
+    this.removeOrphanedMediaBytes(orphaned);
+    return deleted;
   }
 
   /**
@@ -2779,11 +4011,12 @@ export class SqliteStore {
       const moves: Array<[string, string]> = [
         ['messages', 'chat_id'], ['messages', 'sender'], ['drafts', 'chat_id'], ['draft_outcomes', 'chat_id'],
         ['conversation_folds', 'chat_id'], ['conversation_fold_messages', 'chat_id'],
-        ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
+        ['contact_dossiers', 'chat_id'], ['dossier_fact_audit', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
         ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
         ['rule_traces', 'chat_id'], ['claim_gate_traces', 'chat_id'],
+        ['media_descriptors', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -2793,6 +4026,7 @@ export class SqliteStore {
       if (!isRecordValue(to)) {
         this.db.prepare('UPDATE chats SET id = ?, phone_number = COALESCE(phone_number, ?) WHERE id = ?')
           .run(toId, `+${toId.replace(/@.*/, '')}`, fromId);
+        this.db.prepare('UPDATE OR IGNORE history_coverage SET chat_id = ? WHERE chat_id = ?').run(toId, fromId);
         return true;
       }
       // The LID chat carries the name and the owner's settings; a number-only name never wins.
@@ -2830,6 +4064,10 @@ export class SqliteStore {
         minDefined(fromChat.firstHumanResponseAt, toChat.firstHumanResponseAt),
         toId);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(fromId);
+      // #580: coverage follows the messages; the source row goes and the
+      // survivor's watermark is recomputed from the merged history.
+      this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(fromId);
+      this.refreshHistoryCoverage(toId, 'history', Date.now());
       return true;
     });
     return merge();
@@ -3029,13 +4267,17 @@ export class SqliteStore {
    */
   clearChatMessages(chatId: string): boolean {
     let cleared = false;
+    let orphaned: string[] = [];
     const transaction = this.db.transaction(() => {
       if (this.db.query("SELECT 1 FROM inbound_jobs WHERE chat_id = ? AND state IN ('pending', 'claimed') LIMIT 1").get(chatId)) {
         throw new ConversationWorkPendingError();
       }
+      orphaned = this.mediaDescriptors.deleteForChat(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM message_edits WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
+      // #580: cleared history proves nothing; coverage restarts unknown.
+      this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
@@ -3050,6 +4292,7 @@ export class SqliteStore {
       cleared = true;
     });
     transaction.immediate();
+    this.removeOrphanedMediaBytes(orphaned);
     return cleared;
   }
 
@@ -3064,6 +4307,7 @@ export class SqliteStore {
       }
       this.db.prepare('DELETE FROM message_edits').run();
       const msgRes = this.db.prepare('DELETE FROM messages').run();
+      this.db.prepare('DELETE FROM media_descriptors').run();
       this.db.prepare('DELETE FROM conversation_folds').run();
       this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       const chatRes = this.db.prepare('DELETE FROM chats').run();
@@ -3090,6 +4334,7 @@ export class SqliteStore {
     const transaction = this.db.transaction(() => {
       const memRes = this.db.prepare('DELETE FROM contact_memories').run();
       const dosRes = this.db.prepare('DELETE FROM contact_dossiers').run();
+      this.db.prepare('DELETE FROM dossier_fact_audit').run();
       return { deletedDossiers: dosRes.changes, deletedMemories: memRes.changes };
     });
     return transaction();
@@ -3192,6 +4437,7 @@ export class SqliteStore {
   resetAll(): { success: boolean; clearedTables: string[] } {
     const clearedTables = [
       'messages',
+      'media_descriptors',
       'conversation_folds',
       'drafts',
       'draft_outcomes',
@@ -3208,10 +4454,12 @@ export class SqliteStore {
       if (this.deleteAgendaReservations()) clearedTables.push('agenda_reservations');
       this.db.prepare('DELETE FROM message_edits;').run();
       this.db.prepare('DELETE FROM messages;').run();
+      this.db.prepare('DELETE FROM media_descriptors;').run();
       this.db.prepare('DELETE FROM conversation_folds;').run();
       this.db.prepare('DELETE FROM drafts;').run();
       this.db.prepare('DELETE FROM draft_outcomes;').run();
       this.db.prepare('DELETE FROM contact_dossiers;').run();
+      this.db.prepare('DELETE FROM dossier_fact_audit;').run();
       this.db.prepare('DELETE FROM contact_memories;').run();
       this.db.prepare('DELETE FROM learning_states;').run();
       this.db.prepare('DELETE FROM learning_reflections;').run();

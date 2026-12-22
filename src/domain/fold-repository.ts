@@ -4,6 +4,8 @@ import { scrubCredentials } from './learning-memory';
 import { defaultArabicNormalizer } from './arabic-normalizer';
 import { scoreBM25Plus } from './enterprise-memory';
 import type { ChatMessage, ConversationFold } from './types';
+import { mediaAffordance } from './media-descriptor';
+import { MediaDescriptorStore } from './media-descriptor-store';
 import { runMigrations } from '../persistence/sqlite/migrations';
 
 
@@ -280,13 +282,27 @@ export class FoldRepository {
     return rows.toReversed().map(asFold);
   }
 
+  /** #579: attaches descriptor affordances (metadata only) to media messages in place. */
+  private attachMediaAffordances(messages: ChatMessage[]): ChatMessage[] {
+    const mediaIds = messages.filter((m) => m.type !== 'text' && m.type !== 'call').map((m) => m.id);
+    if (mediaIds.length === 0) return messages;
+    const chatId = messages[0]?.chatId;
+    if (!chatId) return messages;
+    const descriptors = new MediaDescriptorStore(this.db).listForChat(chatId, mediaIds);
+    for (const message of messages) {
+      const descriptor = descriptors.get(message.id);
+      if (descriptor) message.mediaAffordance = mediaAffordance(descriptor);
+    }
+    return messages;
+  }
+
   getFoldMessages(foldId: string): ChatMessage[] {
     const rows = this.db.query(`
       SELECT m.* FROM conversation_fold_messages f
       INNER JOIN messages m ON m.id = f.message_id AND m.chat_id = f.chat_id
       WHERE f.fold_id = ? ORDER BY f.ordinal LIMIT 512
     `).all(foldId);
-    return rows.map(readMessage);
+    return this.attachMediaAffordances(rows.map(readMessage));
   }
 
   getMessageWindow(chatId: string, messageId: string, radius = 2): ChatMessage[] {
@@ -306,7 +322,7 @@ export class FoldRepository {
         (timestamp > ? OR (timestamp = ? AND rowid >= ?))
       ORDER BY timestamp ASC, rowid ASC LIMIT ?
     `).all(chatId, anchor.timestamp, anchor.timestamp, anchor.rowid, boundedRadius + 1);
-    return [...preceding.toReversed(), ...following].map(readMessage);
+    return this.attachMediaAffordances([...preceding.toReversed(), ...following].map(readMessage));
   }
 
   getUnfoldedMessages(chatId: string, keepRecentCount = 10): ChatMessage[] {
@@ -370,6 +386,8 @@ export class FoldRepository {
           .filter((f) => defaultArabicNormalizer.normalizeForSearch(`${f.topic} ${f.summary}`).includes(normQuery))
           .slice(0, capped);
 
-    return { messages: matchedMsgs, folds: matchedFolds };
+    // #579: search results carry the same media affordance as history reads,
+    // so an agent that finds "photo of the damaged item" can fetch it.
+    return { messages: this.attachMediaAffordances(matchedMsgs), folds: matchedFolds };
   }
 }

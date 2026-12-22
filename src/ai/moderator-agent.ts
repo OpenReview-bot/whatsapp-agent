@@ -6,7 +6,7 @@ import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { autoDecisionKey } from '../domain/draft-outcomes';
-import { detectPromptInjection } from '../domain/prompt-injection-guard';
+import { detectPromptInjection, isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { sanitizeInventedHostLinks } from '../security/invented-host-links';
 import type { AutonomousRunBrake } from '../agent/run-brake';
 import type { BudgetPolicyStore } from './budget-policy-store';
@@ -70,6 +70,7 @@ function claimTexts(text: string): string {
   return extractCommercialClaims(text).map((claim) => claim.text).join('|');
 }
 import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
+import { isRecord } from './response-validation';
 import {
   formatUntrustedCustomerMessage,
   formatUntrustedQuotedMessage,
@@ -776,12 +777,21 @@ ${formatUntrustedQuotedMessage(referenced.text || `[${referenced.type}]`, sender
       const commitmentsList = dossier.commitments?.length
         ? dossier.commitments.map((c) => `- ${neutralizeUntrustedInlineText(c)}`).join('\n')
         : 'لا توجد التزامات معلقة';
+      // #625: `dossier.facts`/`commitments` project active records only, so
+      // stale (source edited, re-extraction pending) and retracted facts
+      // never reach the model as current truth. The count note carries no
+      // retracted content.
+      const staleCount = [...(dossier.factRecords ?? []), ...(dossier.commitmentRecords ?? [])]
+        .filter((record) => record.status === 'stale').length;
+      const staleNote = staleCount > 0
+        ? `\n- تنبيه: ${staleCount} معلومة محفوظة قيد إعادة التحقق بعد تعديل/حذف رسالة مصدرها، ومستبعدة من السياق الحالي حتى تكتمل إعادة الاستخراج.`
+        : '';
       dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):
 - المرحلة الحالية: ${sanitizeUntrustedPromptLabel(dossier.stage || 'lead')}
 - حقائق سابقة مسجلة عن الشخص (مسجلة من محادثات سابقة، غير مؤكدة):
 ${factsList}
 - وعود والتزامات سابقة مسجلة (غير مؤكدة):
-${commitmentsList}\n`;
+${commitmentsList}${staleNote}\n`;
     }
 
     // Turn Intent & Retrieval Planner (skips heavy memory/graph queries on trivial greetings/acks)
@@ -1689,7 +1699,14 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         : (heldByChecks || heldByOwnerRule)
           ? parsedDecision.extractedCommitments?.filter((commitment) => inboundText.includes(commitment))
           : parsedDecision.extractedCommitments;
-      await this.persistDossierExtracts(message, { ...parsedDecision, extractedCommitments });
+      // #625: stamp the extraction with the messages that fed it (focal +
+      // inbound window) so a later edit/delete can stale exactly the facts
+      // it supported. Over-attribution is safe: re-extraction reactivates.
+      const extractionSources = [
+        message.id,
+        ...history.filter((m) => !m.isFromMe).map((m) => m.id),
+      ];
+      await this.persistDossierExtracts(message, { ...parsedDecision, extractedCommitments }, extractionSources);
     }
 
     if (this.worldModel) {
@@ -2156,7 +2173,9 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   }
 
   /** Saves new facts, commitments and stage from either generation branch in one update. */
-  private async persistDossierExtracts(message: ChatMessage, decision: AgentDecision): Promise<void> {
+  private async persistDossierExtracts(
+    message: ChatMessage, decision: AgentDecision, sourceMessageIds: string[] = [message.id],
+  ): Promise<void> {
     const facts = decision.extractedFacts ?? [];
     const commitments = decision.extractedCommitments ?? [];
     if (facts.length === 0 && commitments.length === 0 && !decision.contactStage) return;
@@ -2165,7 +2184,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       this.memoryStore.updateDossierExtracts(message.chatId, {
         facts: decision.extractedFacts,
         commitments: decision.extractedCommitments,
-        stage: decision.contactStage
+        stage: decision.contactStage,
+        sourceMessageIds
       });
     } catch (err: unknown) {
       logEvent('warn', 'dossier_extracts_save_failed', { chatId: message.chatId, error: describeError(err) });
@@ -2200,6 +2220,75 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     ).catch((err: unknown) => {
       logEvent('warn', 'memory_consolidation_failed', { error: describeError(err) });
     });
+  }
+
+  /**
+   * #625: extraction-only pass for dossier re-extraction after a message
+   * edit/delete. Reads current stored truth only (the caller supplies the
+   * corrected window; superseded text never reaches this prompt), asks the
+   * model for facts/commitments with their supporting message ids, and
+   * parses fail-closed: poisoned or malformed candidates drop out, source
+   * ids outside the window are discarded. The grounding consult (#455/#473
+   * pattern) runs first so re-extracted facts stay consistent with approved
+   * brand knowledge; the consult trace is logged, never the fact texts.
+   */
+  async extractDossierFacts(input: {
+    chatId: string; messages: ChatMessage[]; triggerMessageIds: string[];
+  }): Promise<{
+    facts: Array<{ text: string; sourceMessageIds: string[] }>;
+    commitments: Array<{ text: string; sourceMessageIds: string[] }>;
+  }> {
+    const windowIds = new Set(input.messages.map((m) => m.id));
+    const grounding = consultCustomerGrounding(
+      this.knowledge, this.persona, this.brandId ?? 'default',
+      input.messages.filter((m) => !m.isFromMe).map((m) => m.text).join('\n').slice(0, 2000),
+    );
+    if (grounding.trace) {
+      logEvent('info', 'dossier_reextraction_grounding_consult', {
+        mode: grounding.trace.mode, state: grounding.trace.state, hits: grounding.trace.hits,
+      });
+    }
+    const transcript = input.messages.map((m) => {
+      const speaker = m.isFromMe ? 'assistant' : 'customer';
+      const content = neutralizeUntrustedInlineText(m.transcription || m.text || `[${m.type}]`);
+      return `[${m.id}] ${speaker}: ${content}`;
+    }).join('\n');
+    const prompt = `استخرج فقط الحقائق والالتزامات المدعومة صراحة في المحادثة التالية عن العميل (اسمه، رقمه، ميزانيته، تفضيلاته، وعوده أو وعودنا له). لا تستنتج ما لم يُقل. أعد JSON فقط بالشكل:
+{"facts":[{"text":"...","sourceMessageIds":["<id>"]}],"commitments":[{"text":"...","sourceMessageIds":["<id>"]}]}
+كل sourceMessageIds يجب أن تكون من المعرفات الظاهرة بين الأقواس في المحادثة.
+
+المحادثة:
+${transcript}${grounding.prompt ? `\n\n${grounding.prompt}` : ''}`;
+    const model = this.persona.model;
+    const { result } = await executeWithModelFallback(
+      [model],
+      (candidate) => this.gemini.generateContent(
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        { model: candidate, temperature: 0, responseMimeType: 'application/json' },
+      ),
+      { preferredModel: model, provider: 'gemini', lane: 'interactive' },
+    );
+    const parsed: unknown = JSON.parse(result.text);
+    const readEntries = (value: unknown): Array<{ text: string; sourceMessageIds: string[] }> => {
+      if (!Array.isArray(value)) return [];
+      const entries: Array<{ text: string; sourceMessageIds: string[] }> = [];
+      for (const item of value) {
+        if (!isRecord(item)) continue;
+        const record: Record<string, unknown> = item;
+        const text = typeof record.text === 'string' ? record.text.trim() : '';
+        if (!text || isPoisonedMemoryCandidate(text)) continue;
+        const sources = Array.isArray(record.sourceMessageIds)
+          ? record.sourceMessageIds.filter((id): id is string => typeof id === 'string' && windowIds.has(id))
+          : [];
+        entries.push({ text, sourceMessageIds: sources.length > 0 ? sources : input.triggerMessageIds });
+      }
+      return entries.slice(0, 20);
+    };
+    if (!isRecord(parsed)) {
+      throw new Error('dossier re-extraction returned a non-object payload');
+    }
+    const payload: Record<string, unknown> = parsed;
+    return { facts: readEntries(payload.facts), commitments: readEntries(payload.commitments) };
   }
 
 }

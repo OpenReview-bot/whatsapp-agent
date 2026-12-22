@@ -11,7 +11,6 @@ import type { AgentDraft, AgentMode, ChatMessage, ConversationStatus, GroupPolic
 import { isRenderableHold } from '../api/draft-hold-guard';
 import { ChatList } from './ChatList';
 import { BrandBrainPage } from './BrandBrainPage';
-import { BroadcastPage } from './BroadcastPage';
 import { ChatThread } from './ChatThread';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
@@ -28,6 +27,12 @@ const LazyTeamCoordinatorPage = lazy(() =>
 
 const LazyCrmHubPage = lazy(() =>
   import('./CrmHubPage').then(mod => ({ default: mod.CrmHubPage })),
+);
+
+// The broadcast studio is a separate page: loading it on navigation keeps the
+// cockpit chunk inside the production budget.
+const LazyBroadcastPage = lazy(() =>
+  import('./BroadcastPage').then(mod => ({ default: mod.BroadcastPage })),
 );
 
 
@@ -1131,7 +1136,7 @@ export function DashboardCockpit() {
       ) : page === 'brain' ? (
         <BrandBrainPage onClose={closeBrain} />
       ) : page === 'broadcast' ? (
-        <BroadcastPage onClose={closeBroadcast} />
+        <Suspense fallback={null}><LazyBroadcastPage onClose={closeBroadcast} /></Suspense>
       ) : page === 'team' ? (
         <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
       ) : page === 'crm' ? (

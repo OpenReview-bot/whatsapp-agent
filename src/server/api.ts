@@ -17,12 +17,23 @@ import { streamSSE } from 'hono/streaming';
 import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, readRequestBodyBytesWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
 import { admitMedia, mediaOutboxDir, MediaRefusalError, prepareMediaForSend, resolveMediaRoots, writeOutboxFile, type MediaDescriptor } from '../media/media-store';
 import { sharedAudioPrep } from '../media/audio-prep';
+import type { MediaRetrievalService } from '../agent/media-retrieval';
+import {
+  MEDIA_ERROR_HTTP_STATUS,
+  MediaReferenceError,
+  MediaRetrievalError,
+  mediaAffordance,
+  safeMediaFileName,
+  verifyMediaReference,
+} from '../domain/media-descriptor';
 import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
+import type { DossierReextractionService } from '../domain/dossier-reextract';
+import type { HistoryBackfillService } from '../domain/history-backfill';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
@@ -34,6 +45,12 @@ import { parsedRulePreview, ruleTextContinuousIssue, ruleTextValuesIssue, rulesF
 import { attachClaimGateTraces, attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONTACT_STAGES, CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
+import {
+  MESSAGE_TYPES,
+  MessageSearchError,
+  type MessageSearchFilters,
+  type MessageType,
+} from '../domain/message-search';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
@@ -83,6 +100,7 @@ import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
+import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { registerClaimBackfillRoutes } from './claim-backfill-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
@@ -238,6 +256,8 @@ export interface ApiDependencies {
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   funnelDisabled?: boolean;
   moderatorAgent: ModeratorAgent;
+  /** #625: dossier re-extraction service for the operator re-extract route. */
+  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
   sse: SSEBroadcaster;
   audioTranscriber?: AudioTranscriber;
   voiceSynthesizer?: VoiceSynthesizer;
@@ -252,6 +272,9 @@ export interface ApiDependencies {
   /** #459: the composed prompt a scope resolves to right now; read-only. */
   ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
+  brandId?: string;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -323,6 +346,10 @@ export interface ApiDependencies {
   salesPipeline?: SalesPipelineStore;
   /** #452: retention lifecycle owner; an unstarted one is created when absent. */
   retention?: RetentionScheduler;
+  /** #579: lazy media retrieval behind the media endpoints and viewer. */
+  mediaRetrieval?: MediaRetrievalService;
+  /** #580: composed older-history fetch service; absent refuses backfill honestly. */
+  historyBackfill?: HistoryBackfillService;
 }
 
 function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<string, unknown> {
@@ -344,6 +371,55 @@ function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<stri
     rawBytes: row.rawBody.length,
     ...(includeRaw ? { rawBody: row.rawBody, headers: row.headers } : {}),
   };
+}
+
+// #578: query parsing for the message-search routes. Typed errors map to
+// HTTP statuses in the handlers; these helpers only narrow raw strings.
+function searchErrorStatus(error: MessageSearchError): 400 | 404 | 409 {
+  return error.code === 'message_not_found' ? 404 : error.code === 'ambiguous_message_id' ? 409 : 400;
+}
+
+function searchTimestamp(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) throw new MessageSearchError('invalid_filter', `${field} must be a ms epoch timestamp or ISO date`);
+  return parsed;
+}
+
+function searchBoolean(raw: string | undefined, field: string): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  throw new MessageSearchError('invalid_filter', `${field} must be 1, 0, true, or false`);
+}
+
+function searchCount(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) throw new MessageSearchError('invalid_filter', `${field} must be a non-negative integer`);
+  return Number(raw);
+}
+
+function searchMatchMode(raw: string | undefined): MessageSearchFilters['matchMode'] {
+  if (raw !== undefined && raw !== 'all' && raw !== 'any') {
+    throw new MessageSearchError('invalid_filter', "matchMode must be 'all' or 'any'");
+  }
+  return raw;
+}
+
+function searchMessageType(raw: string | undefined): MessageType | undefined {
+  if (raw === undefined) return undefined;
+  const found = MESSAGE_TYPES.find((type) => type === raw);
+  if (!found) throw new MessageSearchError('invalid_filter', `type must be one of ${MESSAGE_TYPES.join(', ')}`);
+  return found;
+}
+
+/** #579: typed media failures map to their HTTP status; anything else is a retryable 503. */
+function mediaErrorResponse(c: Context, error: unknown) {
+  if (error instanceof MediaRetrievalError) {
+    return c.json({ status: error.code, message: error.message }, MEDIA_ERROR_HTTP_STATUS[error.code]);
+  }
+  return c.json({ status: 'transport_unavailable', message: 'Media retrieval failed' }, 503);
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -1120,6 +1196,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
+  // #579: media descriptor/cache operator surface — counts and bytes only,
+  // never retrieval material or file paths.
+  app.get('/api/db/media', (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    return c.json(deps.mediaRetrieval.stats());
+  });
+
+  app.post('/api/db/media/sweep', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    return c.json(await deps.mediaRetrieval.sweepCache());
+  });
+
   app.post('/api/connect', async (c) => {
     if (deps.transportMode === 'meta-cloud') {
       return c.json({ error: 'Baileys pairing is disabled in Meta Cloud transport mode' }, 409);
@@ -1855,6 +1943,68 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
+  // #580: history coverage — how far back local history reaches, per chat
+  // and as a rollup, plus the on-demand older-history fetch.
+  app.get('/api/chats/:chatId/history-coverage', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const coverage = deps.memoryStore.getHistoryCoverage(chatId);
+    if (!coverage) return c.json({ error: 'Chat not found' }, 404);
+    return c.json({
+      coverage,
+      historyBackfill: deps.historyBackfill?.capability() ?? {
+        supported: false,
+        reason: 'History backfill is not composed in this runtime',
+      },
+    });
+  });
+
+  app.post('/api/chats/:chatId/history-backfill', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    if (!deps.memoryStore.getHistoryCoverage(chatId)) return c.json({ error: 'Chat not found' }, 404);
+    if (!deps.historyBackfill) {
+      return c.json({
+        status: 'unsupported', chatId, requested: 0, received: 0, stored: 0,
+        reason: 'History backfill is not composed in this runtime',
+      }, 501);
+    }
+    let count: number | undefined;
+    try {
+      const raw = await readRequestBodyTextWithCap(c.req.raw, 4096);
+      const body: unknown = raw.trim() ? JSON.parse(raw) : {};
+      if (isRecordValue(body) && body.count !== undefined) {
+        if (typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count < 1) {
+          return c.json({ error: 'count must be a positive integer' }, 400);
+        }
+        count = body.count;
+      }
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'Request body too large' }, 413);
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const result = await deps.historyBackfill.fetchOlderHistory(chatId, count);
+    if (result.status === 'unsupported') return c.json(result, 501);
+    if (result.status === 'failed') return c.json(result, 502);
+    return c.json(result);
+  });
+
+  app.get('/api/history-coverage', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? 100);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 100;
+    return c.json({
+      rollup: deps.memoryStore.getHistoryCoverageRollup(limit),
+      historyBackfill: deps.historyBackfill?.capability() ?? {
+        supported: false,
+        reason: 'History backfill is not composed in this runtime',
+      },
+    });
+  });
+
   app.get('/api/chats/:chatId/messages', async (c) => {
     let chatId = c.req.param('chatId');
     if (deps.whatsappClient?.canonicalizeJid) {
@@ -1915,6 +2065,172 @@ export function createApiServer(deps: ApiDependencies): Hono {
         return rule ? [{ ruleId, action: rule.action, turnsRemaining: window.turnsRemaining, continuousTurns: window.continuousTurns, lastFiredAt: window.lastFiredAt }] : [];
       });
     return c.json({ windows });
+  });
+
+  // #578: cross-chat message search + message-anchored context. Owner-session
+  // surfaces like the chat routes above; read-only, and search never marks a
+  // chat read (unlike GET /api/chats/:chatId/messages, which is the owner
+  // opening the thread). Text is verbatim here: the dashboard is the owner's
+  // own surface, and provenance rides along for rendering.
+  app.get('/api/messages/search', async (c) => {
+    try {
+      const direction = c.req.query('direction');
+      if (direction !== undefined && direction !== 'incoming' && direction !== 'outgoing') {
+        throw new MessageSearchError('invalid_filter', "direction must be 'incoming' or 'outgoing'");
+      }
+      const type = searchMessageType(c.req.query('type'));
+      const isFromMe = searchBoolean(c.req.query('isFromMe'), 'isFromMe');
+      const fromDirection = direction === undefined ? undefined : direction === 'outgoing';
+      if (fromDirection !== undefined && isFromMe !== undefined && fromDirection !== isFromMe) {
+        throw new MessageSearchError('invalid_filter', 'direction and isFromMe disagree');
+      }
+      let chatId = c.req.query('chatId');
+      if (chatId && deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      const filters: MessageSearchFilters = {
+        query: c.req.query('q'),
+        matchMode: searchMatchMode(c.req.query('matchMode')),
+        chatId,
+        senderJid: c.req.query('senderJid'),
+        senderPhone: c.req.query('senderPhone'),
+        after: searchTimestamp(c.req.query('after'), 'after'),
+        before: searchTimestamp(c.req.query('before'), 'before'),
+        isFromMe: fromDirection ?? isFromMe,
+        type,
+        hasMedia: searchBoolean(c.req.query('hasMedia'), 'hasMedia'),
+        limit: searchCount(c.req.query('limit'), 'limit'),
+        cursor: c.req.query('cursor'),
+        includeContext: searchBoolean(c.req.query('includeContext'), 'includeContext'),
+        contextBefore: searchCount(c.req.query('contextBefore'), 'contextBefore'),
+        contextAfter: searchCount(c.req.query('contextAfter'), 'contextAfter'),
+      };
+      const page = deps.memoryStore.searchMessages(filters);
+      c.header('Cache-Control', 'no-store');
+      return c.json(page);
+    } catch (error) {
+      if (error instanceof MessageSearchError) {
+        return c.json({ error: error.message, code: error.code, ...error.details }, searchErrorStatus(error));
+      }
+      throw error;
+    }
+  });
+
+  app.get('/api/messages/:messageId/context', async (c) => {
+    try {
+      let chatId = c.req.query('chatId');
+      if (chatId && deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      const result = deps.memoryStore.getMessageContext(c.req.param('messageId'), {
+        chatId,
+        before: searchCount(c.req.query('before'), 'before'),
+        after: searchCount(c.req.query('after'), 'after'),
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof MessageSearchError) {
+        return c.json({ error: error.message, code: error.code, ...error.details }, searchErrorStatus(error));
+      }
+      throw error;
+    }
+  });
+
+  // #579: lazy media retrieval. The dashboard viewer and external agents share
+  // one path: owner routes fetch by (chatId, messageId); the download route
+  // redeems the scoped, expiring reference those fetches issue. Retrieval
+  // material (media keys, CDN paths) never appears in any response.
+  const mediaOwnerOk = (c: Context): boolean => !dashboardToken.trim() || isVerifiedDashboardOwner(c);
+  const canonicalMediaChatId = async (raw: string): Promise<string> =>
+    deps.whatsappClient?.canonicalizeJid ? deps.whatsappClient.canonicalizeJid(raw) : raw;
+
+  app.get('/api/chats/:chatId/messages/:messageId/media', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    if (!mediaOwnerOk(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const chatId = await canonicalMediaChatId(c.req.param('chatId'));
+    const descriptor = deps.memoryStore.getMediaDescriptor(chatId, c.req.param('messageId'));
+    if (!descriptor) return c.json({ status: 'not_media', message: 'This message carries no downloadable media' }, 404);
+    return c.json({
+      ...mediaAffordance(descriptor),
+      ...(descriptor.sha256 ? { sha256: descriptor.sha256 } : {}),
+    });
+  });
+
+  app.post('/api/chats/:chatId/messages/:messageId/media', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    if (!mediaOwnerOk(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const chatId = await canonicalMediaChatId(c.req.param('chatId'));
+    const messageId = c.req.param('messageId');
+    try {
+      const result = await deps.mediaRetrieval.downloadMessageMedia(chatId, messageId);
+      const reference = deps.mediaRetrieval.issueReference(chatId, messageId);
+      return c.json({
+        status: 'ready',
+        chatId, messageId,
+        kind: result.descriptor.kind,
+        ...(result.descriptor.mimetype ? { mimetype: result.descriptor.mimetype } : {}),
+        ...(result.descriptor.fileName ? { fileName: result.descriptor.fileName } : {}),
+        sizeBytes: result.bytes,
+        sha256: result.sha256,
+        fromCache: result.fromCache,
+        download: { path: reference.path, expiresAt: reference.expiresAt },
+      });
+    } catch (error) {
+      return mediaErrorResponse(c, error);
+    }
+  });
+
+  app.get('/api/chats/:chatId/messages/:messageId/media/thumbnail', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    if (!mediaOwnerOk(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const chatId = await canonicalMediaChatId(c.req.param('chatId'));
+    const thumbnail = deps.mediaRetrieval.readThumbnail(chatId, c.req.param('messageId'));
+    if (!thumbnail) return c.json({ error: 'No thumbnail for this message' }, 404);
+    return new Response(new Uint8Array(thumbnail), {
+      headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' },
+    });
+  });
+
+  app.get('/api/media/download', async (c) => {
+    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
+    const ref = c.req.query('ref') ?? '';
+    let claims;
+    try {
+      claims = verifyMediaReference(deps.mediaRetrieval.getReferenceSecret(), ref);
+    } catch (error) {
+      if (error instanceof MediaReferenceError) {
+        return c.json({ error: error.reason === 'expired' ? 'Media reference expired' : 'Invalid media reference' },
+          error.reason === 'expired' ? 410 : 403);
+      }
+      return c.json({ error: 'Invalid media reference' }, 403);
+    }
+    try {
+      const result = await deps.mediaRetrieval.downloadMessageMedia(claims.chatId, claims.messageId);
+      const fileName = safeMediaFileName(result.descriptor.fileName, result.descriptor.kind, result.descriptor.mimetype);
+      const contentType = result.descriptor.mimetype?.split(';')[0] ?? 'application/octet-stream';
+      const headers = new Headers({
+        'content-type': contentType,
+        'content-disposition': `attachment; filename="${fileName}"`,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+        'accept-ranges': 'bytes',
+      });
+      const range = c.req.header('range');
+      const file = Bun.file(result.path);
+      const rangeMatch = range ? /^bytes=(\d+)-(\d*)$/.exec(range.trim()) : null;
+      if (rangeMatch) {
+        const start = Number(rangeMatch[1]);
+        const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), result.bytes - 1) : result.bytes - 1;
+        if (start > end || start >= result.bytes) {
+          headers.set('content-range', `bytes */${result.bytes}`);
+          return new Response(null, { status: 416, headers });
+        }
+        headers.set('content-range', `bytes ${start}-${end}/${result.bytes}`);
+        headers.set('content-length', String(end - start + 1));
+        return new Response(file.slice(start, end + 1), { status: 206, headers });
+      }
+      headers.set('content-length', String(result.bytes));
+      return new Response(file, { headers });
+    } catch (error) {
+      return mediaErrorResponse(c, error);
+    }
   });
 
   app.post('/api/chats/:chatId/messages', async (c) => {
@@ -2949,6 +3265,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       chatId,
       updatedAt: Date.now()
     };
+    // #625: an operator-supplied fact/commitment list replaces the records;
+    // dropping them lets the store reconcile (kept provenance survives,
+    // removed texts retract as operator edits, new texts become operator records).
+    if (Array.isArray(body.facts)) delete updated.factRecords;
+    if (Array.isArray(body.commitments)) delete updated.commitmentRecords;
     deps.memoryStore.saveDossier(updated);
     deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
     return c.json({ success: true, dossier: updated });
@@ -3004,6 +3325,23 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return { status: 200, body: { success: true, dossier: updated } };
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.post('/api/contacts/:chatId/dossier/reextract', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    if (!deps.dossierReextraction) {
+      return c.json({ error: 'Dossier re-extraction is not wired in this runtime' }, 503);
+    }
+    // Operator-triggered re-extraction over current stored truth (#625):
+    // stale records resolve to reactivated/superseded/retracted.
+    deps.dossierReextraction.requestReextraction(chatId);
+    await deps.dossierReextraction.flush(chatId);
+    const dossier = deps.memoryStore.getDossier(chatId);
+    deps.sse.broadcast('dossier_updated', { chatId, dossier });
+    return c.json({ success: true, dossier });
   });
 
   // Keep preview requests outside live conversations and customer history.
@@ -3564,6 +3902,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
         ? (input) => deps.flywheel?.store.recordTurnEvent({
           brandId: deps.flywheel?.brandId ?? 'default', kind: 'stage_transition', ...input,
         })
+
+        : undefined,
+      contactDirectory: deps.contactDirectory,
+      brandId: deps.brandId,
+      canonicalizeJid: deps.whatsappClient?.canonicalizeJid
+        ? (jid) => deps.whatsappClient?.canonicalizeJid(jid) ?? jid
         : undefined,
     });
   }
@@ -3635,8 +3979,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     ceoSettings: deps.ceoSettings,
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,
+    mediaRetrieval: deps.mediaRetrieval,
     sse: deps.sse,
+    historyBackfill: deps.historyBackfill,
     transportMode: deps.transportMode,
+    contactDirectory: deps.contactDirectory,
+    brandId: deps.brandId,
     runtimeProfile: deps.runtimeProfile,
     capabilityMatrix: deps.capabilityMatrix,
     dataDir: getWorkspaceDataDir(),

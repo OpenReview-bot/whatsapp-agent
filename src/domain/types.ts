@@ -1,6 +1,7 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
+import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
 
 export type { ChatListSort };
 import type { DraftDecisionFeatures } from './draft-outcomes';export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
@@ -68,6 +69,14 @@ export interface ContextBudgetStatus {
   nudgeDecision: 'idle' | 'soft' | 'strong';
 }
 
+/**
+ * #580: how a stored message reached the store. `live` arrived as it
+ * happened; `history` came from a WhatsApp history sync; `fetch` came from
+ * an on-demand older-history request. Merging keeps the strongest claim:
+ * a row seen live stays `live` even when history re-delivers it.
+ */
+export type MessageIngestProvenance = 'live' | 'history' | 'fetch';
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -76,6 +85,8 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
+  /** #580: ingest provenance; absent on rows stored before it was tracked. */
+  ingestProvenance?: MessageIngestProvenance;
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
@@ -89,6 +100,13 @@ export interface ChatMessage {
   waveformPresent?: boolean;
   /** Inbound PTT waveform buckets (0..100) when the transport surfaced them. */
   waveform?: number[];
+  /**
+   * #579: durable media descriptor captured at ingest (transport → store).
+   * Persisted beside the message; bytes are fetched lazily by reference.
+   */
+  media?: MediaDescriptorInput;
+  /** #579: descriptor metadata attached on reads; never carries retrieval material. */
+  mediaAffordance?: MediaAffordance;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
@@ -164,6 +182,52 @@ export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
  * an unrecorded author may use 'unknown'; new measurements require confirmed delivery.
  */
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+
+/**
+ * #580: per-chat history coverage. `complete` means an older-history fetch
+ * reached the beginning of the chat; `partial` means some history is
+ * stored but older messages may exist; `unknown` means no sync has ever
+ * proven how far back local history reaches.
+ */
+export type HistoryCoverageState = 'complete' | 'partial' | 'unknown';
+
+export type HistoryBackfillStatus = 'idle' | 'running' | 'interrupted' | 'complete' | 'failed';
+
+export interface HistoryBackfillProgress {
+  status: HistoryBackfillStatus;
+  /** The oldest stored message a resumed fetch anchors at. */
+  anchorMessageId?: string;
+  anchorAt?: number;
+  batchesCompleted: number;
+  messagesFetched: number;
+  updatedAt?: number;
+  lastError?: string;
+}
+
+export interface HistoryCoverage {
+  chatId: string;
+  oldestMessageId?: string;
+  oldestMessageAt?: number;
+  newestMessageAt?: number;
+  messageCount: number;
+  state: HistoryCoverageState;
+  lastSyncAt?: number;
+  lastSource?: MessageIngestProvenance;
+  backfill: HistoryBackfillProgress;
+}
+
+export interface HistoryCoverageRollup {
+  totalChats: number;
+  chatsWithMessages: number;
+  complete: number;
+  partial: number;
+  unknown: number;
+  totalMessages: number;
+  oldestCoverageAt?: number;
+  /** Chats whose coverage is not proven complete (bounded by the caller's limit). */
+  gapChatIds: string[];
+  gapCount: number;
+}
 
 export interface ChatListFilter {
   status?: ConversationStatus;
@@ -790,14 +854,67 @@ export interface ExecutiveDraftOrigin {
 export const CONTACT_STAGES = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'] as const;
 export type ContactStage = (typeof CONTACT_STAGES)[number];
 
+/** #625: lifecycle of one dossier fact/commitment against message corrections (#495). */
+export type DossierFactStatus = 'active' | 'stale' | 'retracted' | 'superseded';
+
+/** #625: where a dossier record came from; `unknown` marks pre-provenance legacy rows. */
+export type DossierFactProvenance = 'extraction' | 'operator' | 'unknown';
+
+/** #625: why a dossier record stopped asserting its text. */
+export type DossierRetractReason = 'source_edited' | 'source_deleted' | 'support_vanished' | 'operator';
+
+/**
+ * #625: one dossier fact or commitment with its message provenance. Only
+ * `active` records project into `ContactDossier.facts`/`commitments` (and
+ * therefore into model context); `stale` records wait for re-extraction,
+ * `retracted`/`superseded` records are tombstones kept for audit.
+ */
+export interface DossierFactRecord {
+  id: string;
+  text: string;
+  /** Messages that support this record; empty for operator/unknown provenance. */
+  sourceMessageIds: string[];
+  provenance: DossierFactProvenance;
+  status: DossierFactStatus;
+  createdAt: number;
+  updatedAt: number;
+  staleSince?: number;
+  retractedAt?: number;
+  retractReason?: DossierRetractReason;
+  supersededById?: string;
+}
+
 export interface ContactDossier {
   chatId: string;
   name: string;
   phone?: string;
   stage: ContactStage;
+  /** Active fact texts only (#625): stale/retracted records never project here. */
   facts: string[];
+  /** Active commitment texts only (#625). */
   commitments: string[];
+  /** #625: full fact records incl. provenance and tombstones. */
+  factRecords?: DossierFactRecord[];
+  /** #625: full commitment records incl. provenance and tombstones. */
+  commitmentRecords?: DossierFactRecord[];
   preferredTone?: string;
   notes?: string;
   updatedAt: number;
+}
+
+/** #582: one chat's stored inbound activity for a set of sender JIDs. */
+export interface SenderChatActivity {
+  chatId: string;
+  messageCount: number;
+  lastMessageId: string;
+  lastMessageAt: number;
+  lastText: string;
+  lastSenderName?: string;
+}
+
+/** #582: push-name evidence for one sender JID, from stored messages only. */
+export interface SenderNameEvidence {
+  sender: string;
+  senderName: string;
+  lastMessageAt: number;
 }

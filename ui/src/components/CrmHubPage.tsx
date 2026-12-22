@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
-import { crmApi, type ContactStage, type WebhookAlertDto, type WebhookDeliveryDto } from '../api/crm';
+import { crmApi, type ContactChatDto, type ContactStage, type LastInteractionDto, type WebhookAlertDto, type WebhookDeliveryDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { confirmDialog, confirmThen } from './confirm';
@@ -115,11 +115,29 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookEvents, setWebhookEvents] = useState<string[]>(['message.received', 'contact.stage_changed']);
   const [revealedSecret, setRevealedSecret] = useState('');
+  const [activityOpen, setActivityOpen] = useState<string | null>(null);
+  const [activity, setActivity] = useState<{ chats: ContactChatDto[]; lastInteraction: LastInteractionDto | null } | null>(null);
   const [deliveriesOpen, setDeliveriesOpen] = useState<string | null>(null);
   const [deliveries, setDeliveries] = useState<WebhookDeliveryDto[]>([]);
   const [editingEventsFor, setEditingEventsFor] = useState<string | null>(null);
   const [editedEvents, setEditedEvents] = useState<string[]>([]);
   const [testEventByWebhook, setTestEventByWebhook] = useState<Record<string, string>>({});
+
+  async function toggleActivity(chatId: string) {
+    if (activityOpen === chatId) {
+      setActivityOpen(null);
+      return;
+    }
+    setActivityOpen(chatId);
+    setActivity(null);
+    try {
+      const [chats, last] = await Promise.all([crmApi.getContactChats(chatId), crmApi.getLastInteraction(chatId)]);
+      setActivity({ chats: chats.chats, lastInteraction: last.interaction });
+    } catch {
+      setActivity({ chats: [], lastInteraction: null });
+      setError(tr('تعذر تحميل نشاط جهة الاتصال.', 'Could not load contact activity.'));
+    }
+  }
 
   async function toggleDeliveries(webhookId: string) {
     if (deliveriesOpen === webhookId) {
@@ -340,10 +358,17 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
           <ResourceState loading={searching || contacts.loading} error={contacts.error} loadingText={tr('جارٍ تحميل جهات الاتصال…', 'Loading contacts…')} onRetry={refresh}/>
           {!searching && contacts.data && <div className="crm-list">
             <div className="crm-list-header"><span>{tr('جهة الاتصال', 'Contact')}</span><span>{tr('الوسوم', 'Tags')}</span><span>{tr('المرحلة', 'Stage')}</span></div>
-            {contacts.data.contacts.length === 0 ? <p className="crm-state">{filtered ? tr('لا توجد نتائج مطابقة. جرّب تغيير الفلاتر.', 'No matching contacts. Try changing your filters.') : tr('لا توجد جهات اتصال بعد.', 'No contacts yet.')}</p> : contacts.data.contacts.map(contact => <div className="crm-contact-row" key={contact.chatId}>
-              <div className="crm-contact-name"><strong dir="auto">{contact.name || contact.phone || contact.chatId}</strong><small><bdi>{contact.phone ?? contact.chatId}</bdi></small></div>
+            {contacts.data.contacts.length === 0 ? <p className="crm-state">{filtered ? tr('لا توجد نتائج مطابقة. جرّب تغيير الفلاتر.', 'No matching contacts. Try changing your filters.') : tr('لا توجد جهات اتصال بعد.', 'No contacts yet.')}</p> : contacts.data.contacts.map(contact => <div key={contact.chatId}><div className="crm-contact-row">
+              <div className="crm-contact-name"><strong dir="auto">{contact.name || contact.phone || contact.chatId}</strong><small><bdi>{contact.phone ?? contact.chatId}</bdi></small><button type="button" className="crm-button" aria-expanded={activityOpen === contact.chatId} aria-controls={activityOpen === contact.chatId ? `crm-activity-${contact.chatId}` : undefined} onClick={() => { void toggleActivity(contact.chatId); }}>{activityOpen === contact.chatId ? tr('إخفاء نشاط المجموعات', 'Hide group activity') : tr('نشاط المجموعات وآخر تفاعل', 'Group activity & last interaction')}</button></div>
               <div className="crm-contact-tags"><div className="crm-tags">{contact.tags.map(tag => <span key={tag} className="crm-tag" dir="auto">{tag}</span>)}</div><form className="crm-tag-form" onSubmit={e => { e.preventDefault(); addTag(contact.chatId); }}><input aria-label={tr(`وسم لـ ${contact.name}`, `Tag for ${contact.name}`)} type="text" value={tagInputs[contact.chatId] ?? ''} onChange={e => setTagInputs(prev => ({ ...prev, [contact.chatId]: e.target.value }))} placeholder={tr('إضافة وسم', 'Add tag')} disabled={busy}/><button type="submit" className="crm-icon-button" aria-label={tr(`إضافة وسم لـ ${contact.name}`, `Add tag for ${contact.name}`)} disabled={busy || !(tagInputs[contact.chatId] ?? '').trim()}><Plus size={17}/></button></form></div>
               <Field label={tr('المرحلة', 'Stage')}><select aria-label={tr(`مرحلة ${contact.name}`, `Stage for ${contact.name}`)} value={contact.stage ?? ''} disabled={busy} onChange={e => { const stage = STAGES.find(value => value === e.target.value); if (stage) void runAction(async () => { await crmApi.updateContactStage(contact.chatId, stage); }, tr('فشل تحديث المرحلة.', 'Failed to update stage.')); }}><option value="" disabled>{tr('غير مصنف', 'Unclassified')}</option><StageOptions/></select></Field>
+            </div>
+            {activityOpen === contact.chatId && <div className="crm-activity" id={`crm-activity-${contact.chatId}`}>
+              {activity === null ? <output className="crm-state">{tr('جارٍ تحميل النشاط…', 'Loading activity…')}</output> : <>
+                {activity.lastInteraction ? <p className="crm-state">{tr(`آخر تفاعل: ${activity.lastInteraction.direction === 'inbound' ? 'وارد' : 'صادر'} في ${activity.lastInteraction.chatName} · ${new Date(activity.lastInteraction.timestamp).toLocaleString()}`, `Last interaction: ${activity.lastInteraction.direction} in ${activity.lastInteraction.chatName} · ${new Date(activity.lastInteraction.timestamp).toLocaleString()}`)}<br/><bdi>{activity.lastInteraction.text}</bdi></p> : <p className="crm-state">{tr('لا يوجد تفاعل مسجل بعد.', 'No recorded interaction yet.')}</p>}
+                {activity.chats.filter(chat => chat.isGroup).length === 0 ? <p className="crm-state">{tr('لا نشاط في مجموعات.', 'No group activity.')}</p> : activity.chats.filter(chat => chat.isGroup).map(chat => <div className="crm-record" key={chat.chatId}><div className="crm-record-text"><strong dir="auto">{chat.name}</strong><p>{tr(`${chat.contactMessageCount} رسالة · ${chat.unreadCount} غير مقروءة`, `${chat.contactMessageCount} messages · ${chat.unreadCount} unread`)}</p>{chat.lastMessage && <small><bdi>{chat.lastMessage.text}</bdi></small>}</div></div>)}
+              </>}
+            </div>}
             </div>)}
             <div className="crm-list-footer">{tr(`${contacts.data.contacts.length} نتيجة`, `${contacts.data.contacts.length} results`)}</div>
           </div>}

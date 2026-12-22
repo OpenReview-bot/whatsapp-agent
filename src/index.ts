@@ -34,6 +34,7 @@ import type { GeminiClient } from './ai/gemini-client';
 import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
+import { DossierReextractionService } from './domain/dossier-reextract';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -66,9 +67,10 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
+  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
+import { HistoryBackfillService } from './domain/history-backfill';
 import { CallHandler } from './agent/call-handler';
 import { GroupAdminService } from './agent/group-admin-service';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
@@ -78,10 +80,13 @@ import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/wh
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
+import { MetaCloudApi, MetaCloudMediaError, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
 import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
 import { createLinkPreviewResolver } from './agent/link-preview';
+import { MediaRetrievalService, resolveMediaReferenceSecret } from './agent/media-retrieval';
+import { MediaRetrievalError } from './domain/media-descriptor';
+import { Readable } from 'node:stream';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -99,6 +104,7 @@ import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selectio
 import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
@@ -459,6 +465,16 @@ export async function createFableWhatsAppAgent(options: {
   moderatorAgentRef.current = moderatorAgent;
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
+
+  // #625: dossier facts re-extract after a source message is edited/deleted
+  // (#495). The service stales/retracts synchronously and re-runs extraction
+  // over corrected text through the moderator's extraction machinery.
+  const dossierReextraction = new DossierReextractionService({
+    memoryStore,
+    extract: (input) => moderatorAgent.extractDossierFacts(input),
+    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    broadcast: (event, data) => sse.broadcast(event, data),
+  });
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
@@ -978,6 +994,14 @@ export async function createFableWhatsAppAgent(options: {
     message: ChatMessage; historical: boolean; sender?: string;
   }): void => {
     const { kind, chatId, messageId, message, historical } = input;
+    // #625: facts extracted from the corrected message stale/retract and
+    // re-extract from corrected store truth (historical repairs included).
+    dossierReextraction.handleCorrection({
+      chatId, messageId, kind,
+      correctedText: kind === 'edit' ? message.text : undefined,
+      historical,
+      at: kind === 'edit' ? message.editedAt : message.deletedAt,
+    });
     if (kind === 'edit') {
       sse.broadcast('message_edited', {
         chatId, messageId, text: message.text, editedAt: message.editedAt, editCount: message.editCount,
@@ -1034,7 +1058,11 @@ export async function createFableWhatsAppAgent(options: {
   };
 
   const handleInboundMessage = async (
-    msg: ChatMessage, delivery?: { historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
+    msg: ChatMessage, delivery?: {
+      historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext;
+      /** #580: set for history-sync / older-fetch deliveries; routes to the side-effect-free ingest. */
+      historySource?: 'history' | 'fetch'; nameHint?: string;
+    }
   ): Promise<void> => {
     if (transportMode === 'baileys' && delivery?.historical !== true && delivery?.replayed !== true) {
       transportHealth.recordInbound(Date.now());
@@ -1118,9 +1146,21 @@ export async function createFableWhatsAppAgent(options: {
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
     const wasNewContact = eligible && !alreadyKnown && !storedChat && !memoryStore.getDossier(msg.chatId);
     const persisted = memoryStore.saveInboundMessageWithJob(msg, {
-      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance
+      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance,
+      // #580: history-sync and older-fetch deliveries persist side-effect-free.
+      ...(delivery?.historySource ? { historical: delivery.historySource, nameHint: delivery.nameHint } : {})
     });
     if (!persisted.message) return;
+    // #580: backfilled messages refresh the cockpit list and the coverage
+    // catalog, but never fire live-message effects (new_message toasts,
+    // message.received, held-draft expiry, jobs).
+    if (delivery?.historySource) {
+      if (persisted.isNew) sse.broadcast('chat_updated', { chatId: msg.chatId });
+      if (persisted.coverageChanged && persisted.coverage) {
+        emitCatalog(mapHistoryCoverageUpdated(persisted.coverage, delivery.historySource), 'baileys');
+      }
+      return;
+    }
     if (wasNewContact && persisted.isNew) {
       newContactChats.add(msg.chatId);
     }
@@ -1408,6 +1448,21 @@ export async function createFableWhatsAppAgent(options: {
       ...ceoSettings.listRoster(true).map((member) => member.phone),
     ]);
   }
+
+  // #580: older-history fetch orchestration. Meta mode composes the
+  // service without a fetcher so every surface answers unsupported
+  // honestly instead of pretending parity.
+  const historyBackfill = new HistoryBackfillService({
+    store: memoryStore,
+    transportMode,
+    fetcher: whatsappClient
+      ? (chatId, count, anchor) => whatsappClient.fetchOlderHistory(chatId, count, anchor)
+      : undefined,
+    onCoverageUpdated: (coverage) => {
+      emitCatalog(mapHistoryCoverageUpdated(coverage, 'fetch'), 'baileys');
+      sse.broadcast('chat_updated', { chatId: coverage.chatId });
+    },
+  });
 
   // #451: silent-dead session watchdog. Baileys sockets recycle through the
   // client's generation machinery (bounded, durable cap, no credential
@@ -2116,12 +2171,52 @@ export async function createFableWhatsAppAgent(options: {
     proactiveCoordinator.startPeriodicSweep(5 * 60_000);
   }
 
+  // #579: lazy media retrieval — durable descriptors fetch on demand through
+  // the active transport (Baileys via the #494 fetchAgent egress, Meta by
+  // media id), cached content-hash keyed under the data directory.
+  const mediaRetrieval = new MediaRetrievalService({
+    store: memoryStore.getMediaDescriptorStore(),
+    cacheDir: dataDir === ':memory:' ? join(tmpdir(), `wa-media-cache-${process.pid}`) : join(dataDir, DATA_DIRECTORIES.mediaCache.dir),
+    referenceSecret: resolveMediaReferenceSecret(dataDir),
+    fetchers: {
+      baileys: async (descriptor) => {
+        if (!whatsappClient) throw new MediaRetrievalError('transport_unavailable', 'Baileys transport is not connected');
+        return whatsappClient.downloadMediaStream(descriptor);
+      },
+      'meta-cloud': async (descriptor, capBytes) => {
+        if (!metaClient || descriptor.retrieval.transport !== 'meta-cloud') {
+          throw new MediaRetrievalError('transport_unavailable', 'Meta Cloud transport is not connected');
+        }
+        try {
+          const downloaded = await metaClient.downloadMedia(descriptor.retrieval.mediaId, capBytes);
+          return Readable.from([downloaded.bytes]);
+        } catch (error) {
+          if (error instanceof MetaCloudMediaError) {
+            if (error.reason === 'too_large') throw new MediaRetrievalError('too_large', 'Meta media exceeds the size cap');
+            if (error.metaError?.httpStatus === 404) throw new MediaRetrievalError('expired', 'Meta no longer serves this media');
+          }
+          throw error;
+        }
+      },
+    },
+  });
+  // Cache retention: a boot sweep clears bytes orphaned by offline erasures,
+  // then one sweep per retention interval prunes by age and size budget.
+  const sweepMediaCache = () => {
+    void mediaRetrieval.sweepCache().catch((error) => logEvent('warn', 'media_cache_sweep_failed', { error: describeErrorDetail(error) }));
+  };
+  sweepMediaCache();
+  const mediaSweepTimer = setInterval(sweepMediaCache, 6 * 60 * 60_000);
+  mediaSweepTimer.unref();
+
   // Create API App
   const app = createApiServer({
     proactiveCoordinator,
     proactiveIntelligenceStore,
     ownerAgenda,
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
+    contactDirectory: recipientDirectory,
+    brandId,
     ownerAttributionReport: (captureAttribution || funnelCaptureBrandId) && brandId && attributionStore ? {
       brandId,
       ledger: () => attributionStore.listConversions(brandId, 100),
@@ -2143,10 +2238,13 @@ export async function createFableWhatsAppAgent(options: {
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
+    historyBackfill,
     moderatorAgent,
+    dossierReextraction,
     sendIntents,
     groupAdmin,
     diagnostics,
+    mediaRetrieval,
     retention: retentionScheduler,
     sse,
     audioTranscriber,

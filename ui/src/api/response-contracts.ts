@@ -1,4 +1,4 @@
-import type { InteractivePayload } from './types';
+import type { InteractivePayload, MessageSearchHit } from './types';
 import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
 
 export type ResponseContract<T> = (value: unknown) => value is T;
@@ -196,16 +196,46 @@ const claimEvidenceRecord = fields({
   verdict: oneOf('verified', 'unverified'), source: optionalString,
 });
 const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings, records: optional(array(claimEvidenceRecord)) });
+const mediaAffordance = fields({
+  available: boolean,
+  kind: oneOf('image', 'video', 'audio', 'document', 'sticker'),
+  state: oneOf('available', 'cached', 'expired', 'revoked', 'too_large'),
+  messageId: string, chatId: string,
+  mimetype: optionalString, fileName: optionalString,
+  sizeBytes: optionalNumber, durationSeconds: optionalNumber,
+  width: optionalNumber, height: optionalNumber, hasThumbnail: optional(boolean),
+});
+
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
   timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
-  mediaUrl: optionalString, transcription: optionalString, replyToId: optionalString,
+  mediaUrl: optionalString, mediaAffordance: optional(mediaAffordance), transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
   nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace), claimGate: optional(claimGateTrace),
+});
+
+// #578: search hits nest a context window of hits, so the contract is recursive.
+const messageSearchHit: ResponseContract<MessageSearchHit> = fields({
+  messageId: string, id: string, chatId: string, chatName: optionalString,
+  senderJid: string, sender: string, from: string, senderName: string,
+  nameSource: oneOf('owner', 'dossier', 'chat', 'push_name', 'phone', 'jid'),
+  provenance: fields({ origin: oneOf('customer', 'owner', 'agent', 'system'), chatId: string, messageId: string }),
+  timestamp: string, timestampMs: number, isFromMe: boolean,
+  type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+  text: string, transcription: optionalString, mediaAvailable: boolean,
+  media: optional(fields({ kind: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'), messageId: string, chatId: string })),
+  quotedMessageId: optionalString, reactions: optional(strings),
+  status: optional(oneOf('pending', 'sent', 'delivered', 'read')),
+  edited: boolean, deleted: boolean, historical: boolean,
+  isAnchor: optional((value): value is true => value === true),
+  context: optional(fields({
+    messages: array((value): value is MessageSearchHit => messageSearchHit(value)),
+    hasMoreBefore: boolean, hasMoreAfter: boolean,
+  })),
 });
 
 const chatSummary = fields({
@@ -261,10 +291,22 @@ const agentDraft = fields({
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
   interactive: optional(interactivePayload),
 });
+const dossierFactRecord = fields({
+  id: string, text: string, sourceMessageIds: strings,
+  provenance: oneOf('extraction', 'operator', 'unknown'),
+  status: oneOf('active', 'stale', 'retracted', 'superseded'),
+  createdAt: number, updatedAt: number,
+  staleSince: optionalNumber, retractedAt: optionalNumber,
+  retractReason: optional(oneOf('source_edited', 'source_deleted', 'support_vanished', 'operator')),
+  supersededById: optionalString,
+});
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
   stage: optional(oneOf('lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived')),
-  facts: strings, commitments: strings, preferredTone: optionalString, notes: optionalString, updatedAt: number,
+  facts: strings, commitments: strings,
+  factRecords: optional(array(dossierFactRecord)),
+  commitmentRecords: optional(array(dossierFactRecord)),
+  preferredTone: optionalString, notes: optionalString, updatedAt: number,
 });
 
 const persona = fields({
@@ -788,6 +830,25 @@ export const responseContracts = {
     })),
   }),
   chatMessages: fields({ messages: array(chatMessage) }),
+  messageSearch: fields({
+    hits: array(messageSearchHit),
+    nextCursor: nullable(string),
+    hasMore: boolean,
+    limit: number,
+    queryTokens: array(string),
+    index: oneOf('fts5'),
+  }),
+  messageContext: fields({
+    anchor: messageSearchHit,
+    messages: array(messageSearchHit),
+    hasMoreBefore: boolean,
+    hasMoreAfter: boolean,
+  }),
+  // #579: lazy media load — a scoped, expiring download reference for the bytes.
+  mediaLoad: fields({
+    status: string,
+    download: fields({ path: string, expiresAt: number }),
+  }),
   sendInteractive,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),

@@ -22,6 +22,8 @@
  * contract after this catalog merges.
  */
 
+import type { HistoryCoverage, MessageIngestProvenance } from './types';
+
 export type CatalogSource = 'baileys' | 'meta-cloud' | 'crm';
 
 export interface CatalogField {
@@ -70,6 +72,30 @@ export const EVENT_CATALOG = [
     description: 'A first live message created a new contact.',
     fields: [chat],
     sample: { chatId: '201001234567@s.whatsapp.net' },
+  },
+  {
+    name: 'dossier.fact_retracted', version: 1, sources: ['crm'],
+    description: 'A dossier fact or commitment stopped asserting its text because its source message was edited or deleted; the retracted text is never emitted.',
+    fields: [
+      chat,
+      { name: 'recordId', type: 'string', required: true },
+      { name: 'kind', type: 'string', required: true, values: ['fact', 'commitment'] },
+      { name: 'reason', type: 'string', required: true, values: ['source_edited', 'source_deleted', 'support_vanished', 'operator'] },
+      { name: 'sourceMessageId', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', recordId: 'fact-sample', kind: 'fact', reason: 'source_deleted', sourceMessageId: 'msg-sample' },
+  },
+  {
+    name: 'dossier.fact_reextracted', version: 1, sources: ['crm'],
+    description: 'Dossier re-extraction over corrected text resolved stale facts: counts of reactivated, retracted and newly added records.',
+    fields: [
+      chat,
+      { name: 'reactivated', type: 'number', required: true },
+      { name: 'retracted', type: 'number', required: true },
+      { name: 'added', type: 'number', required: true },
+      { name: 'triggerMessageId', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', reactivated: 1, retracted: 1, added: 1, triggerMessageId: 'msg-sample' },
   },
   {
     name: 'contact.stage_changed', version: 1, sources: ['crm'],
@@ -391,6 +417,21 @@ export const EVENT_CATALOG = [
       { name: 'revision', type: 'number', required: true },
     ],
     sample: { chatId: '120363000000000001@g.us', changedFields: ['enabled', 'allowlist'], revision: 3 },
+  },
+  {
+    name: 'history.coverage_updated', version: 1, sources: ['baileys'],
+    description: 'A chat history-coverage watermark changed after a history sync or older-history fetch (#580).',
+    fields: [
+      chat,
+      { name: 'state', type: 'string', required: true, values: ['complete', 'partial', 'unknown'] },
+      { name: 'messageCount', type: 'number', required: true },
+      { name: 'oldestMessageAt', type: 'number' },
+      { name: 'oldestMessageId', type: 'string' },
+      { name: 'newestMessageAt', type: 'number' },
+      { name: 'source', type: 'string', values: ['live', 'history', 'fetch'] },
+      { name: 'backfillStatus', type: 'string', values: ['idle', 'running', 'interrupted', 'complete', 'failed'] },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', state: 'partial', messageCount: 42, oldestMessageAt: 1700000000000, source: 'fetch', backfillStatus: 'idle' },
   },
   {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
@@ -730,6 +771,37 @@ export function mapBaileysPairingState(snapshot: PairingStateLike, egress: 'dire
 export type BaileysReceiptKind = 'sent' | 'delivered' | 'read' | 'played';
 
 /** Delivered/read/played are receipts; a bare server ack is a status change. */
+// --- Dossier re-extraction mappers (#625) ------------------------------------
+
+/** A retraction emits ids and the reason only — never the retracted fact text. */
+export function mapDossierFactRetracted(input: {
+  chatId: string; recordId: string; kind: 'fact' | 'commitment';
+  reason: 'source_edited' | 'source_deleted' | 'support_vanished' | 'operator';
+  sourceMessageId?: string;
+}): CatalogEmission {
+  return {
+    event: 'dossier.fact_retracted',
+    data: {
+      chatId: input.chatId, recordId: input.recordId, kind: input.kind, reason: input.reason,
+      ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}),
+    },
+  };
+}
+
+/** A re-extraction resolution emits counts only; fact texts stay in the dossier. */
+export function mapDossierFactReextracted(input: {
+  chatId: string; reactivated: number; retracted: number; added: number; triggerMessageId?: string;
+}): CatalogEmission {
+  return {
+    event: 'dossier.fact_reextracted',
+    data: {
+      chatId: input.chatId, reactivated: input.reactivated,
+      retracted: input.retracted, added: input.added,
+      ...(input.triggerMessageId ? { triggerMessageId: input.triggerMessageId } : {}),
+    },
+  };
+}
+
 export function mapBaileysReceipt(input: {
   chatId: string; messageId: string; receipt: BaileysReceiptKind;
 }): CatalogEmission {
@@ -791,6 +863,26 @@ export function mapMediaMessageSent(input: {
       sizeBytes: input.sizeBytes,
       ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
       waveformPresent: input.waveformPresent,
+    },
+  };
+}
+
+/** #580: one coverage watermark change, as catalog data (no message text). */
+export function mapHistoryCoverageUpdated(
+  coverage: HistoryCoverage,
+  source: MessageIngestProvenance
+): CatalogEmission {
+  return {
+    event: 'history.coverage_updated',
+    data: {
+      chatId: coverage.chatId,
+      state: coverage.state,
+      messageCount: coverage.messageCount,
+      ...(coverage.oldestMessageAt !== undefined ? { oldestMessageAt: coverage.oldestMessageAt } : {}),
+      ...(coverage.oldestMessageId ? { oldestMessageId: coverage.oldestMessageId } : {}),
+      ...(coverage.newestMessageAt !== undefined ? { newestMessageAt: coverage.newestMessageAt } : {}),
+      source,
+      backfillStatus: coverage.backfill.status,
     },
   };
 }

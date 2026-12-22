@@ -137,13 +137,15 @@ export class MetaCloudTemplateSyncError extends Error {
   }
 }
 
-export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document';
+export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document' | 'sticker';
 export interface MetaCloudInboundMedia {
   kind: MetaCloudInboundMediaKind;
   mediaId: string;
   mimeType?: string;
   caption?: string;
   fileName?: string;
+  /** SHA-256 (hex) of the media bytes when Meta declares it. */
+  sha256?: string;
   /** True when Meta marks an audio message as a recorded voice note. */
   voice?: boolean;
 }
@@ -267,7 +269,7 @@ const CLOUD_JID = /^(\d{6,15})@s[.]whatsapp[.]net$/;
 const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
 const MEDIA_ID = /^\d{1,64}$/;
 const MIME_TYPE = /^[a-z]+\/[a-z0-9.+-]{1,100}(?:;\s?[a-z0-9=.\-; ]{1,100})?$/i;
-const INBOUND_MEDIA_KINDS: readonly MetaCloudInboundMediaKind[] = ['audio', 'image', 'video', 'document'];
+const INBOUND_MEDIA_KINDS: readonly MetaCloudInboundMediaKind[] = ['audio', 'image', 'video', 'document', 'sticker'];
 const MEDIA_REQUEST_TIMEOUT_MS = 20_000;
 // Meta accepts audio messages up to 16 MB.
 const MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024;
@@ -322,13 +324,15 @@ function parseInboundMedia(messageType: string, message: Record<string, unknown>
   const mediaId = body?.id;
   if (!kind || !body || typeof mediaId !== 'string' || !MEDIA_ID.test(mediaId)) return null;
   const mimeType = typeof body.mime_type === 'string' && MIME_TYPE.test(body.mime_type) ? body.mime_type : undefined;
-  const caption = kind === 'audio' ? undefined : boundedText(body.caption, 4096);
+  const caption = kind === 'audio' || kind === 'sticker' ? undefined : boundedText(body.caption, 4096);
   const fileName = kind === 'document' ? boundedText(body.filename, 240) : undefined;
+  const sha256 = typeof body.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(body.sha256) ? body.sha256.toLowerCase() : undefined;
   return {
     kind, mediaId,
     ...(mimeType ? { mimeType } : {}),
     ...(caption ? { caption } : {}),
     ...(fileName ? { fileName } : {}),
+    ...(sha256 ? { sha256 } : {}),
     ...(kind === 'audio' && body.voice === true ? { voice: true } : {})
   };
 }

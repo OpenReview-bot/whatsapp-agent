@@ -58,24 +58,31 @@ import {
   sanitizeUntrustedPromptLabel
 } from '../ai/context-tiers';
 import { summarizeClaimGate, type ClaimGateSummary } from '../domain/commercial-claims';
+import {
+  resolveSender,
+  type MessageOrigin,
+  type NameSource,
+  type SenderLookup,
+  type SenderResolution,
+} from '../domain/sender-resolution';
 import type { ChatMessage, ClaimEvidenceRecord, ConversationFold } from '../domain/types';
 
-export type MessageOrigin = 'customer' | 'owner' | 'agent' | 'system';
-export type NameSource = 'owner' | 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
+export { resolveSender, type MessageOrigin, type NameSource, type SenderLookup, type SenderResolution };
 export type RenderFormat = 'structured' | 'compact';
 
-/** Name lookups keyed by sender JID; wired to the memory store by the server. */
-export interface SenderLookup {
-  dossierName?: (jid: string) => string | undefined;
-  chatName?: (jid: string) => string | undefined;
-  canonicalizeJid?: (jid: string) => string;
-}
-
-export interface SenderResolution {
-  senderJid: string;
-  senderName: string;
-  nameSource: NameSource;
-  origin: MessageOrigin;
+/** #583: shared rendering options for every MCP message read surface. */
+export function parseRenderArgs(args: Record<string, unknown> | undefined): { format: RenderFormat; tokenBudget?: number } {
+  const format = args?.format === undefined ? 'structured' : args.format;
+  if (format !== 'structured' && format !== 'compact') throw new Error('format must be structured or compact');
+  let tokenBudget: number | undefined;
+  if (args?.tokenBudget !== undefined) {
+    const value = args.tokenBudget;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 50 || value > 100_000) {
+      throw new Error('tokenBudget must be an integer from 50 to 100000');
+    }
+    tokenBudget = value;
+  }
+  return { format, tokenBudget };
 }
 
 export interface MessageProvenance {
@@ -112,6 +119,16 @@ export interface MediaAffordance {
   kind: ChatMessage['type'];
   messageId: string;
   chatId: string;
+  /** #579 descriptor metadata, present when the store attached a descriptor. */
+  available?: boolean;
+  state?: string;
+  mimetype?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  hasThumbnail?: boolean;
 }
 
 export interface RenderedMessage {
@@ -189,35 +206,6 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-function phoneFromJid(jid: string): string | undefined {
-  const match = /^(\d{5,15})@s\.whatsapp\.net$/.exec(jid);
-  return match ? `+${match[1]}` : undefined;
-}
-
-export function resolveSender(message: ChatMessage, lookup: SenderLookup = {}): SenderResolution {
-  if (message.isFromMe) {
-    return { senderJid: message.sender, senderName: 'me', nameSource: 'owner', origin: 'owner' };
-  }
-  let jid = message.sender;
-  if (lookup.canonicalizeJid) {
-    try {
-      jid = lookup.canonicalizeJid(jid) || jid;
-    } catch {
-      jid = message.sender;
-    }
-  }
-  const dossier = lookup.dossierName?.(jid)?.trim();
-  if (dossier && dossier !== jid) return { senderJid: jid, senderName: sanitizeUntrustedPromptLabel(dossier), nameSource: 'dossier', origin: 'customer' };
-  const chat = lookup.chatName?.(jid)?.trim();
-  // Chat records fall back to the JID itself as display name; that is not a name.
-  if (chat && chat !== jid) return { senderJid: jid, senderName: sanitizeUntrustedPromptLabel(chat), nameSource: 'chat', origin: 'customer' };
-  const push = message.senderName?.trim();
-  if (push) return { senderJid: jid, senderName: sanitizeUntrustedPromptLabel(push), nameSource: 'push_name', origin: 'customer' };
-  const phone = phoneFromJid(jid);
-  if (phone) return { senderJid: jid, senderName: phone, nameSource: 'phone', origin: 'customer' };
-  return { senderJid: jid, senderName: 'unknown', nameSource: 'jid', origin: 'customer' };
-}
-
 export function renderMessageStructured(message: ChatMessage, options: RenderOptions = {}): RenderedMessage {
   const sender = resolveSender(message, options.lookup);
   const correction = messageCorrectionState(message, options.historical === true);
@@ -241,6 +229,20 @@ export function renderMessageStructured(message: ChatMessage, options: RenderOpt
   if (!correction.deleted && message.transcription !== undefined) rendered.transcription = message.transcription;
   if (!correction.deleted && message.type !== 'text') {
     rendered.media = { kind: message.type, messageId: message.id, chatId: message.chatId };
+    // #579: descriptor metadata rides along when the store attached one, so
+    // the affordance says whether whatsapp_download_media can fetch bytes.
+    const descriptor = message.mediaAffordance;
+    if (descriptor) {
+      rendered.media.available = descriptor.available;
+      rendered.media.state = descriptor.state;
+      if (descriptor.mimetype) rendered.media.mimetype = descriptor.mimetype;
+      if (descriptor.fileName) rendered.media.fileName = descriptor.fileName;
+      if (descriptor.sizeBytes !== undefined) rendered.media.sizeBytes = descriptor.sizeBytes;
+      if (descriptor.durationSeconds !== undefined) rendered.media.durationSeconds = descriptor.durationSeconds;
+      if (descriptor.width !== undefined) rendered.media.width = descriptor.width;
+      if (descriptor.height !== undefined) rendered.media.height = descriptor.height;
+      if (descriptor.hasThumbnail) rendered.media.hasThumbnail = true;
+    }
   }
   const quotedMessageId = message.replyToId ?? message.quotedMessage?.id;
   if (quotedMessageId) rendered.quotedMessageId = quotedMessageId;

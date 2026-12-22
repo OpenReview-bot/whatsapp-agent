@@ -17,6 +17,11 @@ import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord 
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
+import {
+  contactRetrievalDepsFromMemoryStore,
+  createContactRetrieval,
+  type ContactRetrievalDirectory,
+} from './contact-retrieval';
 
 const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
 
@@ -104,6 +109,10 @@ export interface CrmRoutesDeps {
   labelSource?: LabelSource;
   /** #458 slice 3: stage-transition producer for the flywheel. Best-effort. */
   onStageTransition?: (input: { chatId: string; fromStage?: string; toStage: string; source: string; at: number }) => void;
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: ContactRetrievalDirectory;
+  brandId?: string;
+  canonicalizeJid?: (jid: string) => Promise<string> | string;
 }
 
 function mergeErrorResponse(c: Context, err: unknown) {
@@ -124,6 +133,11 @@ const alertSseWired = new WeakSet<CrmStore>();
 
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
+  const retrieval = () => createContactRetrieval(contactRetrievalDepsFromMemoryStore(memoryStore, {
+    directory: deps.contactDirectory,
+    brandId: deps.brandId,
+    canonicalizeJid: deps.canonicalizeJid,
+  }));
   // #492: SSE parity for catalog emissions when this surface owns the stream.
   if (deps.sse && !crmStore.onCatalogEvent) {
     const sse = deps.sse;
@@ -205,6 +219,40 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       .map((d) => Object.assign({}, d, { tags: tagsByChatId.get(d.chatId) ?? [] }));
 
     return c.json({ contacts });
+  });
+
+  // --- Contact-centric retrieval (#582); static routes precede :chatId ---
+  app.get('/api/crm/contacts/resolve', async (c) => {
+    const query = c.req.query('q') ?? '';
+    const limitRaw = Number(c.req.query('limit'));
+    const result = await retrieval().resolveContact(query, {
+      limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined,
+    });
+    return c.json(result);
+  });
+
+  app.get('/api/crm/contacts/:chatId/chats', async (c) => {
+    const chatId = decodeURIComponent(c.req.param('chatId'));
+    const limitRaw = Number(c.req.query('limit'));
+    const result = await retrieval().getContactChats(chatId, {
+      limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined,
+      cursor: c.req.query('cursor'),
+    });
+    if (!result.ok) {
+      const status = result.code === 'contact_not_found' ? 404 : result.code === 'ambiguous_contact' ? 409 : 400;
+      return c.json({ error: result.reason ?? result.code, code: result.code, candidates: result.candidates }, status);
+    }
+    return c.json(result);
+  });
+
+  app.get('/api/crm/contacts/:chatId/last-interaction', async (c) => {
+    const chatId = decodeURIComponent(c.req.param('chatId'));
+    const result = await retrieval().getLastInteraction(chatId);
+    if (!result.ok) {
+      const status = result.code === 'contact_not_found' ? 404 : result.code === 'ambiguous_contact' ? 409 : 400;
+      return c.json({ error: result.reason ?? result.code, code: result.code, candidates: result.candidates }, status);
+    }
+    return c.json(result);
   });
 
   app.patch('/api/crm/contacts/:chatId/stage', async (c) => {

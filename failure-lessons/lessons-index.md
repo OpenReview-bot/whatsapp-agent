@@ -95,6 +95,8 @@
 | FL-089 | [Customer-Facing Copy Hardcoded to One Locale](089-customer-copy-hardcoded-to-one-locale.md) | Product / Localisation & Fallback Copy | Confirmed root cause | Check | `src/agent/autonomous-operator.ts` |
 | FL-090 | [External MCP Boundary Carried the Lethal Trifecta Unhardened](090-mcp-lethal-trifecta-external-boundary.md) | AppSec / MCP Boundary & Prompt Injection | Confirmed root cause | Check | `src/mcp/trifecta-guard.ts` |
 | FL-091 | [Operator-Configured MCP Endpoints Bypassed the SSRF Guard, Output Bounds, and the Approval Gate](091-mcp-client-bounds.md) | AppSec / SSRF & Tool Authorization | Confirmed root cause | Check | `src/mcp/client-manager.ts`, `src/funnel/circuit-breaker.ts` |
+| FL-092 | [Retrieval Scoped to One Chat, and Derived Indexes That Drift](092-chat-scoped-retrieval-and-derived-index-drift.md) | Retrieval / Search Index Lifecycle | Confirmed root cause | Check | `src/domain/message-search.ts`, `src/domain/db.ts` |
+| FL-093 | [Media Bytes Without a Descriptor Lifecycle](093-media-bytes-without-descriptor-lifecycle.md) | Media / Lazy Retrieval & Descriptor Lifecycle | Confirmed root cause | Check | `src/agent/media-retrieval.ts` |
 
 ---
 
@@ -195,3 +197,5 @@
 86. **Consent Evidence Invariant (FL-088)**: Consent is a record resolved by a trusted adapter and bound to a specific contact and identity version; a caller-supplied assertion is never sufficient and a grant whose identity moved is invalid.
 87. **Localised Fallback Invariant (FL-089)**: No customer-facing string may be a literal in control flow; executive replies resolve through a declared workspace locale, while deterministic operator fallbacks route through `say(arabic, english)` script-based selection.
 88. **MCP Client Bounds Invariant (FL-091)**: External MCP HTTP/SSE destinations pass the SSRF guard in metadata-only mode with per-request re-validation and pinned connects; serialized tool output is capped with an honest truncation marker; `callTool` refuses approval-flagged tools without an explicit approval assertion; a half-open breaker admits a single probe.
+89. **Derived Index Lifecycle Invariant (FL-092)**: A derived index over contact data is maintained at the data's single write path, removed by trigger on every delete path, repaired for rows that predate it, and inventoried for erasure by a contact key it carries; retrieval paging is a keyset cursor over a total order the mirror store can reproduce, never an offset.
+90. **Media Descriptor Invariant (FL-093)**: Media bytes are fetched lazily through durable descriptors and one bounded, integrity-checked service; surfaces receive scoped expiring references, never paths, and retrieval material never reaches logs, exports or agent results.

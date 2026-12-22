@@ -14,6 +14,10 @@ import { callsTools } from './calls';
 import { mediaSendTools } from './media-sends';
 import { groupTools } from './groups';
 import { claimTools } from './claims';
+import { messageSearchTools } from './message-search';
+import { contactRetrievalTools } from './contact-retrieval';
+import { mediaTools } from './media';
+import { historyTools } from './history';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -31,6 +35,10 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...mediaSendTools,
   ...groupTools,
   ...claimTools,
+  ...messageSearchTools,
+  ...contactRetrievalTools,
+  ...mediaTools,
+  ...historyTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

@@ -8,6 +8,7 @@ import type { CapabilityEngine } from '../agent/capabilities-api';
 import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import type { DualMemoryManager } from '../domain/learning-memory';
 import type { MemoryStore } from '../domain/memory-store';
+import type { DossierReextractionService } from '../domain/dossier-reextract';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { ReflectionWorker } from '../agent/reflection-worker';
 import type { FlywheelApplyService } from '../flywheel/apply';
@@ -16,13 +17,16 @@ import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { JepaWorldModel } from '../ai/jepa-world-model';
 import type { SendIntentService } from '../domain/send-intent-service';
+import type { HistoryBackfillService } from '../domain/history-backfill';
 import type { FableFunnelEngine } from '../funnel';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
+import type { MediaRetrievalService } from '../agent/media-retrieval';
 import type { AiTrafficRadar } from '../server/ai-traffic-radar';
 import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { GroupAdminService } from '../agent/group-admin-service';
 import type { McpClientManager } from './client-manager';
+import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { isRecord } from './records';
 
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
@@ -61,8 +65,17 @@ export interface McpToolContext {
   ceoSettings?: CeoExecutiveSettingsStore;
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;
+  /** #579: lazy media retrieval behind whatsapp_download_media. */
+  mediaRetrieval?: MediaRetrievalService;
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
+  /** #625: shared dossier re-extraction service; tools fall back to a one-shot instance. */
+  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
+  /** #580: composed older-history fetch service; absent in read-only runtimes. */
+  historyBackfill?: HistoryBackfillService;
   transportMode?: 'baileys' | 'meta-cloud';
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
+  brandId?: string;
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   dataDir?: string;
