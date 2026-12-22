@@ -4836,6 +4836,11 @@ export class SqliteStore {
   /**
    * Wipes all persisted application tables and reclaims disk space
    */
+  /**
+   * Clears conversation data. AI spend records and budget policies (#215) are kept on purpose:
+   * they are billing history and owner settings, and clearing spend would let a reset lift a
+   * budget limit that the owner set.
+   */
   resetAll(): { success: boolean; clearedTables: string[] } {
     const clearedTables = [
       'messages',

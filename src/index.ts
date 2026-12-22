@@ -3884,6 +3884,7 @@ export async function createFableWhatsAppAgent(options: {
     funnelEngine,
     usageLedger: promptUsageLedger,
     budgetPolicies,
+    budgetWorkspaceId: learningBrandId,
     // #459: operator surface for prompt versions, sharing the one store.
     ownerPromptReport: {
       store: capabilities.promptVersions,

@@ -201,7 +201,7 @@ export class BudgetPolicyStore {
     const existing = this.policies.get(key);
     const warnPercent = Math.min(100, Math.max(1, Math.round(input.warnPercent ?? 80)));
     const policy: BudgetPolicy = {
-      id: existing?.id ?? `bpol_${crypto.randomUUID().slice(0, 8)}`,
+      id: existing?.id ?? `bpol_${crypto.randomUUID()}`,
       workspaceId,
       scopeType: input.scopeType,
       scopeId: input.scopeId,
@@ -237,12 +237,14 @@ export class BudgetPolicyStore {
       (i) => i.policyId === policy.id && i.thresholdType === thresholdType && i.status === 'open',
     );
     if (existing) {
-      existing.observedMicroUsd = Math.max(existing.observedMicroUsd, observedMicroUsd);
-      this.persistIncident(existing);
+      // Persist first: a failed write leaves the cached incident as it was.
+      const proposed = { ...existing, observedMicroUsd: Math.max(existing.observedMicroUsd, observedMicroUsd) };
+      this.persistIncident(proposed);
+      existing.observedMicroUsd = proposed.observedMicroUsd;
       return { ...existing };
     }
     const incident: BudgetIncident = {
-      id: `binc_${crypto.randomUUID().slice(0, 8)}`,
+      id: `binc_${crypto.randomUUID()}`,
       workspaceId: policy.workspaceId,
       policyId: policy.id,
       thresholdType,
@@ -251,10 +253,10 @@ export class BudgetPolicyStore {
       status: 'open',
       createdAt: now,
     };
+    this.persistIncident(incident);
     if (this.incidents.length >= MAX_INCIDENTS) {
       this.incidents.shift();
     }
-    this.persistIncident(incident);
     this.incidents.push(incident);
     return { ...incident };
   }
@@ -305,12 +307,55 @@ export class BudgetPolicyStore {
     }
 
     const reserveAmount = Math.max(0, Math.round(input.estimatedCostMicroUsd));
-    const reservationId = `bres_${crypto.randomUUID().slice(0, 8)}`;
+    const reservationId = `bres_${crypto.randomUUID()}`;
     policy.reservedMicroUsd += reserveAmount;
     policy.updatedAt = now;
     this.activeReservations.set(reservationId, { policyId: policy.id, amountMicroUsd: reserveAmount });
 
     return { allowed: true, reservationId, incident: warnIncident };
+  }
+
+  /**
+   * #215: admission against every policy that applies to one turn: the workspace policy and the
+   * account policy for its account, each in both daily and monthly windows, each checked against
+   * spend inside its own window. All succeed or none hold a reservation: when a later policy denies,
+   * the reservations already taken are released. No applicable policy means allowed.
+   */
+  admit(
+    input: {
+      workspaceId?: string;
+      accountId: string;
+      spendSince: (windowStart: number) => number;
+      estimatedCostMicroUsd: number;
+      isModelPriced: boolean;
+    },
+    now = Date.now(),
+  ): { allowed: boolean; reason?: BudgetReservationOutcome['reason']; incident?: BudgetIncident; reservationIds: string[] } {
+    const workspaceId = input.workspaceId ?? 'default';
+    const scopes: Array<{ scopeType: BudgetScopeType; scopeId: string }> = [
+      { scopeType: 'workspace', scopeId: workspaceId },
+      { scopeType: 'account', scopeId: input.accountId },
+    ];
+    const reservationIds: string[] = [];
+    let warnIncident: BudgetIncident | undefined;
+    for (const scope of scopes) {
+      for (const windowKind of ['daily', 'monthly'] as const) {
+        if (!this.policies.has(this.policyKey(workspaceId, scope.scopeType, scope.scopeId, windowKind))) continue;
+        const outcome = this.reserve({
+          workspaceId, ...scope, windowKind,
+          observedSpendMicroUsd: input.spendSince(budgetWindowStart(windowKind, now)),
+          estimatedCostMicroUsd: input.estimatedCostMicroUsd,
+          isModelPriced: input.isModelPriced,
+        }, now);
+        if (!outcome.allowed) {
+          for (const id of reservationIds) this.releaseReservation(id, now);
+          return { allowed: false, ...(outcome.reason ? { reason: outcome.reason } : {}), ...(outcome.incident ? { incident: outcome.incident } : {}), reservationIds: [] };
+        }
+        if (outcome.reservationId) reservationIds.push(outcome.reservationId);
+        warnIncident ??= outcome.incident;
+      }
+    }
+    return { allowed: true, ...(warnIncident ? { incident: warnIncident } : {}), reservationIds };
   }
 
   releaseReservation(reservationId: string, now = Date.now()): boolean {
@@ -340,10 +385,9 @@ export class BudgetPolicyStore {
   resolveIncident(incidentId: string, note?: string, now = Date.now()): BudgetIncident | undefined {
     const incident = this.incidents.find((i) => i.id === incidentId);
     if (!incident) return undefined;
-    incident.status = 'resolved';
-    incident.resolutionNote = note;
-    incident.resolvedAt = now;
-    this.persistIncident(incident);
+    const proposed: BudgetIncident = { ...incident, status: 'resolved', resolutionNote: note, resolvedAt: now };
+    this.persistIncident(proposed);
+    Object.assign(incident, proposed);
     return { ...incident };
   }
 }

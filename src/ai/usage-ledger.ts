@@ -264,7 +264,7 @@ export class AiUsageLedger {
         ? 0
         : this.calculateMicroUsd(input.model, promptTokens, completionTokens);
     const rec: AiUsageRecord = {
-      id: `use_${crypto.randomUUID().slice(0, 8)}`,
+      id: `use_${crypto.randomUUID()}`,
       accountId: input.accountId,
       provider: input.provider,
       model: input.model,

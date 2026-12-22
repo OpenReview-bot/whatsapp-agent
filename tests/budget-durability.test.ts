@@ -122,4 +122,50 @@ describe('durable budget ledger (#215)', () => {
     expect(store.getUsageLedger()).toBe(store.getUsageLedger());
     expect(new BudgetPolicyStore().listPolicies()).toEqual([]);
   });
+
+  it('admission checks workspace and account policies in daily and monthly windows, all or none', () => {
+    const budgets = new BudgetPolicyStore();
+    const spend: Record<string, number> = { daily: 0, monthly: 0 };
+    const spendSince = (since: number) => (since === budgetWindowStart('daily', NOW) ? spend.daily ?? 0 : spend.monthly ?? 0);
+    const admit = (estimatedCostMicroUsd = 100) => budgets.admit({ workspaceId: 'shop', accountId: 'shop', spendSince, estimatedCostMicroUsd, isModelPriced: true }, NOW);
+    // No applicable policy: allowed with nothing held.
+    expect(admit()).toEqual({ allowed: true, reservationIds: [] });
+    // A monthly-only workspace policy gates on this month's spend, not today's.
+    budgets.upsertPolicy({ workspaceId: 'shop', scopeType: 'workspace', scopeId: 'shop', windowKind: 'monthly', limitMicroUsd: 1_000 }, NOW);
+    spend.daily = 0;
+    spend.monthly = 1_200;
+    expect(admit()).toMatchObject({ allowed: false, reason: 'budget_exhausted' });
+    spend.monthly = 100;
+    // An account policy applies too; when it denies, the workspace reservation already taken is released.
+    budgets.upsertPolicy({ workspaceId: 'shop', scopeType: 'account', scopeId: 'shop', windowKind: 'daily', limitMicroUsd: 50 }, NOW);
+    const denied = admit();
+    expect(denied).toMatchObject({ allowed: false, reason: 'budget_exhausted', reservationIds: [] });
+    expect(budgets.listPolicies('shop').every((policy) => policy.reservedMicroUsd === 0)).toBe(true);
+    // Both fit: both hold a reservation, released together afterwards.
+    budgets.upsertPolicy({ workspaceId: 'shop', scopeType: 'account', scopeId: 'shop', windowKind: 'daily', limitMicroUsd: 10_000 }, NOW);
+    const allowed = admit();
+    expect(allowed.allowed).toBe(true);
+    expect(allowed.reservationIds.length).toBe(2);
+    for (const id of allowed.reservationIds) budgets.releaseReservation(id, NOW);
+    expect(budgets.listPolicies('shop').every((policy) => policy.reservedMicroUsd === 0)).toBe(true);
+    // A policy for another account never applies to this one.
+    budgets.upsertPolicy({ workspaceId: 'shop', scopeType: 'account', scopeId: 'other-brand', windowKind: 'daily', limitMicroUsd: 1 }, NOW);
+    expect(admit().allowed).toBe(true);
+  });
+
+  it('a failed incident write leaves the cached incident unchanged', () => {
+    const store = openStore(':memory:');
+    const budgets = store.getBudgetPolicyStore();
+    budgets.upsertPolicy({ workspaceId: 'shop', scopeType: 'workspace', scopeId: 'shop', windowKind: 'daily', limitMicroUsd: 10 }, NOW);
+    const denied = budgets.reserve({ workspaceId: 'shop', scopeType: 'workspace', scopeId: 'shop', windowKind: 'daily', observedSpendMicroUsd: 50, estimatedCostMicroUsd: 0, isModelPriced: true }, NOW);
+    const incidentId = denied.incident?.id ?? '';
+    expect(incidentId).toMatch(/^binc_[0-9a-f-]{36}$/);
+    // Simulate the database refusing writes.
+    const raw: unknown = Reflect.get(budgets, 'db');
+    if (!raw || typeof raw !== 'object') throw new Error('durable store expected');
+    Reflect.set(budgets, 'db', { query: () => ({ run: () => { throw new Error('disk full'); } }) });
+    expect(() => budgets.resolveIncident(incidentId, 'note', NOW + 1)).toThrow('disk full');
+    expect(budgets.listIncidents('shop').find((entry) => entry.id === incidentId)?.status).toBe('open');
+    Reflect.set(budgets, 'db', raw);
+  });
 });
