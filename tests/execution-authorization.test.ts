@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { authorizeExecution, dashboardPrincipal, mcpPrincipal, type Principal } from '../src/security/execution-authorization';
+import { authorizeExecution, cliPrincipal, dashboardPrincipal, mcpPrincipal, type Principal } from '../src/security/execution-authorization';
 
 // #205 D1 = A: typed principals and one shared execution gate.
 
@@ -63,6 +63,37 @@ describe('#205 slice 2: the dashboard REST surface', () => {
       { kind: 'api_key', keyId: 'k1', scopes: ['contacts:read'] },
     ] as const) {
       expect(authorizeExecution(principal, rest)).toMatchObject({ allowed: false, code: 'surface_not_permitted' });
+    }
+  });
+});
+
+describe('#205 slice 3: the local CLI surface', () => {
+  const cli = { surface: 'cli', command: 'contact' } as const;
+
+  test('the data directory owner and root run CLI commands', () => {
+    expect(authorizeExecution(cliPrincipal({ processUid: 1001, dataDirUid: 1001 }), cli)).toEqual({ allowed: true });
+    expect(authorizeExecution(cliPrincipal({ processUid: 0, dataDirUid: 1001 }), cli)).toEqual({ allowed: true });
+  });
+
+  test('missing ownership facts keep the filesystem as the only gate', () => {
+    expect(cliPrincipal({ processUid: 1001 })).toEqual({ kind: 'owner' });
+    expect(cliPrincipal({ dataDirUid: 1001 })).toEqual({ kind: 'owner' });
+  });
+
+  test('another local account is refused with a way forward', () => {
+    const other = cliPrincipal({ processUid: 1002, dataDirUid: 1001 });
+    expect(other).toEqual({ kind: 'local_non_owner', uid: 1002 });
+    expect(authorizeExecution(other, cli)).toMatchObject({ allowed: false, code: 'not_data_owner' });
+    expect(authorizeExecution(other, { surface: 'rest', method: 'GET', path: '/api/status' })).toMatchObject({ allowed: false, code: 'not_data_owner' });
+  });
+
+  test('keeps MCP principals and API keys off the CLI surface', () => {
+    for (const principal of [
+      { kind: 'mcp_read_only' },
+      { kind: 'scoped_reader', allowedTools: new Set(['whatsapp_status']), write: true },
+      { kind: 'api_key', keyId: 'k1', scopes: ['contacts:read'] },
+    ] as const) {
+      expect(authorizeExecution(principal, cli)).toMatchObject({ allowed: false, code: 'surface_not_permitted' });
     }
   });
 });

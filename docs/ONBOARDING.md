@@ -23,6 +23,8 @@ bun run cli doctor
 
 `doctor` on `main` checks the Bun runtime, whether a Google credential is reachable, and that local storage opens. A pass does not prove the model, WhatsApp or Meta settings are correct. It does not check your transport.
 
+Run every `bun run cli` command as the account that owns the data directory, or as root. Another local account is refused with a message saying so.
+
 ## 3. Minimum configuration
 
 | Setting | Why |
