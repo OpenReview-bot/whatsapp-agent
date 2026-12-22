@@ -392,6 +392,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
       'src/domain/webhook-archive.ts', 'src/domain/meta-template-lifecycle.ts', 'src/prompts/prompt-versions.ts',
       'src/agent/quality-loop.ts', 'src/agent/task-switch-engine.ts', 'src/agent/tools.ts',
       'src/ai/fast-decision/observation-store.ts',
+      'src/ai/decision-envelope.ts',
     ],
     scopeKey: 'Settings, call log, ledgers, receipts, archives, and prompt versions keyed by chat, brand, or singleton rows under the single account.',
     migrationRisk: 'medium',

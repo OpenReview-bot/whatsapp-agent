@@ -43,6 +43,7 @@ import { checkFindings, checksHoldReply } from './decision-checks';
 import { appendCustomerState, formatCustomerState, reconcileAffect, trajectory, type CustomerTurnState } from '../domain/customer-state';
 import { extractIntentEvidence } from '../sales/lexicon';
 import { executeWithModelFallback } from './model-fallback';
+import { buildModeratorEnvelope } from './decision-envelope';
 import { orchestrateModel, toRoutingTrace, withRouterTier } from './model-orchestrator';
 import { applyTierPreference, type ResolvedRouterPreferences } from '../flywheel/router-preferences';
 import type { GroundingTrace, RouteRecord } from '../flywheel/types';
@@ -688,8 +689,24 @@ export class ModeratorAgent {
     shouldSendImmediately: boolean;
   }> {
     const result = await this.processInboundMessageTurn(message, options);
-    if (!options.dryRun) this.recordFlywheelTurn(message, result.decision);
+    if (!options.dryRun) {
+      this.recordFlywheelTurn(message, result.decision);
+      this.captureDecisionEnvelope(message, result.decision);
+    }
     return result;
+  }
+
+  /**
+   * #214: keep the evidence a later replay needs, at the moment of decision. A dry run is itself a
+   * replay or a preview, so it records nothing. Capture never blocks or changes the reply.
+   */
+  private captureDecisionEnvelope(message: ChatMessage, decision: AgentDecision): void {
+    if (typeof this.memoryStore.getDecisionEnvelopeStore !== 'function') return;
+    try {
+      this.memoryStore.getDecisionEnvelopeStore().append(buildModeratorEnvelope(message, decision, this.now()));
+    } catch (error: unknown) {
+      logEvent('warn', 'decision_envelope_capture_failed', { error: error instanceof Error ? error.message : 'unknown' });
+    }
   }
 
   /** #458 slice 3: handoff + grounding-trace producers; never blocks the reply. */
