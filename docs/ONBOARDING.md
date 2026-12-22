@@ -21,7 +21,7 @@ cp .env.example .env     # then edit; leave unknown values empty
 bun run cli doctor
 ```
 
-`doctor` on `main` checks the Bun runtime, whether a Google credential is reachable, and that local storage opens. A pass does not prove the model, WhatsApp or Meta settings are correct. It does not check your transport.
+`doctor` on `main` checks the Bun runtime, whether a Google credential is reachable, and that local storage opens. When the agent is running, it also asks the agent for its live WhatsApp channel state; before the first start it warns that the agent is not running. A pass does not prove the model, WhatsApp or Meta settings are correct. It does not check your transport.
 
 Run every `bun run cli` command as the account that owns the data directory, or as root. Another local account is refused with a message saying so.
 
@@ -46,7 +46,7 @@ Note: `.env.example` lists `DATA_DIR` and `GOOGLE_CLOUD_LOCATION`. The runtime e
 bun run dev                 # starts the server and the agent
 ```
 
-Open `http://localhost:3000`. The pairing dialog shows a QR code. In WhatsApp, open Linked devices and scan it. To use an 8-digit pairing code instead, stop `bun run dev` first (both use the session in `./data/session`), run `bun run cli pair <phone>` and enter the code shown in the terminal.
+Open `http://localhost:3000`. The pairing dialog shows a QR code. In WhatsApp, open Linked devices and scan it. To use an 8-digit pairing code instead, stop `bun run dev` first (both use the session in `./data/session`), run `bun run cli pair <phone>` and enter the code shown in the terminal. While the agent is running, `pair` refuses and points you to the dashboard instead of opening a second connection.
 
 The session is stored under `./data`. Back that directory up like a credential.
 
