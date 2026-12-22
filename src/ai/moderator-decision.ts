@@ -198,7 +198,22 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
   };
 }
 
-/** True when the text is a valid decision; used to decide whether a JSON-mode synthesis call is needed. */
+/**
+ * True when the text is an answer in the decision format; used to decide
+ * whether a JSON-mode synthesis call is needed. #448 L6: a decision that
+ * names an action the prompt never offered (such as `act`) is still an
+ * answer: it fails closed to a hold in the moderator, and is never re-asked,
+ * because a synthesized retry could drop flags like groupIntervention and
+ * come back as a sendable reply.
+ */
 export function isModeratorDecision(raw: string): boolean {
-  return parseModeratorDecision(raw).ok;
+  const parsed = parseModeratorDecision(raw);
+  if (parsed.ok) return true;
+  if (parsed.error !== 'invalid_action') return false;
+  try {
+    const value: unknown = JSON.parse(stripFence(raw));
+    return isRecord(value) && typeof value.action === 'string' && value.action.trim().length > 0;
+  } catch {
+    return false;
+  }
 }
