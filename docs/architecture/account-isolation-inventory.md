@@ -1,6 +1,6 @@
 # Account isolation inventory (#216, AC-21)
 
-Baseline: `08d154c` (upstream main, 2026-12-20). Source of truth:
+Baseline: `e4fdc74` (upstream main, 2026-12-20). Source of truth:
 `src/persistence/account-isolation-inventory.ts` — this doc is its human
 projection, and `tests/account-isolation-inventory.test.ts` fails when a
 scope is missing here, when a new store/cache/worker/queue/table appears
@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 28
+- Scopes inventoried: 29
 - Proven by negative test: 10
-- Blocking multiplexing (partial or unproven): 18
+- Blocking multiplexing (partial or unproven): 19
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -54,6 +54,7 @@ whose denial is exercised by a test.
 | caches | cache | unproven | medium | blocked |
 | data-subject-exports | export | proven | medium | ready |
 | transport-health | store | partial | low | blocked |
+| media-store | store | partial | medium | blocked |
 | auxiliary-stores | store | partial | medium | blocked |
 
 ## Per-scope detail
@@ -246,6 +247,13 @@ whose denial is exercised by a test.
 - Scope key today: Health and recycle state for the single live transport.
 - Migration risk: low — Rows need the transport/account identity when more than one transport exists; no cross-account data is held.
 - Proof: partial — no negative test yet; blocks multiplexing
+
+### media-store
+
+- Owner: `src/media/media-store.ts`
+- Scope key: Allowlisted media roots are process configuration (data-dir outbox plus WHATSAPP_MEDIA_ROOTS); refs carry no brand or account component.
+- Migration risk: medium — multiplexing needs per-account media roots or an account stamp on admission, so one account cannot send files admitted under another; the hash-proved descriptor already binds bytes to the send intent.
+- Proof: partial — traversal/symlink denial is tested, but no negative test proves cross-account denial; blocks multiplexing.
 
 ### auxiliary-stores
 

@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71523,
+      "count": 146,
+      "toolListJsonBytes": 73587,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -127,9 +127,11 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -262,8 +264,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 72327,
+      "count": 147,
+      "toolListJsonBytes": 74391,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -383,9 +385,11 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -420,8 +424,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 72327,
+      "count": 147,
+      "toolListJsonBytes": 74391,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -541,9 +545,11 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -576,8 +582,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71523,
+      "count": 146,
+      "toolListJsonBytes": 73587,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -696,9 +702,11 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -731,8 +739,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71523,
+      "count": 146,
+      "toolListJsonBytes": 73587,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -851,9 +859,11 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_file",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -6066,6 +6076,64 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_file",
+      "source": {
+        "path": "src/mcp/tools/media-sends.ts",
+        "directContextReferences": [
+          "dataDir",
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_file",
+        "description": "Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "mediaRef": {
+              "type": "string",
+              "description": "Allowlisted media reference (relative path inside a configured media root)"
+            },
+            "caption": {
+              "type": "string",
+              "description": "Optional caption (document/image; audio files ignore captions)"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "mediaRef"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_interactive",
       "source": {
         "path": "src/mcp/server.ts",
@@ -6299,6 +6367,63 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_voice_note",
+      "source": {
+        "path": "src/mcp/tools/media-sends.ts",
+        "directContextReferences": [
+          "dataDir",
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_voice_note",
+        "description": "Send a WhatsApp voice note (PTT) with real duration and waveform. Provide mediaRef (allowlisted audio, converted to Opus PTT when needed) or text (synthesized in the configured voice). Exactly one of mediaRef/text. Rides the send ledger with pacing and idempotency (mutationId).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "mediaRef": {
+              "type": "string",
+              "description": "Allowlisted audio reference (relative path inside a configured media root)"
+            },
+            "text": {
+              "type": "string",
+              "description": "Text to synthesize as a voice note when no mediaRef is given"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7751,9 +7876,11 @@
       "whatsapp_search_chat_memory",
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
+      "whatsapp_send_file",
       "whatsapp_send_interactive",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
+      "whatsapp_send_voice_note",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",

@@ -333,6 +333,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'media-store',
+    category: 'store',
+    ownerPaths: ['src/media/media-store.ts'],
+    scopeKey: 'Allowlisted media roots are process configuration (data-dir outbox plus WHATSAPP_MEDIA_ROOTS); refs carry no brand or account component.',
+    migrationRisk: 'medium',
+    migrationNote: 'Multiplexing needs per-account media roots or an account stamp on admission, so one account cannot send files admitted under another; the hash-proved descriptor already binds bytes to the send intent.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'auxiliary-stores',
     category: 'store',
     ownerPaths: [
