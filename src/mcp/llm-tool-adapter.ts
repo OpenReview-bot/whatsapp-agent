@@ -7,6 +7,7 @@ import {
   type LlmToolDeclaration,
 } from '../ai/providers/llm-provider';
 import { executeWithModelFallback } from '../ai/model-fallback';
+import { aggregateTokenUsage, type AggregatedTokenUsage, type ProviderTokenUsage } from '../ai/usage-ledger';
 import { evaluateMcpToolPermission } from '../domain/permission-engine';
 import type { AgentMode } from '../domain/types';
 import type { DiscoveredMcpTool, McpClientManager, McpToolCallResult } from './client-manager';
@@ -55,6 +56,8 @@ export interface LlmToolLoopResult {
   iterations: number;
   toolTrace: ToolLoopTraceEntry[];
   pendingApproval?: PendingMcpToolApproval;
+  /** #459: provider token usage aggregated over every model call the loop made. */
+  usage: AggregatedTokenUsage;
 }
 
 export interface LlmToolLoopOptions {
@@ -113,6 +116,9 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
     : options.provider.fallbackChainFor(preferred, options.provider.models.envFallbackModels);
 
   const toolTrace: ToolLoopTraceEntry[] = [];
+  // #459: every model call's provider usage, folded into the result so the
+  // turn's ledger entry carries real counts instead of a fabricated zero.
+  const usages: Array<ProviderTokenUsage | undefined> = [];
   let activeModel = preferred;
   let iterations = 0;
 
@@ -130,11 +136,12 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
     );
     activeModel = fallbackRes.activeModel;
     const response = fallbackRes.result;
+    usages.push(response.usage);
     const calls = response.toolCalls ?? [];
 
     if (calls.length === 0) {
       if (!options.acceptFinalText || options.acceptFinalText(response.text)) {
-        return { status: 'completed', text: response.text, activeModel, iterations, toolTrace };
+        return { status: 'completed', text: response.text, activeModel, iterations, toolTrace, usage: aggregateTokenUsage(usages) };
       }
       conversation.push(
         { role: 'assistant', parts: [{ type: 'text', text: response.text }] },
@@ -198,7 +205,8 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
           text: response.text || '',
           activeModel,
           iterations,
-          toolTrace
+          toolTrace,
+          usage: aggregateTokenUsage(usages)
         };
       }
 
@@ -232,6 +240,7 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
           activeModel,
           iterations,
           toolTrace,
+          usage: aggregateTokenUsage(usages),
           pendingApproval: {
             namespacedName: tool.namespacedName,
             serverName: tool.serverName,
@@ -305,11 +314,13 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
     { preferredModel: preferred, provider: options.provider.id, lane: 'interactive' }
   );
 
+  usages.push(finalRes.result.usage);
   return {
     status: 'completed',
     text: finalRes.result.text,
     activeModel: finalRes.activeModel,
     iterations,
-    toolTrace
+    toolTrace,
+    usage: aggregateTokenUsage(usages)
   };
 }
