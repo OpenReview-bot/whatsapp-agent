@@ -25,7 +25,7 @@ import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-a
 import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
-import { createExecutiveTeamRoute, ExecutiveTeamBridge } from './agent/team-coordinator/executive/team-bridge';
+import { createExecutiveTeamRoute, ExecutiveTeamBridge, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
 import type { TeamCoordinatorApprovalRoutes } from './server/team-coordinator-approval-routes';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { ProactiveIntelligenceStore, deterministicOpportunityId } from './agent/proactive-intelligence-store';
@@ -639,9 +639,16 @@ export async function createFableWhatsAppAgent(options: {
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
   // #254: executive messages carry logical IDs, so the S01 ledger sends each one once.
-  // #260 slice 3: set below once the Meta Cloud team fence is wired; until then (and on
-  // Baileys) every executive message takes the existing path.
-  let executiveTeamRoute: ReturnType<typeof createExecutiveTeamRoute> | undefined;
+  // #260 slice 3: on Meta Cloud a chat whose follow-up the owner linked to a project task is
+  // governed by the team fence. Until the bridge is wired below, a linked chat refuses every
+  // executive send instead of taking the old path; unlinked chats and Baileys are unchanged.
+  const teamGovernedChat = (chatId: string) => transportMode === 'meta-cloud' && ceoSettings.listActiveLinkedThreads(chatId).length > 0;
+  let executiveTeamRoute: ReturnType<typeof createExecutiveTeamRoute> | undefined = transportMode === 'meta-cloud'
+    ? async (chatId) => {
+      if (teamGovernedChat(chatId)) throw new ExecutiveTeamSendError('team_unavailable');
+      return false;
+    }
+    : undefined;
   const executiveSenders = createExecutiveSenders({
     getService: () => deferredServices.sendIntents,
     getLedger: () => memoryStore.getSendLedger(),
@@ -685,6 +692,7 @@ export async function createFableWhatsAppAgent(options: {
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
     memoryStore,
+    teamGovernedChat,
     consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
@@ -708,6 +716,7 @@ export async function createFableWhatsAppAgent(options: {
     publishSse: (event, data) => sse.broadcast(event, data),
     conflictMediator,
     assistantName: () => moderatorAgent.getPersona().name,
+    teamGovernedChat,
   });
   try {
     const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
@@ -2786,6 +2795,7 @@ export async function createFableWhatsAppAgent(options: {
   const sendIntents = new SendIntentService({
     memoryStore,
     verifyTeamDelivery: (intent, db, at) => teamDeliveryVerifier?.(intent, db, at) === true,
+    teamGovernedChat,
     // #211: the same opt-out records conversions honour, rechecked at dispatch.
     consent: (chatId) => conversionSuppression(brandId ?? 'default', chatId),
     quietHours: () => proactiveQuietHours,
@@ -3387,7 +3397,7 @@ export async function createFableWhatsAppAgent(options: {
         },
       });
       executiveTeamRoute = createExecutiveTeamRoute({
-        bridge, linkedThread: (chatId) => ceoSettings.findActiveLinkedThread(chatId), ledger: () => memoryStore.getSendLedger(),
+        bridge, linkedThreads: (chatId) => ceoSettings.listActiveLinkedThreads(chatId), ledger: () => memoryStore.getSendLedger(),
       });
       executiveTeamApproval = {
         directory: recipientDirectory, authority, canDecideProject: host.canReadProject,

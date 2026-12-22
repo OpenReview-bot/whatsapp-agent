@@ -3209,6 +3209,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     try {
       const approved = await getDelivery().approveDraft(draftId, replyText, 1, asVoice);
+      if (approved.teamGoverned) {
+        return c.json({ error: 'This chat follows a project task; its messages are approved on the team proposals list', code: 'TEAM_GOVERNED_CHAT', draftId }, 409);
+      }
       // #495: the answered message was edited or deleted after this draft
       // was written; approval fails closed and the draft is expired.
       if (approved.fenced) {

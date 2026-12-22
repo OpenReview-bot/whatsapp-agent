@@ -36,7 +36,7 @@ const DAY_MS = 86_400_000;
 export type TeamProposalRefusal =
   | 'not_linked' | 'task_missing' | 'not_enrolled' | 'no_grant' | 'facts_unavailable' | 'policy_denied' | 'invalid_text';
 
-export type TeamProposalState = 'pending' | 'released' | 'rejected';
+export type TeamProposalState = 'pending' | 'released' | 'rejected' | 'expired';
 
 export type TeamProposalResult =
   | { kind: 'proposed'; approvalId: string; digest: string; state: TeamProposalState; intentId: string | null }
@@ -58,10 +58,12 @@ export interface ExecutiveTeamBridgeDeps {
 interface ProposalRow {
   approval_id: string;
   logical_id: string;
+  revision: number;
   thread_id: string;
   input_json: string;
   state: TeamProposalState;
   intent_id: string | null;
+  expires_at: number;
 }
 
 /** A stable coordinator id (UUID shape) derived from the executive logical message id. */
@@ -76,13 +78,16 @@ const SCHEMA = `
     approval_id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
-    logical_id TEXT NOT NULL UNIQUE,
+    logical_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
     thread_id TEXT NOT NULL,
     input_json TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'released', 'rejected')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'released', 'rejected', 'expired')),
     intent_id TEXT,
+    expires_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    UNIQUE (logical_id, revision)
   ) STRICT;
 `;
 
@@ -129,7 +134,12 @@ export class ExecutiveTeamBridge {
   /** Builds and stores the exact-text proposal for one executive message to a linked follow-up. */
   propose(thread: CeoFollowUpThread, text: string, logicalId: string, now: number): TeamProposalResult {
     const prior = this.readByLogicalId(logicalId);
-    if (prior) return this.view(prior);
+    // An unanswered proposal that expired is closed and asked again as a new revision, with a new
+    // approval id, so expired approval evidence is never reused and the retry can still resume.
+    if (prior && !(prior.state === 'pending' && prior.expires_at <= now && this.expire(prior.approval_id, now))) {
+      return this.view(prior);
+    }
+    const revision = (prior?.revision ?? 0) + 1;
     const link = thread.teamTask;
     if (!link || thread.status !== 'active') return { kind: 'refused', reason: 'not_linked' };
     if (!text.trim() || text.length > 4096 || !logicalId.trim()) return { kind: 'refused', reason: 'invalid_text' };
@@ -144,9 +154,9 @@ export class ExecutiveTeamBridge {
       const ttl = Math.min(this.deps.ttlMs ?? DAY_MS, DAY_MS);
       const expiresAt = Math.min(now + ttl, grant.endsAt, task.dueAt ?? Number.POSITIVE_INFINITY);
       if (expiresAt <= now) return { kind: 'refused', reason: 'no_grant' };
-      const approvalId = teamIdFor('approval', logicalId);
+      const approvalId = teamIdFor('approval', revision === 1 ? logicalId : `${logicalId}#${revision}`);
       const input: TeamTextInput = {
-        sourceKind: 'team', actionKind: 'text', sourceId: teamIdFor('source', logicalId), sourceRevision: 1,
+        sourceKind: 'team', actionKind: 'text', sourceId: teamIdFor('source', logicalId), sourceRevision: revision,
         policyRevision: grant.policyRevision, chatId: thread.chatId, text, expiresAt,
         recipientBinding: enrollment.binding,
         team: {
@@ -167,10 +177,10 @@ export class ExecutiveTeamBridge {
         return { kind: 'refused', reason: 'policy_denied' };
       }
       this.db.query(`
-        INSERT INTO tc_executive_team_proposals (approval_id, workspace_id, project_id, logical_id, thread_id, input_json,
-          state, intent_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?) ON CONFLICT DO NOTHING
-      `).run(approvalId, scope.workspaceId, link.projectId, logicalId, thread.id, JSON.stringify(input), now, now);
+        INSERT INTO tc_executive_team_proposals (approval_id, workspace_id, project_id, logical_id, revision, thread_id, input_json,
+          state, intent_id, expires_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?) ON CONFLICT DO NOTHING
+      `).run(approvalId, scope.workspaceId, link.projectId, logicalId, revision, thread.id, JSON.stringify(input), expiresAt, now, now);
       const stored = this.readByLogicalId(logicalId);
       return stored ? this.view(stored) : { kind: 'refused', reason: 'facts_unavailable' };
     } catch {
@@ -201,7 +211,7 @@ export class ExecutiveTeamBridge {
    */
   async release(approvalId: string, now: number): Promise<{ intent: SendIntent } | undefined> {
     const row = this.readByApprovalId(approvalId);
-    if (!row || row.state === 'rejected') return undefined;
+    if (!row || row.state === 'rejected' || row.state === 'expired') return undefined;
     const input = decodeInput(row.input_json);
     if (!input || !this.approvals.readApprovedEvidence(input.team, now)) return undefined;
     const queued = queueTeamText(this.deps.ledger(), input, now).intent;
@@ -251,8 +261,25 @@ export class ExecutiveTeamBridge {
     return { kind: 'proposed', approvalId: row.approval_id, digest: teamApprovalDigest(input), state: row.state, intentId: row.intent_id };
   }
 
+  /** The newest revision of the proposal for one executive logical message. */
   private readByLogicalId(logicalId: string): ProposalRow | undefined {
-    return this.db.query<ProposalRow, [string]>('SELECT * FROM tc_executive_team_proposals WHERE logical_id = ?').get(logicalId) ?? undefined;
+    return this.db.query<ProposalRow, [string]>(
+      'SELECT * FROM tc_executive_team_proposals WHERE logical_id = ? ORDER BY revision DESC LIMIT 1'
+    ).get(logicalId) ?? undefined;
+  }
+
+  private expire(approvalId: string, now: number): boolean {
+    return this.db.query(`UPDATE tc_executive_team_proposals SET state = 'expired', updated_at = ?
+      WHERE approval_id = ? AND state = 'pending'`).run(now, approvalId).changes === 1;
+  }
+
+  /**
+   * What happened to an executive logical message on the team path: undefined when it was never
+   * proposed, otherwise the newest proposal's state and the intent it was released as.
+   */
+  outcome(logicalId: string): { state: TeamProposalState; intentId: string | null } | undefined {
+    const row = this.readByLogicalId(logicalId);
+    return row && { state: row.state, intentId: row.intent_id };
   }
 
   private readByApprovalId(approvalId: string): ProposalRow | undefined {
@@ -269,9 +296,9 @@ export class ExecutiveTeamSendError extends Error {
 }
 
 export interface ExecutiveTeamRouteDeps {
-  bridge: Pick<ExecutiveTeamBridge, 'propose' | 'isApproved' | 'release'>;
-  /** The active follow-up on this chat that the owner linked to a Team Coordinator task. */
-  linkedThread: (chatId: string) => CeoFollowUpThread | undefined;
+  bridge: Pick<ExecutiveTeamBridge, 'propose' | 'isApproved' | 'release' | 'outcome'>;
+  /** The active follow-ups on this chat that the owner linked to a Team Coordinator task. */
+  linkedThreads: (chatId: string) => CeoFollowUpThread[];
   ledger: () => SendLedger;
   now?: () => number;
 }
@@ -284,15 +311,35 @@ export interface ExecutiveTeamRouteDeps {
  * The retry reuses the proposal, so the owner is asked once per message, and a proposal the owner
  * approved is released on the retry even if the release right after the approval did not run.
  */
+/**
+ * A chat that is no longer linked. A message already released on the team path never goes out a
+ * second time on the old path: delivered counts as sent, and an uncertain or still-sending one
+ * fails the attempt. A message that was only proposed, rejected or expired never reached the
+ * chat, so the existing path may send it.
+ */
+function notLinked(deps: ExecutiveTeamRouteDeps, logicalId: string): boolean {
+  const prior = deps.bridge.outcome(logicalId);
+  if (prior?.state !== 'released' || !prior.intentId) return false;
+  const intent = deps.ledger().getIntent(prior.intentId);
+  if (intent && SENT_STATES.has(intent.state)) return true;
+  if (intent && (intent.state === 'failed' || intent.state === 'superseded')) return false;
+  throw new ExecutiveTeamSendError(`team_delivery_${intent?.state ?? 'missing'}`);
+}
+
 export function createExecutiveTeamRoute(deps: ExecutiveTeamRouteDeps) {
   return async (chatId: string, text: string, logicalId: string, actionKind: 'text' | 'voice'): Promise<boolean> => {
-    const thread = deps.linkedThread(chatId);
-    if (!thread) return false;
+    const linked = deps.linkedThreads(chatId);
+    if (linked.length === 0) return notLinked(deps, logicalId);
+    // Two linked follow-ups on one chat cannot say which task a message belongs to: fail closed.
+    if (linked.length > 1) throw new ExecutiveTeamSendError('team_link_conflict');
+    const thread = linked[0];
+    if (!thread) throw new ExecutiveTeamSendError('team_link_conflict');
     if (actionKind !== 'text') throw new ExecutiveTeamSendError('team_voice_unsupported');
     const now = deps.now?.() ?? Date.now();
     const result = deps.bridge.propose(thread, text, logicalId, now);
     if (result.kind === 'refused') throw new ExecutiveTeamSendError(`team_${result.reason}`);
     if (result.state === 'rejected') throw new ExecutiveTeamSendError('team_approval_rejected');
+    if (result.state === 'expired') throw new ExecutiveTeamSendError('team_approval_expired');
     let intent = result.intentId ? deps.ledger().getIntent(result.intentId) : undefined;
     if (result.state === 'pending') {
       if (!deps.bridge.isApproved(result.approvalId, now)) throw new ExecutiveTeamSendError('team_approval_pending');
@@ -318,16 +365,24 @@ export interface PendingTeamProposal {
  * Pending, unexpired proposals for the owner to review, oldest first. The owner decides through the
  * approval route with the listed `approvalId`, `projectId` and `digest`.
  */
-export function listPendingTeamProposals(db: Database, workspaceId: string, now: number, limit = 50): PendingTeamProposal[] {
+export function listPendingTeamProposals(
+  db: Database, workspaceId: string, now: number, eligible: (projectId: string) => boolean = () => true, limit = 50,
+): PendingTeamProposal[] {
   if (!db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tc_executive_team_proposals'").get()) return [];
-  return db.query<ProposalRow & { project_id: string; created_at: number }, [string, number]>(`
-    SELECT * FROM tc_executive_team_proposals WHERE workspace_id = ? AND state = 'pending'
-    ORDER BY created_at ASC LIMIT ?
-  `).all(workspaceId, Math.max(1, Math.min(limit, 200))).flatMap((row) => {
+  const max = Math.max(1, Math.min(limit, 200));
+  const items: PendingTeamProposal[] = [];
+  // Expired rows are filtered in SQL and project eligibility before the limit, so neither can
+  // hide a live proposal the owner may decide.
+  for (const row of db.query<ProposalRow & { project_id: string; created_at: number }, [string, number]>(`
+    SELECT * FROM tc_executive_team_proposals WHERE workspace_id = ? AND state = 'pending' AND expires_at > ?
+    ORDER BY created_at ASC, approval_id ASC
+  `).iterate(workspaceId, now)) {
+    if (!eligible(row.project_id)) continue;
     const input = decodeInput(row.input_json);
-    return input && input.expiresAt > now ? [{
-      approvalId: row.approval_id, digest: teamApprovalDigest(input), projectId: row.project_id, threadId: row.thread_id,
-      chatId: input.chatId, text: input.text, expiresAt: input.expiresAt, createdAt: row.created_at,
-    }] : [];
-  });
+    if (!input) continue;
+    items.push({ approvalId: row.approval_id, digest: teamApprovalDigest(input), projectId: row.project_id,
+      threadId: row.thread_id, chatId: input.chatId, text: input.text, expiresAt: input.expiresAt, createdAt: row.created_at });
+    if (items.length >= max) break;
+  }
+  return items;
 }

@@ -114,6 +114,33 @@ describe('CEO Executive Command Handler', () => {
     store.close();
   });
 
+  it('refuses a new delegation to a chat governed by the team fence, in both modes (#260)', async () => {
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });
+    const memory = makeMemoryDouble();
+    let sent = 0;
+    const handler = new CeoCommandHandler({
+      store, memoryStore: memory,
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({
+        isExecutiveCommand: true, targetPhone: '+201111104875', employeeName: 'قسورة', messageToSend: 'ابعتلي التقرير', taskSummary: 'التقرير',
+      }) }) }),
+      sendDirectMessage: async () => { sent++; },
+      publishSse: () => {},
+      teamGovernedChat: (chatId) => chatId === '201111104875@s.whatsapp.net',
+    });
+    const ceoMsg: ChatMessage = { id: 'm-gov', chatId: '201092677269@s.whatsapp.net', sender: '201092677269@s.whatsapp.net',
+      text: 'ابعت ل قسورة +201111104875 يبعت التقرير', timestamp: Date.now(), isFromMe: false, type: 'text' };
+    const direct = await handler.tryHandle(ceoMsg);
+    expect(direct?.decision.action).toBe('reply');
+    expect(direct?.decision.replyText).toContain('مربوطة بمهمة مشروع');
+    store.updateSettings({ executionMode: 'approval' });
+    await handler.tryHandle({ ...ceoMsg, id: 'm-gov-2' });
+    expect(sent).toBe(0);
+    expect(memory.drafts.length).toBe(0);
+    expect(store.listFollowUpThreads().length).toBe(0);
+    store.close();
+  });
+
   it('dispatches a voice note when sendAsVoiceNote is requested in direct mode', async () => {
     const store = new CeoExecutiveSettingsStore(':memory:');
     store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });

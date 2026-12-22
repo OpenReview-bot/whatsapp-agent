@@ -34,6 +34,12 @@ export interface CeoCommandHandlerDeps {
   now?: () => number;
   /** The assistant's own name (the persona's), so the team knows who is writing to them. */
   assistantName?: () => string;
+  /**
+   * #260 slice 3: true for a chat whose follow-up the owner linked to a project task on a Meta
+   * Cloud host. Every message there needs the owner's approval of its exact text before it goes,
+   * so a new delegation to that chat is refused instead of being sent without its follow-up.
+   */
+  teamGovernedChat?: (chatId: string) => boolean;
 }
 
 interface ParsedCeoCommand {
@@ -611,6 +617,9 @@ export class CeoCommandHandler {
       return buildReplyDecision(renderContractClarification(capture), 'executive_contract_clarification');
     }
     const contract = capture.kind === 'complete' ? capture.contract : undefined;
+    if (this.deps.teamGovernedChat?.(targetChatId)) {
+      return buildReplyDecision(`${employeeLabel} عنده متابعة مربوطة بمهمة مشروع، ورسايله بتستنى موافقتك على النص قبل ما تتبعت. خلّص المهمة دي أو فك الربط قبل ما تبعتله مهمة جديدة.`);
+    }
     if (settings.executionMode === 'approval') {
       const briefing = contract ? renderContractBriefing(contract, {
         locale: settings.messageLocale, timeZone: settings.timeZone,

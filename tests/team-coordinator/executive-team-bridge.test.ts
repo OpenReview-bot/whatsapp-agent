@@ -26,7 +26,7 @@ const jid = '15550100123@s.whatsapp.net';
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).toReversed()) close(); });
 
-interface Options { grant?: boolean; enable?: boolean; enrolledJid?: string }
+interface Options { grant?: boolean; enable?: boolean; enrolledJid?: string; ttlMs?: number }
 
 function fixture(options: Options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'tc-exec-bridge-'));
@@ -81,7 +81,7 @@ function fixture(options: Options = {}) {
     sendText: async () => ({ messageId: `synthetic-${++calls}` }),
   });
   const bridge = new ExecutiveTeamBridge({ authority, directory, database: db, facts,
-    ledger: () => memory.getSendLedger(), dispatch: (intentId) => service.dispatch(intentId, now + 1000) });
+    ledger: () => memory.getSendLedger(), dispatch: (intentId) => service.dispatch(intentId, now + 1000), ttlMs: options.ttlMs });
   const executive = new CeoExecutiveSettingsStore(':memory:');
   cleanup.push(() => executive.close());
   const created = executive.createFollowUpTask({ chatId: jid, taskSummary: 'Send the launch deck',
@@ -152,7 +152,7 @@ describe('executive team bridge (#260 slice 3)', () => {
     const f = fixture();
     let clock = now + 1;
     const route = createExecutiveTeamRoute({ bridge: f.bridge, ledger: () => f.memory.getSendLedger(), now: () => clock,
-      linkedThread: (chatId) => f.executive.findActiveLinkedThread(chatId) });
+      linkedThreads: (chatId) => f.executive.listActiveLinkedThreads(chatId) });
     let legacy = 0;
     const senders = createExecutiveSenders({
       getService: () => { legacy++; return f.service; }, getLedger: () => f.memory.getSendLedger(), policyRevision: () => 1,
@@ -203,6 +203,42 @@ describe('executive team bridge (#260 slice 3)', () => {
     await Promise.all(released);
     expect(f.calls()).toBe(1);
     expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 20)).toEqual([]);
+  });
+
+  test('an unanswered proposal expires and is asked again as a new revision', () => {
+    const f = fixture({ ttlMs: 60_000 });
+    const first = f.bridge.propose(f.thread, 'Any news?', 'nudge:e', now);
+    if (first.kind !== 'proposed') throw new Error('expected a proposal');
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 60_001)).toEqual([]);
+    const second = f.bridge.propose(f.thread, 'Any news?', 'nudge:e', now + 60_001);
+    expect(second).toMatchObject({ kind: 'proposed', state: 'pending', approvalId: teamIdFor('approval', 'nudge:e#2') });
+    expect(f.bridge.outcome('nudge:e')).toEqual({ state: 'pending', intentId: null });
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 60_002).map(item => item.approvalId))
+      .toEqual([teamIdFor('approval', 'nudge:e#2')]);
+    // Projects the owner cannot manage never use up the list.
+    expect(listPendingTeamProposals(f.db, f.scope.workspaceId, now + 60_002, () => false)).toEqual([]);
+  });
+
+  test('two linked follow-ups on one chat fail closed, and an unlinked chat never resends a delivered message', async () => {
+    const f = fixture();
+    const route = (threads: () => ReturnType<typeof f.executive.listActiveLinkedThreads>) => createExecutiveTeamRoute({
+      bridge: f.bridge, ledger: () => f.memory.getSendLedger(), now: () => now + 20, linkedThreads: threads });
+    const conflict = await route(() => [f.thread, f.thread])(jid, 'x', 'c:1', 'text').catch((error: unknown) => error);
+    expect(conflict instanceof ExecutiveTeamSendError ? conflict.reason : '').toBe('team_link_conflict');
+    const second = f.executive.createFollowUpTask({ chatId: jid, taskSummary: 'Other', ceoChatId: '15550100000@s.whatsapp.net' }, now);
+    expect(() => f.executive.setTeamTaskLink(second.id, { projectId: f.scope.projectId, objectiveId: f.scope.objectiveId, taskId: id() }, now))
+      .toThrow('team_link_conflict');
+
+    const proposed = f.bridge.propose(f.thread, 'Deck status?', 'nudge:u', now);
+    if (proposed.kind !== 'proposed') throw new Error('expected a proposal');
+    // Only proposed: it never reached the chat, so an unlinked chat may send it the old way.
+    expect(await route(() => [])(jid, 'Deck status?', 'nudge:u', 'text')).toBe(false);
+    f.decide(proposed.approvalId, 'approve');
+    await f.bridge.release(proposed.approvalId, now + 20);
+    expect(f.calls()).toBe(1);
+    // Delivered on the team path: after an unlink it counts as sent and is not sent again.
+    expect(await route(() => [])(jid, 'Deck status?', 'nudge:u', 'text')).toBe(true);
+    expect(f.calls()).toBe(1);
   });
 
   test('derived ids are stable and shaped like coordinator ids', () => {

@@ -109,3 +109,55 @@ describe('executive sends are idempotent per logical message (#254)', () => {
     expect(transport).toHaveLength(0);
   });
 });
+
+// #260 slice 3: a chat governed by the team fence never gets an ordinary executive draft.
+describe('team-governed chats in approval mode', () => {
+  it('sends a linked follow-up nudge through the sender (the team approval) instead of drafting it', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    closers.push(memory, store);
+    store.updateSettings({ executionMode: 'approval', autoFollowUpEnabled: true, nudgeIntervalsMinutes: [60, 60], digestTimes: ['18:00'], timeZone: 'Africa/Cairo' });
+    store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Campaign B copy', ceoChatId: CEO_CHAT, nextNudgeAt: NOW - 1000 }, NOW - 60_000);
+    const sent: string[] = [];
+    const drafts: string[] = [];
+    const build = (governed: boolean) => new FollowUpAutopilot({
+      store, memoryStore: { saveDraft: (draft) => { drafts.push(draft.id); }, getDraftOutcome: () => 'waiting' as const },
+      publishSse: () => {}, now: () => NOW, teamGovernedChat: () => governed,
+      sendDirectMessage: async (_chatId, _text, logicalId) => { sent.push(logicalId); },
+    });
+    await build(true).tick();
+    expect(sent).toHaveLength(1);
+    expect(drafts).toHaveLength(0);
+  });
+
+  it('still drafts in approval mode when the chat is not governed', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    closers.push(memory, store);
+    store.updateSettings({ executionMode: 'approval', autoFollowUpEnabled: true, nudgeIntervalsMinutes: [60, 60], digestTimes: ['18:00'], timeZone: 'Africa/Cairo' });
+    store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Campaign B copy', ceoChatId: CEO_CHAT, nextNudgeAt: NOW - 1000 }, NOW - 60_000);
+    const sent: string[] = [];
+    const drafts: string[] = [];
+    await new FollowUpAutopilot({
+      store, memoryStore: { saveDraft: (draft) => { drafts.push(draft.id); }, getDraftOutcome: () => 'waiting' as const },
+      publishSse: () => {}, now: () => NOW, teamGovernedChat: () => false,
+      sendDirectMessage: async (_chatId, _text, logicalId) => { sent.push(logicalId); },
+    }).tick();
+    expect(sent).toHaveLength(0);
+    expect(drafts).toHaveLength(1);
+  });
+
+  it('refuses to approve an executive draft for a governed chat and leaves it pending', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    closers.push(memory);
+    memory.setChatMode(EMPLOYEE, 'autopilot');
+    let calls = 0;
+    const service = new SendIntentService({ memoryStore: memory, teamGovernedChat: (chatId) => chatId === EMPLOYEE,
+      sendText: async () => ({ messageId: `native-${++calls}` }) });
+    memory.saveDraft({ id: 'exec-d1', chatId: EMPLOYEE, incomingMessageId: 'autopilot_1', incomingText: '[nudge]', proposedReply: 'Any update?',
+      reasoning: 'r', confidence: 0.9, createdAt: NOW, status: 'pending', executive: { purpose: 'nudge', employeeChatId: EMPLOYEE } });
+    expect(await service.approveDraft('exec-d1')).toEqual({ created: false, teamGoverned: true });
+    expect(memory.getDraft('exec-d1')?.status).toBe('pending');
+    expect(calls).toBe(0);
+  });
+});
