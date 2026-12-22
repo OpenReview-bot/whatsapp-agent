@@ -371,6 +371,8 @@ Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mu
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 
+A session sees only the tools its scope allows (#206). Calling a tool outside that scope returns exactly what calling a name that does not exist returns, `Unknown tool: <name>`, with no wording about modes, grants or scope, so a probe cannot learn what is hidden. The server logs the denial reason as `mcp_tool_call_denied` for the operator.
+
 ### Untrusted framing on reads
 
 One serializer frames every JSON tool result before it leaves the server. Customer-originated text is wrapped with the canonical #444 breakout-proof tags and carries structured provenance (`origin: customer|owner|agent|system`, `chatId`, `messageId`):

@@ -54,7 +54,9 @@ describe('attach write grant (#200)', () => {
 
     const result = await call(mcp, 'whatsapp_send_message', { chatId: CHAT, text: 'hello' });
     expect(result.isError).toBe(true);
-    expect(result.text).toContain('unavailable in read-only mode');
+    // #206: a tool outside the grant is denied exactly like a name that does not exist.
+    expect(result.text).toBe('Unknown tool: whatsapp_send_message');
+    expect((await call(mcp, 'whatsapp_no_such_tool', {})).text).toBe('Unknown tool: whatsapp_no_such_tool');
     expect(sent).toEqual([]);
   });
 
