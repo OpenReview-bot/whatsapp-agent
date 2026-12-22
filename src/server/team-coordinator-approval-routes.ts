@@ -26,6 +26,8 @@ export interface TeamCoordinatorApprovalRoutes {
     input: TeamTextInput;
     runtime: Omit<TeamPolicyRuntime, 'now'>;
   } | undefined;
+  /** Runs after a decision is committed, outside the transaction (e.g. to release an approved send). Must not throw. */
+  readonly onDecided?: (approvalId: string, state: 'approved' | 'rejected', now: number) => void;
 }
 
 const PATH = '/api/team-coordinator/v1/approvals/:id/decide';
@@ -105,9 +107,14 @@ export function registerTeamCoordinatorApprovalRoutes(
         const { mutationId, expectedRevision, decision } = command;
         const result = approvals.decide({ ...owner, role: 'owner' }, resolved.input,
           { mutationId, expectedRevision, decision }, { ...resolved.runtime, now });
-        return { id: result.id, state: result.state, revision: result.revision, resolvedAt: result.resolvedAt };
+        return { id: result.id, state: result.state, revision: result.revision, resolvedAt: result.resolvedAt, now };
       });
-      return receipt ? c.json(receipt) : c.json({ error: 'TEAM_APPROVAL_NOT_FOUND' }, 404);
+      if (!receipt) return c.json({ error: 'TEAM_APPROVAL_NOT_FOUND' }, 404);
+      const { now, ...view } = receipt;
+      if (view.state === 'approved' || view.state === 'rejected') {
+        config.onDecided?.(approvalId, view.state, now);
+      }
+      return c.json(view);
     } catch (error: unknown) {
       if (error instanceof Error && error.message === 'Coordinator approval unavailable') {
         return c.json({ error: 'TEAM_APPROVAL_NOT_FOUND' }, 404);

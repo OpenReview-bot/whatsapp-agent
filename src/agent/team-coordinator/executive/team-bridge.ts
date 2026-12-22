@@ -20,7 +20,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
-import type { SendIntent, SendLedger } from '../../../domain/send-ledger';
+import { SENT_STATES, type SendIntent, type SendLedger } from '../../../domain/send-ledger';
 import { isRecord, sqliteTransaction } from '../../../domain/sqlite-values';
 import type { ContactIdentityDirectory } from '../../../identity/contact-directory';
 import { TeamApprovalStore } from '../approval-store';
@@ -212,6 +212,13 @@ export class ExecutiveTeamBridge {
     return this.deps.dispatch(queued.id);
   }
 
+  /** True when the owner approved this proposal and the approval is still live. */
+  isApproved(approvalId: string, now: number): boolean {
+    const row = this.readByApprovalId(approvalId);
+    const input = row && decodeInput(row.input_json);
+    return Boolean(input && this.approvals.readApprovedEvidence(input.team, now));
+  }
+
   /** Pending proposals for one follow-up thread, newest first. */
   pendingForThread(threadId: string): Array<{ approvalId: string; logicalId: string }> {
     return this.db.query<{ approval_id: string; logical_id: string }, [string]>(`
@@ -251,4 +258,76 @@ export class ExecutiveTeamBridge {
   private readByApprovalId(approvalId: string): ProposalRow | undefined {
     return this.db.query<ProposalRow, [string]>('SELECT * FROM tc_executive_team_proposals WHERE approval_id = ?').get(approvalId) ?? undefined;
   }
+}
+
+/** A linked follow-up message that did not go out now; `reason` is identifier-shaped, never message text. */
+export class ExecutiveTeamSendError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'ExecutiveTeamSendError';
+  }
+}
+
+export interface ExecutiveTeamRouteDeps {
+  bridge: Pick<ExecutiveTeamBridge, 'propose' | 'isApproved' | 'release'>;
+  /** The active follow-up on this chat that the owner linked to a Team Coordinator task. */
+  linkedThread: (chatId: string) => CeoFollowUpThread | undefined;
+  ledger: () => SendLedger;
+  now?: () => number;
+}
+
+/**
+ * The executive sender's team route. Resolves false when the chat has no linked follow-up, so the
+ * executive path sends as before. For a linked chat it never falls back: the message goes through
+ * the bridge, and anything short of a delivered team intent throws `ExecutiveTeamSendError`, which
+ * the follow-up autopilot records as a delivery failure and retries with the same logical id.
+ * The retry reuses the proposal, so the owner is asked once per message, and a proposal the owner
+ * approved is released on the retry even if the release right after the approval did not run.
+ */
+export function createExecutiveTeamRoute(deps: ExecutiveTeamRouteDeps) {
+  return async (chatId: string, text: string, logicalId: string, actionKind: 'text' | 'voice'): Promise<boolean> => {
+    const thread = deps.linkedThread(chatId);
+    if (!thread) return false;
+    if (actionKind !== 'text') throw new ExecutiveTeamSendError('team_voice_unsupported');
+    const now = deps.now?.() ?? Date.now();
+    const result = deps.bridge.propose(thread, text, logicalId, now);
+    if (result.kind === 'refused') throw new ExecutiveTeamSendError(`team_${result.reason}`);
+    if (result.state === 'rejected') throw new ExecutiveTeamSendError('team_approval_rejected');
+    let intent = result.intentId ? deps.ledger().getIntent(result.intentId) : undefined;
+    if (result.state === 'pending') {
+      if (!deps.bridge.isApproved(result.approvalId, now)) throw new ExecutiveTeamSendError('team_approval_pending');
+      intent = (await deps.bridge.release(result.approvalId, now))?.intent;
+    }
+    if (!intent || !SENT_STATES.has(intent.state)) throw new ExecutiveTeamSendError(`team_delivery_${intent?.state ?? 'missing'}`);
+    return true;
+  };
+}
+
+export interface PendingTeamProposal {
+  approvalId: string;
+  digest: string;
+  projectId: string;
+  threadId: string;
+  chatId: string;
+  text: string;
+  expiresAt: number;
+  createdAt: number;
+}
+
+/**
+ * Pending, unexpired proposals for the owner to review, oldest first. The owner decides through the
+ * approval route with the listed `approvalId`, `projectId` and `digest`.
+ */
+export function listPendingTeamProposals(db: Database, workspaceId: string, now: number, limit = 50): PendingTeamProposal[] {
+  if (!db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tc_executive_team_proposals'").get()) return [];
+  return db.query<ProposalRow & { project_id: string; created_at: number }, [string, number]>(`
+    SELECT * FROM tc_executive_team_proposals WHERE workspace_id = ? AND state = 'pending'
+    ORDER BY created_at ASC LIMIT ?
+  `).all(workspaceId, Math.max(1, Math.min(limit, 200))).flatMap((row) => {
+    const input = decodeInput(row.input_json);
+    return input && input.expiresAt > now ? [{
+      approvalId: row.approval_id, digest: teamApprovalDigest(input), projectId: row.project_id, threadId: row.thread_id,
+      chatId: input.chatId, text: input.text, expiresAt: input.expiresAt, createdAt: row.created_at,
+    }] : [];
+  });
 }

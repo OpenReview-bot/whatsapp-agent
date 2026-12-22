@@ -2302,6 +2302,13 @@ export class CeoExecutiveSettingsStore {
     return this.getFollowUpThread(existing.id);
   }
 
+  /** #260 slice 3: the newest active follow-up on a chat that is linked to a Team Coordinator task. */
+  findActiveLinkedThread(chatId: string): CeoFollowUpThread | undefined {
+    const row = this.db.query(`SELECT * FROM ceo_followup_threads WHERE chat_id = ? AND status = 'active'
+      AND tc_task_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1`).get(chatId);
+    return this.mapFollowUpRow(row);
+  }
+
   /** #260 slice 3: the active follow-up already linked to a Team Coordinator task, if any. */
   findActiveByTeamTask(taskId: string): CeoFollowUpThread | undefined {
     const row = this.db.query(`SELECT * FROM ceo_followup_threads WHERE tc_task_id = ? AND status = 'active' LIMIT 1`).get(taskId);
