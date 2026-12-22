@@ -22,7 +22,9 @@ export type Principal =
 
 export type ExecutionRequest =
   | { surface: 'mcp'; tool: string; readOnlyTool: boolean }
-  | { surface: 'v1'; scope: string };
+  | { surface: 'v1'; scope: string }
+  /** #205 slice 2: the owner dashboard REST surface (`/api/*`, SSE included). */
+  | { surface: 'rest'; method: string; path: string };
 
 export type AuthorizationDenial = 'read_only_principal' | 'tool_not_granted' | 'scope_missing' | 'surface_not_permitted';
 
@@ -60,6 +62,15 @@ export function authorizeExecution(principal: Principal, request: ExecutionReque
       // An unknown principal kind is never authorized.
       return deny('surface_not_permitted', 'Unknown principal');
   }
+}
+
+/**
+ * #205 slice 2: the dashboard REST surface's principal. Only a verified owner
+ * session (or the open local owner when no token is configured) reaches the
+ * gate as a principal; anything else is unauthenticated and never gets one.
+ */
+export function dashboardPrincipal(verifiedOwner: boolean): Principal | undefined {
+  return verifiedOwner ? { kind: 'owner' } : undefined;
 }
 
 /** The MCP server's principal from how it was constructed. */

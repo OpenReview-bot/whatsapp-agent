@@ -6,6 +6,7 @@ import { getConnInfo } from 'hono/bun';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { isRecord } from '../mcp/records';
 import { hashChatId, logEvent } from '../observability/safe-log';
+import { authorizeExecution, dashboardPrincipal } from '../security/execution-authorization';
 import { evaluateHostPinning, resolveCookieSecure, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 
 const SESSION_COOKIE = 'wa_owner_session';
@@ -301,6 +302,16 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     })) {
       c.header('Cache-Control', 'no-store');
       return c.json({ error: 'Owner authentication required' }, 401);
+    }
+    // #205 slice 2: the authenticated session resolves to a principal and
+    // asks the shared execution gate, like MCP and v1 do.
+    const principal = dashboardPrincipal(true);
+    const decision = principal
+      ? authorizeExecution(principal, { surface: 'rest', method: c.req.method, path })
+      : undefined;
+    if (!decision?.allowed) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: decision?.message ?? 'Not permitted', code: decision?.code ?? 'surface_not_permitted' }, 403);
     }
     verifiedOwners.add(c);
     return next();
