@@ -342,7 +342,7 @@ describe('PostgreSQL cutover protection', () => {
 
   test('inventory names S01 delivery ledger tables missing from 16-table legacy importer', () => {
     expect(POST_S01_UNMIGRATED_TABLES).toEqual([
-      'send_intents', 'send_attempts', 'send_intent_events'
+      'send_intents', 'send_attempts', 'send_intent_events', 'send_receipt_buffer'
     ]);
   });
 });

@@ -1750,6 +1750,8 @@ export class SendIntentService {
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {
     const ledger = this.options.memoryStore.getSendLedger();
     ledger.recoverInterrupted(now);
+    // #210: drain receipts that arrived before their acceptance; expire ones that never matched.
+    ledger.repairReceiptBuffer(now);
     // #257: each retry sweep re-evaluates ban-risk signals (low reply rate
     // has no event of its own) before held sends are reconsidered.
     this.options.outboundGate?.evaluateSignals('baileys:default', now);

@@ -237,6 +237,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   },
   send_attempts: none('timing and outcome of a send; the text lives on the send intent'),
   send_intent_events: none('state changes of a send; the text lives on the send intent'),
+  send_receipt_buffer: { kind: 'contact', columns: cols('chat_id') },
   // fable_whatsapp.db: memory
   enterprise_memories: { kind: 'contact', columns: cols('scope_id') },
   enterprise_memory_events: {
