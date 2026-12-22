@@ -126,7 +126,7 @@ Every runtime SQLite store records its schema in a `schema_migrations` table ins
 writes to, under its own store name: for example `memory.core`, `memory.send_ledger` and `crm` in
 the main database, `executive` in `executive-ceo.sqlite` and `agent.connectors` in
 `agent-connectors.sqlite`. The Team Coordinator's modules record theirs the same way
-(`team_coordinator.scheduler`, `team_coordinator.playbooks`, `team_coordinator.host.participants` and
+(`team_coordinator.routing`, `team_coordinator.playbooks`, `team_coordinator.host.participants` and
 so on). The Team Coordinator itself, its host and four of its modules (approval, activation, dependency,
 policy) keep the version tables they had before the shared runner (`tc_schema_migrations`,
 `tc_host_migrations`, `tc_*_schema`), and `db status` reads those too.

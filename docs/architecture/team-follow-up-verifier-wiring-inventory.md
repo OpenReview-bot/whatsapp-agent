@@ -120,17 +120,30 @@ Method: static import reachability from production entries (`src/index.ts`, `src
 `import('...')` relative specifiers. Guarded by
 `tests/team-coordinator/module-inventory.test.ts`, which fails if the unreachable set drifts.
 
-Project-mode modules unreachable from production (20) — marked `@experimental` in this slice:
+Project-mode modules unreachable from production (15 after the slice-4 review), marked
+`@experimental`:
 
 - Activation cluster: `activation.ts`, `activation-contracts.ts`, `activation-schema.ts`
 - Dependency cluster: `dependency.ts`, `dependency-contracts.ts`, `dependency-schema.ts`
-- Dialogue: `dialogue.ts`, `dialogue-interpretation.ts`
-- Scheduling: `scheduler.ts`, `scheduler-calendar.ts`
 - Learning: `learning/evaluator.ts`, `learning/memory-policy.ts`, `learning/reflection.ts`,
   `learning/retrieval.ts`
 - Playbooks: `playbooks/amendments.ts`, `playbooks/distiller.ts`, `playbooks/runner.ts`,
   `playbooks/triggers.ts`
-- `eval-runner.ts`, `observability.ts`
+- `observability.ts`
+
+### Slice 4 keep/drop review (#260)
+
+| Module | Decision | Reason |
+| --- | --- | --- |
+| `dialogue.ts`, `dialogue-interpretation.ts` | Dropped | Project-mode member dialogue; the live executive path already parses CEO commands (`command-parser`) and triages employee replies (`reply-triage`, `reply-classifier`). |
+| `scheduler.ts`, `scheduler-calendar.ts` | Dropped | Project-mode checkpoint scheduler; follow-up timing runs in `executive/followup-autopilot.ts`, which now sends linked follow-ups through the fence. |
+| `eval-runner.ts` | Dropped | Evaluated a rule classifier that nothing in production uses; executive reply classification has its own tests. |
+| Activation and dependency clusters | Kept | Objective activation and task dependencies are the project/task structure ADR-0001 Option 1 adds; linked follow-ups (#756) point at the same `tc_*` tasks. |
+| `observability.ts` | Kept | `evaluateReleaseReadiness` holds the `baileys_compliance_unapproved` gate that Baileys team eligibility needs with #257. |
+| Learning and playbook modules | Kept | Adjacent to the production executive library (`learning/curator`, `learning/repository`, `playbooks/repository`); their wiring is library work, not follow-up delivery. |
+
+The dropped modules' tables (checkpoints) were never created in production, because the modules
+were unreachable from every entry.
 
 `vertex-draft-adapter.ts` left this inventory in #258 slice 4: the draft implementation moved
 to `src/ai/providers/vertex-draft.ts` and is production-reachable through the draft slot mount.
