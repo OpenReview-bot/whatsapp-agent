@@ -1,4 +1,4 @@
-# Team follow-up verifier-wiring inventory (#260, slice 1)
+# Team follow-up verifier-wiring inventory (#260, slices 1-2)
 
 Companion to `docs/adr/0001-unify-team-follow-up-systems.md`. Baseline: `main` `08d154c`.
 Everything below was verified by reading the code at that baseline; file references are to
@@ -62,7 +62,7 @@ unavailable host facts are all denied with no network marker.
 
 | Wiring point | Location | State |
 | --- | --- | --- |
-| Pass `verifyTeamDelivery` | `src/index.ts` `SendIntentService` construction | Not passed; add `createProductionTeamDeliveryVerifier(...)` once facts exist |
+| Pass `verifyTeamDelivery` | `src/index.ts` `SendIntentService` construction | Passed in slice 2 (lazy: set once the production host with an owner, Meta Cloud and the identity directory exist; denies otherwise) |
 | Team authority | `TeamAuthority` (`policy-store.ts`): workspace, owner, coordinator, brand, transport account | Host has workspace/owner/coordinator (`ProductionTeamCoordinatorHost.dashboardOwner`, `coordinatorId`); brand and transport account are composition-root values (Meta phone number id, or the verified Baileys account) |
 | Host database | `ProductionTeamCoordinatorHost.database` | Exists; pass as `database` |
 | Identity directory | `recipientDirectory` in `src/index.ts` | Exists when Meta identity is configured |
@@ -79,21 +79,39 @@ must rule it out of the policy. Nothing here may be defaulted to a permissive va
 | Fact | Candidate source | State |
 | --- | --- | --- |
 | `delivery.transport`, `transportAccountId` | Composition root (`metaConfig.phoneNumberId` / Baileys verified account) | Derivable |
-| `delivery.lastInboundAt`, `initiating` | `InboundJobLedger` provenance (same pattern the interactive-transport wiring in `src/index.ts` uses to prove a Meta inbound) | Derivable |
-| `chatMode` | Moderator persona mode (`moderatorAgent.getPersona()`) | Derivable, needs mapping confirmation |
+| `delivery.lastInboundAt`, `initiating` | `InboundJobLedger` provenance (same pattern the interactive-transport wiring in `src/index.ts` uses to prove a Meta inbound) | Implemented (slice 2) |
+| `chatMode` | The enrolled member chat's `agentMode` (`memoryStore.getChat`) | Implemented (slice 2); an unknown chat denies |
 | `policyRevision` | Grant's stored `policyRevision` (reader already takes it from the grant) | Implemented |
-| `projectMode` | No stored project mode exists; grant mode is per-grant | Missing — maintainer decision |
-| `risk` | No risk classification source for team actions | Missing — maintainer decision |
-| `usedActions` | Countable from approval/intent records, but no canonical counter exists | Missing — needs a defined counter |
-| `paused` | No team-delivery pause switch exists | Missing — needs an operator control |
-| `delivery.releaseApproved` | Release-readiness evaluation (`evaluateReleaseReadiness`) inputs: db health, backup drill, regression pass | Partial — inputs are test-only today |
-| `delivery.recipientOptIn` | Enrollment consent is the closest evidence; Meta opt-in evidence is separate | Missing — maintainer decision |
-| `delivery.humanEscalation` | No stored escalation evidence per recipient | Missing — maintainer decision |
-| `delivery.approvedTemplate` | Template eligibility machinery exists for proactive sends (`verifyTemplateEligibility`) | Partial — team template sends are out of the fence's scope today |
+| `projectMode` | `tc_runtime_controls.project_mode` | Implemented (slice 2); defaults to `shadow` |
+| `risk` | `tc_runtime_controls.risk` | Implemented (slice 2); defaults to `sensitive` |
+| `usedActions` | `countTeamActions`: team send intents of the project that reached a used state | Implemented (slice 2) |
+| `paused` | `tc_runtime_controls.paused` | Implemented (slice 2) |
+| `delivery.releaseApproved` | `tc_runtime_controls.release_approved_at`, set by the owner | Implemented (slice 2); absent means no |
+| `delivery.recipientOptIn` | `tc_recipient_opt_ins`, per project and contact | Implemented (slice 2); absent means no |
+| `delivery.humanEscalation` | `tc_runtime_controls.human_escalation_ready` | Implemented (slice 2); defaults to no |
+| `delivery.approvedTemplate` | Template eligibility machinery exists for proactive sends (`verifyTemplateEligibility`) | Reported `false`; team template sends stay out of the fence's scope |
 
 Baileys eligibility: the fence and `TeamPolicy.transportEligible` are Meta-only. Extending
 either to Baileys belongs with #257's account-level outbound gate (budget, warm-up, auto-pause);
 until then `baileys_compliance_unapproved` remains the correct default for team sends.
+
+## What slice 2 implements
+
+Decision: ADR-0001 Option 1, fail-closed fact sources. `src/agent/team-coordinator/runtime-facts.ts`:
+
+- `TeamRuntimeControlsStore` keeps per-project owner controls (`tc_runtime_controls`) and
+  recipient opt-ins (`tc_recipient_opt_ins`). Every value starts closed: shadow mode,
+  sensitive risk, not paused, no release approval, no escalation, no opt-in.
+- `createTeamRuntimeFactsPort` reads those controls, the enrollment binding, the chat mode and
+  the newest proven Meta inbound at network start. Any thrown read returns no facts, which
+  denies the send.
+- `src/index.ts` passes the verifier only when the production host has an owner and a
+  coordinator, transport is Meta Cloud, and the identity directory exists. No production
+  caller queues team intents yet (slice 3), so this activation is inert until then.
+
+Coverage: `tests/team-coordinator/runtime-facts.test.ts` drives real dispatches through the
+real port: denied by default, delivered once every control is on, and denied again by a pause,
+a revoked opt-in, a missing release approval, an employment risk, or a closed 24h window.
 
 ## Dead / test-only module inventory
 
@@ -117,10 +135,10 @@ Project-mode modules unreachable from production (20) — marked `@experimental`
 `vertex-draft-adapter.ts` left this inventory in #258 slice 4: the draft implementation moved
 to `src/ai/providers/vertex-draft.ts` and is production-reachable through the draft slot mount.
 
-Reachable project-mode modules (26) include the delivery fence, policy and approval stores,
+Reachable project-mode modules (31) include the delivery fence, policy and approval stores,
 repository, production host, draft workflow, and reporting — the policy machinery ADR-0001
-keeps. `live-delivery.ts` (this slice) is the one additional unreachable module: the tested
-wiring seam awaiting slice-2 activation.
+keeps. Slice 2 made `live-delivery.ts` and `runtime-facts.ts` reachable by wiring them into
+`src/index.ts`.
 
 Executive modules unreachable from production (7), test-only today — listed for the keep/drop
 review, not marked in this slice because executive is the surviving system under ADR-0001 and
