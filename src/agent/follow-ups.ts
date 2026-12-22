@@ -6,6 +6,7 @@ import {addColumnIfMissing,migrateOwnedDatabase} from '../persistence/sqlite/mig
 import type {ReplyDisposition} from './reply-replanning';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
+import { quietHoursEnd } from '../domain/quiet-hours';
 
 export interface FollowUpInput {
  brandId:string;contactId:string;reason:string;dueAt:number;sourceWorkflowId:string;consentRef?:string;templateRef?:string;
@@ -27,26 +28,7 @@ export class FollowUpOptedOutError extends Error {
 /** Gap between follow-ups that one "call me later" moves to the same time. */
 const RESCHEDULE_SPACING_MS=3_600_000;
 
-/**
- * The first minute after quiet hours end, in the brand's zone: the next time
- * the local clock reads `to`:00. Checked against the zone so a daylight-saving
- * change does not land an hour off.
- */
-export function quietHoursEnd(now:number,timeZone:string,to:number):number {
- const target=to%24;
- const parts=new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now));
- const part=(type:string)=>Number(parts.find(p=>p.type===type)?.value??0);
- const hoursAhead=((target-part('hour'))%24+24)%24||24;
- const candidate=now+hoursAhead*3_600_000-part('minute')*60_000-part('second')*1000-(now%1000);
- for(const shift of [0,-3_600_000,3_600_000]){
-  if(candidate+shift>now && localHourAt(candidate+shift,timeZone)===target)return candidate+shift;
- }
- return candidate;
-}
-
-function localHourAt(at:number,timeZone:string):number {
- return Number(new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date(at)).find(p=>p.type==='hour')?.value);
-}
+export { quietHoursEnd };
 
 export class FollowUpStore {
  private db:Database;
