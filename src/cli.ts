@@ -5,7 +5,7 @@ import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
 import { probeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { isPairedCreds } from './transport/paired-creds';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch, verifyOfflineDrain } from './doctor';
 import { buildDiagnosticBundle, diagnosticBundleFileName, readAppVersion } from './observability/diagnostic-bundle';
@@ -35,6 +35,7 @@ import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactM
 import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
+import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
 import { FastDecisionRunner } from './ai/fast-decision/runner';
 import { REPLAY_FIXTURES, replayFastDecisions } from './ai/fast-decision/replay';
@@ -884,7 +885,25 @@ async function drillsCommand(flags: string[]) {
   if (failed) process.exitCode = 1;
 }
 
-switch (command) {
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'templates', 'simulate', 'pair', 'db']);
+
+/** #205 slice 3: every CLI command runs through the shared execution gate. */
+function cliAuthorized(name: string): boolean {
+  const dataDir = resolveDataDir();
+  const principal = cliPrincipal({
+    processUid: process.getuid?.(),
+    dataDirUid: existsSync(dataDir) ? statSync(dataDir).uid : undefined,
+  });
+  const decision = authorizeExecution(principal, { surface: 'cli', command: name });
+  if (decision.allowed) return true;
+  console.error(`${name} refused: ${decision.message}`);
+  process.exitCode = 1;
+  return false;
+}
+
+switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refused' : command) {
+  case 'refused':
+    break;
   case 'fast-decisions':
     try {
       await fastDecisionsCommand(args);

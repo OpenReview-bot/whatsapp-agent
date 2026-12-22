@@ -18,15 +18,19 @@ export type Principal =
   /** An attach grant: exactly the allowlisted tools, writes only when the owner opted in. */
   | { kind: 'scoped_reader'; allowedTools: ReadonlySet<string>; write: boolean }
   /** A scoped v1 API key: exactly its granted scopes on the v1 surface. */
-  | { kind: 'api_key'; keyId: string; scopes: readonly string[] };
+  | { kind: 'api_key'; keyId: string; scopes: readonly string[] }
+  /** #205 slice 3: a local OS user who does not own the data directory and is not root. */
+  | { kind: 'local_non_owner'; uid: number };
 
 export type ExecutionRequest =
   | { surface: 'mcp'; tool: string; readOnlyTool: boolean }
   | { surface: 'v1'; scope: string }
   /** #205 slice 2: the owner dashboard REST surface (`/api/*`, SSE included). */
-  | { surface: 'rest'; method: string; path: string };
+  | { surface: 'rest'; method: string; path: string }
+  /** #205 slice 3: the local operator CLI (`bun run cli <command>`). */
+  | { surface: 'cli'; command: string };
 
-export type AuthorizationDenial = 'read_only_principal' | 'tool_not_granted' | 'scope_missing' | 'surface_not_permitted';
+export type AuthorizationDenial = 'read_only_principal' | 'tool_not_granted' | 'scope_missing' | 'surface_not_permitted' | 'not_data_owner';
 
 export type AuthorizationDecision =
   | { allowed: true }
@@ -58,6 +62,10 @@ export function authorizeExecution(principal: Principal, request: ExecutionReque
       return principal.scopes.includes(request.scope)
         ? ALLOW
         : deny('scope_missing', `Missing required scope '${request.scope}'`);
+    case 'local_non_owner':
+      // Customer data stays with the account that runs the agent; another local
+      // account gets a clear way forward instead of a partial read or write.
+      return deny('not_data_owner', 'Run the CLI as the user that owns the data directory, or as root.');
     default:
       // An unknown principal kind is never authorized.
       return deny('surface_not_permitted', 'Unknown principal');
@@ -78,4 +86,18 @@ export function mcpPrincipal(deps: { readOnly?: boolean; allowedTools?: Readonly
   if (deps.allowedTools) return { kind: 'scoped_reader', allowedTools: deps.allowedTools, write: deps.readOnly !== true };
   if (deps.readOnly) return { kind: 'mcp_read_only' };
   return { kind: 'owner' };
+}
+
+/**
+ * #205 slice 3: the local CLI's principal. The CLI acts with the data
+ * directory's own rights, so its principal is the owner when the process runs
+ * as the directory's owner or as root. Where ownership cannot be read
+ * (Windows, or a directory a command is about to create) the process already
+ * holds whatever access the filesystem gives it, so it is the owner too.
+ */
+export function cliPrincipal(identity: { processUid?: number; dataDirUid?: number }): Principal {
+  const { processUid, dataDirUid } = identity;
+  if (processUid === undefined || dataDirUid === undefined) return { kind: 'owner' };
+  if (processUid === 0 || processUid === dataDirUid) return { kind: 'owner' };
+  return { kind: 'local_non_owner', uid: processUid };
 }
