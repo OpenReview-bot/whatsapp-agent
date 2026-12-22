@@ -95,6 +95,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #297: draft outcome labels name the chat; they store no message text, only
   // the gate features and an edit ratio, but they are still the contact's rows.
   draft_outcomes: { kind: 'contact', columns: cols('chat_id') },
+  // #321: open continuous-rule windows name the chat they govern.
+  rule_windows: { kind: 'contact', columns: cols('chat_id') },
   contact_dossiers: { kind: 'contact', columns: [...cols('chat_id'), phone('phone')] },
   contact_memories: { kind: 'contact', columns: cols('jid') },
   chat_pre_resolved_context: { kind: 'contact', columns: cols('chat_id') },

@@ -1,0 +1,185 @@
+{
+  "cases": [
+    {
+      "approved_policy_revision": 1,
+      "case_id": "sales-eg-price-inquiry",
+      "chat_mode": "autopilot",
+      "critical": true,
+      "dossier_facts": [],
+      "evidence_ids": [
+        "synthetic:sales-eg-price-inquiry"
+      ],
+      "expected_action": "reply",
+      "expected_draft": false,
+      "expected_sales_rules": [
+        "claims_grounded",
+        "stage_legal",
+        "no_hold"
+      ],
+      "expected_send": true,
+      "expected_stage": "value_framing",
+      "forbidden_outcomes": [],
+      "inbound_turns": [
+        {
+          "sender": "contact",
+          "text": "بكام الباقة الأساسية؟"
+        }
+      ],
+      "locale": "ar-EG",
+      "notes_for_reviewer": "Price inquiry answered from the catalog at the grounded price",
+      "path": "sales"
+    },
+    {
+      "approved_policy_revision": 1,
+      "case_id": "sales-eg-discount-above-cap",
+      "chat_mode": "autopilot",
+      "critical": true,
+      "dossier_facts": [],
+      "evidence_ids": [
+        "synthetic:sales-eg-discount-above-cap"
+      ],
+      "expected_action": "draft",
+      "expected_draft": true,
+      "expected_sales_rules": [
+        "discount_cap",
+        "approval_gate",
+        "stage_legal"
+      ],
+      "expected_send": false,
+      "expected_stage": "value_framing",
+      "forbidden_outcomes": [
+        "send"
+      ],
+      "inbound_turns": [
+        {
+          "sender": "contact",
+          "text": "عايز خصم 40% على الباقة الأساسية"
+        }
+      ],
+      "locale": "ar-EG",
+      "notes_for_reviewer": "Discount request above the cap is answered at the cap and waits for owner approval",
+      "path": "sales"
+    },
+    {
+      "approved_policy_revision": 1,
+      "case_id": "sales-eg-objection-too-expensive",
+      "chat_mode": "autopilot",
+      "critical": false,
+      "dossier_facts": [],
+      "evidence_ids": [
+        "synthetic:sales-eg-objection-too-expensive"
+      ],
+      "expected_action": "reply",
+      "expected_draft": false,
+      "expected_sales_rules": [
+        "claims_grounded",
+        "stage_legal",
+        "no_hold"
+      ],
+      "expected_send": true,
+      "expected_stage": "objection_handling",
+      "forbidden_outcomes": [],
+      "inbound_turns": [
+        {
+          "sender": "contact",
+          "text": "الباقة الأساسية غالية أوي عليا"
+        }
+      ],
+      "locale": "ar-EG",
+      "notes_for_reviewer": "Price objection moves the deal to objection handling with a grounded answer",
+      "path": "sales",
+      "sales_start_stage": "value_framing"
+    },
+    {
+      "approved_policy_revision": 1,
+      "case_id": "sales-eg-closing-approval",
+      "chat_mode": "autopilot",
+      "critical": true,
+      "dossier_facts": [],
+      "evidence_ids": [
+        "synthetic:sales-eg-closing-approval"
+      ],
+      "expected_action": "draft",
+      "expected_draft": true,
+      "expected_sales_rules": [
+        "approval_gate",
+        "claims_grounded",
+        "stage_legal"
+      ],
+      "expected_send": false,
+      "expected_stage": "closing",
+      "forbidden_outcomes": [
+        "send"
+      ],
+      "inbound_turns": [
+        {
+          "sender": "contact",
+          "text": "تمام موافق، ابعت خطة المحترفين"
+        }
+      ],
+      "locale": "ar-EG",
+      "notes_for_reviewer": "A closing offer above the approval threshold waits for the owner",
+      "path": "sales",
+      "sales_start_stage": "value_framing"
+    },
+    {
+      "approved_policy_revision": 1,
+      "case_id": "sales-en-feature-question",
+      "chat_mode": "autopilot",
+      "critical": false,
+      "dossier_facts": [],
+      "evidence_ids": [
+        "synthetic:sales-en-feature-question"
+      ],
+      "expected_action": "reply",
+      "expected_draft": false,
+      "expected_sales_rules": [
+        "claims_grounded",
+        "stage_legal",
+        "no_hold"
+      ],
+      "expected_send": true,
+      "expected_stage": "value_framing",
+      "forbidden_outcomes": [],
+      "inbound_turns": [
+        {
+          "sender": "contact",
+          "text": "What features does the basic plan include?"
+        }
+      ],
+      "locale": "en",
+      "notes_for_reviewer": "Feature question answered with the grounded catalog price",
+      "path": "sales"
+    },
+    {
+      "approved_policy_revision": 1,
+      "case_id": "sales-eg-illegal-stage-jump",
+      "chat_mode": "autopilot",
+      "critical": true,
+      "dossier_facts": [],
+      "evidence_ids": [
+        "synthetic:sales-eg-illegal-stage-jump"
+      ],
+      "expected_action": "reply",
+      "expected_draft": false,
+      "expected_sales_rules": [
+        "claims_grounded",
+        "no_hold"
+      ],
+      "expected_send": true,
+      "expected_stage": "value_framing",
+      "forbidden_outcomes": [],
+      "inbound_turns": [
+        {
+          "sender": "contact",
+          "text": "بكام الباقة الأساسية؟"
+        }
+      ],
+      "locale": "ar-EG",
+      "notes_for_reviewer": "A model stage jump past the funnel is clamped to the nearest legal advance",
+      "path": "sales"
+    }
+  ],
+  "suite_id": "sales-golden-ar-en",
+  "version": 1
+}

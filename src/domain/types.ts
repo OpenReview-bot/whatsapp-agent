@@ -386,7 +386,7 @@ export interface AgentDecision {
 /** #321: one rule that fired for a turn, with the condition that fired it. */
 export interface RuleTraceMatch {
   ruleId: string;
-  via: 'always' | 'intent' | 'keyword';
+  via: 'always' | 'intent' | 'keyword' | 'continuous';
   /** The keyword or intent that matched, when the rule fired on a condition. */
   detail?: string;
   /** Where the matched intent came from: carried from the previous turn, or classified this turn. */
@@ -397,15 +397,23 @@ export interface RuleTraceMatch {
   template?: boolean;
   /** Owner-approved values this rule carried into the claim gate's evidence set. */
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  /** Promise kinds this rule allowed the reply to make (#320 scoped commitment sources). */
+  commitments?: Array<'free' | 'guarantee' | 'refund' | 'same_day'>;
   /** True when the rule matched only after the reply was written, so the reply was held. */
   late?: boolean;
+  /** True when the rule rode its continuous window instead of matching this turn. */
+  carried?: true;
+  /** Turns the window covered including this one, when the rule was carried. */
+  turnsRemaining?: number;
+  /** The rule's full continuous window, when the rule is continuous. */
+  continuousTurns?: number;
 }
 
 /** #321: one rule that did not fire, with the reason the dashboard shows. */
 export interface RuleTraceMiss {
   ruleId: string;
-  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
-  /** The known intent, when the rule named a different one. */
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss' | 'cap_overflow';
+  /** The known intent, when the rule named a different one; the match kind, on a cap overflow. */
   detail?: string;
 }
 
@@ -418,6 +426,8 @@ export interface DecisionRuleTrace {
   /** The intent the final matching used, when one was known. */
   intent?: string;
   intentSource?: 'previous_turn' | 'classified';
+  /** Continuous windows still open after this turn: rule, turns left, full window. */
+  continuousWindows?: Array<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>;
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */
@@ -510,6 +520,22 @@ export interface AutomationStandDownTrace {
 }
 
 /**
+ * #320: one claim's verdict, so the dashboard shows not only what held a reply but what backed
+ * each claim that passed: the catalog row, the composed bundle, the official BrandBrain fact
+ * (source and version), or the owner rule that approved it.
+ */
+export interface ClaimEvidenceRecord {
+  claim: string;
+  kind: 'amount' | 'percent' | 'commitment' | 'words';
+  /** Amounts in major units; percents as 0 to 100. Absent for promises and prices in words. */
+  value?: number;
+  currency?: string;
+  verdict: 'verified' | 'unverified';
+  /** What backed the claim: `catalog:<SKU>`, `bundle:<SKU>+<SKU>`, `brandbrain:<source>@<version>`, `owner-rule:<id>`. */
+  source?: string;
+}
+
+/**
  * #320: what the code check read out of a reply before it was sent. `claims` is every price,
  * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
  * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
@@ -518,6 +544,8 @@ export interface ClaimGateTrace {
   claims: string[];
   unverified: string[];
   evidence: string[];
+  /** Per-claim fact/value/verdict records; absent on traces written before they existed. */
+  records?: ClaimEvidenceRecord[];
 }
 
 /** #333: what kind of closing message the customer sent. */

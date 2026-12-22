@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
+import { consultCustomerGrounding, type CustomerGroundingStore, customerFactEvidence } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
+import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, resolveContinuousWindows, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type ContinuousWindow, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -50,7 +50,7 @@ import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
 import { commercialClaimGate, extractCommercialClaims } from '../domain/commercial-claims';
-import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
+import { evidenceFromBrandFacts, evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
 import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import { classifyCommitmentParty, inferCommitmentDueAt } from '../agent/proactive-detectors';
 import { deriveConversationGoalState, evaluatePreDecisionWorldGate, formatGoalStatePrompt } from './proactive-intelligence';
@@ -554,7 +554,9 @@ export class ModeratorAgent {
           intent: 'blocked_boundary',
           reasoning: 'Contact blocked due to dignity/boundary violation',
           confidence: 1,
-          simulatedDelayMs: 0
+          simulatedDelayMs: 0,
+          // #459: every turn records the prompt versions it ran under, early exits included.
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: false
       };
@@ -568,7 +570,8 @@ export class ModeratorAgent {
           replyText: dignityResult.boundaryMessage,
           reasoning: `Dignity boundary warning triggered (${dignityResult.violationType ?? 'boundary'})`,
           confidence: 1,
-          simulatedDelayMs: 1200
+          simulatedDelayMs: 1200,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: true
       };
@@ -587,7 +590,8 @@ export class ModeratorAgent {
           intent: 'identity_question_handoff',
           reasoning: 'The contact asked whether they are talking to a bot; the owner hands these chats to a person',
           confidence: 1,
-          simulatedDelayMs: 0
+          simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: false
       };
@@ -625,6 +629,7 @@ export class ModeratorAgent {
           reasoning: injectionAssessment.reason ?? 'Prompt injection or manipulation attempt detected',
           confidence: 1,
           simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
           securityAlert: {
             detected: true,
             severity: injectionAssessment.severity === 'high' ? 'high' : 'medium',
@@ -656,6 +661,7 @@ export class ModeratorAgent {
           reasoning: 'Jev manipulation signal (deciding) flagged a manipulation attempt the deterministic guard did not match',
           confidence: manipulationSignal.jevConfidence ?? 1,
           simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
           securityAlert: {
             detected: true,
             severity: 'medium',
@@ -844,8 +850,9 @@ ${commitmentsList}\n`;
     let localTacticsPrompt = '';
     let workbookRulesPrompt = '';
     // #321: which rules this turn was matched against and which were injected, recorded on the decision.
-    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [] };
+    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [], overflow: [], windowsAfter: [] };
     let turnRules: ConditionalRule[] = [];
+    const turnWindows = new Map<string, ContinuousWindow>();
 
     if (this.dualMemoryManager) {
       const nbContext = this.dualMemoryManager.getActiveContextForPrompt(message.chatId);
@@ -861,9 +868,20 @@ ${commitmentsList}\n`;
       // that the prompt missed holds the reply for the owner.
       turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
       const carriedIntent = this.lastIntentByChat.get(message.chatId);
+      // #321: this chat's open continuous-rule windows, read from the durable store so a rule
+      // matched before a restart still governs the turns after it. A failed read matches without
+      // windows (the trace shows plain misses) rather than failing the turn.
+      try {
+        for (const [ruleId, window] of this.memoryStore.getRuleWindows(message.chatId)) {
+          turnWindows.set(ruleId, { turnsRemaining: window.turnsRemaining });
+        }
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_windows_load_failed', { chatId: message.chatId, error: describeError(err) });
+      }
       ruleSelection = selectRules(turnRules, {
         text: inboundText,
-        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {})
+        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {}),
+        ...(turnWindows.size > 0 ? { continuousWindows: turnWindows } : {})
       });
       const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
       // #321: wording the owner approved for a sensitive moment, for the rules that actually fired.
@@ -1556,17 +1574,29 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     // approved in the rules that fired into this turn's prompt (#321); nothing else backs a claim.
     const turnEvidence = evidenceFromToolResults(turnToolResults, turnNowMs);
     const ruleEvidence = evidenceFromRules(turnRules, ruleSelection);
+    // #320: the owner's pinned official BrandBrain facts join the evidence set, retrieved on the
+    // customer's words and the reply's own claims; unpinned, superseded or unreadable facts
+    // contribute nothing, so the gate fails closed on them.
+    const factEvidence = parsedDecision.replyText
+      ? evidenceFromBrandFacts(
+          customerFactEvidence(this.knowledge, this.persona, this.brandId ?? 'default',
+            `${inboundText}\n${parsedDecision.replyText}`),
+          turnNowMs,
+        )
+      : { evidence: { amounts: [], percents: [] }, labels: [] };
     const claimGate = parsedDecision.replyText
       ? commercialClaimGate(parsedDecision.replyText, {
           ...turnEvidence.evidence,
+          facts: factEvidence.evidence.facts,
           ownerAmounts: ruleEvidence.amounts,
-          ownerPercents: ruleEvidence.percents
+          ownerPercents: ruleEvidence.percents,
+          commitmentSources: ruleEvidence.commitments
         })
       : undefined;
     const unbacked = claimGate?.unverified ?? [];
     if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
-      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...ruleEvidence.labels] };
+      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...factEvidence.labels, ...ruleEvidence.labels] };
       if (unbacked.length > 0) {
         // FL-062: unverified commercial claims are always held in drafts for owner review,
         // even if warn_only is configured in persona settings.
@@ -1618,7 +1648,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.styleMetrics = computeStyleMetrics(parsedDecision.replyText, this.persona.language);
     }
 
-    const applicableRules = selectRules(turnRules, { text: inboundText, intent: parsedDecision.intent, intentSource: 'classified' });
+    const applicableRules = selectRules(turnRules, {
+      text: inboundText,
+      intent: parsedDecision.intent,
+      intentSource: 'classified',
+      ...(turnWindows.size > 0 ? { continuousWindows: turnWindows } : {})
+    });
     const promptedRules = new Set(ruleSelection.injected);
     const lateRuleIds = applicableRules.injected.filter((id) => !promptedRules.has(id));
     // #321: the trace the dashboard renders is the final one: prompt-time matches, the rules the
@@ -1821,6 +1856,21 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         });
       } catch (err: unknown) {
         logEvent('warn', 'rule_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+      }
+    }
+
+    // #321: the windows the next turn inherits, resolved through the late match. Only a real
+    // turn advances a window: a dry run must leave the chat exactly as it found it, and a failed
+    // write costs continuity, never the reply.
+    if (!options.dryRun && turnRules.length > 0) {
+      try {
+        this.memoryStore.saveRuleWindows(
+          message.chatId,
+          resolveContinuousWindows(turnRules, ruleSelection, applicableRules),
+          Date.now()
+        );
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_windows_save_failed', { chatId: message.chatId, error: describeError(err) });
       }
     }
 

@@ -68,6 +68,22 @@ async function main() {
     inconclusive: report.inconclusive_case_ids.length,
     pending_human_review: report.unreviewed_critical_case_ids.length,
     pending_baseline_review: report.baseline_review_required,
+    ...(report.rule_matcher ? {
+      rule_matcher: {
+        cases_evaluated: report.rule_matcher.cases_evaluated,
+        cases_excluded: report.rule_matcher.cases_excluded,
+        recall: report.rule_matcher.recall,
+        precision: report.rule_matcher.precision
+      }
+    } : {}),
+    ...(report.sales_rule_matcher ? {
+      sales_rule_matcher: {
+        cases_evaluated: report.sales_rule_matcher.cases_evaluated,
+        cases_excluded: report.sales_rule_matcher.cases_excluded,
+        recall: report.sales_rule_matcher.recall,
+        precision: report.sales_rule_matcher.precision
+      }
+    } : {}),
     report: output
   }));
   process.exitCode = report.status === 'promotable' ? 0 : 2;

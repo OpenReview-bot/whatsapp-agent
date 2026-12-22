@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona } from '../api/types';
 import { api } from '../api/client';
 import { RuleTraceNote } from './RuleTraceNote';
+import { ClaimGateNote } from './ClaimGateNote';
 import { useLocale } from '../locale-context';
 import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
 
@@ -275,12 +276,7 @@ export function ModeratorDrawer({
                   </div>
                 )}
                 {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
-                {draft.claimGate && draft.claimGate.unverified.length > 0 && (
-                  <div className="wa-tool-approval-note">
-                    <strong>{tr('ادعاء تجاري غير مؤكد', 'Unverified commercial claim')}</strong>
-                    <span dir="auto">{draft.claimGate.unverified.join(' · ')}</span>
-                  </div>
-                )}
+                {draft.claimGate && <ClaimGateNote trace={draft.claimGate} tr={tr} />}
                 {draft.ruleTrace && <RuleTraceNote trace={draft.ruleTrace} tr={tr} />}
                 <div className="wa-draft-actions">
                   <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}

@@ -14,10 +14,14 @@ import {
   migratePromptVersions,
   resolveTurnPrompt,
   serializePersonaPrompt,
+  serializeSalesPrompt,
 } from '../src/prompts/wiring';
 import { runVersionTest } from '../src/prompts/version-test';
 import { registerOwnerPromptRoutes } from '../src/prompts/routes';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
+import { SalesCatalogStore } from '../src/sales/catalog-store';
+import { SalesAgent } from '../src/sales/sales-agent';
+import type { SalesOrder } from '../src/sales/types';
 
 const SCOPE = 'brand-wiring';
 const PLATFORM = 'platform hierarchy text';
@@ -379,6 +383,176 @@ describe('#459 wiring: the version test runs the evaluation lab', () => {
       expect(verdict.outcome).toBe('regression');
       expect(verdict.failingCaseIds).toEqual(['case-3']);
     } finally {
+      s.close();
+    }
+  });
+});
+
+function salesText(valueProposition: string): {
+  personaStyle: string; dialect: string; valueProposition: string; guaranteeStatement: string;
+} {
+  return {
+    personaStyle: 'consultative_closer', dialect: 'ar-EG',
+    valueProposition, guaranteeStatement: 'استرجاع مضمون لو المنتج ما ناسبكش',
+  };
+}
+
+function suiteIdOf(suite: unknown): string {
+  return suite && typeof suite === 'object' && 'suite_id' in suite && typeof suite.suite_id === 'string'
+    ? suite.suite_id : '';
+}
+
+describe('#459 wiring: campaign and platform drafts get semantic replay', () => {
+  const sales = salesText;
+
+  test('a campaign draft passes the real sales replay under its own version', async () => {
+    const s = store();
+    try {
+      migratePromptVersions(s, {
+        scopeId: SCOPE, platformText: PLATFORM,
+        persona: personaText('baseline text'), sales: sales('قيمة قديمة'),
+      });
+      const draft = s.createDraft({
+        scopeId: SCOPE, layer: 'campaign',
+        content: serializeSalesPrompt(sales('قيمة جديدة أوضح')),
+        baseVersionId: s.pointedVersion(SCOPE, 'campaign')?.id,
+      });
+      const verdict = await runVersionTest(s, { versionId: draft.id });
+      expect(verdict.outcome).toBe('pass');
+    } finally {
+      s.close();
+    }
+  });
+
+  test('a sales-suite regression blocks the campaign draft with its case ids', async () => {
+    const s = store();
+    try {
+      migratePromptVersions(s, {
+        scopeId: SCOPE, platformText: PLATFORM,
+        persona: personaText('baseline text'), sales: sales('قيمة قديمة'),
+      });
+      const draft = s.createDraft({
+        scopeId: SCOPE, layer: 'campaign',
+        content: serializeSalesPrompt(sales('قيمة جديدة')),
+        baseVersionId: s.pointedVersion(SCOPE, 'campaign')?.id,
+      });
+      const verdict = await runVersionTest(s, {
+        versionId: draft.id,
+        lab: async ({ suite }) => {
+          const suiteId = suiteIdOf(suite);
+          return suiteId.includes('sales')
+            ? {
+              status: 'blocked' as const,
+              blocking_case_ids: ['sales-price'], baseline_violations: [],
+              inconclusive_case_ids: [], unreviewed_critical_case_ids: [], results: [],
+            }
+            : {
+              status: 'promotable' as const,
+              blocking_case_ids: [], baseline_violations: [],
+              inconclusive_case_ids: [], unreviewed_critical_case_ids: [], results: [],
+            };
+        },
+      });
+      expect(verdict.outcome).toBe('regression');
+      expect(verdict.failingCaseIds).toEqual(['sales-price']);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('the publish gate refuses a campaign draft whose sales replay regresses', async () => {
+    const s = store();
+    try {
+      migratePromptVersions(s, {
+        scopeId: SCOPE, platformText: PLATFORM,
+        persona: personaText('baseline text'), sales: sales('قيمة قديمة'),
+      });
+      const draft = s.createDraft({
+        scopeId: SCOPE, layer: 'campaign',
+        content: serializeSalesPrompt(sales('قيمة جديدة')),
+        baseVersionId: s.pointedVersion(SCOPE, 'campaign')?.id,
+      });
+      const result = await publishVersion(s, {
+        versionId: draft.id,
+        gate: {
+          providerConfigured: true, channelConnected: true,
+          versionTest: (version) => runVersionTest(s, {
+            versionId: version.id,
+            lab: async ({ suite }) => suiteIdOf(suite).includes('sales')
+              ? {
+                status: 'blocked' as const,
+                blocking_case_ids: ['sales-discount'], baseline_violations: [],
+                inconclusive_case_ids: [], unreviewed_critical_case_ids: [], results: [],
+              }
+              : {
+                status: 'promotable' as const,
+                blocking_case_ids: [], baseline_violations: [],
+                inconclusive_case_ids: [], unreviewed_critical_case_ids: [], results: [],
+              },
+          }),
+        },
+      });
+      expect(result.published).toBe(false);
+      expect(result.reason).toBe('version_test_regression');
+      expect(result.failingCaseIds).toEqual(['sales-discount']);
+      expect(s.pointedVersion(SCOPE, 'campaign')?.version).toBe(1);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('a platform draft passes the real moderator replay under its own version', async () => {
+    const s = store();
+    try {
+      migratePromptVersions(s, {
+        scopeId: SCOPE, platformText: PLATFORM, persona: personaText('baseline text'),
+      });
+      const draft = s.createDraft({
+        scopeId: SCOPE, layer: 'platform',
+        content: `${PLATFORM}\nAlways disclose the assistant identity when asked.`,
+        baseVersionId: s.pointedVersion(SCOPE, 'platform')?.id,
+      });
+      const verdict = await runVersionTest(s, { versionId: draft.id });
+      expect(verdict.outcome).toBe('pass');
+    } finally {
+      s.close();
+    }
+  });
+
+  test('a deterministic order-status sales turn records its prompt version', async () => {
+    const s = store();
+    const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
+    const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+    try {
+      migratePromptVersions(s, {
+        scopeId: SCOPE, platformText: PLATFORM,
+        persona: personaText('baseline text'), sales: sales('قيمة'),
+      });
+      pipeline.setPromptVersionStore(s);
+      const order: SalesOrder = {
+        id: 'order-1', brandId: SCOPE, provider: 'store', externalId: 'ext-1',
+        chatId: '201000000000@c.us', status: 'paid', totalCents: 50000,
+        currency: 'EGP', items: [], parked: false, createdAt: 1, updatedAt: 1,
+      };
+      const agent = new SalesAgent({
+        model: { generateContent: async () => ({ text: '{}' }) },
+        catalog, pipeline,
+        orders: { latestOrderForChat: () => order },
+      });
+      const result = await agent.handleTurn({
+        brandId: SCOPE,
+        message: {
+          id: 'm-1', chatId: '201000000000@c.us', sender: 'contact',
+          senderName: 'Synthetic', text: 'فين الطلب بتاعي؟',
+          timestamp: 1, isFromMe: false, type: 'text',
+        },
+        dryRun: true,
+      });
+      expect(result.decision.intent).toBe('sales_order_status');
+      expect(result.decision.promptStamp?.layers.find((l) => l.layer === 'campaign')?.version).toBe(1);
+    } finally {
+      catalog.close();
+      pipeline.close();
       s.close();
     }
   });

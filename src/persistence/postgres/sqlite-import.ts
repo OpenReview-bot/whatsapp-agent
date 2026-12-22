@@ -114,7 +114,11 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['id','dedupe_key','decision_key','draft_id','brand_id','chat_id','inbound_message_id','kind','intent',
       'model_confidence','gate_action','gate_reason','matched_rule_id','min_confidence','agent_mode',
       'features_json','outcome','edit_ratio','send_intent_id','native_message_id','reply_latency_ms',
-      'source','decided_at','created_at'], ['id'])
+      'source','decided_at','created_at'], ['id']),
+  // #321: open continuous-rule windows migrate too, so a rule matched before
+  // the cutover still governs the turns after it.
+  table('main', 'rule_windows',
+    ['chat_id','rule_id','turns_remaining','continuous_turns','last_fired_at','updated_at'], ['chat_id','rule_id'], true)
 ];
 
 export interface ImportManifest {
@@ -170,6 +174,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
   draft_outcomes: ['model_confidence','min_confidence','edit_ratio','reply_latency_ms','decided_at','created_at'],
+  rule_windows: ['turns_remaining','continuous_turns','last_fired_at','updated_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -235,6 +240,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'group_join_requests' && existing.size === 0 && isPreGroupJoinRequestsSource(db)) return;
   if (spec.table === 'group_join_policies' && existing.size === 0 && isPreGroupJoinPoliciesSource(db)) return;
   if (spec.table === 'draft_outcomes' && existing.size === 0 && isPreDraftOutcomeSource(db)) return;
+  if (spec.table === 'rule_windows' && existing.size === 0 && isPreRuleWindowsSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -338,6 +344,16 @@ function isPreDraftOutcomeSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 12;
 }
+function isPreRuleWindowsSource(db: Database): boolean {
+  // A source the #321 app never opened records memory.core below version 13
+  // (or has no version record at all); version 13 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 13;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -364,6 +380,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'group_join_requests' && !found.has(expected) && isPreGroupJoinRequestsSource(db)) continue;
     if (expected === 'group_join_policies' && !found.has(expected) && isPreGroupJoinPoliciesSource(db)) continue;
     if (expected === 'draft_outcomes' && !found.has(expected) && isPreDraftOutcomeSource(db)) continue;
+    if (expected === 'rule_windows' && !found.has(expected) && isPreRuleWindowsSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

@@ -228,6 +228,18 @@ export class MemoryStore {
     return this.sqlite.getRuleTraces(chatId, limit);
   }
 
+  getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {
+    return this.sqlite.getRuleWindows(chatId);
+  }
+
+  saveRuleWindows(
+    chatId: string,
+    windows: ReadonlyArray<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>,
+    now: number
+  ) {
+    this.sqlite.saveRuleWindows(chatId, windows, now);
+  }
+
   saveDraft(draft: AgentDraft) {
     this.sqlite.saveDraft(draft);
   }

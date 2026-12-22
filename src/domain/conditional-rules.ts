@@ -45,6 +45,59 @@ export interface ConditionalRule {
   template?: string;
   /** Values this rule approves for the claim gate when it fires (#320 evidence). */
   allowedValues?: RuleAllowedValue[];
+  /**
+   * #321: how many turns of this chat the rule stays injected once it matches, counting the
+   * matching turn. Absent means 1, the behaviour every existing rule already has.
+   */
+  continuousTurns?: number;
+  /** Promise kinds this rule allows the reply to make when it fires (#320 commitment sources). */
+  commitments?: RuleCommitment[];
+}
+
+/** The window a bare `continuous` marker opens: the matching turn and the two after it. */
+export const DEFAULT_CONTINUOUS_TURNS = 3;
+/** A window longer than this is a condition the owner should write, not a carry. */
+export const MAX_CONTINUOUS_TURNS = 50;
+/**
+ * #321: at most this many conditional rules ride one turn, carried ones included, so continuity
+ * can never quietly grow the prompt back into the block conditional rules replaced. Always-on
+ * rules are exempt: the constitution cap in ./constitution governs those.
+ */
+export const MAX_CONDITIONAL_RULES_PER_TURN = 8;
+
+/** One chat's open window for a continuous rule, as the matcher reads it at turn start. */
+export interface ContinuousWindow {
+  /** Turns the window still covers, including the turn being matched. */
+  turnsRemaining: number;
+}
+
+/** A window after a turn: what the next turn of the chat inherits. */
+export interface ContinuousWindowState {
+  ruleId: string;
+  /** Turns left after this turn; the window is gone when this would reach zero. */
+  turnsRemaining: number;
+  /** The rule's full window, so a surface can show progress without re-reading the rule. */
+  continuousTurns: number;
+}
+
+/** A promise kind an owner rule may allow: free, a guarantee, a refund, or same-day delivery. */
+export type RuleCommitment = 'free' | 'guarantee' | 'refund' | 'same_day';
+
+const COMMITMENT_WORDS: Record<string, RuleCommitment> = {
+  free: 'free', 'مجاني': 'free', 'مجانا': 'free', 'مجاناً': 'free',
+  guarantee: 'guarantee', warranty: 'guarantee', 'ضمان': 'guarantee',
+  refund: 'refund', 'استرجاع': 'refund', 'استرداد': 'refund',
+  same_day: 'same_day', 'same-day': 'same_day', 'نفس اليوم': 'same_day',
+};
+
+/** The promise kinds an `[allows:]` list names, or undefined when none can be read. */
+function parseCommitmentList(text: string): RuleCommitment[] | undefined {
+  const commitments: RuleCommitment[] = [];
+  for (const raw of text.split(',').slice(0, MAX_LIST)) {
+    const commitment = COMMITMENT_WORDS[raw.trim().toLowerCase()];
+    if (commitment && !commitments.includes(commitment)) commitments.push(commitment);
+  }
+  return commitments.length > 0 ? commitments : undefined;
 }
 
 export interface TurnFacts {
@@ -54,19 +107,27 @@ export interface TurnFacts {
   intent?: string;
   /** Where that intent came from: carried from the previous turn, or classified this turn. */
   intentSource?: 'previous_turn' | 'classified';
+  /** #321: this chat's open continuous-rule windows at turn start, keyed by rule id. */
+  continuousWindows?: ReadonlyMap<string, ContinuousWindow>;
 }
 
 export interface RuleMatch {
   ruleId: string;
-  via: 'always' | 'intent' | 'keyword';
+  via: 'always' | 'intent' | 'keyword' | 'continuous';
   /** The keyword or intent that matched, when the rule fired on a condition. */
   detail?: string;
   intentSource?: 'previous_turn' | 'classified';
+  /** #321: true when the rule rode its window instead of matching this turn's facts. */
+  carried?: true;
+  /** Turns the window covered including this one, when the rule was carried. */
+  turnsRemaining?: number;
+  /** The rule's full window, when the rule is continuous. */
+  continuousTurns?: number;
 }
 
 export interface RuleMiss {
   ruleId: string;
-  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss' | 'cap_overflow';
   detail?: string;
 }
 
@@ -79,6 +140,10 @@ export interface RuleSelection {
   matches: RuleMatch[];
   /** Why each rule that did not fire stayed out, in declaration order. */
   misses: RuleMiss[];
+  /** #321: conditional rules that matched but the per-turn cap kept out of the prompt. */
+  overflow: string[];
+  /** #321: the windows the next turn of this chat inherits, in declaration order. */
+  windowsAfter: ContinuousWindowState[];
   /** The intent matching used, when one was known. */
   intent?: string;
   intentSource?: 'previous_turn' | 'classified';
@@ -121,7 +186,24 @@ export function parseConditionalRule(value: unknown): ConditionalRule | undefine
   if (!usable) return undefined;
   const template = shortText(value.template);
   const allowedValues = parseAllowedValues(value.allowedValues);
-  return { id, action, condition, ...(template ? { template } : {}), ...(allowedValues ? { allowedValues } : {}) };
+  const continuousTurns = parseContinuousTurns(value.continuousTurns);
+  const commitments = Array.isArray(value.commitments)
+    ? parseCommitmentList(value.commitments.filter((entry): entry is string => typeof entry === 'string').join(','))
+    : undefined;
+  return {
+    id, action, condition,
+    ...(template ? { template } : {}),
+    ...(allowedValues ? { allowedValues } : {}),
+    ...(continuousTurns ? { continuousTurns } : {}),
+    ...(commitments ? { commitments } : {})
+  };
+}
+
+/** A stored window length, or undefined when it is not a bounded whole number of turns. */
+export function parseContinuousTurns(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value > 1 && value <= MAX_CONTINUOUS_TURNS
+    ? value
+    : undefined;
 }
 
 const MAX_AMOUNT = 1_000_000_000;
@@ -222,24 +304,135 @@ function evaluate(rule: ConditionalRule, facts: TurnFacts): { match?: RuleMatch;
  * Which rules this turn gets, and why. Always-on rules are injected first, then the conditional ones
  * whose intent or keywords match, both in declaration order, so the prompt reads the same way every
  * time; every rule that stays out carries the reason it stayed out.
+ *
+ * #321 continuity: a continuous rule that does not match this turn still rides its open window, so
+ * a refund rule matched two turns ago keeps governing the follow-up. A fresh match refreshes the
+ * window to the rule's full length; a carried turn spends one turn of it, spent even when the
+ * per-turn cap keeps the rule out, because the conversation moved on either way. Conditional
+ * injections are capped at MAX_CONDITIONAL_RULES_PER_TURN, fresh matches before carried ones, and
+ * what the cap keeps out is recorded as a cap_overflow miss rather than dropped silently. Windows
+ * for rules that no longer exist or are no longer continuous end here: editing a rule ends its
+ * window, so a window can never outlive the rule that opened it.
  */
 export function selectRules(rules: readonly ConditionalRule[], facts: TurnFacts): RuleSelection {
   const considered: string[] = [];
-  const injected: string[] = [];
-  const matches: RuleMatch[] = [];
+  const fresh: Array<{ rule: ConditionalRule; match: RuleMatch }> = [];
+  const carried: Array<{ rule: ConditionalRule; match: RuleMatch }> = [];
   const misses: RuleMiss[] = [];
+  const windows = facts.continuousWindows;
   for (const rule of rules) {
     considered.push(rule.id);
     const outcome = evaluate(rule, facts);
     if (outcome.match) {
-      injected.push(rule.id);
-      matches.push(outcome.match);
-    } else if (outcome.miss) {
-      misses.push(outcome.miss);
+      fresh.push({ rule, match: annotateContinuous(rule, outcome.match) });
+      continue;
+    }
+    const window = rule.continuousTurns && rule.continuousTurns > 1 ? windows?.get(rule.id) : undefined;
+    if (window && window.turnsRemaining > 0) {
+      carried.push({
+        rule,
+        match: {
+          ruleId: rule.id,
+          via: 'continuous',
+          carried: true,
+          turnsRemaining: window.turnsRemaining,
+          continuousTurns: rule.continuousTurns
+        }
+      });
+      continue;
+    }
+    if (outcome.miss) misses.push(outcome.miss);
+  }
+  // The cap counts conditional injections only; always-on rules answer to the constitution cap.
+  const alwaysMatches = fresh.filter(({ rule }) => rule.condition.always);
+  const conditional = [...fresh.filter(({ rule }) => !rule.condition.always), ...carried];
+  const admitted = conditional.slice(0, MAX_CONDITIONAL_RULES_PER_TURN);
+  const overflowed = conditional.slice(MAX_CONDITIONAL_RULES_PER_TURN);
+  const admittedIds = new Set([...alwaysMatches, ...admitted].map(({ rule }) => rule.id));
+  const overflow = overflowed.map(({ rule }) => rule.id);
+  for (const { rule, match } of overflowed) {
+    misses.push({ ruleId: rule.id, reason: 'cap_overflow', detail: match.via });
+  }
+  const injected = rules.filter((rule) => admittedIds.has(rule.id)).map((rule) => rule.id);
+  const matchById = new Map([...alwaysMatches, ...admitted].map(({ rule, match }) => [rule.id, match]));
+  const matches = injected.flatMap((id) => {
+    const match = matchById.get(id);
+    return match ? [match] : [];
+  });
+  const intent = facts.intent?.trim().toLowerCase() || undefined;
+  return {
+    considered,
+    injected,
+    matches,
+    misses,
+    overflow,
+    windowsAfter: windowsAfterTurn(rules, fresh, carried, admittedIds, windows),
+    ...(intent ? { intent, intentSource: facts.intentSource ?? 'classified' } : {})
+  };
+}
+
+function annotateContinuous(rule: ConditionalRule, match: RuleMatch): RuleMatch {
+  return rule.continuousTurns && rule.continuousTurns > 1 && !rule.condition.always
+    ? { ...match, continuousTurns: rule.continuousTurns }
+    : match;
+}
+
+/**
+ * The windows the next turn inherits. A fresh match that reached the prompt (or was always going
+ * to: an always rule opens no window) refreshes to the full window minus this turn; a carried
+ * rule spends one turn whether or not the cap admitted it; a fresh match the cap kept out opens
+ * nothing, because the reply was not written under it.
+ */
+function windowsAfterTurn(
+  rules: readonly ConditionalRule[],
+  fresh: Array<{ rule: ConditionalRule; match: RuleMatch }>,
+  carried: Array<{ rule: ConditionalRule; match: RuleMatch }>,
+  admittedIds: ReadonlySet<string>,
+  windows: ReadonlyMap<string, ContinuousWindow> | undefined
+): ContinuousWindowState[] {
+  const after: ContinuousWindowState[] = [];
+  const freshIds = new Set(fresh.map(({ rule }) => rule.id));
+  const carriedIds = new Set(carried.map(({ rule }) => rule.id));
+  for (const rule of rules) {
+    if (!rule.continuousTurns || rule.continuousTurns <= 1 || rule.condition.always) continue;
+    if (freshIds.has(rule.id)) {
+      if (admittedIds.has(rule.id)) {
+        after.push({ ruleId: rule.id, turnsRemaining: rule.continuousTurns - 1, continuousTurns: rule.continuousTurns });
+      }
+      continue;
+    }
+    if (carriedIds.has(rule.id)) {
+      const remaining = (windows?.get(rule.id)?.turnsRemaining ?? 0) - 1;
+      if (remaining > 0) after.push({ ruleId: rule.id, turnsRemaining: remaining, continuousTurns: rule.continuousTurns });
     }
   }
-  const intent = facts.intent?.trim().toLowerCase() || undefined;
-  return { considered, injected, matches, misses, ...(intent ? { intent, intentSource: facts.intentSource ?? 'classified' } : {}) };
+  return after;
+}
+
+/**
+ * The windows to persist after a turn whose classified intent re-matched the rules: the prompt
+ * selection's windows, with any rule the late match freshly revealed refreshed, because that rule
+ * held the reply and the next turn must write under it. A late match the cap kept out refreshes
+ * nothing, for the same reason a prompt-time overflow opens nothing.
+ */
+export function resolveContinuousWindows(
+  rules: readonly ConditionalRule[],
+  promptSelection: RuleSelection,
+  lateSelection?: RuleSelection
+): ContinuousWindowState[] {
+  if (!lateSelection) return promptSelection.windowsAfter;
+  const byId = new Map(promptSelection.windowsAfter.map((window) => [window.ruleId, window]));
+  const lateInjected = new Set(lateSelection.injected);
+  for (const match of lateSelection.matches) {
+    if (match.carried || !lateInjected.has(match.ruleId)) continue;
+    const rule = rules.find((candidate) => candidate.id === match.ruleId);
+    if (!rule?.continuousTurns || rule.continuousTurns <= 1 || rule.condition.always) continue;
+    byId.set(rule.id, { ruleId: rule.id, turnsRemaining: rule.continuousTurns - 1, continuousTurns: rule.continuousTurns });
+  }
+  return rules.flatMap((rule) => {
+    const window = byId.get(rule.id);
+    return window ? [window] : [];
+  });
 }
 
 /** The rules to put in the prompt, in the same order the selection reports them. */
@@ -269,10 +462,12 @@ const MAX_MARKER_TOKENS = 12;
  * with one repeated regular expression: a rule is owner text, and a pattern that scans a bracketed
  * prefix in a loop is the kind of thing that backtracks badly on input nobody sanitised.
  */
-function splitMarkers(text: string): { when?: string; values?: string; template: boolean; action: string } {
+function splitMarkers(text: string): { when?: string; values?: string; allows?: string; continuous?: string; template: boolean; action: string } {
   let rest = text;
   let when: string | undefined;
   let values: string | undefined;
+  let allows: string | undefined;
+  let continuous: string | undefined;
   let template = false;
   for (;;) {
     if (!rest.startsWith('[')) break;
@@ -280,11 +475,14 @@ function splitMarkers(text: string): { when?: string; values?: string; template:
     if (close < 0) break;
     const body = rest.slice(1, close).trim();
     const lower = body.toLowerCase();
-    if (lower.startsWith('when') || lower.startsWith('values')) {
-      const afterName = body.slice(lower.startsWith('when') ? 4 : 6).trim();
+    if (lower.startsWith('when') || lower.startsWith('values') || lower.startsWith('allows') || lower.startsWith('continuous')) {
+      const nameLength = lower.startsWith('when') ? 4 : lower.startsWith('continuous') ? 10 : 6;
+      const afterName = body.slice(nameLength).trim();
       if (!afterName.startsWith(':')) break;
       if (lower.startsWith('when')) when = afterName.slice(1).trim();
-      else values = afterName.slice(1).trim();
+      else if (lower.startsWith('values')) values = afterName.slice(1).trim();
+      else if (lower.startsWith('continuous')) continuous = afterName.slice(1).trim();
+      else allows = afterName.slice(1).trim();
     } else if (lower === 'template') {
       template = true;
     } else {
@@ -292,7 +490,31 @@ function splitMarkers(text: string): { when?: string; values?: string; template:
     }
     rest = rest.slice(close + 1).trim();
   }
-  return { when, values, template, action: rest };
+  return { when, values, allows, continuous, template, action: rest };
+}
+
+/**
+ * The window a `[continuous: N]` marker or a `continuous` token in `[when:]` names, or undefined
+ * when the text names none. A bare `continuous` opens the default window; `continuous=N` and the
+ * marker name the length. An unreadable length reads as no window here and is rejected at write
+ * time by ruleTextContinuousIssue, so a typo is fixed rather than silently shortening a window.
+ */
+function continuousFromMarkers(continuous: string | undefined, when: string | undefined): number | undefined {
+  const marker = continuous?.trim();
+  if (marker) {
+    const turns = Number(marker);
+    return Number.isInteger(turns) && turns > 1 && turns <= MAX_CONTINUOUS_TURNS ? turns : undefined;
+  }
+  for (const raw of (when ?? '').split(',').slice(0, MAX_MARKER_TOKENS)) {
+    const token = raw.trim();
+    if (token.toLowerCase() === 'continuous') return DEFAULT_CONTINUOUS_TURNS;
+    const named = /^continuous\s*=\s*(.+)$/i.exec(token);
+    if (named) {
+      const turns = Number((named[1] ?? '').trim());
+      return Number.isInteger(turns) && turns > 1 && turns <= MAX_CONTINUOUS_TURNS ? turns : undefined;
+    }
+  }
+  return undefined;
 }
 
 /** The slots an owner-written template fills, in the order they appear. */
@@ -307,11 +529,13 @@ export function templateSlots(text: string): string[] {
 
 /** The rule a stored line describes, keeping its text verbatim when it carries no usable marker. */
 export function parseRuleText(text: string, id: string): ConditionalRule {
-  const { when, values, template, action } = splitMarkers(text);
+  const { when, values, allows, continuous, template, action } = splitMarkers(text);
   // Nothing the owner wrote can be read as a marker, or the marker left no wording: the line stays the
   // rule it was before, always on, so a typo can only make a rule apply more often.
-  if ((when === undefined && values === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
+  if ((when === undefined && values === undefined && allows === undefined && continuous === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
   const allowedValues = values === undefined ? undefined : parseAllowedValueList(values);
+  const continuousTurns = continuousFromMarkers(continuous, when);
+  const commitments = allows === undefined ? undefined : parseCommitmentList(allows);
   const keywords: string[] = [];
   const intents: string[] = [];
   let always = when === undefined;
@@ -327,6 +551,8 @@ export function parseRuleText(text: string, id: string): ConditionalRule {
       always = true;
       continue;
     }
+    // #321: continuity is a window on the rule, not a keyword the customer can say.
+    if (token.toLowerCase() === 'continuous' || /^continuous\s*=/i.test(token)) continue;
     keywords.push(token.toLowerCase().slice(0, 80));
   }
   const usable = always || intents.length > 0 || keywords.length > 0;
@@ -338,7 +564,14 @@ export function parseRuleText(text: string, id: string): ConditionalRule {
   };
   // #321: a rule marked [template] carries owner-written wording. The reply fills its slots instead of
   // writing freely about that moment, so the words the owner approved are the words that go out.
-  const base: ConditionalRule = { id, action, condition, ...(allowedValues ? { allowedValues } : {}) };
+  // A continuous marker on an always rule is kept on the record but opens no window: always rules
+  // are already in every turn, and the matcher never windows them.
+  const base: ConditionalRule = {
+    id, action, condition,
+    ...(allowedValues ? { allowedValues } : {}),
+    ...(continuousTurns ? { continuousTurns } : {}),
+    ...(commitments ? { commitments } : {})
+  };
   return template ? { ...base, template: action } : base;
 }
 
@@ -365,7 +598,10 @@ export function formatRuleBlock(rules: readonly ConditionalRule[], selection: Ru
     const values = rule.allowedValues?.length
       ? ` (قيم معتمدة من صاحب الحساب: ${rule.allowedValues.map(formatAllowedValue).join('، ')})`
       : '';
-    return `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}${values}`;
+    const promises = rule.commitments?.length
+      ? ` (وعود مسموحة من صاحب الحساب: ${rule.commitments.join('، ')})`
+      : '';
+    return `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}${values}${promises}`;
   });
   return `🛡️ [Enforced Execution Rules]:\n${lines.join('\n')}`;
 }
@@ -405,7 +641,11 @@ function traceMatch(rule: ConditionalRule, match: RuleMatch, late: boolean): Rul
     action: rule.action.slice(0, 200),
     ...(rule.template ? { template: true } : {}),
     ...(rule.allowedValues?.length ? { allowedValues: rule.allowedValues } : {}),
-    ...(late ? { late: true } : {})
+    ...(late ? { late: true } : {}),
+    ...(match.carried ? { carried: true as const } : {}),
+    ...(match.turnsRemaining ? { turnsRemaining: match.turnsRemaining } : {}),
+    ...(match.continuousTurns ? { continuousTurns: match.continuousTurns } : {}),
+    ...(rule.commitments?.length ? { commitments: rule.commitments } : {})
   };
 }
 
@@ -448,13 +688,17 @@ export function decisionRuleTrace(
   });
   const intent = finalSelection.intent ?? selection.intent;
   const intentSource = finalSelection.intentSource ?? selection.intentSource;
+  // #321: the windows the next turn inherits, resolved through the late match, so the dashboard
+  // can show which rules are still governing this chat and for how many more turns.
+  const continuousWindows = resolveContinuousWindows(rules, selection, lateSelection);
   return {
     rulesConsidered: [...selection.considered],
     rulesInjected: [...selection.injected],
     matches,
     misses,
     ...(intent ? { intent } : {}),
-    ...(intentSource ? { intentSource } : {})
+    ...(intentSource ? { intentSource } : {}),
+    ...(continuousWindows.length > 0 ? { continuousWindows } : {})
   };
 }
 
@@ -465,18 +709,28 @@ export function decisionRuleTrace(
 export function evidenceFromRules(
   rules: readonly ConditionalRule[],
   selection: RuleSelection
-): { amounts: Array<{ value: number; currency?: string }>; percents: number[]; labels: string[] } {
-  const amounts: Array<{ value: number; currency?: string }> = [];
-  const percents: number[] = [];
+): {
+  amounts: Array<{ value: number; currency?: string; source: string }>;
+  percents: Array<{ value: number; source: string }>;
+  commitments: Array<{ commitment: RuleCommitment; source: string }>;
+  labels: string[];
+} {
+  const amounts: Array<{ value: number; currency?: string; source: string }> = [];
+  const percents: Array<{ value: number; source: string }> = [];
+  const commitments: Array<{ commitment: RuleCommitment; source: string }> = [];
   const labels: string[] = [];
   for (const rule of injectedRules(rules, selection)) {
     for (const value of rule.allowedValues ?? []) {
-      if (value.kind === 'percent') percents.push(value.value);
-      else amounts.push(value.currency ? { value: value.value, currency: value.currency } : { value: value.value });
+      if (value.kind === 'percent') percents.push({ value: value.value, source: `owner-rule:${rule.id}` });
+      else amounts.push({ value: value.value, ...(value.currency ? { currency: value.currency } : {}), source: `owner-rule:${rule.id}` });
       labels.push(`rule ${rule.id}: ${formatAllowedValue(value)}`);
     }
+    for (const commitment of rule.commitments ?? []) {
+      commitments.push({ commitment, source: `owner-rule:${rule.id}` });
+      labels.push(`rule ${rule.id}: ${commitment} allowed`);
+    }
   }
-  return { amounts, percents, labels };
+  return { amounts, percents, commitments, labels };
 }
 
 /**
@@ -485,23 +739,52 @@ export function evidenceFromRules(
  * write time instead of silently leaving every claim held.
  */
 export function ruleTextValuesIssue(text: string): string | undefined {
-  const { values } = splitMarkers(text);
-  if (values === undefined) return undefined;
-  return parseAllowedValueList(values)
-    ? undefined
-    : 'The [values:] marker has no readable approved value; write amounts like 500 EGP or percents like 10%.';
+  const { values, allows } = splitMarkers(text);
+  if (values !== undefined && !parseAllowedValueList(values)) {
+    return 'The [values:] marker has no readable approved value; write amounts like 500 EGP or percents like 10%.';
+  }
+  if (allows !== undefined && !parseCommitmentList(allows)) {
+    return 'The [allows:] marker names no readable promise; write free, guarantee, refund or same_day.';
+  }
+  return undefined;
+}
+
+/**
+ * Why a stored rule's continuous marker cannot be accepted, when it cannot: a window the owner
+ * named that is not a whole number of turns inside the bound. Owner surfaces reject it so a typo
+ * is fixed at write time instead of silently leaving the rule at one turn.
+ */
+export function ruleTextContinuousIssue(text: string): string | undefined {
+  const { when, continuous } = splitMarkers(text);
+  const named: string[] = [];
+  if (continuous !== undefined) named.push(continuous.trim());
+  for (const raw of (when ?? '').split(',').slice(0, MAX_MARKER_TOKENS)) {
+    const namedToken = /^continuous\s*=\s*(.+)$/i.exec(raw.trim());
+    if (namedToken) named.push((namedToken[1] ?? '').trim());
+  }
+  for (const value of named) {
+    const turns = Number(value);
+    if (!Number.isInteger(turns) || turns < 2 || turns > MAX_CONTINUOUS_TURNS) {
+      return `The continuous marker needs a whole number of turns between 2 and ${MAX_CONTINUOUS_TURNS}; write [continuous: 3] or continuous=3.`;
+    }
+  }
+  return undefined;
 }
 
 /** What an owner surface shows back after a rule is saved: the condition and values as understood. */
 export function parsedRulePreview(text: string): {
   condition: RuleCondition;
   allowedValues?: RuleAllowedValue[];
+  commitments?: RuleCommitment[];
   template?: boolean;
+  continuousTurns?: number;
 } {
   const parsed = parseRuleText(text, 'preview');
   return {
     condition: parsed.condition,
     ...(parsed.allowedValues ? { allowedValues: parsed.allowedValues } : {}),
-    ...(parsed.template ? { template: true } : {})
+    ...(parsed.template ? { template: true } : {}),
+    ...(parsed.continuousTurns ? { continuousTurns: parsed.continuousTurns } : {}),
+    ...(parsed.commitments ? { commitments: parsed.commitments } : {})
   };
 }

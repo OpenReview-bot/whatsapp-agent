@@ -30,7 +30,7 @@ import { renderInteractiveSummary, validateInteractivePayload } from '../domain/
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
-import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-rules';
+import { parsedRulePreview, ruleTextContinuousIssue, ruleTextValuesIssue, rulesFromEnforcedRules } from '../domain/conditional-rules';
 import { attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONTACT_STAGES, CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
@@ -1898,6 +1898,21 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return c.json({ messages });
   });
 
+  // #321: the continuous-rule windows currently governing a chat, with the rule text each one
+  // carries, so the owner can see why a rule keeps applying to follow-up turns.
+  app.get('/api/chats/:chatId/rule-windows', (c) => {
+    const chatId = c.req.param('chatId');
+    const memoryManager = deps.dualMemoryManager || deps.moderatorAgent.getDualMemoryManager();
+    const rules = memoryManager ? rulesFromEnforcedRules(memoryManager.getWorkbook().enforcedRules) : [];
+    const byId = new Map(rules.map((rule) => [rule.id, rule]));
+    const windows = [...deps.memoryStore.getRuleWindows(chatId).entries()]
+      .flatMap(([ruleId, window]) => {
+        const rule = byId.get(ruleId);
+        return rule ? [{ ruleId, action: rule.action, turnsRemaining: window.turnsRemaining, continuousTurns: window.continuousTurns, lastFiredAt: window.lastFiredAt }] : [];
+      });
+    return c.json({ windows });
+  });
+
   app.post('/api/chats/:chatId/messages', async (c) => {
     let chatId = c.req.param('chatId');
     if (deps.whatsappClient?.canonicalizeJid) {
@@ -2698,9 +2713,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     if (typeof body?.rule === 'string' && body.rule.trim()) {
       // #321: a [values:] marker with no readable approved value is rejected at write time, and
-      // the parsed condition/values come back so the owner sees what the rule will do.
+      // the parsed condition/values come back so the owner sees what the rule will do. A
+      // continuous marker with no readable window length is rejected the same way.
       const valuesIssue = ruleTextValuesIssue(body.rule);
       if (valuesIssue) return c.json({ error: valuesIssue }, 400);
+      const continuousIssue = ruleTextContinuousIssue(body.rule);
+      if (continuousIssue) return c.json({ error: continuousIssue }, 400);
       memoryManager.addEnforcedRule(body.rule);
       return c.json({ success: true, workbook: memoryManager.getWorkbook(), parsed: parsedRulePreview(body.rule) });
     }

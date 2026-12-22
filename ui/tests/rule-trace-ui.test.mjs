@@ -54,6 +54,25 @@ await test('a late-matched rule is marked as found after writing and held', () =
   assert.match(text(html), /found after writing — held for review/);
 });
 
+await test('a carried continuous rule shows its remaining turns and the windows still open', () => {
+  const continuous = {
+    ...TRACE,
+    matches: [{ ruleId: 'wb-1', via: 'continuous', carried: true, turnsRemaining: 2, continuousTurns: 3, action: 'لا تذكر مدة الاسترجاع' }],
+    misses: [{ ruleId: 'wb-4', reason: 'cap_overflow', detail: 'keyword' }],
+    continuousWindows: [{ ruleId: 'wb-1', turnsRemaining: 1, continuousTurns: 3 }]
+  };
+  const html = renderToStaticMarkup(React.createElement(
+    LocaleProvider, { initial: 'en' },
+    React.createElement(RuleTraceNote, { trace: continuous, tr: (ar, en) => en })
+  ));
+  const visible = text(html);
+  assert.match(visible, /carried from an earlier turn — 2 of 3 turns left/);
+  assert.match(visible, /continuous rule/);
+  assert.match(visible, /Rules still active in this chat/);
+  assert.match(visible, /1 of 3 turns left/);
+  assert.match(visible, /matched, but the per-reply rule cap kept it out/);
+});
+
 await test('the draft card renders the trace beside the suggested reply', () => {
   const draft = {
     id: 'd1', chatId: '201000000001@s.whatsapp.net', incomingMessageId: 'in1', incomingText: 'عايز استرجاع',

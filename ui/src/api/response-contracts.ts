@@ -180,7 +180,8 @@ const ruleAllowedValue = (value: unknown): value is { kind: 'amount'; value: num
 const ruleTraceMatch = fields({
   ruleId: string, via: oneOf('always', 'intent', 'keyword'), detail: optionalString,
   intentSource: optional(oneOf('previous_turn', 'classified')), action: string,
-  template: optional(boolean), allowedValues: optional(array(ruleAllowedValue)), late: optional(boolean),
+  template: optional(boolean), allowedValues: optional(array(ruleAllowedValue)),
+  commitments: optional(array(oneOf('free', 'guarantee', 'refund', 'same_day'))), late: optional(boolean),
 });
 const ruleTraceMiss = fields({
   ruleId: string, reason: oneOf('intent_unknown', 'intent_mismatch', 'keyword_miss'), detail: optionalString,
@@ -237,7 +238,12 @@ const draftHold = fields({
   kind: oneOf('automation_standdown'), reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'),
   disposition: oneOf('dispatched', 'unknown'), ruleIds: strings, heldAt: number, handoffNote: string,
 });
-const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings });
+const claimEvidenceRecord = fields({
+  claim: string, kind: oneOf('amount', 'percent', 'commitment', 'words'),
+  value: optionalNumber, currency: optionalString,
+  verdict: oneOf('verified', 'unverified'), source: optionalString,
+});
+const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings, records: optional(array(claimEvidenceRecord)) });
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
@@ -818,6 +824,11 @@ export const responseContracts = {
   workspaceClean: fields({ success: boolean, freedBytes: number, cleanedItems: strings }),
   workspaceReset: fields({ success: boolean, target: string }),
   contextStatus: fields({ chatId: string, status: nullable(contextBudget) }),
+  ruleWindows: fields({
+    windows: array(fields({
+      ruleId: string, action: string, turnsRemaining: number, continuousTurns: number, lastFiredAt: number,
+    })),
+  }),
   folds: fields({ chatId: string, folds: array(conversationFold) }),
   foldCompression: fields({ chatId: string, status: oneOf('scheduled'), jobId: string }),
   foldJob,

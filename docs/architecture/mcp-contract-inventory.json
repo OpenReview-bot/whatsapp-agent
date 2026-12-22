@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 169,
-      "toolListJsonBytes": 92736,
+      "toolListJsonBytes": 92899,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -298,7 +298,7 @@
         "funnelEngine"
       ],
       "count": 170,
-      "toolListJsonBytes": 93540,
+      "toolListJsonBytes": 93703,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -481,7 +481,7 @@
         "funnelEngine"
       ],
       "count": 170,
-      "toolListJsonBytes": 93540,
+      "toolListJsonBytes": 93703,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -662,7 +662,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 169,
-      "toolListJsonBytes": 92736,
+      "toolListJsonBytes": 92899,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -842,7 +842,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 169,
-      "toolListJsonBytes": 92736,
+      "toolListJsonBytes": 92899,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1139,7 +1139,7 @@
       },
       "schema": {
         "name": "whatsapp_add_learning_rule",
-        "description": "Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, and [template] for approved wording.",
+        "description": "Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [continuous: 3] to stay active for 3 turns of a chat once matched, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, [allows: free, refund] for promises (free, guarantee, refund, same_day) the claim gate accepts, and [template] for approved wording.",
         "inputSchema": {
           "type": "object",
           "properties": {
