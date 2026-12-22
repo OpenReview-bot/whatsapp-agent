@@ -1461,7 +1461,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
     // #218: a registered account pairs under its own lease; a second pair for it is refused.
     const lease = takePairingLease(deps.accountRegistry, deps.accountId);
     if (!lease.ok) return c.json({ error: lease.error }, 409);
-    void deps.whatsappClient.start(phone, { refresh });
+    const client = deps.whatsappClient;
+    // start() records a setup failure as state 'failed' and resolves; free the lease then.
+    void (async () => {
+      try {
+        await client.start(phone, { refresh });
+        if (client.getState().state === 'failed') releasePairingLease(deps.accountRegistry, deps.accountId);
+      } catch {
+        releasePairingLease(deps.accountRegistry, deps.accountId);
+      }
+    })();
     return c.json({ status: 'initiated', phone, refresh });
   });
 
@@ -4360,6 +4369,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     if (target === 'all') {
       await deps.whatsappClient?.disconnect(true);
+      releasePairingLease(deps.accountRegistry, deps.accountId);
       const resetResult = deps.memoryStore.resetAll();
       deps.dualMemoryManager?.resetLearning();
       const cleanResult = cleanWorkspaceData(getWorkspaceDataDir());
@@ -4374,6 +4384,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     if (target === 'session') {
       await deps.whatsappClient?.disconnect(true);
+      releasePairingLease(deps.accountRegistry, deps.accountId);
       deps.sse.broadcast('workspace_reset', { target: 'session' });
       return c.json({ success: true, target: 'session' });
     }

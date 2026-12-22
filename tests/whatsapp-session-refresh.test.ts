@@ -207,4 +207,16 @@ describe('API connect & disconnect endpoints session management', () => {
     // Disconnect released this process's pairing lease, so another process may pair now.
     expect(account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000).ok).toBe(true);
   });
+
+  it('a bound account frees its pairing lease when start() fails before pairing (#218)', async () => {
+    const account = boundAccount();
+    const client = new WhatsAppSocketClient({ sessionDir: makeTempSessionDir() });
+    let state: 'failed' | 'connecting' = 'connecting';
+    client.start = async () => { state = 'failed'; };
+    client.getState = () => ({ ...WhatsAppSocketClient.prototype.getState.call(client), state });
+    const app = createSessionApi(client, account);
+    expect((await app.request('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000).ok).toBe(true);
+  });
 });

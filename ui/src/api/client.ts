@@ -942,11 +942,12 @@ export const api = {
     return handleResponse(res, 'Failed to initiate WhatsApp connection', responseContracts.status);
   },
 
-  async disconnect(clearSession: boolean = true): Promise<{ status: string }> {
+  /** #218: omit clearSession to let the server decide (it keeps a registered account's credentials). */
+  async disconnect(clearSession?: boolean): Promise<{ status: string }> {
     const res = await fetch(`${BASE_URL}/disconnect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clearSession })
+      body: JSON.stringify(clearSession === undefined ? {} : { clearSession })
     });
     return handleResponse(res, 'Failed to disconnect WhatsApp', responseContracts.status);
   },

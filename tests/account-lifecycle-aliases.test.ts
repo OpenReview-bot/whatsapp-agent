@@ -55,6 +55,31 @@ describe('account aliases and default selection (#218)', () => {
     expect(registry.resolveSelector('nobody')).toMatchObject({ ok: false, reason: 'unknown_selector' });
   });
 
+  it('another account can never claim a retired alias; its former holder can take it back', () => {
+    const { registry, account, make } = setup();
+    const sales = make('sales', { alias: 'sales' });
+    const support = make('support', { alias: 'support' });
+    registry.rename(sales.id, 'retail', 'owner', 2_000);
+    expect(registry.rename(support.id, 'SALES', 'owner', 3_000)).toEqual({ ok: false, refusal: 'alias_taken' });
+    expect(registry.create(account('copy', { alias: 'sales' }), 'owner', 3_000)).toEqual({ ok: false, refusal: 'alias_taken' });
+    expect(registry.resolveSelector('sales')).toMatchObject({ ok: false, reason: 'alias_retired' });
+    expect(registry.rename(sales.id, 'Sales', 'owner', 4_000)).toMatchObject({ ok: true, value: { id: sales.id, alias: 'Sales' } });
+    expect(registry.resolveSelector('sales')).toMatchObject({ ok: true, account: { id: sales.id } });
+  });
+
+  it('deleting the default account clears the default, its lease and retires its alias in one step', () => {
+    const { registry, make } = setup();
+    const sales = make('sales', { alias: 'sales' });
+    make('support', { alias: 'support' });
+    registry.beginPairing(sales.id, 'process-a', 1_500, 60_000);
+    registry.suspend(sales.id, 'owner', 'closing', 2_000);
+    registry.requestDelete(sales.id, 'owner', 3_000);
+    expect(registry.confirmDeleted(sales.id, 'owner', 4_000).ok).toBe(true);
+    expect(registry.defaultAccountId()).toBeUndefined();
+    expect(registry.resolveSelector('sales')).toMatchObject({ ok: false, reason: 'alias_retired' });
+    expect(registry.endPairing(sales.id, 'process-a')).toBe(false);
+  });
+
   it('aliases are unique ignoring case among live accounts', () => {
     const { registry, account, make } = setup();
     make('sales', { alias: 'Sales' });
@@ -169,6 +194,9 @@ describe('routes and MCP for aliases, default and selection (#218)', () => {
     expect(body.reason).toBe('alias_retired');
     expect(Array.isArray(body.candidates) ? body.candidates.length : 0).toBe(2);
     expect((await hono.request('/api/accounts/resolve?other=1')).status).toBe(400);
+    const oversized = await hono.request(`/api/accounts/${sales.id}/rename`, json({ alias: 'x'.repeat(5_000) }));
+    expect(oversized.status).toBe(413);
+    expect(await read(oversized)).toEqual({ error: 'BODY_TOO_LARGE', limitBytes: 4096 });
   });
 
   it('whatsapp_resolve_account answers like the route and reports enabled false without a registry', async () => {

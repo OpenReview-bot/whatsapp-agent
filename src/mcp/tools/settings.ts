@@ -404,7 +404,16 @@ export const settingsTools: McpToolDefinition[] = [
       // #218: a registered account pairs under its own lease; a second pair for it is refused.
       const lease = takePairingLease(ctx.accountRegistry, ctx.accountId);
       if (!lease.ok) throw new Error(lease.error);
-      void ctx.whatsappClient.start(phone, { refresh });
+      // start() records a setup failure as state 'failed' and resolves; free the lease then.
+      const start = ctx.whatsappClient.start.bind(ctx.whatsappClient);
+      void (async () => {
+        try {
+          await start(phone, { refresh });
+          if (ctx.whatsappClient.getState().state === 'failed') releasePairingLease(ctx.accountRegistry, ctx.accountId);
+        } catch {
+          releasePairingLease(ctx.accountRegistry, ctx.accountId);
+        }
+      })();
       return { status: 'initiated', phone, refresh };
     },
   },

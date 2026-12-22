@@ -260,7 +260,7 @@ export class AccountRegistry {
           }
         }
       }
-      if (alias !== null && this.aliasHolder(alias)) return refuse<AccountRecord>('alias_taken');
+      if (alias !== null && (this.aliasHolder(alias) || this.aliasRetiredByOther(alias, undefined))) return refuse<AccountRecord>('alias_taken');
       const id = `acct_${randomUUID()}`;
       this.db.query(`INSERT INTO account_instances (id, label, alias, transport, brand_id, number_attribute, data_dir, session_dir, status, status_reason, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)`).run(id, label, alias, input.transport, input.brandId, numberAttribute, dataDir, sessionDir, now, now);
@@ -296,13 +296,12 @@ export class AccountRegistry {
    * and session directories (and nothing else). The directories are released for reuse.
    */
   confirmDeleted(id: string, actor: string, now: number): AccountResult<AccountRecord> {
-    const result = this.transition(id, actor, now, ['pending_delete'], 'not_pending_delete', 'deleted', null, 'deleted');
-    if (result.ok) {
+    // The tombstone and its cleanup commit together, so the default, lease and alias history never lag.
+    return this.transition(id, actor, now, ['pending_delete'], 'not_pending_delete', 'deleted', null, 'deleted', (record) => {
       if (this.defaultAccountId() === id) this.db.query('DELETE FROM account_registry_settings WHERE key = ?').run(DEFAULT_KEY);
       this.db.query('DELETE FROM account_pairing_leases WHERE account_id = ?').run(id);
-      if (result.value.alias) this.retireAlias(result.value.alias, id, now);
-    }
-    return result;
+      if (record.alias) this.retireAlias(record.alias, id, now);
+    });
   }
 
   /** #218: change the alias only; the id, data and session stay. The old alias is retired. */
@@ -313,7 +312,8 @@ export class AccountRegistry {
       if (!current) return refuse<AccountRecord>('account_not_found');
       if (current.status === 'deleted') return refuse<AccountRecord>('deleted');
       const holder = this.aliasHolder(alias);
-      if (holder && holder !== id) return refuse<AccountRecord>('alias_taken');
+      // A retired alias stays with the account that held it, so it can never point somewhere new.
+      if ((holder && holder !== id) || this.aliasRetiredByOther(alias, id)) return refuse<AccountRecord>('alias_taken');
       if (current.alias && current.alias.toLowerCase() !== alias.toLowerCase()) this.retireAlias(current.alias, id, now);
       this.db.query('UPDATE account_instances SET alias = ?, updated_at = ? WHERE id = ?').run(alias, now, id);
       this.audit(id, 'renamed', actor, `${current.alias ?? ''} -> ${alias}`, now);
@@ -441,6 +441,13 @@ export class AccountRegistry {
     return this.db.query<{ id: string }, [string]>(`SELECT id FROM account_instances WHERE lower(alias) = ? AND status <> 'deleted'`).get(alias.toLowerCase())?.id;
   }
 
+  /** True when another account (or, with no id, any account) once held this alias. */
+  private aliasRetiredByOther(alias: string, id: string | undefined): boolean {
+    const row = this.db.query<{ n: number }, [string, string]>('SELECT COUNT(*) AS n FROM account_alias_history WHERE alias_key = ? AND account_id <> ?')
+      .get(alias.toLowerCase(), id ?? '');
+    return (row?.n ?? 0) > 0;
+  }
+
   private retireAlias(alias: string, accountId: string, now: number): void {
     this.db.query('INSERT INTO account_alias_history (alias_key, account_id, retired_at) VALUES (?, ?, ?)').run(alias.toLowerCase(), accountId, now);
   }
@@ -451,7 +458,7 @@ export class AccountRegistry {
   }
 
   private transition(id: string, actor: string, now: number, from: readonly AccountStatus[], wrongState: AccountRefusal,
-    to: AccountStatus, reason: string | null, action: AccountAuditAction): AccountResult<AccountRecord> {
+    to: AccountStatus, reason: string | null, action: AccountAuditAction, inSameTransaction?: (record: AccountRecord) => void): AccountResult<AccountRecord> {
     if (!ACTOR.test(actor) || !Number.isSafeInteger(now)) return refuse('invalid_input');
     return sqliteTransaction(this.db, 'immediate', () => {
       const current = this.get(id);
@@ -461,6 +468,7 @@ export class AccountRegistry {
       this.db.query('UPDATE account_instances SET status = ?, status_reason = ?, updated_at = ? WHERE id = ?').run(to, reason, now, id);
       this.audit(id, action, actor, reason, now);
       const updated = this.get(id);
+      if (updated) inSameTransaction?.(updated);
       return updated ? ok(updated) : refuse<AccountRecord>('account_not_found');
     });
   }

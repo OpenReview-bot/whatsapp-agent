@@ -12,7 +12,7 @@
  */
 import { existsSync } from 'node:fs';
 import type { Context, Hono } from 'hono';
-import { readRequestBodyTextWithCap } from '../agent/media-bounds';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import type { AccountRefusal, AccountRegistry, AccountResult } from './account-registry';
 import { isAccountId } from './account-registry';
 
@@ -34,15 +34,26 @@ export interface AccountRouteDeps {
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
+const TOO_LARGE = Symbol('too-large');
+
+/** The parsed JSON body, undefined when it is missing or malformed, or TOO_LARGE past the cap. */
 async function readJson(c: Context): Promise<unknown> {
   if (!/^application\/json(?:\s*;|\s*$)/i.test(c.req.header('content-type') ?? '')) return undefined;
+  let text: string;
   try {
-    const parsed: unknown = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, MAX_BODY));
+    text = await readRequestBodyTextWithCap(c.req.raw, MAX_BODY);
+  } catch (error) {
+    return error instanceof MediaTooLargeError ? TOO_LARGE : undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
     return parsed;
   } catch {
     return undefined;
   }
 }
+
+const tooLarge = (c: Context) => c.json({ error: 'BODY_TOO_LARGE', limitBytes: MAX_BODY }, 413);
 
 const answer = (c: Context, result: AccountResult<unknown>) => (result.ok
   ? c.json({ account: result.value })
@@ -99,6 +110,7 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     const registry = guard(c);
     if (registry instanceof Response) return registry;
     const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
     if (!record(body)) return c.json({ error: 'INVALID_REQUEST' }, 400);
     const transport: unknown = body.transport;
     if (transport !== 'baileys' && transport !== 'meta-cloud') return c.json({ error: 'INVALID_INPUT' }, 400);
@@ -121,6 +133,7 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     if (!id) return c.json({ error: 'INVALID_REQUEST' }, 400);
     if (id === deps.currentAccountId) return c.json({ error: 'CURRENT_ACCOUNT' }, 409);
     const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
     const reason = record(body) ? text(body.reason) : '';
     if (!reason.trim()) return c.json({ error: 'REASON_REQUIRED' }, 400);
     return answer(c, registry.suspend(id, 'owner', reason, now()));
@@ -132,6 +145,7 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     const id = idOf(c);
     if (!id) return c.json({ error: 'INVALID_REQUEST' }, 400);
     const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
     const alias = record(body) ? text(body.alias) : '';
     if (!alias) return c.json({ error: 'ALIAS_REQUIRED' }, 400);
     return answer(c, registry.rename(id, alias, 'owner', now()));
