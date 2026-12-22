@@ -13,7 +13,11 @@ name: Docs Verification
       - changelog-site/**
       - scripts/docs-verify.ts
       - scripts/status-facts.ts
-      - tests/docs-verify.test.ts
+      # Status facts count every test file and read these sources, so a change
+      # to any of them can stale the generated block.
+      - tests/**
+      - ui/tests/**
+      - src/server/api.ts
       - package.json
       - .github/workflows/docs.yml
   pull_request:
@@ -24,7 +28,11 @@ name: Docs Verification
       - changelog-site/**
       - scripts/docs-verify.ts
       - scripts/status-facts.ts
-      - tests/docs-verify.test.ts
+      # Status facts count every test file and read these sources, so a change
+      # to any of them can stale the generated block.
+      - tests/**
+      - ui/tests/**
+      - src/server/api.ts
       - package.json
       - .github/workflows/docs.yml
   workflow_dispatch:

@@ -88,6 +88,36 @@ describe('install drills (#226 decision-free slice)', () => {
     expect(report.canaryHits).toEqual([]);
   });
 
+  test('a canary that leaks through a failing step is detected and redacted from the report', async () => {
+    const canaries = makeDrillCanaries();
+    const leaked = canaries[0] ?? '';
+    const report = await runCleanInstallDrill({
+      workDir: scratch('drill-canary-leak-'),
+      keep: true,
+      canaries,
+      runtimeBoot: () => {},
+      doctorPreflight: async () => { throw new Error(`doctor exploded with ${leaked}`); },
+    });
+    expect(report.ok).toBe(false);
+    expect(report.canaryHits.length).toBeGreaterThan(0);
+    const text = formatDrillReport(report);
+    expect(text).not.toContain(leaked);
+    expect(text).toContain('[canary#0 redacted]');
+  });
+
+  test('a relative work directory boots the directory under test, not a nested copy', async () => {
+    const parent = scratch('drill-relative-');
+    const previous = process.cwd();
+    process.chdir(parent);
+    try {
+      const report = await runCleanInstallDrill({ workDir: 'scratch', keep: true });
+      expect(report.steps.filter((step) => !step.ok)).toEqual([]);
+      expect(existsSync(join(parent, 'scratch', 'data', 'scratch'))).toBe(false);
+    } finally {
+      process.chdir(previous);
+    }
+  });
+
   test('data directory digest is deterministic and changes with the data', () => {
     const dataDir = scratch('drill-digest-');
     const store = new MemoryStore({ dataDir });

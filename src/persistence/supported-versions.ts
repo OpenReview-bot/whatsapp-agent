@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { collectSchemaStatus } from './sqlite/db-status';
 import type { SchemaVersion } from './sqlite/migrations';
 
@@ -45,10 +45,13 @@ async function startAndStopRuntime(dataDir: string): Promise<void> {
  * drill can prove a directory is servable, not only openable store by store.
  */
 export function bootRuntimeProbe(dataDir: string): void {
+  // Resolve once: the child changes into this directory, so a relative DATA_DIR would otherwise
+  // be re-resolved from inside it and boot a nested directory instead of the one under test.
+  const absoluteDataDir = resolve(dataDir);
   const probe = Bun.spawnSync([process.execPath, import.meta.path], {
-    env: probeEnvironment(dataDir),
+    env: probeEnvironment(absoluteDataDir),
     // Away from the operator's checkout, so Bun loads no .env and the MCP manager finds no config.
-    cwd: dataDir,
+    cwd: absoluteDataDir,
     timeout: PROBE_TIMEOUT_MS,
     stdout: 'ignore',
     stderr: 'pipe',

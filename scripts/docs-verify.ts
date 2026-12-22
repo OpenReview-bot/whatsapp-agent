@@ -70,20 +70,32 @@ export function slugifyHeading(text: string): string {
   return slug;
 }
 
-function fenceMarker(line: string): string | null {
-  const match = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-  const ticks = match?.[1];
-  return ticks ? ticks.charAt(0) : null;
+/** An open fenced code block: its marker character and run length. */
+interface Fence { char: string; length: number }
+
+/**
+ * Advances the fence state by one line (CommonMark): a fence opens on 3+ backticks or tildes, and
+ * closes only on the same character, a run at least as long as the opener, and nothing but
+ * whitespace after it. So a ``` line inside a ```` block is content, not a closer.
+ */
+function stepFence(line: string, fence: Fence | null): { fence: Fence | null; isFenceLine: boolean } {
+  if (fence === null) {
+    const run = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    return run ? { fence: { char: run.charAt(0), length: run.length }, isFenceLine: true } : { fence: null, isFenceLine: false };
+  }
+  const closer = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+  if (closer && closer.charAt(0) === fence.char && closer.length >= fence.length) return { fence: null, isFenceLine: true };
+  return { fence, isFenceLine: false };
 }
 
 export function collectAnchors(markdown: string): Set<string> {
   const anchors = new Set<string>();
   const seen = new Map<string, number>();
-  let fence: string | null = null;
+  let fence: Fence | null = null;
   for (const line of markdown.split('\n')) {
-    const marker = fenceMarker(line);
-    if (marker !== null) {
-      fence = fence === marker ? null : fence ?? marker;
+    const step = stepFence(line, fence);
+    if (step.isFenceLine) {
+      fence = step.fence;
       continue;
     }
     if (fence !== null) continue;
@@ -166,15 +178,15 @@ function parseMarkdown(markdown: string): ParsedMarkdown {
   const definitions = new Set<string>();
   const referenceUsages: { label: string; line: number }[] = [];
   const proseLines: { text: string; line: number }[] = [];
-  let fence: string | null = null;
+  let fence: Fence | null = null;
   const lines = markdown.split('\n');
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index];
     if (raw === undefined) continue;
     const lineNumber = index + 1;
-    const marker = fenceMarker(raw);
-    if (marker !== null) {
-      fence = fence === marker ? null : fence ?? marker;
+    const step = stepFence(raw, fence);
+    if (step.isFenceLine) {
+      fence = step.fence;
       continue;
     }
     if (fence !== null) continue;
@@ -595,13 +607,13 @@ export function writeStatusDoc(rootDir: string, facts: StatusFacts, dateISO?: st
   const sha = facts.commit ?? oldSha ?? '0000000';
   if (headerIndex !== -1) lines[headerIndex] = `# Implementation status at main ${sha} (refreshed ${date})`;
 
-  let fence: string | null = null;
+  let fence: Fence | null = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (line === undefined) continue;
-    const marker = fenceMarker(line);
-    if (marker !== null) {
-      fence = fence === marker ? null : fence ?? marker;
+    const step = stepFence(line, fence);
+    if (step.isFenceLine) {
+      fence = step.fence;
       continue;
     }
     if (fence !== null) continue;

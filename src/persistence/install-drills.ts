@@ -125,6 +125,15 @@ export function makeDrillCanaries(): string[] {
 }
 
 /** Reports which surface carried which canary, by index only — the value never leaves this scan. */
+/** Replaces every canary value in `text` with a fixed placeholder naming its index. */
+export function redactCanaries(text: string, canaries: readonly string[]): string {
+  let redacted = text;
+  canaries.forEach((canary, index) => {
+    if (canary.length > 0) redacted = redacted.split(canary).join(`[canary#${index} redacted]`);
+  });
+  return redacted;
+}
+
 export function scanForCanaries(surfaces: Record<string, string>, canaries: readonly string[]): CanaryHit[] {
   const hits: CanaryHit[] = [];
   for (const [surface, text] of Object.entries(surfaces)) {
@@ -326,6 +335,12 @@ class DrillRun {
     };
     const hits = scanForCanaries({ ...this.surfaces, report: formatDrillReport(draft) }, this.canaries);
     draft.canaryHits = hits;
+    // Detection ran on the original text; the returned report never carries a canary value.
+    // The failed step and each hit's surface and index stay, so the report still says where.
+    if (hits.length > 0) {
+      this.steps.splice(0, this.steps.length, ...this.steps.map((step) =>
+        step.detail === undefined ? step : { ...step, detail: redactCanaries(step.detail, this.canaries) }));
+    }
     this.step(
       'canary-secret absence in drill outputs',
       hits.length === 0,

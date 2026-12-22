@@ -63,16 +63,24 @@ drill and names the surface and canary index, never the secret value.
 
 ## Operator rollback procedure (real upgrades)
 
-1. Before upgrading, take a snapshot: `bun run cli backup --out <folder>`
-   and keep the folder outside the data directory.
-2. Upgrade and start the app. If a migration fails, the runner stops
+1. Stop the service and every other writer to the data directory (CLI
+   jobs, MCP server, schedulers), then take a snapshot:
+   `bun run cli backup --out <folder>` and keep the folder outside the data
+   directory. Keep writers stopped until the upgrade starts, so no message
+   committed after the snapshot is lost on restore.
+2. Keep the previous application artifact (or checkout) beside the new
+   one. Upgrade and start the app. If a migration fails, the runner stops
    startup and rolls that step back; do not retry with a hand-edited
    database.
-3. Move the failed data directory aside (keep it for diagnosis), then
-   `bun run cli restore <folder>` into an empty data directory.
-4. Run `bun run cli doctor --preflight --strict` and
+3. Reinstall the previous application version before touching the data.
+   Restoring old data under the new application would run the same failing
+   migration again on the next start.
+4. Move the failed data directory aside (keep it for diagnosis), then, from
+   the previous application version, `bun run cli restore <folder>` into an
+   empty data directory.
+5. Run `bun run cli doctor --preflight --strict` and
    `bun run cli db status`; serve only when both are clean.
-5. If the backup had no session (`--no-session`), pair again with
+6. If the backup had no session (`--no-session`), pair again with
    `bun run cli pair`.
 
 ## Manual clean-host checklist

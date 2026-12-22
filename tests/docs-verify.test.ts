@@ -98,6 +98,24 @@ describe('docs-verify link extraction (#227)', () => {
     const links = extractMarkdownLinks(md);
     expect(links).toEqual([{ target: 'ok.md', line: 1 }]);
   });
+
+  it('keeps a four-backtick block open across an inner three-backtick line', () => {
+    const md = [
+      '````md',
+      '```',
+      '[inside](missing.md)',
+      '```',
+      '````',
+      'After: [ok](ok.md).',
+      '~~~',
+      '``` not a closer for tildes',
+      '[still-inside](missing.md)',
+      '~~~ trailing text is not a closer either',
+      '~~~',
+    ].join('\n');
+    expect(extractMarkdownLinks(md)).toEqual([{ target: 'ok.md', line: 6 }]);
+    expect(collectAnchors('````\n```\n# Not a heading\n````\n# Real').has('not-a-heading')).toBe(false);
+  });
 });
 
 describe('docs-verify link and anchor integrity (#227)', () => {

@@ -110,5 +110,7 @@ sequenceDiagram
 | Sender in `team_roster` | Routed to `CeoCommandHandler` | Zero customer pipeline mutation | [`ceo-command-handler.ts:130`](../../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L229) |
 | Prompt injection detected | Log security alert & suppress reply | Silent drop / owner alert | [`moderator-agent.ts:530`](../../../src/ai/moderator-agent.ts#L530) |
 | Commercial claim unverified | Force downgrade to review draft | No ungrounded pricing sent | [`commercial-claims.ts:256`](../../../src/domain/commercial-claims.ts#L256) |
-| Intent unmapped / confidence < 0.55 | Downgrade to review draft | Human moderator must approve | [`moderator-agent.ts:1572`](../../../src/ai/moderator-agent.ts#L1572) |
-| Autopilot mode active & confident | Atomic `createTextBatch` $\rightarrow$ dispatch | Split bubbles sent to customer | [`send-intent-service.ts:246`](../../../src/domain/send-intent-service.ts#L410) |
+| Confidence below the effective threshold, `max(policy.minConfidence, persona.minConfidence)` (0.8 with the defaults: policy 0.75, persona 0.8) | Held for review (`low_confidence`) | Human moderator must approve | [`permission-engine.ts:81`](../../../src/domain/permission-engine.ts#L81) |
+| Intent matches no rule | Policy default as a ceiling (`no_matching_rule`); a handoff becomes an owner draft (#317) | Held unless the default allows a send | [`permission-engine.ts:94`](../../../src/domain/permission-engine.ts#L94) |
+| Confidence < 0.55, or the moderator chose `human` | Records a knowledge gap only; it does not downgrade the decision by itself | Owner sees the gap in the intelligence view | [`moderator-agent.ts:1595`](../../../src/ai/moderator-agent.ts#L1595) |
+| Autopilot mode active & confidence at or above the effective threshold | Atomic `createTextBatch` $\rightarrow$ dispatch | Split bubbles sent to customer | [`send-intent-service.ts:246`](../../../src/domain/send-intent-service.ts#L410) |

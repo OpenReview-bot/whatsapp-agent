@@ -106,8 +106,15 @@ resolving the optional peer; with it, the dead code path stays dead).
 ## Route B: Bun bundle + vendored Bun runtime
 
 `bun build --target bun` produces one JS file per entry: cli 9.5M, server
-11M (6.6M minified; gzip 1.72M / 1.35M), mcp 9.5M. Ship `wasm/` (2.5M) and
-`ui/dist` (4.8M) beside the bundle and run with a vendored or host Bun.
+11M (6.6M minified; gzip 1.72M / 1.35M), mcp 9.5M. Ship `wasm/` (2.5M),
+`ui/dist` (4.8M) and the document worker
+`workers/media-python/document_worker.py` beside the bundle and run with a
+vendored or host Bun. The worker path is resolved relative to the module
+file (`src/agent/media-service.ts`, `../../workers/media-python/`), so in a
+bundle it must sit at that same relative location from the bundle file, or
+owner document ingestion fails (HTTP 422) instead of extracting text; a
+bundle-relative or configurable worker path is part of the clean-host
+changes below.
 
 **Proven working today with zero code changes** (wasm beside the bundle):
 
@@ -126,8 +133,8 @@ resolving the optional peer; with it, the dead code path stays dead).
 patch missing" because its check reads on-disk `node_modules` state even
 though the bundle inlines the patched code. Remedies are small and local:
 resolve `ui/dist` and the data directory relative to the bundle/executable
-(or an env override), and make the doctor patch check verify inlined patch
-markers when running bundled.
+(or an env override), resolve the document worker the same way, and make
+the doctor patch check verify inlined patch markers when running bundled.
 
 ## Route C: Node SEA
 
@@ -173,9 +180,10 @@ python3, git, df) for their features, and every route must apply
 
 ## Decision space for the maintainer
 
-Route B is shippable now: three small, local code changes (bundle-relative
-asset/data resolution, bundle-aware doctor patch check) turn the proven
-bundle into a clean-host artifact. Route A becomes the true single-file
+Route B is shippable now: four small, local code changes (bundle-relative
+asset/data resolution, a bundle-relative or configurable document-worker
+path, bundle-aware doctor patch check) turn the proven bundle into a
+clean-host artifact. Route A becomes the true single-file
 option after one `baileys-core` resolver patch in the existing
 `patch-baileys.mjs` pattern, at ~10× the artifact size. Routes C and D only
 open if a Node runtime port is ever wanted for its own sake. This spike
