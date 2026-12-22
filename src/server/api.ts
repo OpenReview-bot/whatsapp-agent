@@ -755,7 +755,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     ? c => isVerifiedDashboardOwner.browserSessionEpoch(c) !== undefined
     : isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorRuntimeControls ? { ...sharedCoordinatorScope, ...deps.teamCoordinatorRuntimeControls } : undefined,
-    deps.teamCoordinatorProductionHost ? getEffectiveRequestOrigin : undefined);
+    getEffectiveRequestOrigin);
   registerTeamCoordinatorGrantRoutes(app,isVerifiedDashboardOwner,()=>{
     if(!sharedCoordinatorScope)return undefined;
     const configured=deps.teamCoordinatorGrants;

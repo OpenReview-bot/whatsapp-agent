@@ -10,7 +10,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import type { Context, Hono } from 'hono';
-import { readRequestBodyTextWithCap } from '../agent/media-bounds';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { isTeamCoordinatorId } from '../agent/team-coordinator/contracts';
 import type { TeamMode } from '../agent/team-coordinator/policy-store';
 import { TeamRuntimeControlsStore, type TeamRisk, type TeamRuntimeControls } from '../agent/team-coordinator/runtime-facts';
@@ -77,24 +77,29 @@ function view(projectId: string, stored: TeamRuntimeControls | undefined, optIns
   };
 }
 
-/** The member's newest enrollment row, when it is active; the opt-in is keyed by its contact. */
-function activeEnrollmentContact(db: Database, workspaceId: string, projectId: string, memberId: string): string | undefined {
+/** The member's newest enrollment row; the opt-in is keyed by its contact. */
+function newestEnrollment(db: Database, workspaceId: string, projectId: string, memberId: string):
+  { contactId: string; active: boolean } | undefined {
   if (!db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tc_enrollments'").get()) return undefined;
   const row = db.query<{ contact_id: string; active: number }, [string, string, string]>(`
     SELECT contact_id, active FROM tc_enrollments
     WHERE workspace_id = ? AND project_id = ? AND member_id = ?
     ORDER BY revision DESC LIMIT 1
   `).get(workspaceId, projectId, memberId);
-  return row?.active === 1 ? row.contact_id : undefined;
+  return row ? { contactId: row.contact_id, active: row.active === 1 } : undefined;
 }
 
-/** Members whose current active enrollment has an owner-recorded opt-in. */
+/**
+ * Members whose current active enrollment has an owner opt-in recorded after that enrollment was
+ * verified. An opt-in from before a revocation never carries over to a later re-enrollment.
+ */
 function optedInMembers(db: Database, workspaceId: string, projectId: string): string[] {
   if (!db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tc_enrollments'").get()) return [];
   return db.query<{ member_id: string }, [string, string]>(`
     SELECT e.member_id FROM tc_enrollments e
     JOIN tc_recipient_opt_ins o
       ON o.workspace_id = e.workspace_id AND o.project_id = e.project_id AND o.contact_id = e.contact_id
+      AND o.recorded_at >= json_extract(e.record_json, '$.verifiedAt')
     WHERE e.workspace_id = ? AND e.project_id = ? AND e.active = 1
       AND e.revision = (SELECT MAX(revision) FROM tc_enrollments x
         WHERE x.workspace_id = e.workspace_id AND x.project_id = e.project_id AND x.member_id = e.member_id)
@@ -102,9 +107,15 @@ function optedInMembers(db: Database, workspaceId: string, projectId: string): s
   `).all(workspaceId, projectId).map(row => row.member_id);
 }
 
+const TOO_LARGE = Symbol('too-large');
+
 async function readBody(c: Context): Promise<unknown> {
   if (!/^application\/json(?:\s*;|\s*$)/i.test(c.req.header('content-type') ?? '')) return undefined;
-  try { return JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 1024)) as unknown; } catch { return undefined; }
+  try {
+    return JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 1024)) as unknown;
+  } catch (error) {
+    return error instanceof MediaTooLargeError ? TOO_LARGE : undefined;
+  }
 }
 
 export function registerTeamCoordinatorRuntimeControlsRoutes(
@@ -144,11 +155,12 @@ export function registerTeamCoordinatorRuntimeControlsRoutes(
 
   app.get(BASE, (c) => {
     const denied = guard(c);
-    const store = controls();
-    if (denied || !store || !db || !owner) return denied ?? c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
+    if (denied || !db || !owner) return denied ?? c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
     const projectId = c.req.param('projectId');
     if (!isTeamCoordinatorId(projectId) || new URL(c.req.url).search) return c.json({ error: 'INVALID_REQUEST' }, 400);
     try {
+      const store = controls();
+      if (!store) return c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
       const result = sqliteTransaction(db, 'deferred', () => allowed(db, projectId, false)
         ? view(projectId, store.read(owner.workspaceId, projectId), optedInMembers(db, owner.workspaceId, projectId))
         : undefined);
@@ -160,15 +172,18 @@ export function registerTeamCoordinatorRuntimeControlsRoutes(
 
   app.patch(BASE, async (c) => {
     const denied = guard(c);
-    const store = controls();
-    if (denied || !store || !db || !owner) return denied ?? c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
+    if (denied || !db || !owner) return denied ?? c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
     const forbidden = crossOrigin(c);
     if (forbidden) return forbidden;
     const projectId = c.req.param('projectId');
-    const patch = parseControlsPatch(await readBody(c));
+    const body = await readBody(c);
     if (!auth(c)) return c.json({ error: 'OWNER_AUTH_REQUIRED' }, 401);
+    if (body === TOO_LARGE) return c.json({ error: 'REQUEST_TOO_LARGE' }, 413);
+    const patch = parseControlsPatch(body);
     if (!isTeamCoordinatorId(projectId) || !patch) return c.json({ error: 'INVALID_REQUEST' }, 400);
     try {
+      const store = controls();
+      if (!store) return c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
       const result = sqliteTransaction(db, 'immediate', () => {
         if (!allowed(db, projectId, true)) return undefined;
         const stored = store.set({ ...patch, workspaceId: owner.workspaceId, projectId, updatedBy: owner.actorId, now: now() });
@@ -182,24 +197,30 @@ export function registerTeamCoordinatorRuntimeControlsRoutes(
 
   const optIn = (grant: boolean) => async (c: Context) => {
     const denied = guard(c);
-    const store = controls();
-    if (denied || !store || !db || !owner) return denied ?? c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
+    if (denied || !db || !owner) return denied ?? c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
     const forbidden = crossOrigin(c);
     if (forbidden) return forbidden;
     const projectId = c.req.param('projectId'), memberId = c.req.param('memberId');
-    if (grant) {
-      const body = await readBody(c);
-      if (!isRecord(body) || Object.keys(body).length !== 0) return c.json({ error: 'INVALID_REQUEST' }, 400);
-    }
+    const body = grant ? await readBody(c) : {};
     if (!auth(c)) return c.json({ error: 'OWNER_AUTH_REQUIRED' }, 401);
+    if (body === TOO_LARGE) return c.json({ error: 'REQUEST_TOO_LARGE' }, 413);
+    if (!isRecord(body) || Object.keys(body).length !== 0) return c.json({ error: 'INVALID_REQUEST' }, 400);
     if (!isTeamCoordinatorId(projectId) || !isTeamCoordinatorId(memberId)) return c.json({ error: 'INVALID_REQUEST' }, 400);
     try {
+      const store = controls();
+      if (!store) return c.json({ error: 'RUNTIME_CONTROLS_UNAVAILABLE' }, 503);
       const status = sqliteTransaction(db, 'immediate', () => {
         if (!allowed(db, projectId, true)) return 'project' as const;
-        const contactId = activeEnrollmentContact(db, owner.workspaceId, projectId, memberId);
-        if (!contactId) return 'member' as const;
-        if (grant) store.recordOptIn({ workspaceId: owner.workspaceId, projectId, contactId, recordedBy: owner.actorId, now: now() });
-        else store.revokeOptIn(owner.workspaceId, projectId, contactId);
+        const enrollment = newestEnrollment(db, owner.workspaceId, projectId, memberId);
+        // Granting needs an active enrollment; revoking clears the row even after the
+        // enrollment itself was revoked, so no stale opt-in is left behind.
+        if (!enrollment || (grant && !enrollment.active)) return 'member' as const;
+        if (grant) {
+          store.recordOptIn({ workspaceId: owner.workspaceId, projectId, contactId: enrollment.contactId,
+            recordedBy: owner.actorId, now: now() });
+        } else {
+          store.revokeOptIn(owner.workspaceId, projectId, enrollment.contactId);
+        }
         return 'ok' as const;
       });
       if (status === 'project') return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);

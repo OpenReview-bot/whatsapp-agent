@@ -25,12 +25,13 @@ function fixture() {
   directory.verifyAliasRelationship({ brandId: 'synthetic', primaryJid: jid, relatedJid: '90123@lid',
     source: 'owner_verified', evidenceRef: id() });
   const owner = { workspaceId: id(), actorId: id() };
-  const projectId = id(), otherProject = id(), memberId = id();
+  const projectId = id(), otherProject = id(), readOnlyProject = id(), memberId = id();
   const authority = { workspaceId: owner.workspaceId, ownerId: owner.actorId, coordinatorId: id(),
     brandId: 'synthetic', transportAccountId: id() };
   const repo = new TeamCoordinatorRepository(db);
   repo.createProject(owner.workspaceId, projectId);
   repo.createProject(owner.workspaceId, otherProject);
+  repo.createProject(owner.workspaceId, readOnlyProject);
   const policy = new TeamPolicyStore(db, authority, directory);
   const principal = { ...owner, role: 'owner' as const };
   policy.recordEnrollment(principal, { workspaceId: owner.workspaceId, projectId, memberId, jid, intent: 'grant',
@@ -46,7 +47,7 @@ function fixture() {
     method, headers: { 'x-owner': 'yes', 'Content-Type': 'application/json', ...headers },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  return { db, directory, owner, authority, projectId, otherProject, memberId, policy, principal, path, request, app };
+  return { db, directory, owner, authority, projectId, otherProject, readOnlyProject, memberId, policy, principal, path, request, app };
 }
 
 describe('team runtime controls routes (#260 slice 3)', () => {
@@ -80,8 +81,10 @@ describe('team runtime controls routes (#260 slice 3)', () => {
     }
     // A project the owner can read but not manage refuses writes.
     expect((await f.request(f.path(id()), 'PATCH', { paused: true })).status).toBe(404);
-    const readOnly = fixture();
-    expect((await readOnly.request(readOnly.path(readOnly.otherProject), 'PATCH', { paused: true })).status).toBe(404);
+    expect((await f.request(f.path(f.readOnlyProject))).status).toBe(200);
+    expect((await f.request(f.path(f.readOnlyProject), 'PATCH', { paused: true })).status).toBe(404);
+    expect((await f.request(f.path(f.otherProject), 'PATCH', { paused: true })).status).toBe(404);
+    expect((await f.request(f.path(), 'PATCH', { paused: true, note: 'x'.repeat(2000) })).status).toBe(413);
     expect((await f.request(f.path(), 'PATCH', { paused: false }, { origin: 'https://evil.example' })).status).toBe(403);
     expect((await f.request(f.path(), 'PATCH', { paused: false }, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
     expect((await f.app.request(f.path(), { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -117,6 +120,26 @@ describe('team runtime controls routes (#260 slice 3)', () => {
       jid, intent: 'revoke', consentSource: id(), expectedRevision: 1 }, now + 1);
     expect(await (await f.request(f.path())).json()).toMatchObject({ optedInMemberIds: [] });
     expect((await f.request(f.path(f.projectId, `/opt-ins/${f.memberId}`), 'PUT', {})).status).toBe(404);
+    // Revoking still clears the stale row, and a re-enrollment starts without an opt-in.
+    expect((await f.request(f.path(f.projectId, `/opt-ins/${f.memberId}`), 'DELETE')).status).toBe(200);
+    expect(f.db.query('SELECT COUNT(*) AS n FROM tc_recipient_opt_ins').get()).toEqual({ n: 0 });
+  });
+
+  test('an opt-in recorded before a revocation does not count for a re-enrollment', async () => {
+    const f = fixture();
+    expect((await f.request(f.path(f.projectId, `/opt-ins/${f.memberId}`), 'PUT', {})).status).toBe(200);
+    f.policy.recordEnrollment(f.principal, { workspaceId: f.owner.workspaceId, projectId: f.projectId, memberId: f.memberId,
+      jid, intent: 'revoke', consentSource: id(), expectedRevision: 1 }, now + 1);
+    f.policy.recordEnrollment(f.principal, { workspaceId: f.owner.workspaceId, projectId: f.projectId, memberId: f.memberId,
+      jid, intent: 'grant', consentSource: id(), expectedRevision: 2 }, now + 2);
+    expect(await (await f.request(f.path())).json()).toMatchObject({ optedInMemberIds: [] });
+    f.db.run('CREATE TABLE send_intents (source_kind TEXT, state TEXT, payload_json TEXT)');
+    const facts = createTeamRuntimeFactsPort({ authority: f.authority, directory: f.directory, database: f.db,
+      transport: 'meta-cloud', chatMode: () => 'autopilot', lastInboundAt: () => now - 100 });
+    const team = { workspaceId: f.owner.workspaceId, projectId: f.projectId, objectiveId: id(), taskId: id(), taskRevision: 1,
+      memberId: f.memberId, enrollmentRevision: 3, consentGeneration: 2, grantId: id(), grantRevision: 1, approvalId: id(),
+      approvalRevision: 1, transportAccountId: f.authority.transportAccountId, action: 'ask' as const };
+    expect(facts.readRuntimeFacts(team, f.db, now + 3)?.delivery.recipientOptIn).toBe(false);
   });
 
   test('routes report unavailable when the host has no coordinator scope', async () => {
