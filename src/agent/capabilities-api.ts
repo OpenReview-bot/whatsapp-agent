@@ -19,7 +19,7 @@ import { pageQuery } from '../server/page-query';
 import {QualityLoop} from './quality-loop';
 import {DocumentExtractionService} from './media-service';
 import {clockTruth} from '../ai/temporal-guard';
-import {CAPABILITY_CONTRACT_VERSION, describeCapabilities, negotiateCapabilityContract} from './capability-contract';
+import {CAPABILITY_CONTRACT_VERSION, describeCapabilities, negotiateCapabilityContract, resolveCapability} from './capability-contract';
 import {
   SalesAgent,
   SalesCatalogStore,
@@ -192,7 +192,16 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.get('/api/agent/capabilities',(c)=>{
   const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
   if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
-  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : key==='voiceTranscription' ? capabilities.transcription?.available === true : key==='voiceSynthesis' ? capabilities.tts.available : key==='draftGeneration' ? capabilities.draft.available : capabilities[key] !== undefined)});
+  const described=describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : key==='voiceTranscription' ? capabilities.transcription?.available === true : key==='voiceSynthesis' ? capabilities.tts.available : key==='draftGeneration' ? capabilities.draft.available : capabilities[key] !== undefined);
+  // #204: `?capability=` accepts an id or an alias and answers the canonical entry.
+  const requested=c.req.query('capability');
+  if(requested!==undefined){
+   const declaration=resolveCapability(requested);
+   const entry=declaration?described.find((item)=>item.id===declaration.id):undefined;
+   if(!entry)return c.json({error:'UNKNOWN_CAPABILITY',contractVersion:negotiation.version},404);
+   return c.json({contractVersion:negotiation.version,capabilities:[entry],...(declaration&&declaration.id!==requested.trim().toLowerCase()?{resolvedFrom:requested.trim().toLowerCase()}:{})});
+  }
+  return c.json({contractVersion:negotiation.version,capabilities:described});
  });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.

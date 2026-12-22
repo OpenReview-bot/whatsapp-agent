@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { captureMcpContractInventory, serializeMcpContractInventory } from '../scripts/mcp-contract-inventory';
+import { applyInventoryObservations, type InventoryDocInput } from '../scripts/mcp-inventory-doc';
 
 describe('G08 MCP contract inventory', () => {
   it('reconciles every advertised tool against its source definition and the recorded contract', async () => {
@@ -29,5 +30,11 @@ describe('G08 MCP contract inventory', () => {
     expect(inventory.gaps.advertisedWithoutReferencedOptionalService.length).toBeGreaterThan(0);
     const expected = readFileSync(new URL('../docs/architecture/mcp-contract-inventory.json', import.meta.url), 'utf8');
     expect(serializeMcpContractInventory(inventory)).toBe(expected);
+  });
+
+  it('#204: the inventory narrative is rendered from the JSON artifact, so its counts cannot drift', () => {
+    const artifact: InventoryDocInput = JSON.parse(readFileSync(new URL('../docs/architecture/mcp-contract-inventory.json', import.meta.url), 'utf8'));
+    const doc = readFileSync(new URL('../docs/architecture/mcp-contract-inventory.md', import.meta.url), 'utf8');
+    expect(applyInventoryObservations(doc, artifact)).toBe(doc);
   });
 });
