@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { authorizeExecution, mcpPrincipal, type Principal } from '../src/security/execution-authorization';
+import { authorizeExecution, dashboardPrincipal, mcpPrincipal, type Principal } from '../src/security/execution-authorization';
 
 // #205 D1 = A: typed principals and one shared execution gate.
 
@@ -43,5 +43,26 @@ describe('#205 shared execution gate', () => {
     const allowedTools = new Set(['whatsapp_list_chats']);
     expect(mcpPrincipal({ readOnly: true, allowedTools })).toEqual({ kind: 'scoped_reader', allowedTools, write: false });
     expect(mcpPrincipal({ allowedTools })).toEqual({ kind: 'scoped_reader', allowedTools, write: true });
+  });
+});
+
+describe('#205 slice 2: the dashboard REST surface', () => {
+  const rest = { surface: 'rest', method: 'GET', path: '/api/status' } as const;
+
+  test('allows the verified owner and gives no principal to an unauthenticated caller', () => {
+    expect(dashboardPrincipal(false)).toBeUndefined();
+    const owner = dashboardPrincipal(true);
+    if (!owner) throw new Error('Expected an owner principal');
+    expect(authorizeExecution(owner, rest)).toEqual({ allowed: true });
+  });
+
+  test('keeps MCP principals and API keys off the dashboard surface', () => {
+    for (const principal of [
+      { kind: 'mcp_read_only' },
+      { kind: 'scoped_reader', allowedTools: new Set(['whatsapp_status']), write: true },
+      { kind: 'api_key', keyId: 'k1', scopes: ['contacts:read'] },
+    ] as const) {
+      expect(authorizeExecution(principal, rest)).toMatchObject({ allowed: false, code: 'surface_not_permitted' });
+    }
   });
 });
