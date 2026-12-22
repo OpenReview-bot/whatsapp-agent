@@ -27,7 +27,6 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'vendor-react', test: /\/node_modules\/(react|react-dom|scheduler)\// },
-            { name: 'vendor-astryx', test: /\/node_modules\/(@astryxdesign|@stylexjs)\// },
             { name: 'public-funnel', test: /\/ui\/src\/marketing\// },
             { name: 'vendor-radix', test: /\/node_modules\/(@radix-ui|@floating-ui)\// },
           ],
