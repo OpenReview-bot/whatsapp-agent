@@ -1,10 +1,11 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
+import { resolveMcpChannel } from '../runtime-mode';
 
 /** The standalone runtime's share of its data directory, held until the process exits. */
 let dataDirectoryUse: { release(): void } | undefined;
 
-async function createStandaloneRuntime() {
+async function createStandaloneRuntime(channel: 'managed' | 'none') {
   // Reject an unavailable datastore before loading provider/transport modules:
   // the cutover guard must fail fast and write nothing.
   const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
@@ -30,9 +31,8 @@ async function createStandaloneRuntime() {
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   llmProvider.setUnifiedModel(() => moderatorAgent.getPersona().model);
 
-  // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.
-  // The default starts a managed socket from the saved session: do not run it while
-  // the main app holds the same session (DATA_DIR/session), WhatsApp allows one live socket per session.
+  // `none` runs read-only tools without opening a WhatsApp socket. `managed` starts a socket from
+  // the saved session and is legacy mode only (#202): the running agent owns the session otherwise.
   // #579: the standalone MCP runner serves lazy media retrieval through the
   // same socket it manages; the fetcher resolves the client once created.
   let socketClient: InstanceType<typeof WhatsAppSocketClient> | undefined;
@@ -52,7 +52,7 @@ async function createStandaloneRuntime() {
     memoryStore,
     moderatorAgent,
     mediaRetrieval,
-    channelMode: process.env.MCP_WHATSAPP_CHANNEL === 'none' ? 'none' : 'managed',
+    channelMode: channel,
     createClient: (onStateChange) => {
       socketClient = new WhatsAppSocketClient({
       sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir, dataDir),
@@ -82,14 +82,13 @@ async function createStandaloneRuntime() {
 }
 
 async function main() {
-  const mode = process.env.MCP_WHATSAPP_CHANNEL;
-  if (mode !== undefined && mode !== 'none' && mode !== 'managed' && mode !== 'attach') {
-    throw new Error('Unsupported MCP_WHATSAPP_CHANNEL');
-  }
-  const runtime = mode === 'attach'
+  // #202: owner mode never starts a fallback socket; legacy mode is the explicit opt-in.
+  const { channel, note } = resolveMcpChannel(process.env);
+  if (note) console.error(`[MCP channel] ${note}`);
+  const runtime = channel === 'attach'
     ? await import('./runtime-attach-client').then(({ createAttachedMcpRuntime, readRuntimeAttachClientConfig }) =>
         createAttachedMcpRuntime(readRuntimeAttachClientConfig(process.env)))
-    : await createStandaloneRuntime();
+    : await createStandaloneRuntime(channel);
   const transport = new StdioServerTransport();
   await runtime.server.connect(transport);
   // A host that closes stdio without a signal must not leave the WhatsApp socket running.

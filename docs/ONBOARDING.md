@@ -91,7 +91,7 @@ This runs the moderator decision on a test message and prints the action, intent
 
 ## 7. Connect an AI assistant (optional)
 
-`bun run mcp` starts the stdio MCP server. Register it as shown in the [README](../README.md#mcp-server-integration). Treat its send tools as live send tools once WhatsApp is linked.
+`bun run mcp` starts the stdio MCP server. Register it as shown in the [README](../README.md#mcp-server-integration). While the agent runs it owns the WhatsApp session, so the stdio server is read-only unless you attach it to the agent (`MCP_WHATSAPP_CHANNEL=attach`); `WA_RUNTIME_MODE=legacy` lets it own the session on its own. Treat its send tools as live send tools once it can send.
 
 ## 8. Day-two checks
 
