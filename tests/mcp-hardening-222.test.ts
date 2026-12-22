@@ -181,10 +181,10 @@ describe('#222 MCP tool output cap', () => {
     expect(res.outputBytes).toBeGreaterThan(200_000);
     expect(Buffer.byteLength(JSON.stringify(res.content))).toBeLessThanOrEqual(65_536);
     expect(JSON.stringify(res.content)).toContain('truncated');
-    // rawResult must not smuggle the uncapped payload past the cap.
+    // rawResult must not smuggle the uncapped payload past the cap, nor repeat the content.
     const raw: unknown = res.rawResult;
-    const rawContent = raw !== null && typeof raw === 'object' && 'content' in raw ? raw.content : undefined;
-    expect(rawContent).toBe(res.content);
+    expect(raw !== null && typeof raw === 'object' && 'content' in raw).toBe(false);
+    expect(Buffer.byteLength(JSON.stringify({ content: res.content, rawResult: res.rawResult }))).toBeLessThanOrEqual(65_536 + 64);
     await manager.shutdown();
   });
 
@@ -201,6 +201,14 @@ describe('#222 MCP tool output cap', () => {
     expect(serialized).not.toContain(data.slice(0, 64));
     expect(serialized).toContain('small intro');
     expect(serialized).toContain('truncated');
+    await manager.shutdown();
+  });
+
+  test('a 40 KB result is returned once, not twice, so the response stays under the default cap', async () => {
+    const manager = await managerReturning([{ type: 'text', text: 'w'.repeat(40_000) }]);
+    const res = await manager.callTool('srv__big_read', {});
+    expect(res.truncated).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify({ content: res.content, rawResult: res.rawResult }))).toBeLessThanOrEqual(65_536);
     await manager.shutdown();
   });
 
@@ -385,8 +393,10 @@ describe('#222 MCP output cap covers the whole result', () => {
     });
     const result = await manager.callTool('srv__big_read', {});
     expect(result.truncated).toBe(true);
-    expect(JSON.stringify(result.rawResult).length).toBeLessThanOrEqual(4_096);
-    expect(JSON.stringify(result.rawResult)).toContain('small');
+    const returned = JSON.stringify({ content: result.content, rawResult: result.rawResult });
+    expect(returned.length).toBeLessThanOrEqual(4_096 + 64);
+    expect(JSON.stringify(result.content)).toContain('small');
+    expect(returned).not.toContain('x'.repeat(1_000));
   });
 
   test('a cap below the marker floor is raised to the floor so the bound still holds', async () => {

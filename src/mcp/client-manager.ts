@@ -486,6 +486,14 @@ function capToolContent(content: unknown, maxBytes: number): CappedContent {
   return { content: capped, truncated: true, outputBytes };
 }
 
+/** The capped result minus `content`, which the call result already carries at the top level. */
+function withoutContent(rawResult: unknown): unknown {
+  if (!isRecord(rawResult)) return rawResult;
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawResult)) if (key !== 'content') rest[key] = value;
+  return rest;
+}
+
 /** Result keys the agent reads; everything else (`_meta`, extension fields) is optional. */
 const RESULT_CORE_KEYS = new Set(['content', 'structuredContent', 'isError']);
 
@@ -845,7 +853,9 @@ export class McpClientManager {
         ok: !isError,
         isError,
         content: capped.content,
-        rawResult: capped.rawResult,
+        // `content` is returned once, at the top level: repeating it inside rawResult would serialize
+        // it twice and push the response the MCP host receives past the cap.
+        rawResult: withoutContent(capped.rawResult),
         ...(capped.truncated ? { truncated: true, outputBytes: capped.outputBytes, outputCapBytes: this.toolOutputMaxBytes } : {}),
         error: isError ? `Tool '${namespacedName}' returned an error response` : undefined,
         durationMs: Math.round(performance.now() - start)
