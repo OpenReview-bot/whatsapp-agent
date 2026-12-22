@@ -15,7 +15,7 @@ import { sharedAudioPrep, type AudioPrepService, type PreparedVoiceNote } from '
 import { isRecord } from '../domain/sqlite-values';
 import { isOggOpusBytes } from './ogg-opus';
 
-export type MediaKind = 'voice' | 'audio' | 'image' | 'document';
+export type MediaKind = 'voice' | 'audio' | 'image' | 'document' | 'video';
 
 export interface MediaDescriptor {
   ref: string;
@@ -52,6 +52,10 @@ export const MEDIA_KIND_CAPS: Record<MediaKind, number> = {
   audio: 16 * 1024 * 1024,
   voice: 16 * 1024 * 1024,
   document: 100 * 1024 * 1024,
+  // #504 final: WhatsApp video sends cap at 16 MiB on both transports
+  // (Meta media upload and Baileys rich media), so admission refuses
+  // larger video instead of failing at the transport.
+  video: 16 * 1024 * 1024,
 };
 const ABSOLUTE_CAP = MEDIA_KIND_CAPS.document;
 
@@ -75,7 +79,7 @@ export function isValidMediaDescriptor(value: unknown): value is MediaDescriptor
   if (!isRecord(value)) return false;
   const record = value;
   return isValidMediaRef(record.ref) &&
-    (record.kind === 'voice' || record.kind === 'audio' || record.kind === 'image' || record.kind === 'document') &&
+    (record.kind === 'voice' || record.kind === 'audio' || record.kind === 'image' || record.kind === 'document' || record.kind === 'video') &&
     typeof record.mimetype === 'string' && record.mimetype.length <= 128 &&
     /^[a-z]+\/[a-z0-9][a-z0-9.+-]*$/i.test(record.mimetype) &&
     typeof record.fileName === 'string' && record.fileName.length >= 1 && record.fileName.length <= 240 &&
@@ -215,7 +219,19 @@ export function sniffMedia(bytes: Uint8Array, fileName: string): SniffedMedia | 
     if (brand.startsWith('M4A') || brand.startsWith('M4B') || (ext === '.m4a' && brand.startsWith('mp4'))) {
       return { kind: 'audio', mimetype: 'audio/mp4' };
     }
+    // #504 final: ISO-BMFF video brands both transports accept. QuickTime
+    // keeps its own mimetype; 3GPP rides as video/3gpp on Meta.
+    if (brand.startsWith('qt')) return { kind: 'video', mimetype: 'video/quicktime' };
+    if (brand.startsWith('3gp') || brand.startsWith('3g2')) return { kind: 'video', mimetype: 'video/3gpp' };
+    if (['isom', 'iso2', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'dash'].some((b) => brand.startsWith(b))) {
+      return { kind: 'video', mimetype: 'video/mp4' };
+    }
     return undefined;
+  }
+  // EBML container: WebM video only (Matroska .mkv is not a WhatsApp
+  // video type, so the extension must agree).
+  if (bytes.byteLength >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3 && ext === '.webm') {
+    return { kind: 'video', mimetype: 'video/webm' };
   }
   const textType = TEXT_DOCUMENT_TYPES[ext];
   if (textType && isTextBytes(bytes)) return { kind: 'document', mimetype: textType };

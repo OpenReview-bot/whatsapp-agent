@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 28;
+const VERSION = 35;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -43,6 +43,14 @@ const WHATSAPP_VERIFICATION_SQL = readFileSync(new URL('./migrations/025_whatsap
 const STATUS_POSTS_SQL = readFileSync(new URL('./migrations/026_status_posts.sql', import.meta.url), 'utf8');
 const POLLS_SQL = readFileSync(new URL('./migrations/027_polls.sql', import.meta.url), 'utf8');
 const LABEL_LINKS_SQL = readFileSync(new URL('./migrations/028_label_links.sql', import.meta.url), 'utf8');
+const CHATWOOT_BRIDGE_SQL = readFileSync(new URL('./migrations/029_chatwoot_bridge.sql', import.meta.url), 'utf8');
+const CHATWOOT_DEPTH_SQL = readFileSync(new URL('./migrations/030_chatwoot_depth.sql', import.meta.url), 'utf8');
+const CHATWOOT_FINAL_SQL = readFileSync(new URL('./migrations/031_chatwoot_final.sql', import.meta.url), 'utf8');
+const AGENDA_SQL = readFileSync(new URL('./migrations/035_agenda.sql', import.meta.url), 'utf8');
+
+const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
+const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
+const LIVE_SHARE_SESSIONS_SQL = readFileSync(new URL('./migrations/034_live_share_sessions.sql', import.meta.url), 'utf8');
 
 const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
@@ -84,6 +92,13 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(STATUS_POSTS_SQL),
     ...getMigrationStatements(POLLS_SQL),
     ...getMigrationStatements(LABEL_LINKS_SQL),
+    ...getMigrationStatements(CHATWOOT_BRIDGE_SQL),
+    ...getMigrationStatements(CHATWOOT_DEPTH_SQL),
+    ...getMigrationStatements(CHATWOOT_FINAL_SQL),
+    ...getMigrationStatements(SHAREABLE_SOURCES_SQL),
+    ...getMigrationStatements(LIVE_LOCATION_SQL),
+    ...getMigrationStatements(LIVE_SHARE_SESSIONS_SQL),
+    ...getMigrationStatements(AGENDA_SQL),
   ];
 }
 
@@ -275,6 +290,46 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(28)) {
       for (const stmt of getMigrationStatements(LABEL_LINKS_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [28, Date.now()]);
+      applied = true;
+    }
+    // Version 29 adds the Chatwoot bridge tables (issue #504).
+    if (!versions.includes(29)) {
+      for (const stmt of getMigrationStatements(CHATWOOT_BRIDGE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [29, Date.now()]);
+      applied = true;
+    }
+    // Version 30 adds the Chatwoot depth tables/columns (issue #504).
+    if (!versions.includes(30)) {
+      for (const stmt of getMigrationStatements(CHATWOOT_DEPTH_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [30, Date.now()]);
+    }
+    // Version 31 adds the Chatwoot final columns (issue #504).
+    if (!versions.includes(31)) {
+      for (const stmt of getMigrationStatements(CHATWOOT_FINAL_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [31, Date.now()]);
+      applied = true;
+    }
+    // Version 32 adds shareable-source columns (issue #622).
+    if (!versions.includes(32)) {
+      for (const stmt of getMigrationStatements(SHAREABLE_SOURCES_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [32, Date.now()]);
+      applied = true;
+    }
+    // Version 33 adds live-location state (issue #504).
+    if (!versions.includes(33)) {
+      for (const stmt of getMigrationStatements(LIVE_LOCATION_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [33, Date.now()]);
+    }
+    // Version 34 adds owner live-share sessions (issue #504 remainder).
+    if (!versions.includes(34)) {
+      for (const stmt of getMigrationStatements(LIVE_SHARE_SESSIONS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [34, Date.now()]);
+      applied = true;
+    }
+    // Version 35 adds the appointment agenda tables (issue #461).
+    if (!versions.includes(35)) {
+      for (const stmt of getMigrationStatements(AGENDA_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [35, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

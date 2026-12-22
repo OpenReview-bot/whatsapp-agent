@@ -31,6 +31,32 @@ describe('doctor', () => {
     expect(out).not.toContain('Ready to start');
   });
 
+  it('reports calendar binding health: revoked fails, missing warns, ok passes (#461)', async () => {
+    const revoked = await runDoctor(base({
+      checkCalendarBindings: async () => [{
+        providerId: 'p1', kind: 'google', mode: 'oauth_refresh', state: 'revoked',
+        detail: 'Refresh grant revoked or expired; re-authorize the calendar binding',
+      }],
+    }));
+    expect(revoked.checks.find((c) => c.id === 'calendar-p1')?.level).toBe('fail');
+    expect(revoked.exitCode).toBe(1);
+    const missing = await runDoctor(base({
+      checkCalendarBindings: async () => [{
+        providerId: 'p1', kind: 'microsoft', mode: 'static', state: 'missing',
+        detail: 'Static token env var is empty or unset',
+      }],
+    }));
+    expect(missing.checks.find((c) => c.id === 'calendar-p1')?.level).toBe('warn');
+    const ok = await runDoctor(base({
+      checkCalendarBindings: async () => [{
+        providerId: 'p1', kind: 'google', mode: 'oauth_refresh', state: 'ok',
+        detail: 'Refresh exchange healthy',
+      }],
+    }));
+    expect(ok.checks.find((c) => c.id === 'calendar-p1')?.level).toBe('pass');
+    expect(ok.exitCode).toBe(0);
+  });
+
   it('accepts gcloud ADC when no key is set', async () => {
     const r = await runDoctor(base({ env: {}, gcloudAuthenticated: async () => true }));
     expect(r.exitCode).toBe(0);
@@ -48,6 +74,26 @@ describe('doctor', () => {
     expect(a.exitCode).toBe(1);
     const b = await runDoctor(base({ bunVersion: '1.2.9' }));
     expect(b.exitCode).toBe(1);
+  });
+
+  it('reports Chatwoot bridge health: disabled passes, dead deliveries warn (#504)', async () => {
+    const disabled = await runDoctor(base({
+      chatwootHealth: () => ({ enabled: false, configured: false, dead: 0, pending: 0, unmappedAssignments: 0, overdueSnoozes: 0 }),
+    }));
+    expect(disabled.checks.find((c) => c.id === 'chatwoot-bridge')?.level).toBe('pass');
+
+    const dead = await runDoctor(base({
+      chatwootHealth: () => ({ enabled: true, configured: true, dead: 2, pending: 1, unmappedAssignments: 1, overdueSnoozes: 0 }),
+    }));
+    const check = dead.checks.find((c) => c.id === 'chatwoot-bridge');
+    expect(check?.level).toBe('warn');
+    expect(check?.label).toContain('2 dead mirror deliveries');
+    expect(check?.detail).toContain('map local assignees');
+
+    const paused = await runDoctor(base({
+      chatwootHealth: () => ({ enabled: true, configured: true, pausedReason: 'auth_failed', dead: 0, pending: 0, unmappedAssignments: 0, overdueSnoozes: 0 }),
+    }));
+    expect(paused.checks.find((c) => c.id === 'chatwoot-bridge')?.label).toContain('paused (auth_failed)');
   });
 
   it('fails when no WhatsApp session is paired (baileys)', async () => {

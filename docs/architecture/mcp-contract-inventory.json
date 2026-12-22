@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 200,
-      "toolListJsonBytes": 114508,
+      "count": 225,
+      "toolListJsonBytes": 138546,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -19,9 +19,13 @@
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_backfill_claim_traces",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -58,7 +62,9 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
@@ -88,6 +94,7 @@
         "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -117,9 +124,11 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -133,14 +142,22 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
+        "whatsapp_manage_booking_payment",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -158,6 +175,7 @@
         "whatsapp_reject_draft",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
@@ -172,16 +190,22 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_status_cancel",
@@ -196,6 +220,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_reminder_channel",
         "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
@@ -218,11 +243,12 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 99,
-      "toolListJsonBytes": 49596,
+      "count": 107,
+      "toolListJsonBytes": 55771,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -233,7 +259,9 @@
         "whatsapp_download_media",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
@@ -263,6 +291,7 @@
         "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -281,6 +310,7 @@
         "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -294,8 +324,11 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
@@ -349,8 +382,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 201,
-      "toolListJsonBytes": 115312,
+      "count": 226,
+      "toolListJsonBytes": 139350,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -361,9 +394,13 @@
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_backfill_claim_traces",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -400,8 +437,10 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
+        "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
@@ -431,6 +470,7 @@
         "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -460,9 +500,11 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -476,14 +518,22 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
+        "whatsapp_manage_booking_payment",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -501,6 +551,7 @@
         "whatsapp_reject_draft",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
@@ -515,16 +566,22 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_status_cancel",
@@ -539,6 +596,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_reminder_channel",
         "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
@@ -563,8 +621,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 201,
-      "toolListJsonBytes": 115312,
+      "count": 226,
+      "toolListJsonBytes": 139350,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -575,9 +633,13 @@
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_backfill_claim_traces",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -614,8 +676,10 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
+        "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
@@ -645,6 +709,7 @@
         "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -674,9 +739,11 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -690,14 +757,22 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
+        "whatsapp_manage_booking_payment",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -715,6 +790,7 @@
         "whatsapp_reject_draft",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
@@ -729,16 +805,22 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_status_cancel",
@@ -753,6 +835,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_reminder_channel",
         "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
@@ -775,8 +858,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 200,
-      "toolListJsonBytes": 114508,
+      "count": 225,
+      "toolListJsonBytes": 138546,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -787,9 +870,13 @@
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_backfill_claim_traces",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -826,7 +913,9 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
@@ -856,6 +945,7 @@
         "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -885,9 +975,11 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -901,14 +993,22 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
+        "whatsapp_manage_booking_payment",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -926,6 +1026,7 @@
         "whatsapp_reject_draft",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
@@ -940,16 +1041,22 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_status_cancel",
@@ -964,6 +1071,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_reminder_channel",
         "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
@@ -986,8 +1094,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 200,
-      "toolListJsonBytes": 114508,
+      "count": 225,
+      "toolListJsonBytes": 138546,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -998,9 +1106,13 @@
         "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_backfill_claim_traces",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -1037,7 +1149,9 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
@@ -1067,6 +1181,7 @@
         "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -1096,9 +1211,11 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -1112,14 +1229,22 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
+        "whatsapp_manage_booking_payment",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -1137,6 +1262,7 @@
         "whatsapp_reject_draft",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resolve_contact",
@@ -1151,16 +1277,22 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_status_cancel",
@@ -1175,6 +1307,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_reminder_channel",
         "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
@@ -1623,6 +1756,62 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_book_appointment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_book_appointment",
+        "description": "Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. When the calendar binding has meetings enabled, the confirmed appointment carries a Meet/Teams join link (meetingUrl, meetingState created); meetingState unavailable means the provider refused conferencing but the booking stands. When the service carries payment terms, the hold is payment_pending instead of confirmed: the result carries the payment view with the hosted checkout link to relay to the customer, and the booking confirms only when the provider's signed payment webhook verifies (or the owner marks it paid) — never tell the customer the booking is confirmed before then. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "serviceId": {
+              "type": "string",
+              "description": "Configured service id"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Configured provider id"
+            },
+            "contactId": {
+              "type": "string",
+              "description": "Known direct contact chat id (…@s.whatsapp.net)"
+            },
+            "startMs": {
+              "type": "number",
+              "description": "Slot start, epoch milliseconds (from whatsapp_find_free_slots)"
+            }
+          },
+          "required": [
+            "serviceId",
+            "providerId",
+            "contactId",
+            "startMs"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_call_external_mcp_tool",
       "source": {
         "path": "src/mcp/tools/workspace-and-ops.ts",
@@ -1669,6 +1858,46 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_cancel_appointment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_cancel_appointment",
+        "description": "Cancel a held or confirmed appointment, delete its external calendar event, and offer the freed slot to the waitlist.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "appointmentId": {
+              "type": "string",
+              "description": "Appointment id"
+            }
+          },
+          "required": [
+            "appointmentId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -1777,6 +2006,67 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_chatwoot_redrive_dead",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_chatwoot_redrive_dead",
+        "description": "Redrive every dead-lettered Chatwoot mirror delivery (#504) under its original idempotency key. Fix the bridge configuration first; redriven rows retry on the normal ladder.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_chatwoot_status",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_chatwoot_status",
+        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, settings (inbox routes, group/LID mirroring, snooze sync), mirror health (pending/failed/dead counts, snoozed and overdue snoozes), sync counters (labels, assignments, statuses, media mirrored/failed, unmapped assignments, reactions, templates, expired snoozes), pause reason, and last sync. Secrets are env-only and never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -2743,12 +3033,14 @@
                 "type": "string",
                 "enum": [
                   "message.received",
+                  "message.reaction",
                   "message.sent",
                   "contact.created",
                   "dossier.fact_retracted",
                   "dossier.fact_reextracted",
                   "contact.stage_changed",
                   "contact.tagged",
+                  "contact.untagged",
                   "automation.triggered",
                   "conversation.status_changed",
                   "conversation.assigned",
@@ -2761,6 +3053,10 @@
                   "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
+                  "location.sent",
+                  "live-location.sent",
+                  "contact.sent",
+                  "share.sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "poll.created",
@@ -3496,6 +3792,62 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_find_free_slots",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_find_free_slots",
+        "description": "Find verified free appointment slots for a service/provider in a time range. Merges local reservations with the bound external calendar (Google/Microsoft) when configured; when a person filter is configured for the binding or schedule, external events block only when they verifiably involve a listed person (organizer or non-declined attendee) and the result carries the effective personFilter — unverifiable party data still blocks. Returns status sync_stale with no slots when calendar availability cannot be verified, no_hours_published when no schedule is published, and no_slots when published hours are fully booked. Times are epoch milliseconds; slots carry the schedule timezone.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "serviceId": {
+              "type": "string",
+              "description": "Configured service id"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Configured provider id"
+            },
+            "fromMs": {
+              "type": "number",
+              "description": "Range start, epoch milliseconds"
+            },
+            "toMs": {
+              "type": "number",
+              "description": "Range end, epoch milliseconds (max 7 days)"
+            }
+          },
+          "required": [
+            "serviceId",
+            "providerId",
+            "fromMs",
+            "toMs"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_funnel_scatter_gather",
       "source": {
         "path": "src/mcp/server.ts",
@@ -3566,6 +3918,44 @@
             "limit": {
               "type": "number",
               "description": "Max events to return"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_booking_payments",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_booking_payments",
+        "description": "Read the booking payment slot state: brand payment config (env-var names only — values are never returned), whether the checkout endpoint and confirmation webhook resolve, how many services carry payment terms, payment counts by state (pending, paid, paid_manual, failed, expired, voided, refund_pending, refunded, deposit_paid, balance_pending, balance_overdue, partially_refunded), and recent payment rows with amount, currency, deposit/balance split, hosted checkout links, refunded totals, and typed failure codes. Payments are off by default; a priced service holds bookings payment_pending until the provider's signed webhook verifies payment, and a deposit service confirms on the verified deposit with the balance collected afterwards.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Max payment rows to return (default 100, max 500)"
             }
           }
         },
@@ -4748,6 +5138,39 @@
               "type": "string"
             }
           }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_reminder_channels",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_reminder_channels",
+        "description": "Read the appointment reminder channel state: per-service WhatsApp/email/SMS enablement and lead minutes (WhatsApp reminders run through the unified delivery ledger and the SendLedger; unconfigured services default to a 1440-minute WhatsApp lead), WhatsApp send readiness, transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), inbound opt-out readiness (signed SMS STOP webhook and email unsubscribe link configured or not), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed, uncertain, held), and the suppression count.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
         },
         "annotations": {
           "readOnlyHint": true
@@ -6034,6 +6457,75 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_join_waitlist",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_join_waitlist",
+        "description": "Join a known direct contact to the appointment waitlist for a service/provider window. Requires explicit consent (consent must be true — the contact agreed to be offered freed slots). Promotion is urgency-first, then FIFO; an offer is a time-boxed hold the contact accepts by confirming.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "serviceId": {
+              "type": "string",
+              "description": "Configured service id"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Configured provider id"
+            },
+            "contactId": {
+              "type": "string",
+              "description": "Known direct contact chat id (…@s.whatsapp.net)"
+            },
+            "earliestMs": {
+              "type": "number",
+              "description": "Earliest acceptable slot start, epoch milliseconds"
+            },
+            "latestMs": {
+              "type": "number",
+              "description": "Latest acceptable slot start, epoch milliseconds (max 62 days out)"
+            },
+            "urgency": {
+              "type": "number",
+              "description": "Urgency tier 0-3 (default 0); higher is offered first"
+            },
+            "consent": {
+              "type": "boolean",
+              "description": "Must be true: the contact consented to waitlist offers"
+            }
+          },
+          "required": [
+            "serviceId",
+            "providerId",
+            "contactId",
+            "earliestMs",
+            "latestMs",
+            "consent"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_label_sync_status",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -6118,6 +6610,52 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_appointments",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_appointments",
+        "description": "List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state, Meet/Teams meeting link state (meetingUrl when meetingState is created), and the payment view for priced services (payment_pending with the hosted checkout link until a verified payment confirms). Times are epoch milliseconds.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fromMs": {
+              "type": "number",
+              "description": "Range start, epoch milliseconds"
+            },
+            "toMs": {
+              "type": "number",
+              "description": "Range end, epoch milliseconds"
+            }
+          },
+          "required": [
+            "fromMs",
+            "toMs"
+          ]
         },
         "annotations": {
           "readOnlyHint": true
@@ -6676,6 +7214,82 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_reminder_deliveries",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_reminder_deliveries",
+        "description": "List audited reminder deliveries on every channel (WhatsApp, email, SMS) with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed, uncertain, held), attempt counts, and typed failure codes. WhatsApp rows link to their SendLedger intent (sendIntentId, sendRevision), name the route the last attempt took (sendRoute: text | template), carry kind (reminder | test — owner test-sends), and hold with named reasons when an out-of-window reminder cannot use its template (template_not_configured, template_unapproved, template_variable_missing, dispatch_blocked). The live unified state (unifiedState: sending/sent/uncertain/…) joins the SendLedger state and native message id — the SendLedger is the send-state source of truth, this ledger owns scheduling and suppression.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Max deliveries to return (default 100, max 500)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_reminder_optouts",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_reminder_optouts",
+        "description": "List the email/SMS reminder opt-out audit trail and current suppressions. Events record every accepted inbound opt-out (SMS STOP/START keywords ar/en via the signed webhook, email unsubscribe clicks and reversals) and owner suppression actions, with the normalized keyword that matched — never raw message text. Suppressions carry their source (owner, sms_webhook, email_unsubscribe) and take effect before the next transport attempt.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Max events to return (default 100, max 500)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_sales_catalog",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -6748,6 +7362,38 @@
         },
         "annotations": {
           "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_shareable_sources",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_shareable_sources",
+        "description": "List the owner-configured business locations and contact cards that may be shared with customers (ids and labels only; coordinates and phone numbers are never returned).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
         }
       },
       "observedModes": [
@@ -6908,6 +7554,230 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_live_location_start",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_start",
+        "description": "Start an owner live-location share to a chat (Baileys only; Meta has no live surface). Sequenced updates follow via whatsapp_live_location_update; the share settles on stop, window expiry, or client inactivity. One active share per chat — a new start supersedes the old one.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "durationSeconds": {
+              "type": "number",
+              "description": "Sharing window in seconds (60-28800; WhatsApp offers 900, 3600, 28800)"
+            },
+            "caption": {
+              "type": "string",
+              "description": "Optional caption (max 300 chars)"
+            },
+            "accuracyInMeters": {
+              "type": "number",
+              "description": "Optional GPS accuracy in metres"
+            },
+            "speedInMps": {
+              "type": "number",
+              "description": "Optional speed in m/s"
+            },
+            "clientSequence": {
+              "type": "number",
+              "description": "Optional monotonic client sequence for ordering"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this start"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude",
+            "durationSeconds"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_stop",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_stop",
+        "description": "Stop the active owner live-location share in a chat: sends the final update and settles the share. Idempotent when no share is active.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_update",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_update",
+        "description": "Send one position tick for the active owner live share in a chat. Ticks inside the wire bound (moved <25 m or <60 s since the last send, 5-minute heartbeat) coalesce without a send; out-of-order clientSequence values drop as stale.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "clientSequence": {
+              "type": "number",
+              "description": "Monotonic client sequence; must exceed the last accepted one"
+            },
+            "accuracyInMeters": {
+              "type": "number",
+              "description": "Optional GPS accuracy in metres"
+            },
+            "speedInMps": {
+              "type": "number",
+              "description": "Optional speed in m/s"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude",
+            "clientSequence"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_manage_booking_payment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_manage_booking_payment",
+        "description": "Act on one booking payment, leg-aware on deposit bookings: retry (mint a fresh hosted checkout link for the outstanding leg — deposit on a live unpaid hold, balance on a confirmed deposit booking), mark_paid (owner received the outstanding leg outside the provider, e.g. cash — a deposit mark confirms the booking and mints the balance link, a balance mark settles as paid_manual), request_refund (paid booking owes a refund of everything verified as received; state refund_pending), complete_refund (owner confirms the provider refund actually happened; optional amountMinor completes part of it, leaving the remainder due as partially_refunded — over-refunding is refused). Refunds are honest-manual: this system never claims a provider refund it did not make. Actions are forward-only; a refused transition throws.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "retry | mark_paid | request_refund | complete_refund"
+            },
+            "appointmentId": {
+              "type": "string",
+              "description": "Appointment id"
+            },
+            "amountMinor": {
+              "type": "number",
+              "description": "complete_refund only: partial refund amount in minor units (default: everything still due)"
+            }
+          },
+          "required": [
+            "action",
+            "appointmentId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_manage_contact_tags",
       "source": {
         "path": "src/mcp/server.ts",
@@ -7007,6 +7877,74 @@
         },
         "annotations": {
           "readOnlyHint": false,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_manage_reminder_suppression",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_manage_reminder_suppression",
+        "description": "Record or lift an email/SMS reminder opt-out for one address (email address or phone number). Suppressed addresses are never sent to, on any service; a contact who opted out of engagement entirely is suppressed on both channels automatically. Also sets a contact's reminder addresses (email, SMS phone override, locale) when contactId is given.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "suppress | unsuppress | set_contact"
+            },
+            "channel": {
+              "type": "string",
+              "description": "email | sms (suppress/unsuppress)"
+            },
+            "address": {
+              "type": "string",
+              "description": "Email address or phone number (suppress/unsuppress)"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional opt-out reason (suppress)"
+            },
+            "contactId": {
+              "type": "string",
+              "description": "Known direct contact chat id (set_contact)"
+            },
+            "email": {
+              "type": "string",
+              "description": "Contact email for reminders, or null to clear (set_contact)"
+            },
+            "smsPhone": {
+              "type": "string",
+              "description": "Contact SMS number override, or null for the WhatsApp number (set_contact)"
+            },
+            "locale": {
+              "type": "string",
+              "description": "ar | en reminder copy locale, or null to follow the chat (set_contact)"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "annotations": {
           "destructiveHint": false
         }
       },
@@ -7774,6 +8712,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_reschedule_appointment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_reschedule_appointment",
+        "description": "Move a held or confirmed appointment to a new start time with fresh calendar verification and calendar write-back. The freed slot is offered to the waitlist.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "appointmentId": {
+              "type": "string",
+              "description": "Appointment id"
+            },
+            "startMs": {
+              "type": "number",
+              "description": "New slot start, epoch milliseconds"
+            }
+          },
+          "required": [
+            "appointmentId",
+            "startMs"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_reset_funnel_circuit_breaker",
       "source": {
         "path": "src/mcp/tools/workspace-and-ops.ts",
@@ -8506,6 +9489,107 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_contact",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_contact",
+        "description": "Send a native WhatsApp contact card through the send ledger. Only the fields given are exposed on the card; phone numbers are normalized to canonical international form. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "displayName": {
+              "type": "string",
+              "description": "Formatted name shown on the card (max 100 chars)"
+            },
+            "firstName": {
+              "type": "string"
+            },
+            "lastName": {
+              "type": "string"
+            },
+            "organization": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "phones": {
+              "type": "array",
+              "description": "1-5 phone numbers; each {phone, type?} with type CELL, WORK, HOME, MAIN or OTHER",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "phone": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "CELL",
+                      "WORK",
+                      "HOME",
+                      "MAIN",
+                      "OTHER"
+                    ]
+                  }
+                },
+                "required": [
+                  "phone"
+                ]
+              }
+            },
+            "emails": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Up to 3 email addresses"
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional https URL without credentials"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "displayName",
+            "phones"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_file",
       "source": {
         "path": "src/mcp/tools/media-sends.ts",
@@ -8517,7 +9601,7 @@
       },
       "schema": {
         "name": "whatsapp_send_file",
-        "description": "Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId).",
+        "description": "Send a file (document, image, audio file, or video) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits (video: MP4/3GPP up to 16 MiB; Meta Cloud accepts MP4/3GPP only); the send rides the send ledger with pacing and idempotency (mutationId).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8531,7 +9615,7 @@
             },
             "caption": {
               "type": "string",
-              "description": "Optional caption (document/image; audio files ignore captions)"
+              "description": "Optional caption (document/image/video; audio files ignore captions)"
             },
             "replyToMessageId": {
               "type": "string",
@@ -8676,6 +9760,71 @@
           "required": [
             "chatId",
             "interactive"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_location",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_location",
+        "description": "Send a native WhatsApp location pin (latitude -90..90, longitude -180..180, optional name/address) through the send ledger. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional place name (max 100 chars)"
+            },
+            "address": {
+              "type": "string",
+              "description": "Optional street address (max 300 chars)"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude"
           ]
         },
         "annotations": {
@@ -8873,6 +10022,112 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_shareable_contact",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_shareable_contact",
+        "description": "Send an owner-configured contact card by source id (from whatsapp_list_shareable_sources) through the send ledger. Card fields come from settings, never from the caller.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Configured contact card source id"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_shareable_location",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_shareable_location",
+        "description": "Send an owner-configured business location by source id (from whatsapp_list_shareable_sources) through the send ledger. Coordinates come from settings, never from the caller.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Configured location source id"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_voice_note",
       "source": {
         "path": "src/mcp/tools/media-sends.ts",
@@ -8927,6 +10182,55 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_set_booking_payments",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_booking_payments",
+        "description": "Configure the booking payment slot and per-service prices. Set the brand slot by env-var NAME only (checkoutEndpointEnv: HTTPS create-checkout endpoint; apiSecretEnv: signs create calls; webhookSecretEnv: verifies confirmation webhooks — secret values and raw URLs are refused; null turns the slot off) and/or a service price (payment: { amountMinor, currency, deposit? } with an ISO 4217 two-decimal currency, or null for no charge). The optional deposit split is { kind: \"amount\", amountMinor } (1..price-1) or { kind: \"percent\", percent } (integer 1-99, floored to minor units), each optionally with balanceDueHoursBefore (0-720, default 0 = due at appointment start): the booking then confirms on a verified deposit and the balance is collected via a second hosted link that rides the appointment reminders; an overdue balance never auto-cancels the booking. No card data ever touches this system: the provider mints hosted checkout links and confirms by signed webhook. A priced booking confirms only on a verified payment (or deposit) or an owner manual mark.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "config": {
+              "type": "object",
+              "description": "Brand payment slot by env-var name: { checkoutEndpointEnv, apiSecretEnv, webhookSecretEnv } or null to turn payments off"
+            },
+            "serviceId": {
+              "type": "string",
+              "description": "Service id (required with payment)"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Provider id (required with payment)"
+            },
+            "payment": {
+              "type": "object",
+              "description": "Service price: { amountMinor: integer >= 1, currency: ISO 4217 two-decimal code, deposit?: { kind: \"amount\", amountMinor } | { kind: \"percent\", percent } with optional balanceDueHoursBefore 0-720 } or null for no charge"
+            }
+          }
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -9125,6 +10429,55 @@
         "annotations": {
           "readOnlyHint": false,
           "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_set_reminder_channels",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_reminder_channels",
+        "description": "Configure appointment reminders on every channel. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080; whatsapp/email/sms booleans, whatsapp defaults on; null restores the default 1440-minute WhatsApp reminder) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused; whatsappTemplate names an approved Meta template for out-of-24h-window WhatsApp reminders, validated against the synced registry at save; whatsappTestNumber is the owner's own number, the only WhatsApp test-send target). WhatsApp reminders send through the SendLedger as deterministic intents linked to their delivery rows; out-of-window Meta reminders ride the configured template or hold with a named reason; email/SMS sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "serviceId": {
+              "type": "string",
+              "description": "Service id (required with reminderChannels)"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Provider id (required with reminderChannels)"
+            },
+            "reminderChannels": {
+              "type": "object",
+              "description": "Per-service channels: { leadMinutes: number[], email: boolean, sms: boolean, whatsapp?: boolean } or null for the default WhatsApp reminder"
+            },
+            "transports": {
+              "type": "object",
+              "description": "Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null, optout?: { smsSecretEnv?, emailSecretEnv?, publicBaseUrlEnv? } | null, whatsappTemplate?: { name, languageCode, bindings: (name|service|provider|start|link|minutes_left)[] } | null, whatsappTestNumber?: string | null } — optout names the inbound SMS webhook secret, the email unsubscribe signing secret, and the public base URL for unsubscribe links; whatsappTemplate must be an approved body-only Meta template whose body variable count matches the bindings"
+            }
+          }
+        },
+        "annotations": {
+          "destructiveHint": false
         }
       },
       "observedModes": [
@@ -9836,6 +11189,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_test_reminder_channel",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_test_reminder_channel",
+        "description": "Send an owner test message proving one reminder channel end-to-end. Email/SMS tests go to the given address (suppression still applies). WhatsApp tests go ONLY to the owner's configured whatsappTestNumber — any other address is refused (test_send_owner_only), never a customer — through the unified delivery ledger as a transactional SendLedger intent, deterministic per 5-minute bucket and rate-limited to 5 fresh sends per hour; the result carries the ledger's honest state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "description": "whatsapp | email | sms"
+            },
+            "address": {
+              "type": "string",
+              "description": "Test destination (for whatsapp: the owner's own configured number)"
+            }
+          },
+          "required": [
+            "channel",
+            "address"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_test_webhook",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -9858,12 +11256,14 @@
               "type": "string",
               "enum": [
                 "message.received",
+                "message.reaction",
                 "message.sent",
                 "contact.created",
                 "dossier.fact_retracted",
                 "dossier.fact_reextracted",
                 "contact.stage_changed",
                 "contact.tagged",
+                "contact.untagged",
                 "automation.triggered",
                 "conversation.status_changed",
                 "conversation.assigned",
@@ -9876,6 +11276,10 @@
                 "message.deleted",
                 "template.status_changed",
                 "interactive.prompt_sent",
+                "location.sent",
+                "live-location.sent",
+                "contact.sent",
+                "share.sent",
                 "interactive.selection_matched",
                 "interactive.selection_rejected",
                 "poll.created",
@@ -10522,12 +11926,14 @@
                 "type": "string",
                 "enum": [
                   "message.received",
+                  "message.reaction",
                   "message.sent",
                   "contact.created",
                   "dossier.fact_retracted",
                   "dossier.fact_reextracted",
                   "contact.stage_changed",
                   "contact.tagged",
+                  "contact.untagged",
                   "automation.triggered",
                   "conversation.status_changed",
                   "conversation.assigned",
@@ -10540,6 +11946,10 @@
                   "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
+                  "location.sent",
+                  "live-location.sent",
+                  "contact.sent",
+                  "share.sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "poll.created",
@@ -10711,9 +12121,13 @@
       "whatsapp_assign_conversation",
       "whatsapp_audit_key_transparency",
       "whatsapp_backfill_claim_traces",
+      "whatsapp_book_appointment",
       "whatsapp_call_external_mcp_tool",
+      "whatsapp_cancel_appointment",
       "whatsapp_catalog_sync_health",
       "whatsapp_chat_initiate",
+      "whatsapp_chatwoot_redrive_dead",
+      "whatsapp_chatwoot_status",
       "whatsapp_check_reply_window",
       "whatsapp_check_temporal_freshness",
       "whatsapp_claim_backfill_status",
@@ -10750,8 +12164,10 @@
       "whatsapp_experience_recall",
       "whatsapp_experience_stats",
       "whatsapp_fetch_older_history",
+      "whatsapp_find_free_slots",
       "whatsapp_funnel_scatter_gather",
       "whatsapp_get_ai_traffic",
+      "whatsapp_get_booking_payments",
       "whatsapp_get_brand_quality",
       "whatsapp_get_broadcast",
       "whatsapp_get_ceo_settings",
@@ -10781,6 +12197,7 @@
       "whatsapp_get_poll_results",
       "whatsapp_get_predictive_scores",
       "whatsapp_get_radar_alerts",
+      "whatsapp_get_reminder_channels",
       "whatsapp_get_rsi_status",
       "whatsapp_get_runtime_capabilities",
       "whatsapp_get_sales_config",
@@ -10810,9 +12227,11 @@
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
+      "whatsapp_join_waitlist",
       "whatsapp_label_sync_status",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
+      "whatsapp_list_appointments",
       "whatsapp_list_automations",
       "whatsapp_list_brand_conflicts",
       "whatsapp_list_brand_sources",
@@ -10826,14 +12245,22 @@
       "whatsapp_list_funnel_methods",
       "whatsapp_list_meta_templates",
       "whatsapp_list_quick_replies",
+      "whatsapp_list_reminder_deliveries",
+      "whatsapp_list_reminder_optouts",
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
+      "whatsapp_list_shareable_sources",
       "whatsapp_list_tags",
       "whatsapp_list_verification_records",
       "whatsapp_list_webhook_alerts",
       "whatsapp_list_webhooks",
+      "whatsapp_live_location_start",
+      "whatsapp_live_location_stop",
+      "whatsapp_live_location_update",
+      "whatsapp_manage_booking_payment",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
+      "whatsapp_manage_reminder_suppression",
       "whatsapp_memory_consolidate",
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
@@ -10851,6 +12278,7 @@
       "whatsapp_reject_draft",
       "whatsapp_rename_tag",
       "whatsapp_render_quick_reply",
+      "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
       "whatsapp_resolve_contact",
@@ -10865,16 +12293,22 @@
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
       "whatsapp_search_messages",
+      "whatsapp_send_contact",
       "whatsapp_send_file",
       "whatsapp_send_interactive",
+      "whatsapp_send_location",
       "whatsapp_send_message",
       "whatsapp_send_poll",
       "whatsapp_send_reaction",
+      "whatsapp_send_shareable_contact",
+      "whatsapp_send_shareable_location",
       "whatsapp_send_voice_note",
+      "whatsapp_set_booking_payments",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_reminder_channels",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
       "whatsapp_status_cancel",
@@ -10889,6 +12323,7 @@
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
+      "whatsapp_test_reminder_channel",
       "whatsapp_test_webhook",
       "whatsapp_tick_broadcast_followups",
       "whatsapp_toggle_automation",
@@ -10912,6 +12347,8 @@
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_backfill_claim_traces",
+      "whatsapp_book_appointment",
+      "whatsapp_chatwoot_redrive_dead",
       "whatsapp_clean_workspace",
       "whatsapp_close_poll",
       "whatsapp_compact_learning",
@@ -10931,8 +12368,11 @@
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
+      "whatsapp_join_waitlist",
+      "whatsapp_manage_booking_payment",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
+      "whatsapp_manage_reminder_suppression",
       "whatsapp_memory_consolidate",
       "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
@@ -10940,16 +12380,19 @@
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_reaction",
+      "whatsapp_set_booking_payments",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_reminder_channels",
       "whatsapp_status_cancel",
       "whatsapp_status_create",
       "whatsapp_status_repost",
@@ -10957,6 +12400,7 @@
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
+      "whatsapp_test_reminder_channel",
       "whatsapp_test_webhook",
       "whatsapp_tick_broadcast_followups",
       "whatsapp_toggle_automation",
@@ -11114,6 +12558,41 @@
         ]
       },
       {
+        "tool": "whatsapp_book_appointment",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_book_appointment",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_book_appointment",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_book_appointment",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_book_appointment",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_call_external_mcp_tool",
         "mode": "standalone-managed",
         "absentServices": [
@@ -11146,6 +12625,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "mcpClientManager"
+        ]
+      },
+      {
+        "tool": "whatsapp_cancel_appointment",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_cancel_appointment",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_cancel_appointment",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_cancel_appointment",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_cancel_appointment",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {
@@ -11562,6 +13076,48 @@
         ]
       },
       {
+        "tool": "whatsapp_find_free_slots",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_find_free_slots",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_find_free_slots",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_find_free_slots",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_find_free_slots",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_find_free_slots",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_get_ai_traffic",
         "mode": "standalone-managed",
         "absentServices": [
@@ -11601,6 +13157,48 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "trafficRadar"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_booking_payments",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_booking_payments",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_booking_payments",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_booking_payments",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_booking_payments",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_booking_payments",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {
@@ -11940,6 +13538,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_get_rsi_status",
         "mode": "standalone-managed",
         "absentServices": [
@@ -12072,6 +13712,41 @@
         ]
       },
       {
+        "tool": "whatsapp_join_waitlist",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_join_waitlist",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_join_waitlist",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_join_waitlist",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_join_waitlist",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_label_sync_status",
         "mode": "standalone-managed",
         "absentServices": [
@@ -12153,6 +13828,48 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_appointments",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_appointments",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_appointments",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_appointments",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_appointments",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_appointments",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {
@@ -12310,6 +14027,90 @@
         ]
       },
       {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_sales_catalog",
         "mode": "standalone-managed",
         "absentServices": [
@@ -12394,6 +14195,76 @@
         ]
       },
       {
+        "tool": "whatsapp_manage_booking_payment",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_booking_payment",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_booking_payment",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_booking_payment",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_booking_payment",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_order_timeline",
         "mode": "standalone-managed",
         "absentServices": [
@@ -12545,6 +14416,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reschedule_appointment",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_reschedule_appointment",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_reschedule_appointment",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_reschedule_appointment",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_reschedule_appointment",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {
@@ -12758,6 +14664,76 @@
         ]
       },
       {
+        "tool": "whatsapp_set_booking_payments",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_booking_payments",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_booking_payments",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_booking_payments",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_booking_payments",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_simulate_sales",
         "mode": "standalone-managed",
         "absentServices": [
@@ -13175,6 +15151,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_test_reminder_channel",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_test_reminder_channel",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_test_reminder_channel",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_test_reminder_channel",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_test_reminder_channel",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

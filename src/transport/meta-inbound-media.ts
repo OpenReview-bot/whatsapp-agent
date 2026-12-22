@@ -16,6 +16,8 @@ export interface MetaInboundMediaDeps {
   limiter?: MediaLimiter;
   /** A webhook retry for a message that is already stored skips the download. */
   alreadyStored?: boolean;
+  /** #504: download image/video/document bytes too (Chatwoot mirror staging). */
+  captureMedia?: boolean;
 }
 
 export interface MetaInboundMediaEvent {
@@ -34,10 +36,10 @@ const DEFAULT_AUDIO_MIME = 'audio/ogg; codecs=opus';
 function labelFor(media: MetaCloudInboundMedia): { type: ChatMessage['type']; text: string } {
   if (media.kind === 'image') return { type: 'image', text: media.caption ? `📷 ${media.caption}` : '📷 [صورة]' };
   if (media.kind === 'video') return { type: 'video', text: media.caption ? `🎥 ${media.caption}` : '🎥 [فيديو]' };
+  if (media.kind === 'sticker') return { type: 'sticker', text: '🏷️ [ملصق]' };
   if (media.kind === 'document') {
     return { type: 'document', text: media.caption ? `📄 ${media.caption}` : `📄 [ملف: ${media.fileName || 'مستند'}]` };
   }
-  if (media.kind === 'sticker') return { type: 'other', text: '🏷️ [ملصق]' };
   return { type: 'audio', text: VOICE_LABEL };
 }
 
@@ -56,6 +58,12 @@ function descriptorFor(media: MetaCloudInboundMedia): MediaDescriptorInput {
   };
 }
 
+/** #504 final: the persisted media kind, at parity with the Baileys parse. */
+function mediaKindFor(media: MetaCloudInboundMedia): ChatMessage['mediaKind'] {
+  if (media.kind === 'audio') return media.voice ? 'voice' : 'audio';
+  return media.kind;
+}
+
 export async function metaInboundMediaMessage(
   event: MetaInboundMediaEvent,
   deps: MetaInboundMediaDeps
@@ -71,8 +79,32 @@ export async function metaInboundMediaMessage(
     media: descriptorFor(event.media)
   };
   const label = labelFor(event.media);
+  const mediaMeta = {
+    mediaKind: mediaKindFor(event.media),
+    ...(event.media.mimeType ? { mediaMimetype: event.media.mimeType } : {}),
+    mediaFileName: event.media.fileName ?? (event.media.kind === 'sticker' ? 'sticker.webp' : event.media.kind),
+  };
   if (event.media.kind !== 'audio') {
-    return { message: { ...base, ...label } };
+    // #504: with capture on, non-audio media downloads under the shared
+    // budget and byte cap; any failure keeps the caption-only message.
+    if (deps.captureMedia && !deps.alreadyStored) {
+      const fetchMedia = async (): Promise<ChatMessage> => {
+        try {
+          const downloaded = await deps.download(event.media.mediaId, MEDIA_LIMITS.maxAudioBytes);
+          if (downloaded.bytes.length === 0) return { ...base, ...label, ...mediaMeta };
+          return {
+            ...base, ...label, ...mediaMeta,
+            mediaBuffer: downloaded.bytes,
+            mediaMimeType: event.media.mimeType ?? downloaded.mimeType ?? 'application/octet-stream',
+          };
+        } catch {
+          return { ...base, ...label, ...mediaMeta };
+        }
+      };
+      const message = deps.limiter ? await deps.limiter.run(fetchMedia).catch(() => ({ ...base, ...label, ...mediaMeta })) : await fetchMedia();
+      return { message };
+    }
+    return { message: { ...base, ...label, ...mediaMeta } };
   }
   if (deps.alreadyStored) {
     return { message: { ...base, ...label }, audio: 'skipped_duplicate' };
@@ -85,14 +117,14 @@ export async function metaInboundMediaMessage(
     } catch (error) {
       const tooLarge = error instanceof MetaCloudMediaError && error.reason === 'too_large';
       return {
-        message: { ...base, type: 'audio', text: tooLarge ? VOICE_TOO_LARGE_LABEL : VOICE_LABEL },
+        message: { ...base, type: 'audio', text: tooLarge ? VOICE_TOO_LARGE_LABEL : VOICE_LABEL, ...mediaMeta },
         audio: tooLarge ? 'too_large' : 'download_failed'
       };
     }
     const mimeType = event.media.mimeType ?? downloaded.mimeType ?? DEFAULT_AUDIO_MIME;
     if (!deps.transcriber || downloaded.bytes.length === 0) {
       return {
-        message: { ...base, type: 'audio', text: VOICE_LABEL, mediaBuffer: downloaded.bytes },
+        message: { ...base, type: 'audio', text: VOICE_LABEL, ...mediaMeta, mediaBuffer: downloaded.bytes, mediaMimeType: mimeType, mediaFileName: 'voice-note.ogg' },
         audio: 'not_transcribed'
       };
     }
@@ -101,14 +133,15 @@ export async function metaInboundMediaMessage(
       const text = transcription ? `🎵 [صوتي: ${transcription}]` : VOICE_LABEL;
       return {
         message: {
-          ...base, type: 'audio', text, mediaBuffer: downloaded.bytes,
+          ...base, type: 'audio', text, ...mediaMeta, mediaBuffer: downloaded.bytes,
+          mediaMimeType: mimeType, mediaFileName: 'voice-note.ogg',
           ...(transcription ? { transcription } : {})
         },
         audio: transcription ? 'transcribed' : 'not_transcribed'
       };
     } catch {
       return {
-        message: { ...base, type: 'audio', text: VOICE_LABEL, mediaBuffer: downloaded.bytes },
+        message: { ...base, type: 'audio', text: VOICE_LABEL, ...mediaMeta, mediaBuffer: downloaded.bytes, mediaMimeType: mimeType, mediaFileName: 'voice-note.ogg' },
         audio: 'not_transcribed'
       };
     }
@@ -119,6 +152,6 @@ export async function metaInboundMediaMessage(
     return await deps.limiter.run(fetchAndTranscribe);
   } catch {
     // The shared media budget is full: keep the message, without the transcript.
-    return { message: { ...base, type: 'audio', text: VOICE_LABEL }, audio: 'download_failed' };
+    return { message: { ...base, type: 'audio', text: VOICE_LABEL, ...mediaMeta }, audio: 'download_failed' };
   }
 }

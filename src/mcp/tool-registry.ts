@@ -27,12 +27,13 @@ import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { GroupAdminService } from '../agent/group-admin-service';
 import type { LabelSyncService } from '../crm/label-sync-service';
+import type { OwnerAgenda } from '../agenda/owner-agenda';
 import type { McpClientManager } from './client-manager';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { isRecord } from './records';
 
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
-  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'sendRichMedia' | 'verifyOnWhatsApp' | 'sendPoll' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite' | 'selfJids' | 'createGroup' | 'updateGroupParticipants' | 'updateGroupSubject' | 'updateGroupDescription' | 'updateGroupPicture' | 'setGroupAnnouncement' | 'setGroupLocked' | 'setGroupMemberAddMode' | 'setGroupJoinApprovalMode' | 'setGroupEphemeral' | 'leaveGroup' | 'listGroupJoinRequests' | 'updateGroupJoinRequests'>>;
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'sendRichMedia' | 'verifyOnWhatsApp' | 'sendPoll' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite' | 'selfJids' | 'createGroup' | 'updateGroupParticipants' | 'updateGroupSubject' | 'updateGroupDescription' | 'updateGroupPicture' | 'setGroupAnnouncement' | 'setGroupLocked' | 'setGroupMemberAddMode' | 'setGroupJoinApprovalMode' | 'setGroupEphemeral' | 'leaveGroup' | 'listGroupJoinRequests' | 'updateGroupJoinRequests' | 'sendLocation' | 'sendContact' | 'sendLiveLocation'>>;
 
 /** #246: what tools see of the transport. Sends go through ctx.getDelivery() and the send ledger. */
 export type McpToolConnection = Pick<WhatsAppSocketClient, 'getState'>
@@ -65,6 +66,7 @@ export interface McpToolContext {
   /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
   groupAdmin?: GroupAdminService;
   statusService?: StatusService;
+  ownerAgenda?: OwnerAgenda;
   ceoSettings?: CeoExecutiveSettingsStore;
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;

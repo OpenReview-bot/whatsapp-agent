@@ -19,7 +19,7 @@ describe('#578 PostgreSQL message search parity (011)', () => {
 
     const db = new PGlite();
     const result = await migratePostgres(pgClient(db));
-    expect(result.version).toBe(28);
+    expect(result.version).toBe(35);
     const indexes = await db.query<{ indexname: string }>(
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'wa_agent' AND tablename = 'messages'",
     );

@@ -51,7 +51,9 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_assign_conversation': { tier: 'mutate' },
   'whatsapp_audit_key_transparency': { tier: 'read' },
   'whatsapp_backfill_claim_traces': { tier: 'mutate' },
+  'whatsapp_book_appointment': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_call_external_mcp_tool': { tier: 'exfil' },
+  'whatsapp_cancel_appointment': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_catalog_sync_health': { tier: 'read' },
   'whatsapp_chat_initiate': { tier: 'exfil' },
   'whatsapp_chatwoot_redrive_dead': { tier: 'mutate', gateWhenTainted: true },
@@ -90,8 +92,10 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_disconnect_whatsapp': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_experience_recall': { tier: 'read' },
   'whatsapp_experience_stats': { tier: 'read' },
+  'whatsapp_find_free_slots': { tier: 'read' },
   'whatsapp_funnel_scatter_gather': { tier: 'exfil' },
   'whatsapp_get_ai_traffic': { tier: 'read' },
+  'whatsapp_get_booking_payments': { tier: 'read' },
   'whatsapp_get_brand_quality': { tier: 'read' },
   'whatsapp_get_broadcast': { tier: 'read' },
   'whatsapp_get_ceo_settings': { tier: 'read' },
@@ -116,6 +120,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_poll_results': { tier: 'read' },
   'whatsapp_get_predictive_scores': { tier: 'read' },
   'whatsapp_get_radar_alerts': { tier: 'read' },
+  'whatsapp_get_reminder_channels': { tier: 'read' },
   'whatsapp_get_rsi_status': { tier: 'read' },
   'whatsapp_get_runtime_capabilities': { tier: 'read' },
   'whatsapp_get_sales_config': { tier: 'read' },
@@ -150,9 +155,11 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_inbound_archive_requeue': { tier: 'mutate' },
   'whatsapp_inbound_archive_status': { tier: 'read' },
   'whatsapp_inbound_job_requeue': { tier: 'mutate' },
+  'whatsapp_join_waitlist': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_label_sync_status': { tier: 'read' },
   'whatsapp_list_agent_tools': { tier: 'read' },
   'whatsapp_list_api_keys': { tier: 'read' },
+  'whatsapp_list_appointments': { tier: 'read' },
   'whatsapp_list_automations': { tier: 'read' },
   'whatsapp_list_brand_conflicts': { tier: 'read' },
   'whatsapp_list_brand_sources': { tier: 'read' },
@@ -166,13 +173,18 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_funnel_methods': { tier: 'read' },
   'whatsapp_list_meta_templates': { tier: 'read' },
   'whatsapp_list_quick_replies': { tier: 'read' },
+  'whatsapp_list_shareable_sources': { tier: 'read' },
+  'whatsapp_list_reminder_deliveries': { tier: 'read' },
+  'whatsapp_list_reminder_optouts': { tier: 'read' },
   'whatsapp_list_sales_catalog': { tier: 'read' },
   'whatsapp_list_sales_orders': { tier: 'read' },
   'whatsapp_list_tags': { tier: 'read' },
   'whatsapp_list_webhook_alerts': { tier: 'read' },
   'whatsapp_list_webhooks': { tier: 'read' },
+  'whatsapp_manage_booking_payment': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_manage_contact_tags': { tier: 'mutate' },
   'whatsapp_manage_memory': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_manage_reminder_suppression': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_memory_consolidate': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_memory_history': { tier: 'read' },
   'whatsapp_memory_search_federated': { tier: 'read' },
@@ -189,6 +201,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_reject_draft': { tier: 'mutate' },
   'whatsapp_rename_tag': { tier: 'mutate' },
   'whatsapp_render_quick_reply': { tier: 'read' },
+  'whatsapp_reschedule_appointment': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_reset_funnel_circuit_breaker': { tier: 'mutate' },
   'whatsapp_reset_workspace': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_resume_outbound': { tier: 'mutate' },
@@ -211,16 +224,25 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_fetch_older_history': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
+  'whatsapp_send_contact': { tier: 'exfil' },
   'whatsapp_send_file': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
+  'whatsapp_send_location': { tier: 'exfil' },
+  'whatsapp_live_location_start': { tier: 'exfil' },
+  'whatsapp_live_location_stop': { tier: 'exfil' },
+  'whatsapp_live_location_update': { tier: 'exfil' },
+  'whatsapp_send_shareable_contact': { tier: 'exfil' },
+  'whatsapp_send_shareable_location': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
-  'whatsapp_send_voice_note': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
+  'whatsapp_send_voice_note': { tier: 'exfil' },
+  'whatsapp_set_booking_payments': { tier: 'mutate' },
   'whatsapp_set_chat_mode': { tier: 'mutate' },
   'whatsapp_set_chat_style': { tier: 'mutate' },
   'whatsapp_set_conversation_status': { tier: 'mutate' },
   'whatsapp_set_fast_decision_state': { tier: 'mutate' },
+  'whatsapp_set_reminder_channels': { tier: 'mutate' },
   'whatsapp_simulate_reply': { tier: 'read' },
   'whatsapp_simulate_sales': { tier: 'read' },
   'whatsapp_status_cancel': { tier: 'mutate' },
@@ -235,6 +257,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_sync_meta_templates': { tier: 'mutate' },
   'whatsapp_task_switch': { tier: 'mutate' },
   'whatsapp_team_consensus': { tier: 'mutate' },
+  'whatsapp_test_reminder_channel': { tier: 'exfil' },
   'whatsapp_test_webhook': { tier: 'exfil' },
   'whatsapp_tick_broadcast_followups': { tier: 'exfil' },
   'whatsapp_toggle_automation': { tier: 'mutate' },
@@ -334,7 +357,14 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_poll',
   'whatsapp_send_file',
   'whatsapp_send_voice_note',
-  'whatsapp_group_invite_send'
+  'whatsapp_group_invite_send',
+  'whatsapp_send_location',
+  'whatsapp_send_contact',
+  'whatsapp_send_shareable_location',
+  'whatsapp_send_shareable_contact',
+  'whatsapp_live_location_start',
+  'whatsapp_live_location_update',
+  'whatsapp_live_location_stop'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
@@ -361,6 +391,21 @@ function sendPayloadText(args: Record<string, unknown>): string {
   if (typeof args.question === 'string') parts.push(args.question);
   if (Array.isArray(args.options)) {
     for (const option of args.options) if (typeof option === 'string') parts.push(option);
+  }
+  if (typeof args.caption === 'string') parts.push(args.caption);
+  if (typeof args.mediaRef === 'string') parts.push(args.mediaRef);
+  if (typeof args.sourceId === 'string') parts.push(args.sourceId);
+  if (typeof args.name === 'string') parts.push(args.name);
+  if (typeof args.address === 'string') parts.push(args.address);
+  if (typeof args.displayName === 'string') parts.push(args.displayName);
+  if (typeof args.org === 'string') parts.push(args.org);
+  if (Array.isArray(args.phones)) {
+    for (const entry of args.phones) {
+      if (isRecord(entry) && typeof entry.phone === 'string') parts.push(entry.phone);
+    }
+  }
+  if (Array.isArray(args.emails)) {
+    for (const entry of args.emails) if (typeof entry === 'string') parts.push(entry);
   }
   return parts.join('\n');
 }

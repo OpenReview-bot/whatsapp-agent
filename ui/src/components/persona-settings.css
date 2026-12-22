@@ -833,3 +833,10 @@
 .wa-ps-calibration-shadow { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 6px; }
 .wa-ps-calibration-shadow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wa-ps-calibration-shadow-badge { display: inline-block; padding: 2px 8px; border: 1px solid var(--fy-accent, #2563eb); border-radius: 999px; color: var(--fy-accent, #2563eb); font-size: 12px; font-weight: 600; }
+.wa-ps-share-form { display: grid; gap: 10px; margin: 14px 0; padding-top: 14px; border-top: 1px solid var(--ps-border, rgba(0, 0, 0, 0.08)); }
+.wa-ps-share-form h4 { margin: 0; font-size: 13px; }
+.wa-ps-share-audit { border-top: 1px solid var(--ps-border, rgba(0, 0, 0, 0.08)); padding-top: 12px; }
+.wa-ps-share-audit ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.wa-ps-share-audit li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.wa-ps-share-audit li:last-child { border-bottom: 0; padding-bottom: 0; }
+.wa-ps-share-audit time { font-size: 12px; color: var(--ps-muted); white-space: nowrap; }

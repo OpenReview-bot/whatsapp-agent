@@ -1,6 +1,8 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
 import { isNativeChoiceReceipt } from './interactive-message';
+import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
+import { parseShareSelection } from './shareable-sources';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimBackfillRunRecord, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -23,6 +25,7 @@ import { BroadcastStore } from './broadcast-store';
 import { StatusStore } from './status-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
+import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
 import { GroupStore } from './group-store';
@@ -102,6 +105,67 @@ import {
   type RetentionSweepReport,
   type StorageSizes,
 } from '../persistence/retention-sweep';
+
+/** #504: owner live-share control state; the anchor message carries the pin. */
+export interface LiveShareSession {
+  id: string;
+  chatId: string;
+  anchorMessageId?: string;
+  state: 'active' | 'ended';
+  caption?: string;
+  durationSeconds: number;
+  startedAt: number;
+  expiresAt: number;
+  endedAt?: number;
+  endReason?: 'owner' | 'expired' | 'inactive' | 'superseded';
+  /** Last wire sequence sent (or consumed by an uncertain send). */
+  lastSequence: number;
+  /** Last accepted client sequence: replays at or below it drop as stale. */
+  lastClientSequence: number;
+  lastLatitude: number;
+  lastLongitude: number;
+  /** Position of the last wire send: the moved-enough baseline. */
+  lastSentLatitude: number;
+  lastSentLongitude: number;
+  lastSentAt: number;
+  /** Last client update time, sent or coalesced: the inactivity clock. */
+  lastUpdateAt: number;
+  sourceKind: 'ui' | 'mcp';
+  sourceId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function createLiveShareSessionsTable(db: Database): void {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS live_share_sessions (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      anchor_message_id TEXT,
+      state TEXT NOT NULL,
+      caption TEXT,
+      duration_seconds INTEGER NOT NULL,
+      started_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      end_reason TEXT,
+      last_sequence INTEGER NOT NULL,
+      last_client_sequence INTEGER NOT NULL,
+      last_latitude REAL NOT NULL,
+      last_longitude REAL NOT NULL,
+      last_sent_latitude REAL NOT NULL,
+      last_sent_longitude REAL NOT NULL,
+      last_sent_at INTEGER NOT NULL,
+      last_update_at INTEGER NOT NULL,
+      source_kind TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_live_share_sessions_chat ON live_share_sessions(chat_id, state);`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_live_share_sessions_due ON live_share_sessions(state, expires_at);`);
+}
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -270,7 +334,7 @@ function decodeLifecycleEvent(value: unknown): ConversationLifecycleEvent {
     fromStatus: parseConversationStatus(row.from_status),
     toStatus: parseConversationStatus(row.to_status),
     assignee: optionalText(row, 'assignee'),
-    actor: actor === 'owner' || actor === 'inbound' || actor === 'agent' ? actor : 'system',
+    actor: actor === 'owner' || actor === 'inbound' || actor === 'agent' || actor === 'helpdesk' ? actor : 'system',
     createdAt: numberColumn(row, 'created_at')
   };
 }
@@ -331,6 +395,43 @@ function supportsNativeChoice(message: Pick<ChatMessage, 'chatId' | 'sender' | '
     && message.chatId === message.sender && /^\d{5,20}@s\.whatsapp\.net$/.test(message.chatId);
 }
 
+function decodeLiveShareSession(value: unknown): LiveShareSession {
+  const row = sqliteRow(value);
+  const state = textColumn(row, 'state');
+  const endReason = optionalText(row, 'end_reason');
+  const sourceKind = textColumn(row, 'source_kind');
+  if (state !== 'active' && state !== 'ended') throw new Error('Invalid live share session state');
+  if (endReason !== undefined && endReason !== 'owner' && endReason !== 'expired' && endReason !== 'inactive' && endReason !== 'superseded') {
+    throw new Error('Invalid live share end reason');
+  }
+  if (sourceKind !== 'ui' && sourceKind !== 'mcp') throw new Error('Invalid live share source kind');
+  const endedAt = row.ended_at === null ? undefined : numberColumn(row, 'ended_at');
+  return {
+    id: textColumn(row, 'id'),
+    chatId: textColumn(row, 'chat_id'),
+    ...(optionalText(row, 'anchor_message_id') ? { anchorMessageId: optionalText(row, 'anchor_message_id') } : {}),
+    state,
+    ...(optionalText(row, 'caption') ? { caption: optionalText(row, 'caption') } : {}),
+    durationSeconds: numberColumn(row, 'duration_seconds'),
+    startedAt: numberColumn(row, 'started_at'),
+    expiresAt: numberColumn(row, 'expires_at'),
+    ...(endedAt !== undefined ? { endedAt } : {}),
+    ...(endReason ? { endReason } : {}),
+    lastSequence: numberColumn(row, 'last_sequence'),
+    lastClientSequence: numberColumn(row, 'last_client_sequence'),
+    lastLatitude: numberColumn(row, 'last_latitude'),
+    lastLongitude: numberColumn(row, 'last_longitude'),
+    lastSentLatitude: numberColumn(row, 'last_sent_latitude'),
+    lastSentLongitude: numberColumn(row, 'last_sent_longitude'),
+    lastSentAt: numberColumn(row, 'last_sent_at'),
+    lastUpdateAt: numberColumn(row, 'last_update_at'),
+    sourceKind,
+    sourceId: textColumn(row, 'source_id'),
+    createdAt: numberColumn(row, 'created_at'),
+    updatedAt: numberColumn(row, 'updated_at'),
+  };
+}
+
 function decodeMessage(value: unknown): ChatMessage {
   const row = sqliteRow(value);
   const quote = parseJson(optionalText(row, 'quoted_json'));
@@ -343,12 +444,13 @@ function decodeMessage(value: unknown): ChatMessage {
     text: textColumn(row, 'text'),
     timestamp: numberColumn(row, 'timestamp'),
     isFromMe: Boolean(numberColumn(row, 'is_from_me')),
-    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
+    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'poll', 'location', 'contact', 'live-location'),
     replyToId: optionalText(row, 'reply_to_id'),
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
     transcription: optionalText(row, 'transcription'),
     mediaKind: row.media_kind === 'voice' || row.media_kind === 'audio' || row.media_kind === 'image' || row.media_kind === 'document'
+      || row.media_kind === 'video' || row.media_kind === 'sticker'
       ? row.media_kind : undefined,
     mediaMimetype: optionalText(row, 'media_mimetype'),
     mediaFileName: optionalText(row, 'media_file_name'),
@@ -365,6 +467,23 @@ function decodeMessage(value: unknown): ChatMessage {
   const provenance = row.provenance;
   if (provenance === 'live' || provenance === 'history' || provenance === 'fetch') {
     message.ingestProvenance = provenance;
+  }
+  // #622: typed shareable payloads ride beside the summary text; a stored
+  // payload that no longer validates is dropped, never surfaced.
+  const location = validateLocationPayload(parseJson(optionalText(row, 'location_json')));
+  if (location.ok) message.location = location.value;
+  const live = validateLiveLocationPayload(parseJson(optionalText(row, 'live_location_json')));
+  if (live.ok) message.liveLocation = live.value;
+  const storedCards = parseJson(optionalText(row, 'contact_json'));
+  if (Array.isArray(storedCards)) {
+    const cards = storedCards.flatMap((entry) => {
+      const validated = validateContactCardPayload(entry);
+      return validated.ok ? [validated.value] : [];
+    });
+    if (cards.length > 0) {
+      message.contact = cards[0];
+      if (cards.length > 1) message.sharedContacts = cards;
+    }
   }
   return message;
 }
@@ -410,7 +529,8 @@ function decodeDraft(value: unknown): AgentDraft {
     poll: (() => {
       const validated = validatePollPayload(parseJson(optionalText(row, 'poll_json')));
       return validated.ok ? validated.value : undefined;
-    })()
+    })(),
+    shareSelection: parseShareSelection(parseJson(optionalText(row, 'share_selection')))
   };
 }
 
@@ -779,6 +899,7 @@ export class SqliteStore {
   private statusStore: StatusStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
+  private chatwootStore: ChatwootStore;
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
@@ -821,6 +942,7 @@ export class SqliteStore {
       this.statusStore = new StatusStore(this.db);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
+      this.chatwootStore = new ChatwootStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
@@ -1156,6 +1278,24 @@ export class SqliteStore {
       { version: 21, name: 'draft_poll', up: (db) => {
         addColumnIfMissing(db, 'drafts', 'poll_json', 'poll_json TEXT');
       } },
+      // #622 (renumbered 22-24 behind #497's v21 draft_poll at integration; was 12-14):
+      // share drafts carry their configured source id across restarts,
+      // and inbound pins/cards keep their typed payloads beside the summary.
+      { version: 22, name: 'shareable_sources', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'share_selection', 'share_selection TEXT');
+        addColumnIfMissing(db, 'messages', 'location_json', 'location_json TEXT');
+        addColumnIfMissing(db, 'messages', 'contact_json', 'contact_json TEXT');
+      } },
+      // #504: live-location shares keep their sequenced session state on
+      // the anchor message, beside the static pin payload.
+      { version: 23, name: 'live_location', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'live_location_json', 'live_location_json TEXT');
+      } },
+      // #504 remainder: owner live-share sessions — the control state
+      // (sequence discipline, send bound, expiry) behind the anchor pin.
+      { version: 24, name: 'live_share_sessions', up: (db) => {
+        createLiveShareSessionsTable(db);
+      } },
     ]);
     this.repairMessageSearchIndex();
   }
@@ -1300,6 +1440,11 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'intent', 'intent TEXT');
     addColumnIfMissing(this.db, 'drafts', 'gate_json', 'gate_json TEXT');
     addColumnIfMissing(this.db, 'drafts', 'poll_json', 'poll_json TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'share_selection', 'share_selection TEXT');
+    addColumnIfMissing(this.db, 'messages', 'location_json', 'location_json TEXT');
+    addColumnIfMissing(this.db, 'messages', 'contact_json', 'contact_json TEXT');
+    addColumnIfMissing(this.db, 'messages', 'live_location_json', 'live_location_json TEXT');
+    createLiveShareSessionsTable(this.db);
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -1948,11 +2093,13 @@ export class SqliteStore {
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
         type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json,
-        media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present, provenance
+        media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present, provenance,
+        location_json, contact_json, live_location_json
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
         $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json,
-        $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present, $provenance
+        $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present, $provenance,
+        $location_json, $contact_json, $live_location_json
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
@@ -1964,6 +2111,9 @@ export class SqliteStore {
         media_size_bytes = COALESCE(excluded.media_size_bytes, messages.media_size_bytes),
         duration_seconds = COALESCE(excluded.duration_seconds, messages.duration_seconds),
         waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present),
+        location_json = COALESCE(excluded.location_json, messages.location_json),
+        contact_json = COALESCE(excluded.contact_json, messages.contact_json),
+        live_location_json = COALESCE(excluded.live_location_json, messages.live_location_json),
         sender_name = COALESCE(messages.sender_name, excluded.sender_name),
         provenance = CASE
           WHEN messages.provenance = 'live' OR excluded.provenance = 'live' THEN 'live'
@@ -1994,6 +2144,14 @@ export class SqliteStore {
       $duration_seconds: msg.durationSeconds ?? null,
       $waveform_present: msg.waveformPresent === undefined ? null : msg.waveformPresent ? 1 : 0,
       $provenance: provenance,
+      $location_json: msg.location && validateLocationPayload(msg.location).ok ? JSON.stringify(msg.location) : null,
+      $contact_json: (() => {
+        const cards = (msg.sharedContacts ?? (msg.contact ? [msg.contact] : []))
+          .filter((card) => validateContactCardPayload(card).ok);
+        return cards.length > 0 ? JSON.stringify(cards) : null;
+      })(),
+      $live_location_json: msg.liveLocation && validateLiveLocationPayload(msg.liveLocation).ok
+        ? JSON.stringify(msg.liveLocation) : null,
     });
 
     // #495: an edit/delete that beat its original here applies now, so the
@@ -2900,6 +3058,122 @@ export class SqliteStore {
     });
   }
 
+  /**
+   * #504: fold one live-location update into the sender's anchor pin.
+   * The anchor is the sender's latest live message in the chat; an
+   * update with a higher sequence moves it in place (one updating
+   * bubble, never a flood of rows), a lower or repeated sequence is
+   * stale and writes nothing, and a settled anchor frees the sender
+   * to start a new share. `start` means the caller persists `msg` as
+   * the new anchor through the normal inbound path.
+   */
+  applyLiveLocationUpdate(msg: ChatMessage): {
+    outcome: 'start' | 'update' | 'stale' | 'end';
+    anchorId?: string;
+    message?: ChatMessage;
+  } {
+    const update = msg.liveLocation;
+    if (!update || !validateLiveLocationPayload(update).ok) return { outcome: 'stale' };
+    // Owner sends persist their anchor under sender 'me', while the
+    // socket echo of the same send carries the account's own JID:
+    // an isFromMe update must fold against the 'me' anchor too, or
+    // every echoed GPS tick would persist as a new bubble.
+    const rows = this.db.query(
+      "SELECT * FROM messages WHERE chat_id = ? AND (sender = ? OR (? = 1 AND sender = 'me')) AND type = 'live-location' ORDER BY timestamp DESC LIMIT 5;",
+    ).all(msg.chatId, msg.sender, msg.isFromMe ? 1 : 0);
+    const anchor = rows.map(decodeMessage).find((candidate) => candidate.liveLocation);
+    const active = anchor?.liveLocation && anchor.liveLocation.endedAt === undefined ? anchor : undefined;
+    if (!active?.liveLocation) {
+      // A settlement replay against an already-settled share is stale,
+      // not a new share; anything else starts fresh.
+      if (update.endedAt !== undefined && anchor?.liveLocation?.endedAt !== undefined) {
+        return { outcome: 'stale', anchorId: anchor.id };
+      }
+      return { outcome: 'start' };
+    }
+    if (update.sequenceNumber <= active.liveLocation.sequenceNumber) {
+      return { outcome: 'stale', anchorId: active.id };
+    }
+    const merged = {
+      ...update,
+      startedAt: active.liveLocation.startedAt,
+      ...(update.durationSeconds === undefined && active.liveLocation.durationSeconds !== undefined
+        ? { durationSeconds: active.liveLocation.durationSeconds }
+        : {}),
+    };
+    if (!validateLiveLocationPayload(merged).ok) return { outcome: 'stale', anchorId: active.id };
+    this.db.run(
+      'UPDATE messages SET live_location_json = ? WHERE chat_id = ? AND id = ?;',
+      [JSON.stringify(merged), msg.chatId, active.id],
+    );
+    this.db.run(
+      'UPDATE chats SET last_timestamp = MAX(COALESCE(last_timestamp, 0), ?) WHERE id = ?;',
+      [msg.timestamp, msg.chatId],
+    );
+    return {
+      outcome: merged.endedAt !== undefined ? 'end' : 'update',
+      anchorId: active.id,
+      message: this.getMessage(msg.chatId, active.id),
+    };
+  }
+
+  // --- Owner live-share sessions (#504 remainder) --------------------------
+
+  createLiveShareSession(session: LiveShareSession): LiveShareSession {
+    this.db.run(
+      `INSERT INTO live_share_sessions(id, chat_id, anchor_message_id, state, caption, duration_seconds,
+         started_at, expires_at, ended_at, end_reason, last_sequence, last_client_sequence,
+         last_latitude, last_longitude, last_sent_latitude, last_sent_longitude, last_sent_at,
+         last_update_at, source_kind, source_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [
+        session.id, session.chatId, session.anchorMessageId ?? null, session.state,
+        session.caption ?? null, session.durationSeconds, session.startedAt, session.expiresAt,
+        session.endedAt ?? null, session.endReason ?? null, session.lastSequence,
+        session.lastClientSequence, session.lastLatitude, session.lastLongitude,
+        session.lastSentLatitude, session.lastSentLongitude, session.lastSentAt,
+        session.lastUpdateAt, session.sourceKind, session.sourceId, session.createdAt, session.updatedAt,
+      ],
+    );
+    return session;
+  }
+
+  updateLiveShareSession(session: LiveShareSession): LiveShareSession {
+    this.db.run(
+      `UPDATE live_share_sessions SET anchor_message_id = ?, state = ?, caption = ?, duration_seconds = ?,
+         started_at = ?, expires_at = ?, ended_at = ?, end_reason = ?, last_sequence = ?,
+         last_client_sequence = ?, last_latitude = ?, last_longitude = ?, last_sent_latitude = ?,
+         last_sent_longitude = ?, last_sent_at = ?, last_update_at = ?, updated_at = ?
+       WHERE id = ?;`,
+      [
+        session.anchorMessageId ?? null, session.state, session.caption ?? null, session.durationSeconds,
+        session.startedAt, session.expiresAt, session.endedAt ?? null, session.endReason ?? null,
+        session.lastSequence, session.lastClientSequence, session.lastLatitude, session.lastLongitude,
+        session.lastSentLatitude, session.lastSentLongitude, session.lastSentAt, session.lastUpdateAt,
+        session.updatedAt, session.id,
+      ],
+    );
+    return session;
+  }
+
+  getLiveShareSession(id: string): LiveShareSession | undefined {
+    const row = this.db.query('SELECT * FROM live_share_sessions WHERE id = ? LIMIT 1;').get(id);
+    return row === null ? undefined : decodeLiveShareSession(row);
+  }
+
+  getActiveLiveShareSession(chatId: string): LiveShareSession | undefined {
+    const row = this.db.query(
+      "SELECT * FROM live_share_sessions WHERE chat_id = ? AND state = 'active' ORDER BY created_at DESC LIMIT 1;",
+    ).get(chatId);
+    return row === null ? undefined : decodeLiveShareSession(row);
+  }
+
+  listActiveLiveShareSessions(limit = 100): LiveShareSession[] {
+    return this.db.query(
+      "SELECT * FROM live_share_sessions WHERE state = 'active' ORDER BY expires_at ASC LIMIT ?;",
+    ).all(limit).map(decodeLiveShareSession);
+  }
+
   addReaction(chatId: string, messageId: string, emoji: string) {
     const msg = this.getMessage(chatId, messageId);
     if (!msg) return;
@@ -3333,8 +3607,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json, poll_json)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json, $poll_json)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json, poll_json, share_selection)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json, $poll_json, $share_selection)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -3346,7 +3620,8 @@ export class SqliteStore {
         prompt_stamp = excluded.prompt_stamp,
         intent = COALESCE(drafts.intent, excluded.intent),
         gate_json = COALESCE(drafts.gate_json, excluded.gate_json),
-        poll_json = excluded.poll_json;
+        poll_json = excluded.poll_json,
+        share_selection = excluded.share_selection;
     `);
 
     stmt.run({
@@ -3368,7 +3643,8 @@ export class SqliteStore {
       $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null,
       $intent: draft.intent ?? null,
       $gate_json: draft.gate ? JSON.stringify(draft.gate) : null,
-      $poll_json: draft.poll ? JSON.stringify(draft.poll) : null
+      $poll_json: draft.poll ? JSON.stringify(draft.poll) : null,
+      $share_selection: draft.shareSelection ? JSON.stringify(draft.shareSelection) : null
     });
     this.recordDraftDecisionOutcome(draft);
   }
@@ -3847,8 +4123,9 @@ export class SqliteStore {
     return this.experienceLedger;
   }
 
-  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean): OwnerAgenda {
-    return new OwnerAgenda(this.db, brand, isKnownContact);
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean,
+    deps?: ConstructorParameters<typeof OwnerAgenda>[4]): OwnerAgenda {
+    return new OwnerAgenda(this.db, brand, isKnownContact, Date.now, deps);
   }
 
   getSendLedger(): SendLedger {
@@ -3897,6 +4174,11 @@ export class SqliteStore {
 
   getCrmStore(): CrmStore {
     return this.crmStore;
+  }
+
+  /** #504: Chatwoot bridge state on the shared connection (durable-sink atomicity). */
+  getChatwootStore(): ChatwootStore {
+    return this.chatwootStore;
   }
 
   /** #456: Jev fast-decision observations + lifecycle state. */
@@ -4020,6 +4302,14 @@ export class SqliteStore {
     if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_reservations'").get()) return false;
     if (chatId === undefined) this.db.run('DELETE FROM agenda_reservations');
     else this.db.run('DELETE FROM agenda_reservations WHERE contact_id=?', [chatId]);
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_waitlist'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_waitlist');
+      else this.db.run('DELETE FROM agenda_waitlist WHERE contact_id=?', [chatId]);
+    }
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_payments'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_payments');
+      else this.db.run('DELETE FROM agenda_payments WHERE contact_id=?', [chatId]);
+    }
     return true;
   }
 

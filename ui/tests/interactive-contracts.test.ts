@@ -9,7 +9,7 @@ const buttons = {
 describe('#418 UI interactive response contracts', () => {
   it('accepts a sendInteractive response with native delivery', () => {
     expect(responseContracts.sendInteractive({
-      success: true, state: 'accepted', intentId: 'i1', deliveryMode: 'interactive',
+      success: true, state: 'accepted', intentId: 'i1', deliveryMode: 'interactive', needsReconciliation: false,
       message: {
         id: 'm1', chatId: 'c1', sender: 'me', text: 'Confirm your order?\n[Confirm · Cancel]',
         timestamp: 1, isFromMe: true, type: 'text', interactive: buttons

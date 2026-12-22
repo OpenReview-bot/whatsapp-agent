@@ -82,7 +82,7 @@ describe('#502 label to tag reconciliation', () => {
       tagsByChat: new Map(),
       knownChats: new Set(['a@s.whatsapp.net']),
     });
-    expect(applyLabelSync(store, first)).toEqual({ tagsCreated: 1, associationsAdded: 1, conflicts: [] });
+    expect(applyLabelSync(store, first)).toEqual({ tagsCreated: 1, associationsAdded: 1, conflicts: [], associatedChatIds: ['a@s.whatsapp.net'] });
     expect(written).toEqual({ tags: ['VIP'], associations: ['a@s.whatsapp.net:VIP'] });
 
     // After the first pass the CRM has the tag and the association, so the next plan is empty.
@@ -93,7 +93,7 @@ describe('#502 label to tag reconciliation', () => {
       tagsByChat: new Map([['a@s.whatsapp.net', ['VIP']]]),
       knownChats: new Set(['a@s.whatsapp.net']),
     });
-    expect(applyLabelSync(store, second)).toEqual({ tagsCreated: 0, associationsAdded: 0, conflicts: [] });
+    expect(applyLabelSync(store, second)).toEqual({ tagsCreated: 0, associationsAdded: 0, conflicts: [], associatedChatIds: [] });
     expect(written.associations).toHaveLength(1);
   });
 

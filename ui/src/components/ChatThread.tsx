@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, CalendarPlus, Check, CheckCheck, ChevronDown, Clock3, ContactRound, FileText, Image, Layers, MapPin, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { MediaAttachment } from './MediaAttachment';
@@ -10,6 +10,11 @@ import { GroupMetadataCard } from './GroupMetadataCard';
 import { PollComposer } from './PollComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
 import { canComposePoll, leadingPollIndexes, pollMessageIdForMessage, pollPercent, snapshotFromResults } from '../lib/poll-composer';
+import { LocationContactComposer } from './LocationContactComposer';
+import { canComposeLocationContact } from '../lib/location-contact-composer';
+import { LiveShareControl } from './LiveShareControl';
+import { canShareLiveLocation } from '../lib/live-share';
+import { mapsLink } from '../lib/shareable-sources';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy, RuleWindowView, PollSnapshot } from '../api/types';
 import { api } from '../api/client';
@@ -17,6 +22,24 @@ import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
 import { ContextCompressionModal } from './ContextCompressionModal';
 import { useModalDismiss } from '../hooks/useModalDismiss';
+
+/**
+ * #504: live-share status with honest staleness — a share past its
+ * window reads as ended even when the final update never arrived.
+ */
+function liveLocationStatus(
+  live: NonNullable<ChatMessage['liveLocation']>,
+  tr: (ar: string, en: string) => string,
+): string {
+  const now = Date.now();
+  const ended = live.endedAt !== undefined
+    || (live.durationSeconds !== undefined && now > live.startedAt + live.durationSeconds * 1000);
+  const ageMin = Math.max(0, Math.round((now - live.updatedAt) / 60_000));
+  const age = ageMin < 1 ? tr('الآن', 'just now') : tr(`قبل ${ageMin} دقيقة`, `${ageMin} min ago`);
+  return ended
+    ? tr(`انتهى · آخر موقع معروف ${age}`, `Ended · last known position ${age}`)
+    : tr(`مباشر · آخر تحديث ${age}`, `Live · updated ${age}`);
+}
 
 interface ChatThreadProps {
   chat?: ChatSummary;
@@ -30,6 +53,10 @@ interface ChatThreadProps {
   interactiveEnabled?: boolean;
   /** #497: owner native-poll sending (Baileys transport capability). */
   pollEnabled?: boolean;
+  /** #498: owner location/contact sends enabled by the capability row. */
+  locationContactEnabled?: boolean;
+  /** #504: owner live-location shares enabled by the capability row (Baileys only). */
+  liveLocationEnabled?: boolean;
   onChangeMode: (mode: AgentMode) => Promise<void>;
   /** #292: sets when the assistant may speak in a group chat. */
   onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
@@ -41,6 +68,8 @@ interface ChatThreadProps {
   onOpenInspector: () => void;
   onDeleteChat?: (chatId: string) => Promise<void>;
   onClearMessages?: (chatId: string) => Promise<void>;
+  /** #461: opens the agenda booking surface prefilled with this contact. */
+  onBookAppointment?: (chatId: string) => void;
 }
 
 const modeOptions = [
@@ -93,7 +122,7 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -483,6 +512,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           >
             <MoreHorizontal size={20} />
           </button>
+          {onBookAppointment && chat && !chat.isGroup && (
+            <button type="button" className="wa-icon-button" onClick={() => onBookAppointment(chat.id)} aria-label={tr('حجز موعد', 'Book appointment')} title={tr('حجز موعد', 'Book appointment')}><CalendarPlus size={20} /></button>
+          )}
           <button type="button" className="wa-thread-agent wa-icon-button" onClick={onOpenInspector} aria-label={tr('عرض المساعد الذكي', 'Show AI assistant')} title={tr('عرض المساعد الذكي', 'Show AI assistant')}><Gemini.Color size={21} /></button>
         </div>
       </header>
@@ -578,7 +610,55 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   {message.deletedAt === undefined && !message.mediaUrl && message.mediaAffordance && <MediaAttachment message={message} />}
                   {message.deletedAt === undefined && message.type === 'document' && !message.mediaAffordance && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
                   {message.deletedAt === undefined && (message.type==='image'||message.type==='video')&&!message.mediaUrl&&!message.mediaAffordance&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
-                  {message.deletedAt === undefined && message.type !== 'audio' && !pollSnapshot && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.deletedAt === undefined && message.type !== 'audio' && !pollSnapshot && !(message.type === 'location' && message.location) && !(message.type === 'contact' && message.contact) && !(message.type === 'live-location' && message.liveLocation) && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.deletedAt === undefined && message.type === 'location' && (
+                    <div className="wa-location-note">
+                      <MapPin size={17} aria-hidden="true" />
+                      <div>
+                        <strong dir="auto">{message.location?.name || tr('موقع', 'Location')}</strong>
+                        {message.location?.address && <span dir="auto">{message.location.address}</span>}
+                        {message.location && <small dir="ltr">{message.location.latitude}, {message.location.longitude}</small>}
+                        {message.location && (
+                          <a href={mapsLink(message.location.latitude, message.location.longitude)} target="_blank" rel="noreferrer">
+                            {tr('فتح في الخرائط', 'Open in Maps')}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {message.deletedAt === undefined && message.type === 'live-location' && (
+                    <div className="wa-location-note">
+                      <MapPin size={17} aria-hidden="true" />
+                      <div>
+                        <strong dir="auto">{tr('موقع مباشر', 'Live location')}</strong>
+                        {message.liveLocation?.caption && <span dir="auto">{message.liveLocation.caption}</span>}
+                        {message.liveLocation && <small dir="ltr">{message.liveLocation.latitude}, {message.liveLocation.longitude}</small>}
+                        {message.liveLocation && (
+                          <span dir="auto">{liveLocationStatus(message.liveLocation, tr)}</span>
+                        )}
+                        {message.liveLocation && (
+                          <a href={mapsLink(message.liveLocation.latitude, message.liveLocation.longitude)} target="_blank" rel="noreferrer">
+                            {tr('فتح في الخرائط', 'Open in Maps')}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {message.deletedAt === undefined && message.type === 'contact' && (message.sharedContacts ?? (message.contact ? [message.contact] : [undefined])).map((card, cardIndex) => (
+                    <div className="wa-contact-note" key={card ? `${card.displayName}-${cardIndex}` : 'card'}>
+                      <ContactRound size={17} aria-hidden="true" />
+                      <div>
+                        <strong dir="auto">{card?.displayName || tr('بطاقة تواصل', 'Contact card')}</strong>
+                        {card?.organization && <span dir="auto">{card.organization}</span>}
+                        {card?.phones.map((phone) => (
+                          <small key={phone.waId} dir="ltr">{phone.phone}</small>
+                        ))}
+                        {card?.emails?.map((email) => (
+                          <small key={email} dir="ltr">{email}</small>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                   {message.interactive && (
                     <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
                       {message.interactive.kind === 'buttons'
@@ -787,6 +867,12 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       )}
       {canComposePoll(chat.id, chat.isGroup, pollEnabled) && (
         <PollComposer key={'poll-' + chat.id} chatId={chat.id} />
+        )}
+      {canComposeLocationContact(locationContactEnabled) && (
+        <LocationContactComposer key={`lc-${chat.id}`} chatId={chat.id} />
+      )}
+      {canShareLiveLocation(liveLocationEnabled) && (
+        <LiveShareControl key={`live-${chat.id}`} chatId={chat.id} />
       )}
       {showManageModal && (
         <div

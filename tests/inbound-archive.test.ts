@@ -557,21 +557,23 @@ describe('baileys drop archiving', () => {
     expect(ok.message?.text).toBe('hello from archive');
     expect(ok.dropReason).toBeUndefined();
 
-    // #579: stickers replay as messages now; the archive strips media keys,
-    // so the descriptor is honest about being unretrievable (expired).
+    // #579/#504: stickers replay as sticker messages now; the archive strips media
+    // keys, so the descriptor is honest about being unretrievable (expired).
     const sticker = await client.replayArchivedMessage(JSON.stringify({
       key: { id: 'MSG2', remoteJid: '201112223333@s.whatsapp.net', fromMe: false },
       messageTimestamp: 1785000000,
       message: { stickerMessage: { mimetype: 'image/webp' } },
     }));
     expect(sticker.message?.media).toMatchObject({ kind: 'sticker', unavailableReason: 'missing_key' });
+    expect(sticker.message?.type).toBe('sticker');
+    expect(sticker.message?.mediaKind).toBe('sticker');
     expect(sticker.dropReason).toBeUndefined();
 
     const dropped = await client.replayArchivedMessage(JSON.stringify({
       key: { id: 'MSG2B', remoteJid: '201112223333@s.whatsapp.net', fromMe: false },
       messageTimestamp: 1785000000,
-      // Stickers (#579) and polls (#497) both parse now; a live location still has no handler.
-      message: { liveLocationMessage: { degreesLatitude: 30.04, degreesLongitude: 31.24 } },
+      // Stickers (#579/#504), polls (#497) and locations (#622) all parse now; an unknown shape still drops.
+      message: { unknownFutureMessage: { mimetype: 'image/webp' } },
     }));
     expect(dropped.message).toBeUndefined();
     expect(dropped.dropReason).toBe('unsupported_message_type');

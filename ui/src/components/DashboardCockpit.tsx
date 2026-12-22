@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
+import { BookOpen, CalendarDays, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { AppShell } from './layout/AppShell';
 import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
@@ -40,6 +40,10 @@ const LazyBrandBrainPage = lazy(() =>
 
 const LazyStatusPage = lazy(() =>
   import('./StatusPage').then(mod => ({ default: mod.StatusPage })),
+);
+
+const LazyAgendaPage = lazy(() =>
+  import('./AgendaPage').then(mod => ({ default: mod.AgendaPage })),
 );
 
 
@@ -192,10 +196,11 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm'>(() =>
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm' | 'agenda'>(() =>
     typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/crm' ? 'crm' :
+    typeof window !== 'undefined' && window.location.pathname === '/agenda' ? 'agenda' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
     typeof window !== 'undefined' && window.location.pathname === '/status' ? 'status' :
     typeof window !== 'undefined' && (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats'
@@ -214,6 +219,7 @@ export function DashboardCockpit() {
       const nextPage = (targetPath === '/settings' || targetPath.startsWith('/settings/')) ? 'settings' :
       (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
       window.location.pathname === '/crm' ? 'crm' :
+      window.location.pathname === '/agenda' ? 'agenda' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
       window.location.pathname === '/status' ? 'status' :
       (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats';
@@ -490,6 +496,18 @@ export function DashboardCockpit() {
         }
 
         void refreshChats(setChats);
+      } catch {
+        console.debug('[Dashboard] Ignored malformed event');
+      }
+    });
+
+    // #504: a live-location anchor pin moved — replace it in place.
+    eventSource.addEventListener('message_updated', (e: MessageEvent) => {
+      try {
+        const updated = readEvent(e);
+        if (!updated || !isChatMessage(updated)) return;
+        if (selectedChatIdRef.current !== updated.chatId) return;
+        setMessages((prev) => prev.map((message) => (message.id === updated.id ? updated : message)));
       } catch {
         console.debug('[Dashboard] Ignored malformed event');
       }
@@ -931,6 +949,21 @@ export function DashboardCockpit() {
     if (window.history.state?.waCrm) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
+  const [agendaContactId, setAgendaContactId] = useState('');
+  const openAgenda = () => {
+    if (page === 'agenda') return;
+    window.history.pushState({ waAgenda: true }, '', '/agenda');
+    setPage('agenda');
+    setInspectorOpen(false);
+  };
+  const openAgendaForContact = (chatId: string) => {
+    setAgendaContactId(chatId);
+    openAgenda();
+  };
+  const closeAgenda = () => {
+    if (window.history.state?.waAgenda) window.history.back();
+    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
+  };
   const closeSettings = () => {
     window.history.replaceState(null, '', '/');
     setPage('chats');
@@ -960,6 +993,7 @@ export function DashboardCockpit() {
     status: tr('حالة واتساب', 'WhatsApp Status'),
     team: tr('الفريق', 'Team'),
     crm: tr('CRM', 'CRM'),
+    agenda: tr('الأجندة', 'Agenda'),
   };
 
   const sidebarGroups: SidebarGroup[] = [
@@ -1015,6 +1049,14 @@ export function DashboardCockpit() {
           icon: <Kanban size={17} />,
           active: page === 'crm',
           onClick: () => guardNavigation(openCrm),
+        },
+        {
+          id: 'agenda',
+          label: tr('الأجندة', 'Agenda'),
+          ariaLabel: tr('الأجندة', 'Agenda'),
+          icon: <CalendarDays size={17} />,
+          active: page === 'agenda',
+          onClick: () => guardNavigation(openAgenda),
         },
       ],
     },
@@ -1192,6 +1234,8 @@ export function DashboardCockpit() {
         <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
       ) : page === 'crm' ? (
         <Suspense fallback={null}><LazyCrmHubPage onClose={closeCrm} /></Suspense>
+      ) : page === 'agenda' ? (
+        <Suspense fallback={null}><LazyAgendaPage onClose={closeAgenda} initialContactId={agendaContactId} /></Suspense>
       ) : (
       <>
         {securityAlert && (
@@ -1226,7 +1270,7 @@ export function DashboardCockpit() {
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)} locationContactEnabled={featureEnabled(capabilityRows, 'owner:location-contact-send', false)} liveLocationEnabled={featureEnabled(capabilityRows, 'owner:live-location-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onBookAppointment={openAgendaForContact} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
           <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} contacts={draftContacts} />

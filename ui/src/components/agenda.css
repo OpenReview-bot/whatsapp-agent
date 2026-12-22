@@ -1,0 +1,262 @@
+.wa-agenda-page {
+  padding: 16px;
+  overflow-y: auto;
+  color-scheme: light;
+}
+
+.wa-agenda-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wa-agenda-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  margin: 0;
+}
+
+.wa-agenda-header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.wa-agenda-notice {
+  font-size: 12px;
+  color: #146c43;
+}
+
+.wa-agenda-controls {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin: 12px 0;
+  font-size: 12px;
+}
+
+.wa-agenda-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wa-agenda-controls select,
+.wa-agenda-controls input,
+.wa-agenda-form select,
+.wa-agenda-form input[type='text'],
+.wa-agenda-form input:not([type='checkbox']) {
+  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid #c9d1d9;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2328;
+}
+
+.wa-agenda-week-nav {
+  display: flex;
+  gap: 8px;
+}
+
+.wa-agenda-banner {
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff8e1;
+  border: 1px solid #e6c65c;
+  color: #5d4b00;
+}
+
+.wa-agenda-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(120px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.wa-agenda-day {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 120px;
+}
+
+.wa-agenda-day-head {
+  font-size: 12px;
+  font-weight: 600;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #d8dee4;
+}
+
+.wa-agenda-slot {
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  border: 1px solid #b6d3c0;
+  background: #eef7f0;
+  color: #146c43;
+  cursor: pointer;
+  text-align: center;
+}
+
+.wa-agenda-slot:hover,
+.wa-agenda-slot:focus-visible {
+  background: #dcefe2;
+  outline: 2px solid #146c43;
+  outline-offset: 1px;
+}
+
+.wa-agenda-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid #b8c7e0;
+  background: #eef3fb;
+  color: #1f2a44;
+  cursor: grab;
+}
+
+.wa-agenda-chip.is-held {
+  border-color: #e6c65c;
+  background: #fff8e1;
+}
+
+.wa-agenda-chip.is-attended {
+  border-color: #b6d3c0;
+  background: #eef7f0;
+}
+
+.wa-agenda-chip.is-no_show {
+  border-color: #e0b8b8;
+  background: #fbeeec;
+}
+
+.wa-agenda-chip-time {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.wa-agenda-chip-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.wa-agenda-meeting-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.wa-agenda-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #c9d1d9;
+  background: #fff;
+  color: #1f2328;
+  cursor: pointer;
+}
+
+.wa-agenda-mini:hover,
+.wa-agenda-mini:focus-visible {
+  background: #f0f3f6;
+  outline: 2px solid #1f6feb;
+  outline-offset: 1px;
+}
+
+.wa-agenda-empty {
+  font-size: 11px;
+  color: #57606a;
+}
+
+.wa-agenda-hint {
+  font-size: 11px;
+  color: #57606a;
+}
+
+.wa-agenda-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.wa-agenda-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.wa-agenda-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid #eaeef2;
+}
+
+.wa-agenda-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.wa-agenda-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wa-agenda-form .wa-agenda-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.wa-agenda-form-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.wa-agenda-oauth-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  padding: 10px;
+  border: 1px solid #d8b24a;
+  border-radius: 8px;
+  background: #fff8e1;
+}
+
+.wa-agenda-oauth-token {
+  display: block;
+  padding: 8px;
+  border-radius: 6px;
+  background: #f6f8fa;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

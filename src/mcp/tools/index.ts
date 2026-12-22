@@ -20,6 +20,7 @@ import { mediaTools } from './media';
 import { historyTools } from './history';
 import { verificationTools } from './verification';
 import { statusPostTools } from './status-posts';
+import { agendaTools } from './agenda';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -43,6 +44,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...historyTools,
   ...verificationTools,
   ...statusPostTools,
+  ...agendaTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

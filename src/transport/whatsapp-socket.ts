@@ -29,6 +29,12 @@ import { MediaRetrievalError, type MediaDescriptor, type MediaDescriptorInput, t
 import type { ContactPresence } from '../domain/presence-tracker';
 import { renderPollSummary, validatePollPayload, type PollPayload } from '../domain/poll-message';
 import { randomBytes } from 'node:crypto';
+import {
+  buildBaileysContactsContent, buildBaileysLiveLocationMessage, buildBaileysLocationContent,
+  renderContactSummary, renderLiveLocationSummary, renderLocationSummary,
+  type ContactCardPayload, type LiveLocationPayload, type LiveLocationUpdate, type LocationPayload,
+} from '../domain/location-contact-message';
+import { parseBaileysShareable } from '../domain/shareable-sources';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -262,6 +268,8 @@ export const MAX_QR_CYCLES = 20;
 
 /** The provider operations used by this client, not the full Baileys API. */
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
+  /** #504: raw proto relay for live-location sends; optional like readMessages. */
+  relayMessage?: WASocket['relayMessage'];
   /** #331: optional so a provider without read receipts (and a test fake) can leave it out. */
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
   /** #579: optional; asks the sender's phone to re-upload expired media. */
@@ -396,6 +404,12 @@ export type WhatsAppSocketOptions = {
   /** WA-017 test seam: media download as a stream so byte caps are enforced during
    * transfer. Production default preserves Baileys downloadMediaMessage behavior. */
   mediaDownloader?: (message: WAMessage) => Promise<Readable>;
+  /**
+   * #504: when true, image/video/document bytes are downloaded (bounded)
+   * and attached to the ChatMessage for the Chatwoot mirror staging.
+   * Absent/false preserves caption-only parsing — no extra downloads.
+   */
+  mediaCaptureEnabled?: () => boolean;
   /**
    * #494: resolved egress proxy for socket + media egress. `invalid`
    * refuses every start (fail-closed: never a silent direct fallback);
@@ -734,6 +748,7 @@ export class WhatsAppSocketClient {
   private readonly versionProvider: () => Promise<{ version: [number, number, number] }>;
   private readonly reconnectDelays: { baseMs: number; maxMs: number };
   private readonly mediaDownloader: (message: WAMessage) => Promise<Readable>;
+  private readonly mediaCaptureEnabled?: () => boolean;
   // #494: one agent for the client's life — reconnects and watchdog
   // recycles reuse it, so proxied egress cannot lapse between generations.
   private readonly resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
@@ -744,6 +759,7 @@ export class WhatsAppSocketClient {
   constructor(options: WhatsAppSocketOptions = {}) {
     this.sessionDir = options.sessionDir ?? resolveDataPath(DATA_DIRECTORIES.session.dir);
     this.audioTranscriber = options.audioTranscriber;
+    this.mediaCaptureEnabled = options.mediaCaptureEnabled;
     this.onStateChange = options.onStateChange;
     this.onMessageCallback = options.onMessage;
     this.onTeamProviderMessage = options.onTeamProviderMessage;
@@ -1996,6 +2012,20 @@ export class WhatsAppSocketClient {
     let text = '';
     let transcription: string | undefined = undefined;
     let audioBuffer: Buffer | undefined = undefined;
+    // #504: non-audio media bytes, captured only when a consumer (the
+    // Chatwoot mirror) asked for them; bounded like audio (WA-017).
+    let capturedMedia: { bytes: Buffer; mimeType: string; fileName: string } | undefined;
+    const captureMedia = async (mimeType: string, fileName: string): Promise<void> => {
+      if (!this.sock || this.mediaCaptureEnabled?.() !== true) return;
+      try {
+        const stream = await this.mediaDownloader(raw);
+        const bytes = await readStreamWithCap(stream, 16 * 1024 * 1024);
+        if (bytes.length > 0) capturedMedia = { bytes, mimeType, fileName };
+      } catch {
+        // The message still persists caption-only; the mirror notes the gap.
+        logEvent('warn', 'whatsapp_media_capture_failed', { kind: type });
+      }
+    };
     // #584: inbound media metadata (duration/waveform/mimetype/size) surfaces
     // on the message record instead of being dropped at the transport edge.
     let mediaKind: ChatMessage['mediaKind'] = undefined;
@@ -2005,6 +2035,10 @@ export class WhatsAppSocketClient {
     let durationSeconds: number | undefined = undefined;
     let waveform: number[] | undefined = undefined;
     let pollSnapshot: ChatMessage['poll'] = undefined;
+    let inboundLocation: LocationPayload | undefined = undefined;
+    let inboundContacts: ContactCardPayload[] | undefined = undefined;
+    let inboundDroppedCards = 0;
+    let inboundLive: LiveLocationPayload | undefined = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -2060,14 +2094,17 @@ export class WhatsAppSocketClient {
       const imageBytes = Number(message.imageMessage.fileLength ?? 0);
       mediaSizeBytes = Number.isFinite(imageBytes) && imageBytes > 0 ? imageBytes : undefined;
       text = message.imageMessage.caption ? `📷 ${message.imageMessage.caption}` : '📷 [صورة]';
+      await captureMedia(message.imageMessage.mimetype || 'image/jpeg', 'image');
     } else if (message.videoMessage) {
       type = 'video';
+      mediaKind = 'video';
       mediaMimetype = message.videoMessage.mimetype || undefined;
       const videoBytes = Number(message.videoMessage.fileLength ?? 0);
       mediaSizeBytes = Number.isFinite(videoBytes) && videoBytes > 0 ? videoBytes : undefined;
       const videoSeconds = message.videoMessage.seconds ?? 0;
       durationSeconds = Number.isFinite(videoSeconds) && videoSeconds > 0 ? videoSeconds : undefined;
       text = message.videoMessage.caption ? `🎥 ${message.videoMessage.caption}` : '🎥 [فيديو]';
+      await captureMedia(message.videoMessage.mimetype || 'video/mp4', 'video');
     } else if (message.documentMessage) {
       type = 'document';
       mediaKind = 'document';
@@ -2078,10 +2115,18 @@ export class WhatsAppSocketClient {
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+      await captureMedia(message.documentMessage.mimetype || 'application/octet-stream', message.documentMessage.fileName || 'document');
     } else if (message.stickerMessage) {
-      // #579: stickers join the media pipeline with a durable descriptor.
-      type = 'other';
+      // #504 final: stickers are conversation content, not protocol
+      // traffic — persist them (with bytes staged for mirrors) instead of
+      // dropping them as unsupported.
+      type = 'sticker';
+      mediaKind = 'sticker';
+      mediaMimetype = message.stickerMessage.mimetype || 'image/webp';
+      const stickerBytes = Number(message.stickerMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(stickerBytes) && stickerBytes > 0 ? stickerBytes : undefined;
       text = '🏷️ [ملصق]';
+      await captureMedia(mediaMimetype, 'sticker.webp');
     } else if (message.pollCreationMessage || message.pollCreationMessageV2 || message.pollCreationMessageV3) {
       // #497: native poll creation. Register it durably (with its
       // decryption secret) before the message lands so votes can decrypt
@@ -2119,6 +2164,38 @@ export class WhatsAppSocketClient {
         totalVoters: 0,
         createdAt: timestampMs,
       };
+    } else if (message.locationMessage || message.liveLocationMessage || message.contactMessage || message.contactsArrayMessage) {
+      // #622: pins and cards parse into typed payloads with the outbound
+      // summary text; an invalid payload keeps a generic marker, never a drop.
+      // #504: live shares parse into sequenced updates; the store folds
+      // them into the sender's anchor pin.
+      const shareable = parseBaileysShareable(message, {
+        durationSeconds: typeof raw.duration === 'number' ? raw.duration : undefined,
+        finalLiveLocation: raw.finalLiveLocation ?? undefined,
+      });
+      if (shareable?.kind === 'location') {
+        type = 'location';
+        inboundLocation = shareable.location;
+        text = shareable.location ? renderLocationSummary(shareable.location) : '📍 [موقع]';
+      } else if (shareable?.kind === 'live-location') {
+        type = 'live-location';
+        if (shareable.live) {
+          const ts = Number(raw.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000;
+          const { final, ...update } = shareable.live;
+          inboundLive = {
+            ...update, startedAt: ts, updatedAt: ts,
+            ...(final ? { endedAt: ts } : {}),
+          };
+          text = renderLiveLocationSummary(shareable.live);
+        } else {
+          text = '📍 [موقع مباشر]';
+        }
+      } else if (shareable?.kind === 'contact') {
+        type = 'contact';
+        inboundContacts = shareable.contacts;
+        inboundDroppedCards = shareable.droppedCount;
+        text = shareable.contacts[0] ? renderContactSummary(shareable.contacts[0]) : '👤 [بطاقة تواصل]';
+      }
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -2131,7 +2208,12 @@ export class WhatsAppSocketClient {
       message.imageMessage?.contextInfo ||
       message.videoMessage?.contextInfo ||
       message.audioMessage?.contextInfo ||
-      message.documentMessage?.contextInfo;
+      message.documentMessage?.contextInfo ||
+      message.stickerMessage?.contextInfo ||
+      message.locationMessage?.contextInfo ||
+      message.liveLocationMessage?.contextInfo ||
+      message.contactMessage?.contextInfo ||
+      message.contactsArrayMessage?.contextInfo;
 
     const replyToId = contextInfo?.stanzaId || undefined;
     let quotedMessage: ChatMessage['quotedMessage'] = undefined;
@@ -2172,7 +2254,19 @@ export class WhatsAppSocketClient {
           quotedType = 'document';
         } else if (qMsg.stickerMessage) {
           quotedText = '🏷️ ملصق';
-          quotedType = 'other';
+          quotedType = 'sticker';
+        } else if (qMsg.locationMessage || qMsg.liveLocationMessage || qMsg.contactMessage || qMsg.contactsArrayMessage) {
+          const quotedShareable = parseBaileysShareable(qMsg);
+          if (quotedShareable?.kind === 'location') {
+            quotedText = quotedShareable.location ? renderLocationSummary(quotedShareable.location) : '📍 موقع';
+            quotedType = 'location';
+          } else if (quotedShareable?.kind === 'live-location') {
+            quotedText = quotedShareable.live ? renderLiveLocationSummary(quotedShareable.live) : '📍 موقع مباشر';
+            quotedType = 'live-location';
+          } else if (quotedShareable?.kind === 'contact') {
+            quotedText = quotedShareable.contacts[0] ? renderContactSummary(quotedShareable.contacts[0]) : '👤 بطاقة تواصل';
+            quotedType = 'contact';
+          }
         }
       }
 
@@ -2196,10 +2290,10 @@ export class WhatsAppSocketClient {
       type,
       ...(type === 'poll' && pollSnapshot ? { poll: pollSnapshot } : {}),
       transcription,
-      mediaBuffer: audioBuffer,
+      mediaBuffer: audioBuffer ?? capturedMedia?.bytes,
       mediaKind,
       mediaMimetype,
-      mediaFileName,
+      mediaFileName: mediaFileName ?? capturedMedia?.fileName ?? (audioBuffer ? 'voice-note.ogg' : undefined),
       mediaSizeBytes,
       durationSeconds,
       waveformPresent: waveform !== undefined ? true : type === 'audio' ? false : undefined,
@@ -2207,10 +2301,17 @@ export class WhatsAppSocketClient {
       // #579: the durable descriptor travels with the message into the store;
       // bytes stay lazy (audio already downloaded above seeds the cache).
       media: extractBaileysMediaDescriptor(message, { viewOnce }),
+      ...(capturedMedia ? { mediaMimeType: capturedMedia.mimeType } : {}),
+      ...(audioBuffer ? { mediaMimeType: message.audioMessage?.mimetype || 'audio/ogg; codecs=opus' } : {}),
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),
       ...(quotesMe ? { quotesMe } : {}),
+      ...(inboundLocation ? { location: inboundLocation } : {}),
+      ...(inboundContacts?.[0] ? { contact: inboundContacts[0] } : {}),
+      ...(inboundContacts && inboundContacts.length > 1 ? { sharedContacts: inboundContacts } : {}),
+      ...(inboundDroppedCards > 0 ? { droppedContactCards: inboundDroppedCards } : {}),
+      ...(inboundLive ? { liveLocation: inboundLive } : {}),
       status: isFromMe ? (mapWhatsAppMessageStatus(raw.status) ?? 'sent') : 'delivered'
     };
     if (chatId.endsWith('@lid')) {
@@ -2953,6 +3054,94 @@ export class WhatsAppSocketClient {
       throw missingMessageIdError();
     }
     if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #498: sends a native WhatsApp location message (static pin, not live).
+   */
+  async sendLocation(
+    chatId: string,
+    payload: LocationPayload,
+    options: { replyToMessageId?: string } = {}
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    let quoted: WAMessage | undefined = undefined;
+    if (options.replyToMessageId) {
+      const cached = this.rawMessages.get(this.quoteKey(targetJid, options.replyToMessageId));
+      if (cached && cached.message) {
+        quoted = cached;
+      }
+    }
+    const sent = await socket.sendMessage(
+      targetJid,
+      buildBaileysLocationContent(payload),
+      quoted ? { quoted } : undefined
+    );
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #498: sends a native WhatsApp contact card (vCard built from the
+   * validated, owner-selected fields only).
+   */
+  async sendContact(
+    chatId: string,
+    payload: ContactCardPayload,
+    options: { replyToMessageId?: string } = {}
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    let quoted: WAMessage | undefined = undefined;
+    if (options.replyToMessageId) {
+      const cached = this.rawMessages.get(this.quoteKey(targetJid, options.replyToMessageId));
+      if (cached && cached.message) {
+        quoted = cached;
+      }
+    }
+    const sent = await socket.sendMessage(
+      targetJid,
+      buildBaileysContactsContent(payload),
+      quoted ? { quoted } : undefined
+    );
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #504: sends one sequenced owner live-location update. Baileys has
+   * no typed live-location send content, so the proto message rides
+   * `relayMessage` directly; the returned id is the update's own
+   * message id (the start's id becomes the session anchor). Wire
+   * caveat, stated honestly: live framing could not be exercised
+   * against a live phone here — the sequence discipline mirrors the
+   * inbound model, and our own echoes fold stale against the anchor.
+   */
+  async sendLiveLocation(
+    chatId: string,
+    update: LiveLocationUpdate
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socket.relayMessage) throw this.notConnectedError();
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    const messageId = await socket.relayMessage(
+      targetJid,
+      buildBaileysLiveLocationMessage(update),
+      {}
+    );
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
     return { messageId };
   }
 

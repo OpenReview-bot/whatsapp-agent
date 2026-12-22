@@ -7,6 +7,10 @@ import {
 import {
   validatePollPayload, type PollPayload, type PollResults, type PollVoteSelection
 } from '../domain/poll-message';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
 import { evaluateAutomations, interpolateTemplate, type AutomationMatch } from './automation-engine';
 import type { CrmStore } from './crm-store';
 
@@ -30,6 +34,10 @@ export interface RunInboundAutomationsParams {
   onStageTransition?: (input: { chatId: string; fromStage?: string; toStage: string; source: string; at: number }) => void;
   /** #497: sends a validated native poll. */
   sendPoll?: (chatId: string, payload: PollPayload) => Promise<unknown>;
+  /** #498: sends a validated location pin through the send ledger. */
+  sendLocation?: (chatId: string, payload: LocationPayload) => Promise<unknown>;
+  /** #498: sends a validated contact card through the send ledger. */
+  sendContact?: (chatId: string, payload: ContactCardPayload) => Promise<unknown>;
 }
 
 export interface InboundAutomationExecutionResult {
@@ -42,6 +50,10 @@ export interface InboundAutomationExecutionResult {
   sentInteractiveBodies: string[];
   /** #497: questions of native polls sent, in send order. */
   sentPollQuestions: string[];
+  /** #498: summaries of location pins sent, in send order. */
+  sentLocationSummaries: string[];
+  /** #498: summaries of contact cards sent, in send order. */
+  sentContactSummaries: string[];
   dispatches: AutomationReplyDispatch[];
   /** #415: the turn-level signal the moderator stand-down consumes. */
   automation: AutomationTurnSignal;
@@ -81,6 +93,45 @@ function interpolateInteractive(
   return validated.ok ? validated.value : undefined;
 }
 
+/**
+ * #498: contact fields interpolate into the customer-visible strings of a
+ * location/contact action, then the result re-validates — an interpolation
+ * that breaks the bounds skips the send entirely (same contract as #418).
+ * Coordinates and phone numbers never interpolate: they are identity, not copy.
+ */
+function interpolateLocation(
+  payload: LocationPayload,
+  dossier: ContactDossier | undefined
+): LocationPayload | undefined {
+  const fill = (value: string) => interpolateTemplate(value, dossier);
+  const validated = validateLocationPayload({
+    latitude: payload.latitude,
+    longitude: payload.longitude,
+    ...(payload.name ? { name: fill(payload.name) } : {}),
+    ...(payload.address ? { address: fill(payload.address) } : {}),
+  });
+  return validated.ok ? validated.value : undefined;
+}
+
+function interpolateContact(
+  payload: ContactCardPayload,
+  dossier: ContactDossier | undefined
+): ContactCardPayload | undefined {
+  const fill = (value: string) => interpolateTemplate(value, dossier);
+  const validated = validateContactCardPayload({
+    displayName: fill(payload.displayName),
+    ...(payload.firstName ? { firstName: fill(payload.firstName) } : {}),
+    ...(payload.lastName ? { lastName: fill(payload.lastName) } : {}),
+    ...(payload.organization ? { organization: fill(payload.organization) } : {}),
+    ...(payload.title ? { title: fill(payload.title) } : {}),
+    phones: payload.phones,
+    ...(payload.emails ? { emails: payload.emails } : {}),
+    ...(payload.url ? { url: payload.url } : {}),
+    ...(payload.address ? { address: payload.address } : {}),
+  });
+  return validated.ok ? validated.value : undefined;
+}
+
 interface ExecuteMatchesParams {
   crmStore: CrmStore;
   memoryStore: MemoryStore;
@@ -89,6 +140,8 @@ interface ExecuteMatchesParams {
   sendText?: RunInboundAutomationsParams['sendText'];
   sendInteractive?: RunInboundAutomationsParams['sendInteractive'];
   sendPoll?: RunInboundAutomationsParams['sendPoll'];
+  sendLocation?: RunInboundAutomationsParams['sendLocation'];
+  sendContact?: RunInboundAutomationsParams['sendContact'];
   onStageTransition?: RunInboundAutomationsParams['onStageTransition'];
   selection?: InteractiveSelection;
   pollSelection?: PollVoteSelection;
@@ -125,7 +178,7 @@ async function executeAutomationMatches(
   matches: AutomationMatch[],
   params: ExecuteMatchesParams,
 ): Promise<InboundAutomationExecutionResult> {
-  const { crmStore, memoryStore, chatId, text, sendText, selection, sendInteractive, sendPoll, pollSelection, pollResults } = params;
+  const { crmStore, memoryStore, chatId, text, sendText, selection, sendInteractive, sendPoll, sendLocation, sendContact, pollSelection, pollResults } = params;
 
   const result: InboundAutomationExecutionResult = {
     matchedRuleIds: [],
@@ -133,6 +186,8 @@ async function executeAutomationMatches(
     sentReplies: [],
     sentInteractiveBodies: [],
     sentPollQuestions: [],
+    sentLocationSummaries: [],
+    sentContactSummaries: [],
     dispatches: [],
     automation: summarizeAutomationDispatches([]),
   };
@@ -214,6 +269,18 @@ async function executeAutomationMatches(
         if (rendered) {
           await sendPoll(chatId, rendered);
           result.sentPollQuestions.push(rendered.question);
+        }
+      } else if (action.type === 'send_location' && sendLocation) {
+        const rendered = interpolateLocation(action.location, dossier);
+        if (rendered) {
+          await sendLocation(chatId, rendered);
+          result.sentLocationSummaries.push(renderLocationSummary(rendered));
+        }
+      } else if (action.type === 'send_contact' && sendContact) {
+        const rendered = interpolateContact(action.contact, dossier);
+        if (rendered) {
+          await sendContact(chatId, rendered);
+          result.sentContactSummaries.push(renderContactSummary(rendered));
         }
       } else if (action.type === 'fire_webhook') {
         void crmStore.dispatchWebhookEvent(action.event, { chatId, ruleId: match.ruleId, text });

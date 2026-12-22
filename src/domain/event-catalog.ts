@@ -50,20 +50,36 @@ export const EVENT_CATALOG = [
   {
     name: 'message.received', version: 1, sources: ['baileys', 'meta-cloud'],
     description: 'A live inbound customer message was persisted.',
-    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }],
+    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }, { name: 'mediaKind', type: 'string' }, { name: 'mediaMimeType', type: 'string' }, { name: 'mediaFileName', type: 'string' }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }, { name: 'hasLocation', type: 'boolean' }, { name: 'hasContactCard', type: 'boolean' }, { name: 'contactCardCount', type: 'number' }, { name: 'hasLiveLocation', type: 'boolean' }],
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', text: 'Hello', messageType: 'text', timestamp: 1700000000000 },
+  },
+  {
+    // #504 final: reactions are conversation facts a mirror must not
+    // drop. messageId names the reacted-to message.
+    name: 'message.reaction', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'A customer reacted to a message with an emoji, or removed their reaction (reactionRemoved).',
+    fields: [chat, messageIdField, { name: 'reactionEmoji', type: 'string' }, { name: 'reactionRemoved', type: 'boolean' }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', reactionEmoji: '👍' },
   },
   {
     name: 'message.sent', version: 1, sources: ['crm', 'baileys', 'meta-cloud'],
     description: 'An outbound message was dispatched through the send ledger. Media sends carry metadata only, never bytes.',
     fields: [
       chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' },
+      { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }, { name: 'actionKind', type: 'string' }, { name: 'mediaUrl', type: 'string' },
       // #584: metadata-only media fields for voice/file sends.
-      { name: 'mediaKind', type: 'string', values: ['voice', 'audio', 'image', 'document'] },
+      { name: 'mediaKind', type: 'string', values: ['voice', 'audio', 'image', 'document', 'video', 'sticker'] },
       { name: 'mimetype', type: 'string' },
       { name: 'sizeBytes', type: 'number' },
       { name: 'durationSeconds', type: 'number' },
       { name: 'waveformPresent', type: 'boolean' },
+      // #504 final: sticker/reaction/template mirror fields.
+      { name: 'mediaFileName', type: 'string' },
+      { name: 'reactionEmoji', type: 'string' },
+      { name: 'reactionRemoved', type: 'boolean' },
+      { name: 'reactionTargetMessageId', type: 'string' },
+      { name: 'templateName', type: 'string' },
+      { name: 'templateLanguage', type: 'string' },
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', text: 'Thanks for reaching out', status: 'sent' },
   },
@@ -108,6 +124,14 @@ export const EVENT_CATALOG = [
     description: 'A tag was applied to a contact.',
     fields: [chat, { name: 'tag', type: 'string' }, { name: 'tags', type: 'array' }],
     sample: { chatId: '201001234567@s.whatsapp.net', tag: 'vip' },
+  },
+  {
+    // #504: tag removal is a first-class event so label sync (Chatwoot) can
+    // shrink the remote set; `tags` carries the full set after removal.
+    name: 'contact.untagged', version: 1, sources: ['crm'],
+    description: 'A tag was removed from a contact.',
+    fields: [chat, { name: 'tag', type: 'string' }, { name: 'tags', type: 'array' }],
+    sample: { chatId: '201001234567@s.whatsapp.net', tag: 'vip', tags: [] },
   },
   {
     name: 'automation.triggered', version: 1, sources: ['crm'],
@@ -221,6 +245,61 @@ export const EVENT_CATALOG = [
       { name: 'state', type: 'string' },
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', promptIntentId: 'intent-sample', promptMessageId: 'wamid.sample', deliveryMode: 'native', promptKind: 'buttons', choiceCount: 2, state: 'accepted' },
+  },
+  {
+    name: 'location.sent', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'A location message was accepted by the transport. Metadata only: whether a name/address rode along — coordinates are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'hasName', type: 'boolean' },
+      { name: 'hasAddress', type: 'boolean' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', hasName: true, hasAddress: true, state: 'accepted' },
+  },
+  {
+    name: 'live-location.sent', version: 1, sources: ['baileys'],
+    description: 'One owner live-location update was accepted by the transport. Metadata only: the share phase and sequence — coordinates are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'phase', type: 'string', values: ['start', 'update', 'end'] },
+      { name: 'sequenceNumber', type: 'number' },
+      { name: 'durationSeconds', type: 'number' },
+      { name: 'hasCaption', type: 'boolean' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', phase: 'start', sequenceNumber: 0, durationSeconds: 3600, hasCaption: false, state: 'accepted' },
+  },
+  {
+    name: 'contact.sent', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'A contact-card message was accepted by the transport. Metadata only: field counts — phone numbers and emails are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'phoneCount', type: 'number' },
+      { name: 'emailCount', type: 'number' },
+      { name: 'hasOrganization', type: 'boolean' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', phoneCount: 1, emailCount: 1, hasOrganization: true, state: 'accepted' },
+  },
+  {
+    name: 'share.sent', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'An owner-configured location or contact card was sent by id. Metadata only: the configured source id and kind — coordinates and card fields are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'kind', type: 'string', values: ['location', 'contact'] },
+      { name: 'sourceId', type: 'string' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', kind: 'location', sourceId: 'cairo-main', state: 'accepted' },
   },
   {
     name: 'interactive.selection_matched', version: 1, sources: ['meta-cloud'],
@@ -903,6 +982,76 @@ export interface CatalogEmission {
   data: Record<string, unknown>;
 }
 
+/**
+ * #504: one accepted send-ledger dispatch as a catalog emission. Origin
+ * fields (`sourceKind`/`sourceId`) let integrators — the Chatwoot mirror
+ * above all — tell their own sends apart from everyone else's, which is
+ * what makes bridge loop prevention possible without guessing.
+ */
+export function mapMessageSent(input: {
+  chatId: string;
+  text: string;
+  status: string;
+  messageId?: string;
+  sourceKind: string;
+  sourceId: string;
+  /** #504 depth: media descriptor so mirrors can fetch the same image. */
+  actionKind?: string;
+  mediaUrl?: string;
+  /** #504 final: sticker/reaction/template mirror fields. */
+  mediaKind?: 'sticker';
+  reactionEmoji?: string;
+  /** #504 remainder: an empty-emoji reaction send removes the reaction. */
+  reactionRemoved?: boolean;
+  reactionTargetMessageId?: string;
+  templateName?: string;
+  templateLanguage?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.sent',
+    data: {
+      chatId: input.chatId,
+      // An empty caption must omit the field: the catalog validator
+      // rejects empty strings and would drop the whole emission,
+      // silently unmirroring captionless media sends.
+      ...(input.text ? { text: input.text } : {}),
+      status: input.status,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      sourceKind: input.sourceKind, sourceId: input.sourceId,
+      ...(input.actionKind ? { actionKind: input.actionKind } : {}),
+      ...(input.mediaUrl ? { mediaUrl: input.mediaUrl } : {}),
+      ...(input.mediaKind ? { mediaKind: input.mediaKind } : {}),
+      ...(input.reactionEmoji ? { reactionEmoji: input.reactionEmoji } : {}),
+      ...(input.reactionRemoved ? { reactionRemoved: true } : {}),
+      ...(input.reactionTargetMessageId ? { reactionTargetMessageId: input.reactionTargetMessageId } : {}),
+      ...(input.templateName ? { templateName: input.templateName } : {}),
+      ...(input.templateLanguage ? { templateLanguage: input.templateLanguage } : {}),
+    },
+  };
+}
+
+/** #504 final: an inbound customer reaction as a catalog emission. */
+export function mapMessageReaction(input: {
+  chatId: string;
+  messageId: string;
+  reactionEmoji: string;
+  /** #504 remainder: true when the customer removed their reaction. */
+  reactionRemoved?: boolean;
+  senderId?: string;
+  senderName?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.reaction',
+    data: {
+      chatId: input.chatId, messageId: input.messageId,
+      ...(input.reactionEmoji ? { reactionEmoji: input.reactionEmoji } : {}),
+      ...(input.reactionRemoved ? { reactionRemoved: true } : {}),
+      ...(input.senderId ? { senderId: input.senderId } : {}),
+      ...(input.senderName ? { senderName: input.senderName } : {}),
+    },
+  };
+}
+
 // --- Baileys mappers -----------------------------------------------------
 
 export interface PairingStateLike {
@@ -1019,11 +1168,12 @@ export function mapMessageDeleted(input: {
 export function mapMediaMessageSent(input: {
   chatId: string;
   messageId?: string;
-  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mediaKind: 'voice' | 'audio' | 'image' | 'document' | 'video';
   mimetype: string;
   sizeBytes: number;
   durationSeconds?: number;
   waveformPresent: boolean;
+  fileName?: string;
 }): CatalogEmission {
   return {
     event: 'message.sent',
@@ -1036,6 +1186,7 @@ export function mapMediaMessageSent(input: {
       sizeBytes: input.sizeBytes,
       ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
       waveformPresent: input.waveformPresent,
+      ...(input.fileName ? { mediaFileName: input.fileName } : {}),
     },
   };
 }
@@ -1078,6 +1229,89 @@ export function mapInteractivePromptSent(input: {
       ...(input.promptMessageId ? { promptMessageId: input.promptMessageId } : {}),
       deliveryMode: input.deliveryMode, promptKind: input.promptKind,
       choiceCount: input.choiceCount, state: input.state,
+    },
+  };
+}
+
+// --- Location / contact-card mappers (#498) ------------------------------
+
+/** Metadata only: coordinates and contact details never ride the catalog. */
+export function mapLocationSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  hasName: boolean;
+  hasAddress: boolean;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'location.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      hasName: input.hasName, hasAddress: input.hasAddress, state: input.state,
+    },
+  };
+}
+
+export function mapContactSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  phoneCount: number;
+  emailCount: number;
+  hasOrganization: boolean;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'contact.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      phoneCount: input.phoneCount, emailCount: input.emailCount,
+      hasOrganization: input.hasOrganization, state: input.state,
+    },
+  };
+}
+
+/** #504: owner live-share sends; phase/sequence metadata only, never coordinates. */
+export function mapLiveLocationSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  phase: 'start' | 'update' | 'end';
+  sequenceNumber: number;
+  durationSeconds?: number;
+  hasCaption: boolean;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'live-location.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      phase: input.phase, sequenceNumber: input.sequenceNumber,
+      ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+      hasCaption: input.hasCaption, state: input.state,
+    },
+  };
+}
+
+/** #622: source attribution for a share send; the payload itself never rides the catalog. */
+export function mapShareSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  kind: 'location' | 'contact';
+  sourceId: string;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'share.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      kind: input.kind, sourceId: input.sourceId, state: input.state,
     },
   };
 }
