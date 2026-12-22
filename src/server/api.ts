@@ -158,6 +158,8 @@ import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
+import { registerAccountRoutes } from '../accounts/routes';
+import type { AccountRegistry } from '../accounts/account-registry';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
 import { AutonomousRunBrake } from '../agent/run-brake';
 import { BudgetPolicyStore } from '../ai/budget-policy-store';
@@ -365,6 +367,10 @@ export interface ApiDependencies {
   metaPhoneNumberId?: string;
   /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
   integrationVerifier?: SandboxVerifier;
+  /** #217: the shared account registry, when configured; owner routes answer 503 without it. */
+  accountRegistry?: AccountRegistry;
+  /** #217: the registered account this process runs as, when bound. */
+  accountId?: string;
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
@@ -703,6 +709,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // #221 slice 2: owner import of integration specs as drafts (no network, nothing activated).
   if (dashboardToken.trim()) {
     registerIntegrationDraftRoutes(app, { drafts: () => deps.memoryStore.getIntegrationDraftStore(), verifier: deps.integrationVerifier ?? new SandboxVerifier(), lifecycle: () => deps.memoryStore.getIntegrationLifecycleStore() }, isVerifiedDashboardOwner);
+    // #217: owner routes for the account registry (503 until WA_ACCOUNT_REGISTRY_DIR is set).
+    registerAccountRoutes(app, { registry: () => deps.accountRegistry, currentAccountId: deps.accountId }, isVerifiedDashboardOwner);
   }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for
@@ -4545,6 +4553,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     diagnostics: deps.diagnostics,
     mediaRetrieval: deps.mediaRetrieval,
     outboundAccount,
+    accountRegistry: deps.accountRegistry,
+    accountId: deps.accountId,
     sse: deps.sse,
     historyBackfill: deps.historyBackfill,
     transportMode: deps.transportMode,

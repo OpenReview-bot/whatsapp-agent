@@ -385,6 +385,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'account-registry',
+    category: 'store',
+    ownerPaths: ['src/accounts/account-registry.ts', 'src/accounts/account-binding.ts'],
+    scopeKey: 'Opaque account id (acct_ + UUID) per account instance; the JID or Meta phone number id is an attribute, never a key. One registry file outside every account data directory; each account owns a unique, non-nested data and session directory and runs in its own process (#217, #505).',
+    migrationRisk: 'low',
+    migrationNote: 'The registry holds no customer data. A process bound to an account starts only when that account is active and owns exactly its directories; a suspended, pending-delete or deleted account cannot attach.',
+    proof: 'proven',
+    negativeTest: 'tests/account-registry.test.ts :: two accounts with an identical JID keep independent data in their own directories (AC-22)',
+  },
+  {
     id: 'auxiliary-stores',
     category: 'store',
     ownerPaths: [

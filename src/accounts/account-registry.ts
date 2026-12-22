@@ -1,0 +1,301 @@
+/**
+ * #217 (AC-22): isolated account instances and their registry.
+ *
+ * Decisions recorded on #217 (2026-12-22): identity A, data scoping A, registry A, sequencing A,
+ * isolation unit B.
+ * - Identity: every account gets a durable opaque ID (`acct_` + UUID) minted at creation. The
+ *   WhatsApp JID or Meta phone number id is an attribute, never a key, so two accounts can carry
+ *   the same JID and stay separate.
+ * - Isolation unit: one process per account (the #505 ADR). The registry records which data and
+ *   session directory each account process owns; directories are unique and never nested, so no
+ *   account can reach another's files by construction. A supervisor comes only after #220's drills.
+ * - Lifecycle: create, suspend, resume, then a two-phase delete (suspended → pending delete →
+ *   deleted tombstone). Every transition is owner-authorized by the caller and lands in an
+ *   append-only audit.
+ * - Fail closed: `resolveForAttach` denies an unknown, suspended, pending-delete or deleted account
+ *   with a typed reason, and the registry stays off until an owner points it at a directory.
+ *
+ * The registry lives in its own SQLite file shared by the account processes, never in an account's
+ * data directory. It holds no customer data: only account labels, transport mode and paths.
+ */
+import { randomUUID } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, normalize, relative, sep } from 'node:path';
+import type { Database } from 'bun:sqlite';
+import { runMigrations } from '../persistence/sqlite/migrations';
+import { sqliteTransaction } from '../domain/sqlite-values';
+
+export type AccountTransport = 'baileys' | 'meta-cloud';
+export type AccountStatus = 'active' | 'suspended' | 'pending_delete' | 'deleted';
+export type AccountAuditAction = 'created' | 'suspended' | 'resumed' | 'delete_requested' | 'deleted';
+
+export interface AccountRecord {
+  id: string;
+  label: string;
+  transport: AccountTransport;
+  brandId: string;
+  /** The WhatsApp JID or Meta phone number id this account serves. An attribute, never a key. */
+  numberAttribute: string | null;
+  dataDir: string;
+  sessionDir: string;
+  status: AccountStatus;
+  statusReason: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AccountAuditEntry {
+  id: string;
+  accountId: string;
+  action: AccountAuditAction;
+  actor: string;
+  detail: string | null;
+  at: number;
+}
+
+export interface NewAccount {
+  label: string;
+  transport: AccountTransport;
+  brandId: string;
+  numberAttribute?: string | null;
+  dataDir: string;
+  sessionDir: string;
+}
+
+export type AccountRefusal =
+  | 'invalid_input' | 'account_not_found' | 'directory_in_use' | 'directory_overlap'
+  | 'not_active' | 'not_suspended' | 'not_pending_delete' | 'deleted';
+
+export type AccountResult<T> = { ok: true; value: T } | { ok: false; refusal: AccountRefusal; detail?: string };
+
+export type AttachDecision =
+  | { allowed: true; account: AccountRecord }
+  | { allowed: false; reason: 'unknown_account' | 'suspended' | 'pending_delete' | 'deleted' };
+
+const ACCOUNT_ID = /^acct_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ACTOR = /^[a-z][a-z0-9_-]{0,31}$/;
+const BRAND = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+// A JID (digits@s.whatsapp.net) or a Meta phone number id (digits). Nothing else is accepted.
+const NUMBER_ATTRIBUTE = /^(?:\d{5,20}(?::\d{1,3})?@s\.whatsapp\.net|\d{5,20})$/;
+const MAX_LABEL = 80;
+const MAX_REASON = 500;
+const MAX_PATH = 1024;
+const TRANSPORTS: readonly AccountTransport[] = ['baileys', 'meta-cloud'];
+const STATUSES: readonly AccountStatus[] = ['active', 'suspended', 'pending_delete', 'deleted'];
+const ACTIONS: readonly AccountAuditAction[] = ['created', 'suspended', 'resumed', 'delete_requested', 'deleted'];
+
+export const isAccountId = (value: unknown): value is string => typeof value === 'string' && ACCOUNT_ID.test(value);
+const isTransport = (value: unknown): value is AccountTransport => TRANSPORTS.some(t => t === value);
+const isStatus = (value: unknown): value is AccountStatus => STATUSES.some(s => s === value);
+const isAction = (value: unknown): value is AccountAuditAction => ACTIONS.some(a => a === value);
+// Control characters are refused in every stored string; a label is shown in the dashboard.
+const CONTROL = /\p{Cc}/u;
+const hasControl = (value: string) => CONTROL.test(value);
+
+interface AccountRow {
+  id: string;
+  label: string;
+  transport: string;
+  brand_id: string;
+  number_attribute: string | null;
+  data_dir: string;
+  session_dir: string;
+  status: string;
+  status_reason: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface AuditRow { id: string; account_id: string; action: string; actor: string; detail: string | null; at: number }
+
+function recordOf(row: AccountRow): AccountRecord | undefined {
+  if (!isTransport(row.transport) || !isStatus(row.status)) return undefined;
+  return {
+    id: row.id, label: row.label, transport: row.transport, brandId: row.brand_id, numberAttribute: row.number_attribute,
+    dataDir: row.data_dir, sessionDir: row.session_dir, status: row.status, statusReason: row.status_reason,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+/** An absolute, normalized directory path without a trailing separator, or undefined. */
+export function canonicalDir(path: unknown): string | undefined {
+  if (typeof path !== 'string' || path.length === 0 || path.length > MAX_PATH || hasControl(path) || !isAbsolute(path)) return undefined;
+  const normalized = normalize(path);
+  return normalized.length > 1 && normalized.endsWith(sep) ? normalized.slice(0, -1) : normalized;
+}
+
+/** True when `a` and `b` are the same directory or one contains the other. */
+/**
+ * The directory as the filesystem resolves it, so a symlink cannot make two accounts share a
+ * tree. A directory that does not exist yet is compared as written.
+ */
+export function resolvedDir(path: string): string {
+  try {
+    return existsSync(path) ? (canonicalDir(realpathSync(path)) ?? path) : path;
+  } catch {
+    return path;
+  }
+}
+
+const insideRelative = (rel: string) => rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+
+export function dirsOverlap(a: string, b: string): boolean {
+  return insideRelative(relative(a, b)) || insideRelative(relative(b, a));
+}
+
+const ok = <T>(value: T): AccountResult<T> => ({ ok: true, value });
+const refuse = <T>(refusal: AccountRefusal, detail?: string): AccountResult<T> => (detail ? { ok: false, refusal, detail } : { ok: false, refusal });
+
+export class AccountRegistry {
+  constructor(private readonly db: Database, private readonly registryDir?: string) {
+    runMigrations(db, 'accounts.registry', [{ version: 1, name: 'baseline', up: () => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS account_instances (
+          id TEXT PRIMARY KEY CHECK (id LIKE 'acct_%'),
+          label TEXT NOT NULL,
+          transport TEXT NOT NULL CHECK (transport IN ('baileys', 'meta-cloud')),
+          brand_id TEXT NOT NULL,
+          number_attribute TEXT,
+          data_dir TEXT NOT NULL,
+          session_dir TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('active', 'suspended', 'pending_delete', 'deleted')),
+          status_reason TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `);
+      // A directory belongs to one live account; a deleted tombstone releases it.
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_account_instances_data_dir ON account_instances(data_dir) WHERE status <> 'deleted'`);
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_account_instances_session_dir ON account_instances(session_dir) WHERE status <> 'deleted'`);
+      db.run(`
+        CREATE TABLE IF NOT EXISTS account_audit (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL,
+          action TEXT NOT NULL CHECK (action IN ('created', 'suspended', 'resumed', 'delete_requested', 'deleted')),
+          actor TEXT NOT NULL,
+          detail TEXT,
+          at INTEGER NOT NULL
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_account_audit_account ON account_audit(account_id, at)');
+      db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_update BEFORE UPDATE ON account_audit
+        BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+      db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_delete BEFORE DELETE ON account_audit
+        BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+    } }]);
+  }
+
+  /** Mint a new account with its own data and session directory. */
+  create(input: NewAccount, actor: string, now: number): AccountResult<AccountRecord> {
+    const label = typeof input.label === 'string' ? input.label.trim() : '';
+    const dataDir = canonicalDir(input.dataDir);
+    const sessionDir = canonicalDir(input.sessionDir);
+    const numberAttribute = input.numberAttribute ?? null;
+    if (!ACTOR.test(actor) || !label || label.length > MAX_LABEL || hasControl(label) || !isTransport(input.transport)
+      || typeof input.brandId !== 'string' || !BRAND.test(input.brandId) || !dataDir || !sessionDir || !Number.isSafeInteger(now)
+      || (numberAttribute !== null && (typeof numberAttribute !== 'string' || !NUMBER_ATTRIBUTE.test(numberAttribute)))) {
+      return refuse('invalid_input');
+    }
+    // The session directory may sit inside the account's data directory, never the other way round.
+    if (dataDir === sessionDir || (dirsOverlap(dataDir, sessionDir) && !sessionDir.startsWith(dataDir + sep))) return refuse('directory_overlap', 'data_session');
+    const registryDir = canonicalDir(this.registryDir);
+    if (registryDir && (dirsOverlap(registryDir, dataDir) || dirsOverlap(registryDir, sessionDir))) return refuse('directory_overlap', 'registry');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      for (const other of this.live()) {
+        for (const mine of [dataDir, sessionDir]) {
+          for (const theirs of [other.dataDir, other.sessionDir]) {
+            if (mine === theirs) return refuse<AccountRecord>('directory_in_use');
+            if (dirsOverlap(mine, theirs) || dirsOverlap(resolvedDir(mine), resolvedDir(theirs))) return refuse<AccountRecord>('directory_overlap', 'other_account');
+          }
+        }
+      }
+      const id = `acct_${randomUUID()}`;
+      this.db.query(`INSERT INTO account_instances (id, label, transport, brand_id, number_attribute, data_dir, session_dir, status, status_reason, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)`).run(id, label, input.transport, input.brandId, numberAttribute, dataDir, sessionDir, now, now);
+      this.audit(id, 'created', actor, null, now);
+      const created = this.get(id);
+      return created ? ok(created) : refuse<AccountRecord>('account_not_found');
+    });
+  }
+
+  /** Stop an active account: its process may no longer attach or act. */
+  suspend(id: string, actor: string, reason: string, now: number): AccountResult<AccountRecord> {
+    const trimmed = typeof reason === 'string' ? reason.trim() : '';
+    if (!trimmed || trimmed.length > MAX_REASON || hasControl(trimmed)) return refuse('invalid_input');
+    return this.transition(id, actor, now, ['active'], 'not_active', 'suspended', trimmed, 'suspended');
+  }
+
+  resume(id: string, actor: string, now: number): AccountResult<AccountRecord> {
+    return this.transition(id, actor, now, ['suspended'], 'not_suspended', 'active', null, 'resumed');
+  }
+
+  /** Phase one of delete: only a suspended account can be marked for deletion, and it can still be resumed by an operator restoring the row. */
+  requestDelete(id: string, actor: string, now: number): AccountResult<AccountRecord> {
+    return this.transition(id, actor, now, ['suspended'], 'not_suspended', 'pending_delete', null, 'delete_requested');
+  }
+
+  /**
+   * Phase two of delete: record the tombstone once the caller has purged the account's own data
+   * and session directories (and nothing else). The directories are released for reuse.
+   */
+  confirmDeleted(id: string, actor: string, now: number): AccountResult<AccountRecord> {
+    return this.transition(id, actor, now, ['pending_delete'], 'not_pending_delete', 'deleted', null, 'deleted');
+  }
+
+  /** Fail closed: only an active, known account may attach a socket or run work. */
+  resolveForAttach(id: unknown): AttachDecision {
+    const account = isAccountId(id) ? this.get(id) : undefined;
+    if (!account) return { allowed: false, reason: 'unknown_account' };
+    if (account.status === 'active') return { allowed: true, account };
+    return { allowed: false, reason: account.status };
+  }
+
+  get(id: string): AccountRecord | undefined {
+    if (!isAccountId(id)) return undefined;
+    const row = this.db.query<AccountRow, [string]>('SELECT * FROM account_instances WHERE id = ?').get(id);
+    return row ? recordOf(row) : undefined;
+  }
+
+  /** Every account, newest first; deleted tombstones only when asked. */
+  list(includeDeleted = false): AccountRecord[] {
+    const rows = this.db.query<AccountRow, []>(`SELECT * FROM account_instances ${includeDeleted ? '' : "WHERE status <> 'deleted'"} ORDER BY created_at DESC, id`).all();
+    return rows.map(recordOf).filter((record): record is AccountRecord => record !== undefined);
+  }
+
+  /** Accounts that serve this JID or phone number id. More than one is allowed by design. */
+  findByNumber(numberAttribute: string): AccountRecord[] {
+    if (!NUMBER_ATTRIBUTE.test(numberAttribute)) return [];
+    const rows = this.db.query<AccountRow, [string]>(`SELECT * FROM account_instances WHERE number_attribute = ? AND status <> 'deleted' ORDER BY created_at, id`).all(numberAttribute);
+    return rows.map(recordOf).filter((record): record is AccountRecord => record !== undefined);
+  }
+
+  auditTrail(id: string): AccountAuditEntry[] {
+    if (!isAccountId(id)) return [];
+    return this.db.query<AuditRow, [string]>('SELECT * FROM account_audit WHERE account_id = ? ORDER BY at, rowid').all(id)
+      .flatMap(row => (isAction(row.action) ? [{ id: row.id, accountId: row.account_id, action: row.action, actor: row.actor, detail: row.detail, at: row.at }] : []));
+  }
+
+  private live(): AccountRecord[] {
+    return this.list(false);
+  }
+
+  private transition(id: string, actor: string, now: number, from: readonly AccountStatus[], wrongState: AccountRefusal,
+    to: AccountStatus, reason: string | null, action: AccountAuditAction): AccountResult<AccountRecord> {
+    if (!ACTOR.test(actor) || !Number.isSafeInteger(now)) return refuse('invalid_input');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const current = this.get(id);
+      if (!current) return refuse<AccountRecord>('account_not_found');
+      if (current.status === 'deleted') return refuse<AccountRecord>('deleted');
+      if (!from.includes(current.status)) return refuse<AccountRecord>(wrongState);
+      this.db.query('UPDATE account_instances SET status = ?, status_reason = ?, updated_at = ? WHERE id = ?').run(to, reason, now, id);
+      this.audit(id, action, actor, reason, now);
+      const updated = this.get(id);
+      return updated ? ok(updated) : refuse<AccountRecord>('account_not_found');
+    });
+  }
+
+  private audit(accountId: string, action: AccountAuditAction, actor: string, detail: string | null, at: number): void {
+    this.db.query('INSERT INTO account_audit (id, account_id, action, actor, detail, at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(randomUUID(), accountId, action, actor, detail, at);
+  }
+}

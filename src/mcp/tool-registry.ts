@@ -1,4 +1,5 @@
 import type { OutboundMetaTierInput } from '../domain/outbound-budget';
+import type { AccountRegistry } from '../accounts/account-registry';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { AiUsageLedger } from '../ai/usage-ledger';
@@ -87,6 +88,10 @@ export interface McpToolContext {
   transportMode?: 'baileys' | 'meta-cloud';
   /** #719: the number whose outbound health the tools report; Baileys when absent. */
   outboundAccount?: () => { accountKey: string; metaTier?: OutboundMetaTierInput };
+  /** #217: the shared account registry, when configured. */
+  accountRegistry?: AccountRegistry;
+  /** #217: the registered account this process runs as, when bound. */
+  accountId?: string;
   /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
   contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
   brandId?: string;
