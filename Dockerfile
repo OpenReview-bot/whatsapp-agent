@@ -1,6 +1,6 @@
 # Multi-stage production Dockerfile for fable-agentic-whatsapp
 # Optimized for low-spec VPS environments (1-2 GB RAM, 1-2 vCPU)
-# WA-021: bun images match package.json engines (bun >=1.3.0); installs are
+# WA-021: bun images match package.json engines (bun >=1.4.4); installs are
 # frozen against the committed lockfiles with no unlocked fallback.
 
 # --- Stage 1: Build Web Cockpit UI ---

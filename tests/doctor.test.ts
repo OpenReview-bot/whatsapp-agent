@@ -92,6 +92,10 @@ describe('doctor', () => {
     expect(a.exitCode).toBe(1);
     const b = await runDoctor(base({ bunVersion: '1.2.9' }));
     expect(b.exitCode).toBe(1);
+    // #400: Baileys 7.3 needs Bun 1.4.4 to honour the egress proxy agent.
+    expect((await runDoctor(base({ bunVersion: '1.4.3' }))).checks.find((c) => c.id === 'bun')?.level).toBe('fail');
+    expect((await runDoctor(base({ bunVersion: '1.4.4' }))).checks.find((c) => c.id === 'bun')?.level).toBe('pass');
+    expect((await runDoctor(base({ bunVersion: '1.10.0' }))).checks.find((c) => c.id === 'bun')?.level).toBe('pass');
   });
 
   it('reports Chatwoot bridge health: disabled passes, dead deliveries warn (#504)', async () => {

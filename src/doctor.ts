@@ -175,7 +175,8 @@ export interface DoctorReport {
   exitCode: 0 | 1;
 }
 
-const MIN_BUN: [number, number] = [1, 3];
+// #400: Baileys 7.3 refuses a socket agent (the #494 egress proxy) below Bun 1.4.4.
+const MIN_BUN: [number, number, number] = [1, 4, 4];
 const META_VARS = [
   'META_CLOUD_GRAPH_VERSION', 'META_CLOUD_PHONE_NUMBER_ID', 'META_CLOUD_BUSINESS_ACCOUNT_ID',
   'META_CLOUD_ACCESS_TOKEN', 'META_CLOUD_APP_SECRET', 'META_CLOUD_VERIFY_TOKEN',
@@ -196,8 +197,13 @@ function printable(value: string): string {
 }
 
 function bunAtLeast(version: string): boolean {
-  const [major, minor] = version.split('.').map((n) => Number.parseInt(n, 10));
-  return major !== undefined && Number.isFinite(major) && (major > MIN_BUN[0] || (major === MIN_BUN[0] && (minor ?? 0) >= MIN_BUN[1]));
+  const parts = version.split('.').map((n) => Number.parseInt(n, 10));
+  if (!Number.isFinite(parts[0])) return false;
+  for (let i = 0; i < MIN_BUN.length; i++) {
+    const have = Number.isFinite(parts[i]) ? (parts[i] ?? 0) : 0;
+    if (have !== MIN_BUN[i]) return have > (MIN_BUN[i] ?? 0);
+  }
+  return true;
 }
 
 /**
