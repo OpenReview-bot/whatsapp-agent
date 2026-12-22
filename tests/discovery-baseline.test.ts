@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   captureDiscoveryBaseline,
   estimateTokens,
+  measureTaskOnPages,
   simulatePaging,
   TASK_FIXTURES,
 } from '../scripts/discovery-baseline';
@@ -38,7 +39,7 @@ describe('#207 discovery baseline harness', () => {
   });
 
   it('every fixture tool is advertised in full mode and fixtures are deterministic', async () => {
-    const baseline = await captureDiscoveryBaseline({ latencyIterations: 3 });
+    const baseline = await captureDiscoveryBaseline({ latencyIterations: 3, cursorLatencyWalks: 1 });
     const full = baseline.scopeStates.find((state) => state.id === 'full');
     expect(full).toBeDefined();
     const advertised = new Set(full?.names ?? []);
@@ -60,7 +61,7 @@ describe('#207 discovery baseline harness', () => {
   });
 
   it('scope states reconcile with the #203 inventory bytes', async () => {
-    const baseline = await captureDiscoveryBaseline({ latencyIterations: 3 });
+    const baseline = await captureDiscoveryBaseline({ latencyIterations: 3, cursorLatencyWalks: 1 });
     const parsed: unknown = JSON.parse(
       readFileSync(new URL('../docs/architecture/mcp-contract-inventory.json', import.meta.url), 'utf8'),
     );
@@ -87,14 +88,16 @@ describe('#207 discovery baseline harness', () => {
     expect(baseline.inventory.fileBytes).toBeGreaterThan(0);
     expect(baseline.inventory.contractSchemaBytesTotal).toBeGreaterThan(0);
     // Deterministic fields must not drift between captures.
-    const again = await captureDiscoveryBaseline({ latencyIterations: 3 });
+    const again = await captureDiscoveryBaseline({ latencyIterations: 3, cursorLatencyWalks: 1 });
     expect(again.scopeStates).toEqual(baseline.scopeStates);
     expect(again.tasks).toEqual(baseline.tasks);
     expect(again.inventory).toEqual(baseline.inventory);
+    expect(again.cursorBenchmark.tasks).toEqual(baseline.cursorBenchmark.tasks);
+    expect(again.verdict).toEqual(baseline.verdict);
   });
 
   it('latency block reports percentiles for tools/list and describeCapabilities', async () => {
-    const baseline = await captureDiscoveryBaseline({ latencyIterations: 5 });
+    const baseline = await captureDiscoveryBaseline({ latencyIterations: 5, cursorLatencyWalks: 1 });
     for (const series of [baseline.latency.toolsList, baseline.latency.describeCapabilitiesAllPresent]) {
       expect(series.samples).toBeGreaterThan(0);
       expect(series.p50Ms).toBeGreaterThanOrEqual(0);
@@ -103,5 +106,49 @@ describe('#207 discovery baseline harness', () => {
     }
     expect(baseline.capabilities.payloadBytes).toBeGreaterThan(0);
     expect(baseline.method.tokenCounting).toContain('chars/4');
+  });
+  it('measured task paging counts real pages and flags an unreachable tool', () => {
+    const pages = [
+      { names: ['a', 'b'], bytes: 30, hasNextCursor: true },
+      { names: ['c', 'd'], bytes: 40, hasNextCursor: true },
+      { names: ['e'], bytes: 20, hasNextCursor: false },
+    ];
+    expect(measureTaskOnPages(pages, ['b', 'c'])).toEqual({ calls: 2, bytesTransferred: 70, reachable: true });
+    expect(measureTaskOnPages(pages, ['a'])).toEqual({ calls: 1, bytesTransferred: 30, reachable: true });
+    expect(measureTaskOnPages(pages, [])).toEqual({ calls: 0, bytesTransferred: 0, reachable: true });
+    expect(measureTaskOnPages(pages, ['missing'])).toEqual({ calls: 3, bytesTransferred: 90, reachable: false });
+  });
+
+  it('AC-12 on #206\'s real cursors: safety clauses hold, enablement stays off', async () => {
+    const baseline = await captureDiscoveryBaseline({ latencyIterations: 3, cursorLatencyWalks: 1 });
+    const { cursorBenchmark, verdict } = baseline;
+    const full = baseline.scopeStates.find((state) => state.id === 'full');
+    if (!full) throw new Error('full scope state missing');
+    // Paging off must leave the recorded full-mode payload byte-identical.
+    expect(cursorBenchmark.fullModeParity.identical).toBe(true);
+    expect(cursorBenchmark.fullModeParity.unpagedBytes).toBe(full.toolListJsonBytes);
+    expect(cursorBenchmark.arms.length).toBe(3 * baseline.pageSizes.length);
+    for (const arm of cursorBenchmark.arms) {
+      for (const [clause, holds] of Object.entries(arm.safety)) {
+        if (!holds) throw new Error(arm.arm + ' page ' + arm.pageSize + ' fails ' + clause);
+      }
+      expect(arm.pages).toBe(Math.max(1, Math.ceil(arm.visibleTools / arm.pageSize)));
+      // A full walk always costs at least the unpaged payload of that scope.
+      const scope = baseline.scopeStates.find((state) => state.id === arm.arm);
+      if (scope) expect(arm.fullWalkBytes).toBeGreaterThanOrEqual(scope.toolListJsonBytes);
+    }
+    const readOnlyArm = cursorBenchmark.arms.find((arm) => arm.arm === 'read-only');
+    const reader = cursorBenchmark.arms.find((arm) => arm.arm === 'allowlist-reader');
+    expect(readOnlyArm?.visibleTools).toBeLessThan(full.count);
+    expect(reader?.visibleTools).toBeLessThan(readOnlyArm?.visibleTools ?? 0);
+    for (const task of cursorBenchmark.tasks) {
+      expect(task.fullMode.reachable).toBe(true);
+      for (const size of baseline.pageSizes) expect(task.paged[String(size)]?.reachable).toBe(true);
+    }
+    // The no-regression bar needs live-model task success, which is not measured here.
+    expect(verdict.clauses.pagingSafetyClausesHold).toBe(true);
+    expect(verdict.clauses.everyNeededToolReachable).toBe(true);
+    expect(verdict.clauses.liveModelTaskSuccess).toContain('not measured');
+    expect(verdict.enable).toBe(false);
   });
 });

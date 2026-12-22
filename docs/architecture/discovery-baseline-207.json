@@ -1,12 +1,13 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "issue": 207,
-  "study": "option-1B decision-free baseline (feeds #206 decision 4)",
+  "study": "option-1B baseline plus option-1A benchmark on #206's real cursor contract",
   "method": {
     "bytes": "Buffer.byteLength(JSON.stringify({ tools })) over the real SDK tools/list result via InMemoryTransport, same construction as scripts/mcp-contract-inventory.ts (#203)",
     "tokenCounting": "estimated tokens = ceil(code points / 4) (chars/4 heuristic) over the exact payload text; bytes are exact, tokens are an estimate, no provider usage measured",
     "latency": "tools/list: warmup 5, then sequential client.listTools() samples over InMemoryTransport (no network); describeCapabilities: batches of 1000 in-process calls, reported per call",
     "paging": "simulated over today's flat advertised order, sequential page fetches until every needed tool is seen; per-tool JSON bytes summed, wrapper excluded",
+    "cursorPaging": "measured: a real server with toolsPageSize per page size, walked over InMemoryTransport with the cursors it returns; page bytes are Buffer.byteLength(JSON.stringify(result)) including nextCursor; safety clauses checked against the live server per arm",
     "scopeStates": "permitsTool quadrants: readOnly on/off x allowedTools unset/reader/reader+write/empty, allowlists read from runtimeAttachAllowedTools"
   },
   "scopeStates": [
@@ -948,8 +949,860 @@
       }
     }
   ],
+  "cursorBenchmark": {
+    "contract": "#206 decision 4A: opaque HMAC cursors bound to the session scope, MCP_TOOLS_PAGE_SIZE, off by default",
+    "fullModeParity": {
+      "unpagedBytes": 154601,
+      "recordedBaselineBytes": 154601,
+      "identical": true
+    },
+    "arms": [
+      {
+        "arm": "full",
+        "pageSize": 5,
+        "visibleTools": 247,
+        "pages": 50,
+        "firstPageBytes": 6365,
+        "fullWalkBytes": 161930,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 1000,
+            "minMs": 0.058,
+            "p50Ms": 0.086,
+            "p95Ms": 0.204,
+            "maxMs": 8.175,
+            "meanMs": 0.132
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 3.733,
+            "p50Ms": 5.733,
+            "p95Ms": 13.217,
+            "maxMs": 13.217,
+            "meanMs": 6.604
+          }
+        }
+      },
+      {
+        "arm": "full",
+        "pageSize": 10,
+        "visibleTools": 247,
+        "pages": 25,
+        "firstPageBytes": 9650,
+        "fullWalkBytes": 158192,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 500,
+            "minMs": 0.057,
+            "p50Ms": 0.073,
+            "p95Ms": 0.151,
+            "maxMs": 1.722,
+            "meanMs": 0.099
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 1.825,
+            "p50Ms": 2.049,
+            "p95Ms": 4.079,
+            "maxMs": 4.079,
+            "meanMs": 2.471
+          }
+        }
+      },
+      {
+        "arm": "full",
+        "pageSize": 20,
+        "visibleTools": 247,
+        "pages": 13,
+        "firstPageBytes": 19344,
+        "fullWalkBytes": 156397,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 260,
+            "minMs": 0.057,
+            "p50Ms": 0.083,
+            "p95Ms": 0.177,
+            "maxMs": 1.82,
+            "meanMs": 0.115
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 1.088,
+            "p50Ms": 1.208,
+            "p95Ms": 3.235,
+            "maxMs": 3.235,
+            "meanMs": 1.496
+          }
+        }
+      },
+      {
+        "arm": "full",
+        "pageSize": 50,
+        "visibleTools": 247,
+        "pages": 5,
+        "firstPageBytes": 32485,
+        "fullWalkBytes": 155200,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 100,
+            "minMs": 0.099,
+            "p50Ms": 0.127,
+            "p95Ms": 0.296,
+            "maxMs": 1.776,
+            "meanMs": 0.169
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.528,
+            "p50Ms": 0.691,
+            "p95Ms": 2.747,
+            "maxMs": 2.747,
+            "meanMs": 0.846
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 5,
+        "visibleTools": 114,
+        "pages": 23,
+        "firstPageBytes": 6449,
+        "fullWalkBytes": 62492,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 460,
+            "minMs": 0.038,
+            "p50Ms": 0.046,
+            "p95Ms": 0.101,
+            "maxMs": 2.156,
+            "meanMs": 0.065
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 1.058,
+            "p50Ms": 1.194,
+            "p95Ms": 3.458,
+            "maxMs": 3.458,
+            "meanMs": 1.493
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 10,
+        "visibleTools": 114,
+        "pages": 12,
+        "firstPageBytes": 9545,
+        "fullWalkBytes": 60854,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 240,
+            "minMs": 0.036,
+            "p50Ms": 0.049,
+            "p95Ms": 0.103,
+            "maxMs": 1.924,
+            "meanMs": 0.073
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.556,
+            "p50Ms": 0.656,
+            "p95Ms": 2.749,
+            "maxMs": 2.749,
+            "meanMs": 0.875
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 20,
+        "visibleTools": 114,
+        "pages": 6,
+        "firstPageBytes": 12932,
+        "fullWalkBytes": 59959,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 120,
+            "minMs": 0.044,
+            "p50Ms": 0.057,
+            "p95Ms": 0.153,
+            "maxMs": 1.716,
+            "meanMs": 0.089
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.311,
+            "p50Ms": 0.382,
+            "p95Ms": 2.36,
+            "maxMs": 2.36,
+            "meanMs": 0.537
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 50,
+        "visibleTools": 114,
+        "pages": 3,
+        "firstPageBytes": 24855,
+        "fullWalkBytes": 59512,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 60,
+            "minMs": 0.043,
+            "p50Ms": 0.08,
+            "p95Ms": 0.197,
+            "maxMs": 1.673,
+            "meanMs": 0.114
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.195,
+            "p50Ms": 0.248,
+            "p95Ms": 1.954,
+            "maxMs": 1.954,
+            "meanMs": 0.342
+          }
+        }
+      },
+      {
+        "arm": "allowlist-reader",
+        "pageSize": 5,
+        "visibleTools": 8,
+        "pages": 2,
+        "firstPageBytes": 7860,
+        "fullWalkBytes": 10422,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 40,
+            "minMs": 0.028,
+            "p50Ms": 0.035,
+            "p95Ms": 0.087,
+            "maxMs": 0.193,
+            "meanMs": 0.045
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.061,
+            "p50Ms": 0.075,
+            "p95Ms": 0.227,
+            "maxMs": 0.227,
+            "meanMs": 0.091
+          }
+        }
+      },
+      {
+        "arm": "allowlist-reader",
+        "pageSize": 10,
+        "visibleTools": 8,
+        "pages": 1,
+        "firstPageBytes": 10275,
+        "fullWalkBytes": 10275,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 20,
+            "minMs": 0.028,
+            "p50Ms": 0.033,
+            "p95Ms": 0.058,
+            "maxMs": 0.058,
+            "meanMs": 0.034
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.028,
+            "p50Ms": 0.033,
+            "p95Ms": 0.058,
+            "maxMs": 0.058,
+            "meanMs": 0.034
+          }
+        }
+      },
+      {
+        "arm": "allowlist-reader",
+        "pageSize": 20,
+        "visibleTools": 8,
+        "pages": 1,
+        "firstPageBytes": 10275,
+        "fullWalkBytes": 10275,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 20,
+            "minMs": 0.029,
+            "p50Ms": 0.032,
+            "p95Ms": 0.095,
+            "maxMs": 0.095,
+            "meanMs": 0.04
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.029,
+            "p50Ms": 0.033,
+            "p95Ms": 0.095,
+            "maxMs": 0.095,
+            "meanMs": 0.04
+          }
+        }
+      },
+      {
+        "arm": "allowlist-reader",
+        "pageSize": 50,
+        "visibleTools": 8,
+        "pages": 1,
+        "firstPageBytes": 10275,
+        "fullWalkBytes": 10275,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 20,
+            "minMs": 0.031,
+            "p50Ms": 0.038,
+            "p95Ms": 0.094,
+            "maxMs": 0.094,
+            "meanMs": 0.043
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.031,
+            "p50Ms": 0.038,
+            "p95Ms": 0.094,
+            "maxMs": 0.094,
+            "meanMs": 0.043
+          }
+        }
+      }
+    ],
+    "tasks": [
+      {
+        "id": "triage-unread",
+        "tools": [
+          "whatsapp_list_chats",
+          "whatsapp_get_messages"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 1,
+            "bytesTransferred": 6365,
+            "reachable": true
+          },
+          "10": {
+            "calls": 1,
+            "bytesTransferred": 9650,
+            "reachable": true
+          },
+          "20": {
+            "calls": 1,
+            "bytesTransferred": 19344,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "status-check",
+        "tools": [
+          "whatsapp_get_status"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 5,
+            "bytesTransferred": 22349,
+            "reachable": true
+          },
+          "10": {
+            "calls": 3,
+            "bytesTransferred": 24516,
+            "reachable": true
+          },
+          "20": {
+            "calls": 2,
+            "bytesTransferred": 28821,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "memory-recall",
+        "tools": [
+          "whatsapp_search_chat_memory",
+          "whatsapp_get_contact_dossier"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 16,
+            "bytesTransferred": 53449,
+            "reachable": true
+          },
+          "10": {
+            "calls": 8,
+            "bytesTransferred": 52259,
+            "reachable": true
+          },
+          "20": {
+            "calls": 4,
+            "bytesTransferred": 51663,
+            "reachable": true
+          },
+          "50": {
+            "calls": 2,
+            "bytesTransferred": 60398,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "crm-overview",
+        "tools": [
+          "whatsapp_get_crm_overview",
+          "whatsapp_get_conversation_metrics"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 8,
+            "bytesTransferred": 29713,
+            "reachable": true
+          },
+          "10": {
+            "calls": 4,
+            "bytesTransferred": 29119,
+            "reachable": true
+          },
+          "20": {
+            "calls": 2,
+            "bytesTransferred": 28821,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "sales-pipeline-review",
+        "tools": [
+          "whatsapp_get_sales_pipeline"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 27,
+            "bytesTransferred": 84231,
+            "reachable": true
+          },
+          "10": {
+            "calls": 14,
+            "bytesTransferred": 85190,
+            "reachable": true
+          },
+          "20": {
+            "calls": 7,
+            "bytesTransferred": 84145,
+            "reachable": true
+          },
+          "50": {
+            "calls": 3,
+            "bytesTransferred": 87167,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "approve-draft",
+        "tools": [
+          "whatsapp_list_chats",
+          "whatsapp_approve_draft"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 7,
+            "bytesTransferred": 27557,
+            "reachable": true
+          },
+          "10": {
+            "calls": 4,
+            "bytesTransferred": 29119,
+            "reachable": true
+          },
+          "20": {
+            "calls": 2,
+            "bytesTransferred": 28821,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "send-followup",
+        "tools": [
+          "whatsapp_get_messages",
+          "whatsapp_send_message"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 3,
+            "bytesTransferred": 14627,
+            "reachable": true
+          },
+          "10": {
+            "calls": 2,
+            "bytesTransferred": 19493,
+            "reachable": true
+          },
+          "20": {
+            "calls": 1,
+            "bytesTransferred": 19344,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "tag-management",
+        "tools": [
+          "whatsapp_list_tags",
+          "whatsapp_create_tag"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 19,
+            "bytesTransferred": 60781,
+            "reachable": true
+          },
+          "10": {
+            "calls": 10,
+            "bytesTransferred": 61590,
+            "reachable": true
+          },
+          "20": {
+            "calls": 5,
+            "bytesTransferred": 60845,
+            "reachable": true
+          },
+          "50": {
+            "calls": 2,
+            "bytesTransferred": 60398,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "automation-setup",
+        "tools": [
+          "whatsapp_list_automations",
+          "whatsapp_create_automation"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 21,
+            "bytesTransferred": 65339,
+            "reachable": true
+          },
+          "10": {
+            "calls": 11,
+            "bytesTransferred": 71124,
+            "reachable": true
+          },
+          "20": {
+            "calls": 6,
+            "bytesTransferred": 73846,
+            "reachable": true
+          },
+          "50": {
+            "calls": 3,
+            "bytesTransferred": 87167,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "usage-audit",
+        "tools": [
+          "whatsapp_get_usage_summary",
+          "whatsapp_query_sql_readonly"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 10,
+            "bytesTransferred": 33824,
+            "reachable": true
+          },
+          "10": {
+            "calls": 5,
+            "bytesTransferred": 33081,
+            "reachable": true
+          },
+          "20": {
+            "calls": 3,
+            "bytesTransferred": 42228,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "reader-attach",
+        "tools": [
+          "whatsapp_get_status",
+          "whatsapp_list_chats",
+          "whatsapp_get_messages",
+          "whatsapp_search_chat_memory"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 5,
+            "bytesTransferred": 22349,
+            "reachable": true
+          },
+          "10": {
+            "calls": 3,
+            "bytesTransferred": 24516,
+            "reachable": true
+          },
+          "20": {
+            "calls": 2,
+            "bytesTransferred": 28821,
+            "reachable": true
+          },
+          "50": {
+            "calls": 1,
+            "bytesTransferred": 32485,
+            "reachable": true
+          }
+        }
+      },
+      {
+        "id": "catalog-upsert",
+        "tools": [
+          "whatsapp_get_sales_pipeline",
+          "whatsapp_upsert_sales_product"
+        ],
+        "fullMode": {
+          "calls": 1,
+          "bytesTransferred": 154601,
+          "reachable": true
+        },
+        "paged": {
+          "5": {
+            "calls": 27,
+            "bytesTransferred": 84231,
+            "reachable": true
+          },
+          "10": {
+            "calls": 14,
+            "bytesTransferred": 85190,
+            "reachable": true
+          },
+          "20": {
+            "calls": 7,
+            "bytesTransferred": 84145,
+            "reachable": true
+          },
+          "50": {
+            "calls": 3,
+            "bytesTransferred": 87167,
+            "reachable": true
+          }
+        }
+      }
+    ]
+  },
+  "verdict": {
+    "bar": "#207 pick 4A no-regression: task success >= full mode, worst-case calls bounded, hidden-name denial identical under paging, every needed tool reachable, full-mode bytes unchanged",
+    "clauses": {
+      "fullModeBytesUnchanged": true,
+      "pagingSafetyClausesHold": true,
+      "everyNeededToolReachable": true,
+      "liveModelTaskSuccess": "not measured: picks 2A/3A need real provider calls, which this harness never makes",
+      "providerReportedTokens": "not measured: same reason; bytes are exact and tokens are chars/4 estimates"
+    },
+    "enable": false,
+    "decision": "Keep MCP_TOOLS_PAGE_SIZE unset by default. The protocol-side clauses pass, but the bar requires live-model task success at least equal to full mode, and that is unproven, so the bar is not met."
+  },
   "inventory": {
-    "fileBytes": 531216,
+    "fileBytes": 538602,
     "contractCount": 248,
     "contractSchemaBytesTotal": 155146,
     "modes": [
@@ -998,18 +1851,18 @@
   "latency": {
     "toolsList": {
       "samples": 100,
-      "minMs": 0.313,
-      "p50Ms": 0.483,
-      "p95Ms": 1.931,
-      "maxMs": 2.231,
-      "meanMs": 0.629
+      "minMs": 0.319,
+      "p50Ms": 0.4,
+      "p95Ms": 1.656,
+      "maxMs": 2.135,
+      "meanMs": 0.525
     },
     "describeCapabilitiesAllPresent": {
       "samples": 20,
       "minMs": 0,
-      "p50Ms": 0,
-      "p95Ms": 0.003,
-      "maxMs": 0.003,
+      "p50Ms": 0.001,
+      "p95Ms": 0.002,
+      "maxMs": 0.002,
       "meanMs": 0.001
     },
     "describeCapabilitiesNonePresent": {
