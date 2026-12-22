@@ -72,29 +72,52 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
   expect(agendaTools.map(t => t.name).toSorted()).toEqual([
     'whatsapp_book_appointment',
     'whatsapp_cancel_appointment',
+    'whatsapp_configure_public_booking_page',
     'whatsapp_find_free_slots',
+    'whatsapp_get_agenda_message_settings',
     'whatsapp_get_booking_payments',
     'whatsapp_get_reminder_channels',
     'whatsapp_join_waitlist',
+    'whatsapp_list_agenda_consent_aliases',
     'whatsapp_list_appointments',
+    'whatsapp_list_booking_offers',
+    'whatsapp_list_public_booking_pages',
+    'whatsapp_list_public_waitlist',
     'whatsapp_list_reminder_deliveries',
     'whatsapp_list_reminder_optouts',
     'whatsapp_manage_booking_payment',
     'whatsapp_manage_reminder_suppression',
+    'whatsapp_offer_booking_slots',
+    'whatsapp_remove_public_booking_page',
+    'whatsapp_remove_public_waitlist_entry',
     'whatsapp_reschedule_appointment',
+    'whatsapp_revoke_agenda_consent_alias',
+    'whatsapp_set_agenda_message_settings',
     'whatsapp_set_booking_payments',
+    'whatsapp_set_public_waitlist_urgency',
     'whatsapp_set_reminder_channels',
     'whatsapp_test_reminder_channel',
   ]);
+  expect(agendaTools.find(t => t.name === 'whatsapp_get_agenda_message_settings')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_set_agenda_message_settings')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_find_free_slots')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_public_booking_pages')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_public_waitlist')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_remove_public_waitlist_entry')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_set_public_waitlist_urgency')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_configure_public_booking_page')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_list_appointments')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_get_reminder_channels')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_list_reminder_deliveries')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_agenda_consent_aliases')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_revoke_agenda_consent_alias')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_set_reminder_channels')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_get_booking_payments')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_set_booking_payments')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_manage_booking_payment')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_booking_offers')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_offer_booking_slots')?.readOnly).toBeFalsy();
 });
 
 test('booking payment tools round-trip: priced book holds payment_pending, mark_paid confirms', async () => {
@@ -338,6 +361,119 @@ test('tools fail closed when the agenda is not configured in the runtime', async
       { serviceId: 'consult', providerId: 'p1', fromMs: NOW, toMs: NOW + 60 * MIN });
     expect(result.isError).toBe(true);
     expect(result.text).toContain('not configured');
+  } finally {
+    await client.close();
+  }
+});
+
+test('public booking page tools configure, list and remove with the same guards as REST', async () => {
+  const client = await connect(agendaFixture());
+  try {
+    const refused = await call(client, 'whatsapp_configure_public_booking_page',
+      { slug: 'api', serviceId: 'consult', providerId: 'p1', title: 'Consult', enabled: true });
+    expect(refused.isError).toBe(true);
+    const saved = await call(client, 'whatsapp_configure_public_booking_page',
+      { slug: 'consult', serviceId: 'consult', providerId: 'p1', title: 'Consult', enabled: false });
+    expect(saved.isError).toBe(false);
+    expect(saved.json).toMatchObject({ saved: true, path: '/book/consult' });
+    const listed = await call(client, 'whatsapp_list_public_booking_pages');
+    expect(listed.isError).toBe(false);
+    const pages = listed.json?.pages;
+    if (!Array.isArray(pages)) throw new Error('expected pages array');
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ slug: 'consult', enabled: false, path: '/book/consult' });
+    const removed = await call(client, 'whatsapp_remove_public_booking_page', { slug: 'consult' });
+    expect(removed.isError).toBe(false);
+    expect((await call(client, 'whatsapp_remove_public_booking_page', { slug: 'consult' })).isError).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+
+test('public waitlist tools list, reprioritize and remove owner-side entries', async () => {
+  const agenda = agendaFixture();
+  const booking = agenda.publicBooking();
+  booking.configurePage({ slug: 'consult', serviceId: 'consult', providerId: 'p1', title: 'Consult', enabled: true });
+  for (const startMs of [SLOT, SLOT + 60 * MIN, SLOT + 120 * MIN]) {
+    const held = await agenda.holdVerified({ serviceId: 'consult', providerId: 'p1', contactId: KNOWN, startMs });
+    await agenda.confirmVerified(held.appointment?.id ?? '');
+  }
+  const joined = await booking.joinWaitlist('consult', {
+    name: 'Sara Nour', phone: '+201012345678', consent: true, earliestMs: NOW, latestMs: NOW + 4 * 60 * MIN,
+  }, 'mcp-test-peer');
+  expect(joined.ok).toBe(true);
+  const client = await connect(agenda);
+  try {
+    const listed = await call(client, 'whatsapp_list_public_waitlist');
+    expect(listed.isError).toBe(false);
+    const entries = listed.json?.entries;
+    if (!Array.isArray(entries)) throw new Error('expected entries array');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ name: 'Sara Nour', status: 'waiting', urgency: 0 });
+    const entryId = entries[0].entryId;
+    expect((await call(client, 'whatsapp_set_public_waitlist_urgency', { entryId, urgency: 9 })).isError).toBe(true);
+    expect((await call(client, 'whatsapp_set_public_waitlist_urgency', { entryId, urgency: 2 })).isError).toBe(false);
+    expect((await call(client, 'whatsapp_remove_public_waitlist_entry', { entryId })).isError).toBe(false);
+    expect((await call(client, 'whatsapp_remove_public_waitlist_entry', { entryId })).isError).toBe(true);
+    const after = await call(client, 'whatsapp_list_public_waitlist');
+    const afterEntries = after.json?.entries;
+    if (!Array.isArray(afterEntries)) throw new Error('expected entries array');
+    expect(afterEntries[0]).toMatchObject({ status: 'left', urgency: 2 });
+  } finally {
+    await client.close();
+  }
+});
+
+test('agenda message settings round-trip through MCP with registry validation', async () => {
+  const client = await connect(agendaFixture());
+  try {
+    const initial = await call(client, 'whatsapp_get_agenda_message_settings');
+    expect(initial.isError).toBe(false);
+    expect(recordField(initial.json, 'settings')).toEqual({ offerTemplate: null });
+    const offerTemplate = { name: 'agenda_offer', language: 'ar', variables: ['name', 'service', 'link'] };
+    const saved = await call(client, 'whatsapp_set_agenda_message_settings', { offerTemplate });
+    expect(saved.isError).toBe(false);
+    expect(recordField(saved.json, 'settings')).toEqual({ offerTemplate });
+    const invalid = await call(client, 'whatsapp_set_agenda_message_settings', {
+      offerTemplate: { name: 'Bad Name', language: 'ar', variables: [] },
+    });
+    expect(invalid.isError).toBe(true);
+    const after = await call(client, 'whatsapp_get_agenda_message_settings');
+    expect(recordField(after.json, 'settings')).toEqual({ offerTemplate });
+  } finally {
+    await client.close();
+  }
+});
+
+test('consent aliases list and revoke through MCP (#461)', async () => {
+  const db = new Database(':memory:');
+  const aliases = new Map<string, { jid: string; state: 'active' | 'revoked'; consentedAtMs: number; revokedAtMs: number | null }>();
+  aliases.set(KNOWN, { jid: KNOWN, state: 'active', consentedAtMs: NOW, revokedAtMs: null });
+  const agenda = new OwnerAgenda(db, 'owner-brand', id => id === KNOWN, () => NOW, {
+    consentAliases: {
+      bind: () => undefined,
+      list: () => [...aliases.values()],
+      revoke: jid => {
+        const row = aliases.get(jid);
+        if (!row || row.state !== 'active') return false;
+        aliases.set(jid, { ...row, state: 'revoked', revokedAtMs: NOW });
+        return true;
+      },
+    },
+  });
+  agenda.configure(AGENDA_SCHEDULE);
+  const client = await connect(agenda);
+  try {
+    const listed = await call(client, 'whatsapp_list_agenda_consent_aliases');
+    expect(listed.isError).toBe(false);
+    expect(listed.json?.aliases).toEqual([{ jid: KNOWN, state: 'active', consentedAtMs: NOW, revokedAtMs: null }]);
+    const bad = await call(client, 'whatsapp_revoke_agenda_consent_alias', { jid: 'not-a-jid' });
+    expect(bad.isError).toBe(true);
+    const revoked = await call(client, 'whatsapp_revoke_agenda_consent_alias', { jid: KNOWN });
+    expect(revoked.isError).toBe(false);
+    expect(revoked.json?.revoked).toBe(true);
+    const after = await call(client, 'whatsapp_list_agenda_consent_aliases');
+    expect(after.json?.aliases).toEqual([{ jid: KNOWN, state: 'revoked', consentedAtMs: NOW, revokedAtMs: NOW }]);
   } finally {
     await client.close();
   }

@@ -302,7 +302,7 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', kind: 'location', sourceId: 'cairo-main', state: 'accepted' },
   },
   {
-    name: 'interactive.selection_matched', version: 1, sources: ['meta-cloud'],
+    name: 'interactive.selection_matched', version: 1, sources: ['meta-cloud', 'baileys'],
     description: 'A customer tap matched a live interactive prompt and became deterministic intent.',
     fields: [
       chat,
@@ -316,7 +316,7 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.tap', selectedId: 'green', selectedTitle: 'Green', tapKind: 'button_reply', promptMessageId: 'wamid.prompt', promptIntentId: 'intent-sample' },
   },
   {
-    name: 'interactive.selection_rejected', version: 1, sources: ['meta-cloud'],
+    name: 'interactive.selection_rejected', version: 1, sources: ['meta-cloud', 'baileys'],
     description: 'A customer tap did not match a live prompt (stale, expired, unknown selection, or no prompt); it never drives deterministic actions.',
     fields: [
       chat,

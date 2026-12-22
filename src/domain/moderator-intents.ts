@@ -20,12 +20,16 @@ export const POLL_VOTE_INTENT = 'poll_vote';
 /** #622: a deterministic "send location / share contact" request; the payload comes from settings. */
 export const SHARE_REQUEST_INTENT = 'share_request';
 
+/** #461: a booking request read by the deterministic booking lane; the model may only name a service id. */
+export const BOOKING_REQUEST_INTENT = 'booking_request';
+
 /**
  * Intents assigned by the system, never offered to the model: the
  * acknowledgement lane (#333), a matched interactive tap (#418), an
- * applied poll vote (#497), and a deterministic share request (#622).
+ * applied poll vote (#497), a deterministic share request (#622) and the
+ * booking lane (#461).
  */
-export const SYSTEM_INTENTS: readonly string[] = [ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, POLL_VOTE_INTENT, SHARE_REQUEST_INTENT];
+export const SYSTEM_INTENTS: readonly string[] = [ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, POLL_VOTE_INTENT, SHARE_REQUEST_INTENT, BOOKING_REQUEST_INTENT];
 
 /** Intents a policy rule may name: every offered intent, system intents, or '*' for all of them. */
 export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, ...SYSTEM_INTENTS, '*'];

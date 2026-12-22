@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 35;
+const VERSION = 37;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -47,6 +47,8 @@ const CHATWOOT_BRIDGE_SQL = readFileSync(new URL('./migrations/029_chatwoot_brid
 const CHATWOOT_DEPTH_SQL = readFileSync(new URL('./migrations/030_chatwoot_depth.sql', import.meta.url), 'utf8');
 const CHATWOOT_FINAL_SQL = readFileSync(new URL('./migrations/031_chatwoot_final.sql', import.meta.url), 'utf8');
 const AGENDA_SQL = readFileSync(new URL('./migrations/035_agenda.sql', import.meta.url), 'utf8');
+const AGENDA_PUBLIC_BOOKING_SQL = readFileSync(new URL('./migrations/036_agenda_public_booking.sql', import.meta.url), 'utf8');
+const BOOKING_OFFERS_SQL = readFileSync(new URL('./migrations/037_agenda_booking_offers.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -99,6 +101,8 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(LIVE_LOCATION_SQL),
     ...getMigrationStatements(LIVE_SHARE_SESSIONS_SQL),
     ...getMigrationStatements(AGENDA_SQL),
+    ...getMigrationStatements(AGENDA_PUBLIC_BOOKING_SQL),
+    ...getMigrationStatements(BOOKING_OFFERS_SQL),
   ];
 }
 
@@ -330,6 +334,18 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(35)) {
       for (const stmt of getMigrationStatements(AGENDA_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [35, Date.now()]);
+      applied = true;
+    }
+    // Version 36 adds public booking pages and visitor bookings (issue #461).
+    if (!versions.includes(36)) {
+      for (const stmt of getMigrationStatements(AGENDA_PUBLIC_BOOKING_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [36, Date.now()]);
+      applied = true;
+    }
+    // Version 37 adds the in-chat booking offers (issue #461 booking lane; renumbered from 12 at integration).
+    if (!versions.includes(37)) {
+      for (const stmt of getMigrationStatements(BOOKING_OFFERS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [37, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

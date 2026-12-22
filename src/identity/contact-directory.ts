@@ -1,11 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber } from '../domain/sqlite-values';
+import { canonicalizePhoneDigits } from '../crm/phone';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
 
 export type AliasKind = 'direct_phone' | 'direct_lid' | 'group';
-export type AliasSource = 'transport_observation' | 'history_import' | 'owner_verified' | 'provider_verified';
+export type AliasSource = 'transport_observation' | 'history_import' | 'owner_verified' | 'provider_verified' | 'consent_alias';
+
+/** Consent-alias lifecycle state (#461): a delivery binding, never identity proof. */
+export interface ConsentAliasState {
+  jid: string;
+  state: 'active' | 'revoked';
+  consentedAtMs: number;
+  revokedAtMs: number | null;
+}
+
+export interface ConsentAliasAuditRow {
+  action: 'bind' | 'bind_existing' | 'rebind' | 'revoke' | 'conflict_stale_consent' | 'upgraded_transport';
+  atMs: number;
+}
 export type VerifiedSource = 'owner_verified' | 'provider_verified';
 export type ReviewReason = 'matching_display_name' | 'import_overlap' | 'transport_candidate';
 
@@ -238,6 +252,25 @@ export class ContactIdentityDirectory {
     } }, { version: 2, name: 'review_keyset', up: (db) => {
       db.run('CREATE INDEX IF NOT EXISTS idx_identity_reviews_keyset ON identity_reviews(brand_id, state, created_at, id)');
       db.run('DROP INDEX IF EXISTS idx_identity_reviews_pending');
+    } }, { version: 3, name: 'consent_aliases', up: (db) => {
+      // #461: consent-based delivery aliases for never-messaged public
+      // visitors. The consent row is the lifecycle record (active/revoked);
+      // the audit trail stores only a digest of the consent reference.
+      db.run([
+        'CREATE TABLE IF NOT EXISTS identity_consent_aliases (',
+        'brand_id TEXT NOT NULL, jid TEXT NOT NULL,',
+        "state TEXT NOT NULL CHECK(state IN ('active','revoked')),",
+        'consent_ref_sha256 TEXT NOT NULL, consented_at INTEGER NOT NULL,',
+        'revoked_at INTEGER, revoke_reason TEXT,',
+        'PRIMARY KEY(brand_id, jid),',
+        'FOREIGN KEY(brand_id, jid) REFERENCES identity_aliases(brand_id, jid)) STRICT',
+      ].join(' '));
+      db.run([
+        'CREATE TABLE IF NOT EXISTS identity_consent_audit (',
+        'id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, jid TEXT NOT NULL,',
+        'action TEXT NOT NULL, consent_ref_sha256 TEXT, at INTEGER NOT NULL) STRICT',
+      ].join(' '));
+      db.run('CREATE INDEX IF NOT EXISTS idx_identity_consent_audit_jid ON identity_consent_audit(brand_id, jid, at)');
     } }]);
     // A repair, so it runs on every open: earlier forest-based snapshots, or a release rolled back to,
     // may carry a one-parent constraint.
@@ -319,7 +352,7 @@ export class ContactIdentityDirectory {
       if (row.kind !== 'direct_phone' || !Number.isSafeInteger(direct.verified_at) || direct.verified_at < 0) throw new IdentityEvidenceError();
       if (!evidence || direct.verified_at > evidence.verifiedAt) evidence = {source:'provider_verified',verifiedAt:direct.verified_at};
     }
-    const source = readChoice(row.source, ['transport_observation', 'history_import', 'owner_verified', 'provider_verified'], 'identity alias source');
+    const source = readChoice(row.source, ['transport_observation', 'history_import', 'owner_verified', 'provider_verified', 'consent_alias'], 'identity alias source');
     return {
       brandId: row.brand_id,
       jid: row.jid,
@@ -350,7 +383,22 @@ export class ContactIdentityDirectory {
     // Display names are deliberately not persisted as proof of identity.
     return this.atomic(() => {
       const existing = this.alias(brandId, jid);
-      if (existing) return this.result(existing);
+      if (existing) {
+        // #461: the phone messaging the business upgrades its consent alias
+        // in place — same contact, now transport-backed. A later consent
+        // revoke then no longer unbinds the real contact.
+        if (existing.source === 'consent_alias') {
+          this.db.prepare(
+            "UPDATE identity_aliases SET source='transport_observation' WHERE brand_id=? AND jid=?",
+          ).run(brandId, jid);
+          this.auditConsent(brandId, jid, 'upgraded_transport', null, timestamp(this.now));
+          this.bumpVersions(brandId, this.membersUnder(brandId, existing.contact_id));
+          const upgraded = this.alias(brandId, jid);
+          if (!upgraded) throw new Error('Failed to persist identity alias');
+          return this.result(upgraded);
+        }
+        return this.result(existing);
+      }
       const id = randomUUID();
       const at = timestamp(this.now);
       this.db.prepare(
@@ -365,6 +413,150 @@ export class ContactIdentityDirectory {
       if (!created) throw new Error('Failed to persist identity alias');
       return this.result(created);
     });
+  }
+
+  private auditConsent(brandId: string, jid: string, action: ConsentAliasAuditRow['action'], consentRef: string | null, at: number): void {
+    this.db.prepare(
+      'INSERT INTO identity_consent_audit(id,brand_id,jid,action,consent_ref_sha256,at) VALUES (?,?,?,?,?,?)',
+    ).run(randomUUID(), brandId, jid, action,
+      consentRef === null ? null : createHash('sha256').update(consentRef).digest('hex'), at);
+  }
+
+  private consentRow(brandId: string, jid: string): { state: string; consented_at: number; revoked_at: number | null } | undefined {
+    return this.db.query<{ state: string; consented_at: number; revoked_at: number | null }, [string, string]>(
+      'SELECT state, consented_at, revoked_at FROM identity_consent_aliases WHERE brand_id=? AND jid=?',
+    ).get(brandId, jid) ?? undefined;
+  }
+
+  /**
+   * #461: bind a public visitor's phone as a delivery identity from their
+   * explicit form consent, so agenda offers/reminders stop holding as
+   * recipient_identity_unbound. Consent is a literal, never an assertion
+   * (FL-088): anything but `true` binds nothing. The phone canonicalizes
+   * through the one CRM normalizer, so trunk/00-prefixed/Arabic-digit forms
+   * land on the same JID the send boundary computes. A consent alias is a
+   * delivery binding only — it never verifies identity, never merges, and
+   * a transport observation of the same phone upgrades it in place.
+   */
+  bindConsentAlias(input: {
+    brandId: string; phone: string; consent: unknown; consentRef: string; consentAtMs: number;
+  }): { identity: ContactIdentity; created: boolean } {
+    const brandId = validatedBrand(input.brandId);
+    if (input.consent !== true || typeof input.consentRef !== 'string' || !EVIDENCE_REF.test(input.consentRef)
+        || !Number.isSafeInteger(input.consentAtMs) || input.consentAtMs < 0) {
+      throw new IdentityEvidenceError();
+    }
+    const digits = typeof input.phone === 'string' ? canonicalizePhoneDigits(input.phone) : null;
+    if (!digits) throw new IdentityEvidenceError();
+    const { jid, kind } = validatedJid(`${digits}@s.whatsapp.net`);
+    const prior = this.consentRow(brandId, jid);
+    if (prior?.state === 'revoked' && prior.revoked_at !== null && input.consentAtMs <= prior.revoked_at) {
+      // A replayed pre-revoke submission must not resurrect delivery. The
+      // audit commits in its own transaction so the refusal still records.
+      this.atomic(() => this.auditConsent(brandId, jid, 'conflict_stale_consent', input.consentRef, timestamp(this.now)));
+      throw new IdentityEvidenceError();
+    }
+    return this.atomic(() => {
+      const at = timestamp(this.now);
+      const consent = this.consentRow(brandId, jid);
+      const digest = createHash('sha256').update(input.consentRef).digest('hex');
+      const existing = this.alias(brandId, jid);
+      if (existing) {
+        this.db.prepare([
+          'INSERT INTO identity_consent_aliases(brand_id,jid,state,consent_ref_sha256,consented_at,revoked_at,revoke_reason)',
+          "VALUES (?,?, 'active', ?, ?, NULL, NULL)",
+          'ON CONFLICT(brand_id,jid) DO UPDATE SET state=\'active\', consent_ref_sha256=excluded.consent_ref_sha256,',
+          'consented_at=excluded.consented_at, revoked_at=NULL, revoke_reason=NULL',
+        ].join(' ')).run(brandId, jid, digest, input.consentAtMs);
+        this.auditConsent(brandId, jid, consent?.state === 'revoked' ? 'rebind' : 'bind_existing', input.consentRef, at);
+        if (consent?.state === 'revoked') this.bumpVersions(brandId, this.membersUnder(brandId, existing.contact_id));
+        return { identity: this.result(existing), created: false };
+      }
+      const id = randomUUID();
+      this.db.prepare(
+        'INSERT INTO identity_contacts(id,brand_id,kind,version,created_at) VALUES (?,?,?,1,?)',
+      ).run(id, brandId, kind === 'group' ? 'group' : 'direct', at);
+      this.db.prepare([
+        'INSERT INTO identity_aliases',
+        '(id,brand_id,jid,contact_id,kind,source,confidence,verified_at,created_at)',
+        "VALUES (?,?,?,?,?,'consent_alias',0,NULL,?)",
+      ].join(' ')).run(randomUUID(), brandId, jid, id, kind, at);
+      this.db.prepare([
+        'INSERT INTO identity_consent_aliases(brand_id,jid,state,consent_ref_sha256,consented_at,revoked_at,revoke_reason)',
+        "VALUES (?,?, 'active', ?, ?, NULL, NULL)",
+      ].join(' ')).run(brandId, jid, digest, input.consentAtMs);
+      this.auditConsent(brandId, jid, 'bind', input.consentRef, at);
+      const created = this.alias(brandId, jid);
+      if (!created) throw new Error('Failed to persist identity alias');
+      return { identity: this.result(created), created: true };
+    });
+  }
+
+  /**
+   * Revoke a consent alias (owner action, opt-out, erasure): consent-only
+   * aliases stop binding immediately, including queued revalidation.
+   * Returns false when there is no active consent alias to revoke.
+   */
+  revokeConsentAlias(input: { brandId: string; jid: string; reason: string }): boolean {
+    const brandId = validatedBrand(input.brandId);
+    const { jid } = validatedJid(input.jid);
+    const reason = typeof input.reason === 'string' && input.reason ? input.reason.slice(0, 64) : 'revoked';
+    return this.atomic(() => {
+      const at = timestamp(this.now);
+      const changed = this.db.prepare(
+        "UPDATE identity_consent_aliases SET state='revoked', revoked_at=?, revoke_reason=? WHERE brand_id=? AND jid=? AND state='active'",
+      ).run(at, reason, brandId, jid).changes === 1;
+      if (!changed) return false;
+      this.auditConsent(brandId, jid, 'revoke', null, at);
+      const alias = this.alias(brandId, jid);
+      if (alias) this.bumpVersions(brandId, this.membersUnder(brandId, alias.contact_id));
+      return true;
+    });
+  }
+
+  consentAliasState(brandId: string, jid: string): ConsentAliasState | undefined {
+    const brand = validatedBrand(brandId);
+    const parsed = validatedJid(jid).jid;
+    const row = this.consentRow(brand, parsed);
+    if (!row) return undefined;
+    return {
+      jid: parsed,
+      state: row.state === 'revoked' ? 'revoked' : 'active',
+      consentedAtMs: row.consented_at,
+      revokedAtMs: row.revoked_at,
+    };
+  }
+
+  listConsentAliases(brandId: string, limit = 100): ConsentAliasState[] {
+    const brand = validatedBrand(brandId);
+    const bounded = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 100;
+    return this.db.query<{ jid: string; state: string; consented_at: number; revoked_at: number | null }, [string, number]>(
+      'SELECT jid, state, consented_at, revoked_at FROM identity_consent_aliases WHERE brand_id=? ORDER BY consented_at ASC, jid ASC LIMIT ?',
+    ).all(brand, bounded).map(row => ({
+      jid: row.jid,
+      state: row.state === 'revoked' ? 'revoked' as const : 'active' as const,
+      consentedAtMs: row.consented_at,
+      revokedAtMs: row.revoked_at,
+    }));
+  }
+
+  consentAliasAudit(brandId: string, jid: string): ConsentAliasAuditRow[] {
+    const brand = validatedBrand(brandId);
+    const parsed = validatedJid(jid).jid;
+    return this.db.query<{ action: string; at: number }, [string, string]>(
+      'SELECT action, at FROM identity_consent_audit WHERE brand_id=? AND jid=? ORDER BY at ASC, rowid ASC',
+    ).all(brand, parsed).map(row => ({
+      action: readChoice(row.action,
+        ['bind', 'bind_existing', 'rebind', 'revoke', 'conflict_stale_consent', 'upgraded_transport'] as const,
+        'consent alias audit action'),
+      atMs: row.at,
+    }));
+  }
+
+  /** A revoked consent-only alias must not bind; transport identities stand. */
+  private consentBlocksBinding(brandId: string, jid: string, source: string): boolean {
+    if (source !== 'consent_alias') return false;
+    return this.consentRow(brandId, jid)?.state !== 'active';
   }
 
   resolve(input: { brandId: string; jid: string }): ContactIdentity | undefined {
@@ -541,7 +733,8 @@ export class ContactIdentityDirectory {
   /** A JSON-serializable immutable recipient reference for the durable send ledger. */
   bindRecipient(input: { brandId: string; jid: string }): RecipientBinding {
     const identity = this.resolve(input);
-    if (!identity || identity.kind !== 'direct') {
+    if (!identity || identity.kind !== 'direct'
+        || this.consentBlocksBinding(identity.brandId, identity.jid, identity.source)) {
       throw new RecipientBindingChangedError();
     }
     return Object.freeze({
@@ -566,6 +759,7 @@ export class ContactIdentityDirectory {
       }
       const identity = this.resolve({ brandId: binding.brandId, jid: binding.jid });
       if (!identity || identity.kind !== 'direct'
+          || this.consentBlocksBinding(identity.brandId, identity.jid, identity.source)
           || identity.aliasId !== binding.aliasId
           || identity.rawContactId !== binding.rawContactId
           || identity.contactId !== binding.contactId

@@ -263,6 +263,9 @@ export interface AgendaWaitlistEntryDto {
   offerExpiresAtMs: number | null;
   offersMissed: number;
   createdAtMs: number;
+  deliveryState: string | null;
+  deliveryRoute: string | null;
+  holdReason: string | null;
 }
 
 export interface AgendaBindingDto {
@@ -307,6 +310,48 @@ export interface AgendaOAuthResultDto {
   health: AgendaBindingHealthDto;
 }
 
+export interface AgendaPublicPageDto {
+  slug: string;
+  serviceId: string;
+  providerId: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  path: string;
+}
+
+export interface AgendaPublicBookingDto {
+  appointmentId: string;
+  slug: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  startMs: number;
+  endMs: number;
+  meetingUrl: string | null;
+  createdAtMs: number;
+}
+
+export interface AgendaPublicWaitlistDto {
+  entryId: string;
+  slug: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  urgency: number;
+  earliestMs: number;
+  latestMs: number;
+  offerStartMs: number | null;
+  offerExpiresAtMs: number | null;
+  offersMissed: number;
+  createdAtMs: number;
+  deliveryState: string | null;
+  deliveryRoute: string | null;
+  holdReason: string | null;
+}
+
 export interface AgendaStatusDto {
   brandId: string;
   bindings: AgendaBindingDto[];
@@ -321,7 +366,39 @@ export interface AgendaStatusDto {
   counts: {
     held: number; confirmed: number; attended: number; noShows: number;
     waitlistWaiting: number; waitlistOffered: number; syncPending: number;
+    remindersPending: number; remindersHeld: number; offersHeld: number; failed: number;
   };
+}
+
+export interface AgendaTemplateDto {
+  name: string;
+  language: string;
+  variables: string[];
+}
+
+export interface AgendaConsentAliasDto {
+  jid: string;
+  state: 'active' | 'revoked';
+  consentedAtMs: number;
+  revokedAtMs: number | null;
+}
+
+export interface AgendaBookingOfferDto {
+  id: string;
+  chatId: string;
+  serviceId: string;
+  providerId: string;
+  mode: 'book' | 'reschedule';
+  appointmentId: string | null;
+  claimedStartMs: number | null;
+  slots: Array<{ startMs: number; endMs: number }>;
+  state: 'offered' | 'held' | 'confirmed' | 'lapsed' | 'superseded' | 'cancelled';
+  expiresMs: number;
+  createdAtMs: number;
+}
+
+export interface AgendaMessageSettingsDto {
+  offerTemplate: AgendaTemplateDto | null;
 }
 
 const isRecordOf = (value: unknown): value is Record<string, unknown> => record(value);
@@ -332,8 +409,11 @@ async function agendaJson<T>(path: string, matches: ResponseContract<T>, init?: 
   const res = await fetch(path, { credentials: 'include', cache: 'no-store', ...init, headers });
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
-    const msg = isRecordOf(body) && typeof body.error === 'string' ? body.error : `Agenda request failed (${res.status})`;
-    throw new ApiError(msg, res.status);
+    const base = isRecordOf(body) && typeof body.error === 'string' ? body.error : `Agenda request failed (${res.status})`;
+    const detail = isRecordOf(body) && Array.isArray(body.errors)
+      ? body.errors.filter((e): e is string => typeof e === 'string').join('; ')
+      : '';
+    throw new ApiError(detail ? `${base}: ${detail}` : base, res.status);
   }
   if (!matches(body)) throw new ApiError('Invalid agenda JSON response', res.status);
   return body;
@@ -386,6 +466,29 @@ export const agendaApi = {
   calendarHealth: () =>
     agendaJson<{ health: AgendaBindingHealthDto[] }>('/api/agenda/calendar/health',
       (v): v is { health: AgendaBindingHealthDto[] } => isRecordOf(v) && Array.isArray(v.health)),
+  messageSettings: () =>
+    agendaJson<{ settings: AgendaMessageSettingsDto }>('/api/agenda/message-settings',
+      (v): v is { settings: AgendaMessageSettingsDto } => isRecordOf(v) && isRecordOf(v.settings)),
+  saveMessageSettings: (settings: AgendaMessageSettingsDto) =>
+    agendaJson<{ saved: boolean; settings: AgendaMessageSettingsDto }>('/api/agenda/message-settings',
+      (v): v is { saved: boolean; settings: AgendaMessageSettingsDto } =>
+        isRecordOf(v) && v.saved === true && isRecordOf(v.settings),
+      { method: 'PUT', body: JSON.stringify(settings) }),
+  consentAliases: () =>
+    agendaJson<{ aliases: AgendaConsentAliasDto[] }>('/api/agenda/consent-aliases',
+      (v): v is { aliases: AgendaConsentAliasDto[] } => isRecordOf(v) && Array.isArray(v.aliases)),
+  revokeConsentAlias: (jid: string) =>
+    agendaJson<{ revoked: boolean }>('/api/agenda/consent-aliases/revoke',
+      (v): v is { revoked: boolean } => isRecordOf(v) && typeof v.revoked === 'boolean',
+      post({ jid })),
+  bookingOffers: () =>
+    agendaJson<{ offers: AgendaBookingOfferDto[] }>('/api/agenda/booking-offers',
+      (v): v is { offers: AgendaBookingOfferDto[] } => isRecordOf(v) && Array.isArray(v.offers)),
+  sendBookingOffer: (input: { chatId: string; serviceId: string; providerId: string; locale: 'ar' | 'en' }) =>
+    agendaJson<{ offer: AgendaBookingOfferDto; delivered: boolean }>('/api/agenda/booking-offers',
+      (v): v is { offer: AgendaBookingOfferDto; delivered: boolean } =>
+        isRecordOf(v) && isRecordOf(v.offer) && typeof v.delivered === 'boolean',
+      post(input)),
   saveBinding: (binding: {
     providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string;
     writeEnabled: boolean; meetingEnabled: boolean;
@@ -462,4 +565,29 @@ export const agendaApi = {
     agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/refund/complete`,
       (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment),
       post(amountMinor === undefined ? {} : { amountMinor })),
+  publicPages: () => agendaJson<{ pages: AgendaPublicPageDto[] }>('/api/agenda/public-pages',
+    (v): v is { pages: AgendaPublicPageDto[] } => isRecordOf(v) && Array.isArray(v.pages)),
+  savePublicPage: (page: Omit<AgendaPublicPageDto, 'path'>) =>
+    agendaJson<{ saved: boolean }>('/api/agenda/public-pages',
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
+      { method: 'PUT', body: JSON.stringify(page) }),
+  removePublicPage: (slug: string) =>
+    agendaJson<{ removed: boolean }>(`/api/agenda/public-pages/${encodeURIComponent(slug)}`,
+      (v): v is { removed: boolean } => isRecordOf(v) && v.removed === true, { method: 'DELETE' }),
+  publicBookings: () => agendaJson<{ bookings: AgendaPublicBookingDto[] }>('/api/agenda/public-bookings',
+    (v): v is { bookings: AgendaPublicBookingDto[] } => isRecordOf(v) && Array.isArray(v.bookings)),
+  revokePublicToken: (appointmentId: string) =>
+    agendaJson<{ revoked: boolean }>(`/api/agenda/public-bookings/${encodeURIComponent(appointmentId)}/revoke-token`,
+      (v): v is { revoked: boolean } => isRecordOf(v) && v.revoked === true, post({})),
+  publicWaitlist: () => agendaJson<{ entries: AgendaPublicWaitlistDto[] }>('/api/agenda/public-waitlist',
+    (v): v is { entries: AgendaPublicWaitlistDto[] } => isRecordOf(v) && Array.isArray(v.entries)),
+  removePublicWaitlist: (entryId: string) =>
+    agendaJson<{ left: boolean }>(`/api/agenda/public-waitlist/${encodeURIComponent(entryId)}/leave`,
+      (v): v is { left: boolean } => isRecordOf(v) && v.left === true, post({})),
+  setPublicWaitlistUrgency: (entryId: string, urgency: number) =>
+    agendaJson<{ saved: boolean }>(`/api/agenda/public-waitlist/${encodeURIComponent(entryId)}/urgency`,
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true, post({ urgency })),
+  revokePublicWaitlistToken: (entryId: string) =>
+    agendaJson<{ revoked: boolean }>(`/api/agenda/public-waitlist/${encodeURIComponent(entryId)}/revoke-token`,
+      (v): v is { revoked: boolean } => isRecordOf(v) && v.revoked === true, post({})),
 };

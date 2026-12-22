@@ -260,3 +260,81 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+
+/* #461 public booking page: light, self-contained, >=12px body text. */
+.wa-pub-page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  color-scheme: light;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.wa-pub-page h1 { font-size: 22px; margin: 0 0 8px; }
+.wa-pub-page h2 { font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.wa-pub-page h3 { font-size: 14px; }
+.wa-pub-page label { display: block; margin: 12px 0 4px; font-size: 13px; }
+.wa-pub-page input[type="text"], .wa-pub-page input:not([type]) {
+  width: 100%;
+}
+.wa-pub-page input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+.wa-pub-hint { color: #475569; font-size: 12px; }
+.wa-pub-error { color: #b91c1c; font-size: 13px; }
+.wa-pub-notice { color: #146c43; font-size: 13px; }
+.wa-pub-when { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.wa-pub-days { display: flex; flex-direction: column; gap: 14px; margin: 12px 0; }
+.wa-pub-day { border: 0; margin: 0; padding: 0; }
+.wa-pub-day legend { font-size: 13px; font-weight: 600; padding: 0 0 6px; }
+.wa-pub-slot-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.wa-pub-slot {
+  padding: 8px 14px;
+  border: 1px solid #94a3b8;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.wa-pub-slot.is-selected { background: #0f766e; border-color: #0f766e; color: #ffffff; }
+.wa-pub-primary {
+  margin-top: 16px;
+  padding: 11px 20px;
+  border: 0;
+  border-radius: 8px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wa-pub-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.wa-pub-danger {
+  margin-top: 16px;
+  margin-inline-start: 10px;
+  padding: 10px 16px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wa-pub-danger:disabled { opacity: 0.5; cursor: not-allowed; }
+.wa-pub-meeting-link { display: inline-flex; align-items: center; gap: 6px; color: #0f766e; font-weight: 600; }
+.wa-pub-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.wa-pub-check input { width: auto; margin-top: 2px; }
+.wa-pub-honeypot { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.wa-agenda-row-actions { display: inline-flex; gap: 6px; }

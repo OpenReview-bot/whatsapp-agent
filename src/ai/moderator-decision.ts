@@ -36,6 +36,8 @@ export interface ModeratorOutput {
   poll?: PollPayload;
   /** #622: configured location/card chosen by id; payload fields can never ride here. */
   shareSelection?: ShareSelection;
+  /** #461: the bookable service the model named, ids only; the agenda offers verified slots. */
+  bookingSelection?: { serviceId: string; providerId: string };
   /** #322: the checks the model stated before writing the reply, when it stated any code can read. */
   checks?: DecisionChecks;
   /** #294: what this turn says about where the conversation is going; absent when it does not parse. */
@@ -76,6 +78,10 @@ function reactionOf(value: unknown): ReactionProposal | undefined {
     reason: typeof value.reason === 'string' ? value.reason : '',
   };
 }
+
+/** #461: a booking service/provider id the model may name — slug characters only, bounded. */
+const bookingIdOk = (candidate: unknown): candidate is string =>
+  typeof candidate === 'string' && /^[a-zA-Z0-9:_-]{1,80}$/.test(candidate);
 
 const isAction = (value: unknown): value is AutonomyAction => ACTIONS.some((action) => action === value);
 const isStage = (value: unknown): value is ContactStage => STAGES.some((stage) => stage === value);
@@ -149,6 +155,18 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
     shareSelection = parseShareSelection(value.shareSelection);
     if (!shareSelection) return { ok: false, error: 'invalid_share_selection' };
   }
+  // #461: a booking selection is ids only — a model that attaches a time or
+  // any other field fails the whole decision closed, so a model-invented
+  // slot can never reach the agenda.
+  let bookingSelection: { serviceId: string; providerId: string } | undefined;
+  if (value.bookingSelection !== undefined && value.bookingSelection !== null) {
+    const selection = value.bookingSelection;
+    if (!isRecord(selection) || Object.keys(selection).some(key => key !== 'serviceId' && key !== 'providerId') ||
+        !bookingIdOk(selection.serviceId) || !bookingIdOk(selection.providerId)) {
+      return { ok: false, error: 'invalid_booking_selection' };
+    }
+    bookingSelection = { serviceId: selection.serviceId, providerId: selection.providerId };
+  }
   return {
     ok: true,
     value: {
@@ -166,6 +184,7 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       ...(interactive ? { interactive } : {}),
       ...(poll ? { poll } : {}),
       ...(shareSelection ? { shareSelection } : {}),
+      ...(bookingSelection ? { bookingSelection } : {}),
       checks: parseDecisionChecks(value.checks),
       // #294: the turn is stamped with its own time by the caller; an unreadable reading is dropped,
       // never guessed, because the floor it sets can hold a real reply.

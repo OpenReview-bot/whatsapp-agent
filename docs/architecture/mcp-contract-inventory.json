@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 232,
-      "toolListJsonBytes": 145260,
+      "count": 244,
+      "toolListJsonBytes": 153080,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -35,6 +35,7 @@
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
+        "whatsapp_configure_public_booking_page",
         "whatsapp_connect_google_sheets",
         "whatsapp_connect_whatsapp",
         "whatsapp_consolidate_memory",
@@ -66,6 +67,7 @@
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -129,10 +131,12 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -145,6 +149,8 @@
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -166,6 +172,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
@@ -178,6 +185,8 @@
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
@@ -190,6 +199,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -207,11 +217,13 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
@@ -250,8 +262,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 108,
-      "toolListJsonBytes": 56256,
+      "count": 113,
+      "toolListJsonBytes": 58750,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -267,6 +279,7 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -315,10 +328,12 @@
         "whatsapp_group_join_requests",
         "whatsapp_group_metadata",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -331,6 +346,8 @@
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -390,8 +407,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 233,
-      "toolListJsonBytes": 146064,
+      "count": 245,
+      "toolListJsonBytes": 153884,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -418,6 +435,7 @@
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
+        "whatsapp_configure_public_booking_page",
         "whatsapp_connect_google_sheets",
         "whatsapp_connect_whatsapp",
         "whatsapp_consolidate_memory",
@@ -450,6 +468,7 @@
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -513,10 +532,12 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -529,6 +550,8 @@
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -550,6 +573,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
@@ -562,6 +586,8 @@
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
@@ -574,6 +600,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -591,11 +618,13 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
@@ -636,8 +665,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 233,
-      "toolListJsonBytes": 146064,
+      "count": 245,
+      "toolListJsonBytes": 153884,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -664,6 +693,7 @@
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
+        "whatsapp_configure_public_booking_page",
         "whatsapp_connect_google_sheets",
         "whatsapp_connect_whatsapp",
         "whatsapp_consolidate_memory",
@@ -696,6 +726,7 @@
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -759,10 +790,12 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -775,6 +808,8 @@
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -796,6 +831,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
@@ -808,6 +844,8 @@
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
@@ -820,6 +858,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -837,11 +876,13 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
@@ -880,8 +921,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 232,
-      "toolListJsonBytes": 145260,
+      "count": 244,
+      "toolListJsonBytes": 153080,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -908,6 +949,7 @@
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
+        "whatsapp_configure_public_booking_page",
         "whatsapp_connect_google_sheets",
         "whatsapp_connect_whatsapp",
         "whatsapp_consolidate_memory",
@@ -939,6 +981,7 @@
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -1002,10 +1045,12 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -1018,6 +1063,8 @@
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -1039,6 +1086,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
@@ -1051,6 +1099,8 @@
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
@@ -1063,6 +1113,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -1080,11 +1131,13 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
@@ -1123,8 +1176,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 232,
-      "toolListJsonBytes": 145260,
+      "count": 244,
+      "toolListJsonBytes": 153080,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1151,6 +1204,7 @@
         "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
+        "whatsapp_configure_public_booking_page",
         "whatsapp_connect_google_sheets",
         "whatsapp_connect_whatsapp",
         "whatsapp_consolidate_memory",
@@ -1182,6 +1236,7 @@
         "whatsapp_experience_stats",
         "whatsapp_fetch_older_history",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
@@ -1245,10 +1300,12 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -1261,6 +1318,8 @@
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -1282,6 +1341,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
@@ -1294,6 +1354,8 @@
         "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_rename_designed_voice",
         "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
@@ -1306,6 +1368,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -1323,11 +1386,13 @@
         "whatsapp_send_shareable_contact",
         "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_booking_payments",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
@@ -2483,6 +2548,70 @@
         },
         "annotations": {
           "readOnlyHint": false,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_configure_public_booking_page",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_configure_public_booking_page",
+        "description": "Create or update a public booking page (#461): an owner-controlled slug (served at /book/<slug>) bound to one configured service/provider schedule. Pages are off by default — enabled must be true before visitors can see slots or book. Public availability uses the same verified calendar path as every other surface and fails closed when the calendar cannot be verified. Slugs are lowercase letters, digits and hyphens (3-63 chars); reserved words are refused.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "slug": {
+              "type": "string",
+              "description": "Public URL slug (lowercase, 3-63 chars)"
+            },
+            "serviceId": {
+              "type": "string",
+              "description": "Configured service id"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Configured provider id"
+            },
+            "title": {
+              "type": "string",
+              "description": "Page title shown to visitors (1-120 chars)"
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional page description (max 500 chars)"
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "True publishes the page; false keeps it dark"
+            }
+          },
+          "required": [
+            "slug",
+            "serviceId",
+            "providerId",
+            "title",
+            "enabled"
+          ]
+        },
+        "annotations": {
           "destructiveHint": false
         }
       },
@@ -4104,6 +4233,39 @@
         "full-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_agenda_message_settings",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_agenda_message_settings",
+        "description": "Read the agenda message settings (#461): the approved Meta template used when an internal waitlist offer falls outside the 24-hour customer-service window (template name, language, ordered variable bindings from name/service/provider/start/link/minutes_left). Out-of-window offers with no usable template hold with an owner-visible reason instead of dropping. Booking reminder templates live in the reminder channel settings (whatsapp_get_reminder_channels).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -6767,6 +6929,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_agenda_consent_aliases",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_agenda_consent_aliases",
+        "description": "List consent-based identity aliases (#461): public visitors whose explicit booking/waitlist form consent bound their phone as a WhatsApp delivery identity, so offers and reminders reach people who never messaged the business. Each alias shows its chat id, state (active or revoked), consent moment, and revoke moment. An alias is a delivery binding only, never identity proof; it upgrades in place when the phone messages the business.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_agent_tools",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -6899,6 +7094,39 @@
         "annotations": {
           "readOnlyHint": true,
           "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_booking_offers",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_booking_offers",
+        "description": "List in-chat booking offers (#461): each offer shows its chat, service/provider, mode (book or reschedule), the verified slots it carried, its state (offered, held, confirmed, lapsed, superseded, cancelled), the appointment it produced, and its expiry. Use it to audit what the moderator offered and how each offer settled.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       "observedModes": [
@@ -7401,6 +7629,72 @@
       "schema": {
         "name": "whatsapp_list_meta_templates",
         "description": "List synced Meta message templates with normalized lifecycle status, sendability, and last-sync state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_public_booking_pages",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_public_booking_pages",
+        "description": "List public booking pages with their slug, bound service/provider, title, enabled state, and public path (/book/<slug>).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_public_waitlist",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_public_waitlist",
+        "description": "List public waitlist entries (#461): visitors who joined from a public booking page when no slot was free, with their name, phone/email, queue status (waiting/offered/accepted/expired/left), urgency tier, requested window, live offer slot, and missed-offer count. Promotion is urgency-first, then FIFO; offers are delivered to the visitor over WhatsApp with a signed claim link. Public urgency starts at 0 and is owner-controlled.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -8417,6 +8711,61 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_offer_booking_slots",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_offer_booking_slots",
+        "description": "Send a customer an interactive booking offer (#461 moderator booking lane): verified free slots for a service/provider as tappable choices (native buttons/list on Meta, numbered text on Baileys). The customer taps a slot, the system holds it with a fresh calendar verification, and a confirm tap books it — a slot taken in between re-offers fresh times instead of double-booking. Only verified slots are ever offered; when the calendar cannot be verified the offer is refused and the owner must confirm manually. chatId must be a known direct WhatsApp chat id.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "Known direct contact chat id (…@s.whatsapp.net)"
+            },
+            "serviceId": {
+              "type": "string",
+              "description": "Configured service id"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Configured provider id"
+            },
+            "locale": {
+              "type": "string",
+              "description": "Offer language: ar or en (default ar)"
+            }
+          },
+          "required": [
+            "chatId",
+            "serviceId",
+            "providerId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_order_timeline",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -8905,6 +9254,86 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_remove_public_booking_page",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_remove_public_booking_page",
+        "description": "Remove a public booking page by slug. Existing bookings keep their manage links; no new visitor can reach the page.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "slug": {
+              "type": "string",
+              "description": "Public URL slug to remove"
+            }
+          },
+          "required": [
+            "slug"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_remove_public_waitlist_entry",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_remove_public_waitlist_entry",
+        "description": "Remove a public waitlist entry by entryId. If the entry currently holds a promotion offer, the hold is released and the next visitor in line is offered the slot.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "description": "Public waitlist entry id (from whatsapp_list_public_waitlist)"
+            }
+          },
+          "required": [
+            "entryId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -9412,6 +9841,46 @@
         },
         "annotations": {
           "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_revoke_agenda_consent_alias",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_revoke_agenda_consent_alias",
+        "description": "Revoke one consent-based identity alias (#461) by its WhatsApp chat id (digits@s.whatsapp.net). The alias stops binding immediately and every pending agenda offer/reminder to that chat is superseded, so nothing sends on stale consent. A later fresh form consent can rebind; replayed pre-revoke consent cannot.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "jid": {
+              "type": "string",
+              "description": "WhatsApp chat id of the alias, e.g. 201012345678@s.whatsapp.net"
+            }
+          },
+          "required": [
+            "jid"
+          ]
+        },
+        "annotations": {
           "destructiveHint": true
         }
       },
@@ -10028,7 +10497,7 @@
       },
       "schema": {
         "name": "whatsapp_send_interactive",
-        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents.",
+        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id, and legacy Baileys button/template/list taps resolve to the same deterministic selections). Taps return as deterministic interactive_selection intents.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10555,6 +11024,68 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_set_agenda_message_settings",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_agenda_message_settings",
+        "description": "Save agenda message settings (#461). offerTemplate is {name, language, variables} or null; variables bind the template body {{1}}..{{n}} in order to agenda values (name, service, provider, start, link, minutes_left). Saving validates against the synced Meta template registry and refuses unapproved, missing, header-media, or mis-bound templates with the reason. Booking reminders are configured with whatsapp_set_reminder_channels.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "offerTemplate": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Template for out-of-window waitlist offers, or null",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Approved Meta template name"
+                },
+                "language": {
+                  "type": "string",
+                  "description": "Template language code, e.g. en_US or ar"
+                },
+                "variables": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Ordered bindings: name, service, provider, start, link, minutes_left"
+                }
+              },
+              "required": [
+                "name",
+                "language",
+                "variables"
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_set_booking_payments",
       "source": {
         "path": "src/mcp/tools/agenda.ts",
@@ -10799,6 +11330,51 @@
         "annotations": {
           "readOnlyHint": false,
           "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_set_public_waitlist_urgency",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_public_waitlist_urgency",
+        "description": "Set the urgency tier (0-3) of a waiting public waitlist entry. Higher tiers are offered freed slots first; within a tier the queue is FIFO. Visitors cannot set their own urgency — this is the owner control.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "description": "Public waitlist entry id (from whatsapp_list_public_waitlist)"
+            },
+            "urgency": {
+              "type": "number",
+              "description": "Urgency tier 0-3"
+            }
+          },
+          "required": [
+            "entryId",
+            "urgency"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false
         }
       },
       "observedModes": [
@@ -12507,6 +13083,7 @@
       "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
+      "whatsapp_configure_public_booking_page",
       "whatsapp_connect_google_sheets",
       "whatsapp_connect_whatsapp",
       "whatsapp_consolidate_memory",
@@ -12539,6 +13116,7 @@
       "whatsapp_fetch_older_history",
       "whatsapp_find_free_slots",
       "whatsapp_funnel_scatter_gather",
+      "whatsapp_get_agenda_message_settings",
       "whatsapp_get_ai_traffic",
       "whatsapp_get_booking_payments",
       "whatsapp_get_brand_quality",
@@ -12602,10 +13180,12 @@
       "whatsapp_inbound_job_requeue",
       "whatsapp_join_waitlist",
       "whatsapp_label_sync_status",
+      "whatsapp_list_agenda_consent_aliases",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
       "whatsapp_list_appointments",
       "whatsapp_list_automations",
+      "whatsapp_list_booking_offers",
       "whatsapp_list_brand_conflicts",
       "whatsapp_list_brand_sources",
       "whatsapp_list_broadcasts",
@@ -12618,6 +13198,8 @@
       "whatsapp_list_external_mcp",
       "whatsapp_list_funnel_methods",
       "whatsapp_list_meta_templates",
+      "whatsapp_list_public_booking_pages",
+      "whatsapp_list_public_waitlist",
       "whatsapp_list_quick_replies",
       "whatsapp_list_reminder_deliveries",
       "whatsapp_list_reminder_optouts",
@@ -12639,6 +13221,7 @@
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
       "whatsapp_memory_smart_search",
+      "whatsapp_offer_booking_slots",
       "whatsapp_order_timeline",
       "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
@@ -12651,6 +13234,8 @@
       "whatsapp_reconcile_labels",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_remove_public_booking_page",
+      "whatsapp_remove_public_waitlist_entry",
       "whatsapp_rename_designed_voice",
       "whatsapp_rename_tag",
       "whatsapp_render_quick_reply",
@@ -12663,6 +13248,7 @@
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
       "whatsapp_revert_flywheel_lesson",
+      "whatsapp_revoke_agenda_consent_alias",
       "whatsapp_revoke_designed_voice_consent",
       "whatsapp_rollback_rsi_generation",
       "whatsapp_run_agent_plan",
@@ -12680,11 +13266,13 @@
       "whatsapp_send_shareable_contact",
       "whatsapp_send_shareable_location",
       "whatsapp_send_voice_note",
+      "whatsapp_set_agenda_message_settings",
       "whatsapp_set_booking_payments",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_public_waitlist_urgency",
       "whatsapp_set_reminder_channels",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
@@ -12731,6 +13319,7 @@
       "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
+      "whatsapp_configure_public_booking_page",
       "whatsapp_connect_google_sheets",
       "whatsapp_connect_whatsapp",
       "whatsapp_consolidate_memory",
@@ -12752,6 +13341,7 @@
       "whatsapp_manage_memory",
       "whatsapp_manage_reminder_suppression",
       "whatsapp_memory_consolidate",
+      "whatsapp_offer_booking_slots",
       "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
       "whatsapp_recheck_whatsapp_number",
@@ -12768,11 +13358,13 @@
       "whatsapp_revoke_designed_voice_consent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_reaction",
+      "whatsapp_set_agenda_message_settings",
       "whatsapp_set_booking_payments",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_public_waitlist_urgency",
       "whatsapp_set_reminder_channels",
       "whatsapp_status_cancel",
       "whatsapp_status_create",
@@ -13156,6 +13748,41 @@
         ]
       },
       {
+        "tool": "whatsapp_configure_public_booking_page",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_configure_public_booking_page",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_configure_public_booking_page",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_configure_public_booking_page",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_configure_public_booking_page",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_connect_google_sheets",
         "mode": "standalone-managed",
         "absentServices": [
@@ -13534,6 +14161,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_get_ai_traffic",
         "mode": "standalone-managed",
         "absentServices": [
@@ -14205,6 +14874,48 @@
         ]
       },
       {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_agent_tools",
         "mode": "standalone-managed",
         "absentServices": [
@@ -14283,6 +14994,48 @@
       },
       {
         "tool": "whatsapp_list_appointments",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ownerAgenda"
@@ -14443,6 +15196,90 @@
         ]
       },
       {
+        "tool": "whatsapp_list_public_booking_pages",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_booking_pages",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_booking_pages",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_booking_pages",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_booking_pages",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_booking_pages",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_reminder_deliveries",
         "mode": "standalone-managed",
         "absentServices": [
@@ -14681,6 +15518,41 @@
         ]
       },
       {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_order_timeline",
         "mode": "standalone-managed",
         "absentServices": [
@@ -14832,6 +15704,76 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_booking_page",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_booking_page",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_booking_page",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_booking_page",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_booking_page",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {
@@ -14968,6 +15910,41 @@
         ]
       },
       {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_rollback_rsi_generation",
         "mode": "standalone-managed",
         "absentServices": [
@@ -15080,6 +16057,41 @@
         ]
       },
       {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_set_booking_payments",
         "mode": "standalone-managed",
         "absentServices": [
@@ -15109,6 +16121,41 @@
       },
       {
         "tool": "whatsapp_set_booking_payments",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ownerAgenda"

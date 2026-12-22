@@ -644,7 +644,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         },
         {
           name: 'whatsapp_send_interactive',
-          description: 'Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents.',
+          description: 'Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id, and legacy Baileys button/template/list taps resolve to the same deterministic selections). Taps return as deterministic interactive_selection intents.',
           inputSchema: {
             type: 'object',
             properties: {

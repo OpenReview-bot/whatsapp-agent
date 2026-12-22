@@ -369,6 +369,110 @@ export function parseMetaInteractiveTap(message: unknown): InteractiveTap | null
   return null;
 }
 
+/** A legacy Baileys tap plus the stanza id of the prompt it answered, when present. */
+export interface BaileysInteractiveTap {
+  tap: InteractiveTap;
+  contextMessageId?: string;
+}
+
+const BAILEYS_LEGACY_TAP_KEYS = [
+  'buttonsResponseMessage', 'templateButtonReplyMessage', 'listResponseMessage', 'interactiveResponseMessage'
+] as const;
+
+/** True when a Baileys proto message carries a legacy tap shape (valid or not). */
+export function hasBaileysLegacyTapShape(message: unknown): boolean {
+  return isRecord(message) && BAILEYS_LEGACY_TAP_KEYS.some((key) => isRecord(message[key]));
+}
+
+function baileysContextMessageId(holder: Record<string, unknown>): string | undefined {
+  const context = isRecord(holder.contextInfo) ? holder.contextInfo : null;
+  return boundedTapText(context?.stanzaId, INTERACTIVE_LIMITS.buttonIdMax);
+}
+
+/** Native-flow params ride as a JSON string; bound it before parsing, fail closed. */
+const NATIVE_FLOW_PARAMS_MAX = 8192;
+
+function parseNativeFlowTap(holder: Record<string, unknown>): InteractiveTap | null {
+  const flow = isRecord(holder.nativeFlowResponseMessage) ? holder.nativeFlowResponseMessage : null;
+  const paramsJson = flow?.paramsJson;
+  if (typeof paramsJson !== 'string' || !paramsJson || charCount(paramsJson) > NATIVE_FLOW_PARAMS_MAX) return null;
+  let params: unknown;
+  try {
+    params = JSON.parse(paramsJson);
+  } catch {
+    return null;
+  }
+  if (!isRecord(params)) return null;
+  const selectedId = exactTapId(params.id, INTERACTIVE_LIMITS.buttonIdMax);
+  if (!selectedId) return null;
+  const body = isRecord(holder.body) ? holder.body : null;
+  const selectedTitle = boundedTapText(params.display_text, INTERACTIVE_LIMITS.bodyMax)
+    ?? boundedTapText(body?.text, INTERACTIVE_LIMITS.bodyMax)
+    ?? selectedId;
+  return { tapKind: 'button_reply', selectedId, selectedTitle };
+}
+
+/**
+ * Parses a Baileys legacy tap (buttonsResponseMessage, templateButtonReplyMessage,
+ * listResponseMessage, native-flow interactiveResponseMessage) into the same typed
+ * tap contract as the Meta path. Malformed shapes return null so the transport can
+ * surface them as unsupported content instead of faking a tap; id bounds and
+ * control-character refusal mirror parseMetaInteractiveTap exactly.
+ */
+export function parseBaileysInteractiveTap(message: unknown): BaileysInteractiveTap | null {
+  if (!isRecord(message)) return null;
+  if (isRecord(message.buttonsResponseMessage)) {
+    const holder = message.buttonsResponseMessage;
+    const selectedId = exactTapId(holder.selectedButtonId, INTERACTIVE_LIMITS.buttonIdMax);
+    if (!selectedId) return null;
+    const contextMessageId = baileysContextMessageId(holder);
+    return {
+      tap: {
+        tapKind: 'button_reply', selectedId,
+        selectedTitle: boundedTapText(holder.selectedDisplayText, INTERACTIVE_LIMITS.bodyMax) ?? selectedId
+      },
+      ...(contextMessageId ? { contextMessageId } : {})
+    };
+  }
+  if (isRecord(message.templateButtonReplyMessage)) {
+    const holder = message.templateButtonReplyMessage;
+    const selectedId = exactTapId(holder.selectedId, INTERACTIVE_LIMITS.buttonIdMax);
+    if (!selectedId) return null;
+    const contextMessageId = baileysContextMessageId(holder);
+    return {
+      tap: {
+        tapKind: 'template_button', selectedId,
+        selectedTitle: boundedTapText(holder.selectedDisplayText, INTERACTIVE_LIMITS.bodyMax) ?? selectedId
+      },
+      ...(contextMessageId ? { contextMessageId } : {})
+    };
+  }
+  if (isRecord(message.listResponseMessage)) {
+    const holder = message.listResponseMessage;
+    const reply = isRecord(holder.singleSelectReply) ? holder.singleSelectReply : null;
+    const selectedId = exactTapId(reply?.selectedRowId, INTERACTIVE_LIMITS.rowIdMax);
+    if (!selectedId) return null;
+    const contextMessageId = baileysContextMessageId(holder);
+    const selectedDescription = boundedTapText(holder.description, INTERACTIVE_LIMITS.rowDescriptionMax);
+    return {
+      tap: {
+        tapKind: 'list_reply', selectedId,
+        selectedTitle: boundedTapText(holder.title, INTERACTIVE_LIMITS.bodyMax) ?? selectedId,
+        ...(selectedDescription ? { selectedDescription } : {})
+      },
+      ...(contextMessageId ? { contextMessageId } : {})
+    };
+  }
+  if (isRecord(message.interactiveResponseMessage)) {
+    const holder = message.interactiveResponseMessage;
+    const tap = parseNativeFlowTap(holder);
+    if (!tap) return null;
+    const contextMessageId = baileysContextMessageId(holder);
+    return { tap, ...(contextMessageId ? { contextMessageId } : {}) };
+  }
+  return null;
+}
+
 export type InteractiveSelectionStatus = 'matched' | 'unknown_selection' | 'stale_prompt' | 'expired_prompt' | 'no_prompt';
 
 /**

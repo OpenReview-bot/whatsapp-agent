@@ -108,6 +108,23 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // Transient rebuild target of the v2 deposit-split migration (renamed in place).
   agenda_payments_v2: { kind: 'contact', columns: cols('contact_id') },
   agenda_payment_events: none('Payment webhook replay ledger; provider event ids and booking references only, no customer identifiers'),
+  // #461 public booking: pages are owner configuration; bookings carry the
+  // visitor's name plus phone/email (matched by phone digits on erasure;
+  // contact_id is a salted pub: hash, never a chat id).
+  agenda_public_pages: none('Owner-configured public booking pages; service/provider ids and page copy only'),
+  agenda_public_bookings: { kind: 'contact', columns: [phone('phone'), ...cols('email', 'contact_id')] },
+  agenda_public_secrets: none('Per-brand manage-token signing secret; no contact identifiers'),
+  // #461 public waitlist: visitor identity mirrors public bookings; offer
+  // deliveries name the WhatsApp chat the claim link was sent to.
+  agenda_public_waitlist: { kind: 'contact', columns: [phone('phone'), ...cols('email', 'contact_id')] },
+  agenda_public_offer_deliveries: { kind: 'contact', columns: cols('chat_id') },
+  agenda_public_offer_deliveries_v3: { kind: 'contact', columns: cols('chat_id') },
+  // #461 template fallback: settings are owner configuration; outbound
+  // rows name the WhatsApp chat each reminder/offer is owed to.
+  agenda_message_settings: none('Owner-configured waitlist offer template; no customer identifiers'),
+  agenda_outbound: { kind: 'contact', columns: cols('chat_id') },
+  // #461 booking lane: in-chat offers name the WhatsApp chat they were sent to.
+  agenda_booking_offers: { kind: 'contact', columns: cols('chat_id') },
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #578: the FTS5 index over message text. Rows carry chat_id so erasure can
@@ -390,6 +407,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   identity_contacts: { kind: 'contact', columns: cols('id'), keepWhenOptedOut: ['id'] },
   identity_aliases: { kind: 'contact', columns: cols('jid', 'contact_id'), keepWhenOptedOut: ['contact_id'] },
   identity_direct_evidence: { kind: 'contact', columns: cols('jid') },
+  identity_consent_aliases: { kind: 'contact', columns: cols('jid') },
+  identity_consent_audit: { kind: 'contact', columns: cols('jid') },
   identity_merges: {
     kind: 'contact',
     columns: cols('primary_jid', 'related_jid', 'primary_contact_id', 'related_contact_id'),

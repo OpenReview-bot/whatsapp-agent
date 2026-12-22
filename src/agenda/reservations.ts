@@ -231,6 +231,17 @@ export class AgendaReservations {
     `).all(brand, fromMs, toMs, bounded);
   }
 
+  /** Live holds plus future confirmations for one contact (#461 public cap). */
+  countActiveForContact(brand: string, contactId: string, now: number): number {
+    if (!validTime(now)) return 0;
+    const row = this.db.query<{ c: number }, [string, string, number, number]>(`
+      SELECT COUNT(*) AS c FROM agenda_reservations
+      WHERE brand_id=? AND contact_id=?
+        AND ((status='held' AND expires_ms>?) OR (status='confirmed' AND start_ms>?))
+    `).get(brand, contactId, now, now);
+    return row?.c ?? 0;
+  }
+
   /** Recent no-shows, newest first — the reactivation detector's input. */
   listNoShows(brand: string, fromMs: number, toMs: number, limit = 50): AgendaReservation[] {
     if (!validTime(fromMs) || !validTime(toMs) || toMs < fromMs) return [];

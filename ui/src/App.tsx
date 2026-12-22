@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { parsePublicRoute, type PublicRoute } from './marketing/routing';
 import { InteractiveLeadFunnel } from './marketing/lead-funnel/InteractiveLeadFunnel';
+import { PublicBookingManagePage, PublicBookingPage, PublicWaitlistPage } from './components/PublicBookingPage';
 import { LandingPage } from './marketing/landing/LandingPage';
 import { CLINICS_VERTICAL } from './marketing/landing/data/verticals/clinics';
 
@@ -69,6 +70,18 @@ export function App({ initialPath }: { initialPath?: string } = {}) {
         </div>
       </main>
     );
+  }
+
+  if (publicRoute?.type === 'booking') {
+    return <PublicBookingPage slug={publicRoute.slug} />;
+  }
+
+  if (publicRoute?.type === 'booking-manage') {
+    return <PublicBookingManagePage token={publicRoute.token} />;
+  }
+
+  if (publicRoute?.type === 'booking-waitlist') {
+    return <PublicWaitlistPage token={publicRoute.token} />;
   }
 
   if (publicRoute?.type === 'landing') {
