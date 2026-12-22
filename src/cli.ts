@@ -41,6 +41,7 @@ import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
 import { openAccountRegistry } from './accounts/account-binding';
 import { planAccountMigration, runAccountMigration } from './accounts/account-migration';
+import { formatPilotEvidence, runPilotGate, writePilotEvidence } from './accounts/pilot-gate';
 import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
 import { FastDecisionRunner } from './ai/fast-decision/runner';
@@ -1016,7 +1017,39 @@ function migrateAccountCommand(flags: string[]) {
   process.exitCode = 1;
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'templates', 'simulate', 'pair', 'db', 'events']);
+/**
+ * #220: the pilot checklist gate. Runs every drill, a migration rehearsal and the pairing-approval
+ * check on throwaway data, writes the evidence bundle, and records a sign-off only on all green.
+ */
+async function pilotCheckCommand(flags: string[]) {
+  const outIndex = flags.indexOf('--out');
+  const signIndex = flags.indexOf('--signoff');
+  const out = outIndex >= 0 ? flags[outIndex + 1] : undefined;
+  const signoffBy = signIndex >= 0 ? flags[signIndex + 1] : undefined;
+  if (!out || out.startsWith('--') || (signIndex >= 0 && (!signoffBy || signoffBy.startsWith('--')))) {
+    console.log('Usage: bun run cli pilot-check --out <folder> [--signoff "<name>"]');
+    process.exitCode = 1;
+    return;
+  }
+  const evidence = await runPilotGate({
+    appVersion: appVersion(),
+    now: () => Date.now(),
+    signoffBy,
+    drills: {
+      'clean-install': runCleanInstallDrill,
+      upgrade: runUpgradeDrill,
+      rollback: runRollbackDrill,
+      crash: runCrashDrill,
+      'mode-rollback': runModeRollbackDrill,
+    },
+  });
+  const path = writePilotEvidence(resolve(out), evidence);
+  console.log(formatPilotEvidence(evidence));
+  console.log(`Evidence written to ${path}`);
+  if (!evidence.passed) process.exitCode = 1;
+}
+
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'pilot-check', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -1096,6 +1129,14 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       process.exitCode = 1;
     }
     break;
+  case 'pilot-check':
+    try {
+      await pilotCheckCommand(args);
+    } catch (error) {
+      console.error(`pilot-check failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'templates':
     try {
       await metaTemplatesCommand(args);
@@ -1149,6 +1190,8 @@ Usage:
                                      Prove install, upgrade, rollback, crash recovery and mode rollback on throwaway data
   bun run cli migrate-account <id> --work <folder> [--apply]
                                      Plan (or with --apply, run) moving this data directory into a registered account
+  bun run cli pilot-check --out <folder> [--signoff "<name>"]
+                                     Run the pilot gate and write its evidence; a sign-off counts only when all pass
   bun run cli contact export <phone> [--out <file>]
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes

@@ -5,6 +5,22 @@ This moves an existing single-session install into a registered account
 account (#505). The old data directory is never written or removed, so
 rolling back means starting the old process again.
 
+## Pilot gate
+
+Before a pilot, run the checklist gate. It uses throwaway directories only:
+
+```bash
+bun run cli pilot-check --out /srv/whatsapp-agent/pilot-evidence/2027-01 --signoff "Name"
+```
+
+It runs the clean-install, upgrade, rollback, crash and mode-rollback
+drills, a migration rehearsal with an interruption that has to resume, and
+the pairing-approval check. It writes `pilot-evidence.json` (owner-only)
+with every step's result. The sign-off is recorded only when every check
+passes, so `authorized: true` means green evidence plus a named person.
+Without `--signoff`, or with any failure, the pilot is not authorized and
+the command exits 1 on a failure.
+
 ## Before you start
 
 1. Create the account with its data directory and a session directory
