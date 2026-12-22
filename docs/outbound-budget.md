@@ -28,6 +28,12 @@ turns on, with conservative defaults:
   signal, or a low reply rate across initiated chats. Resuming is manual:
   dashboard button, `POST /api/outbound/resume`, or the
   `whatsapp_resume_outbound` MCP tool. Held sends dispatch on resume.
+- **Owner alert** — an automatic pause also sends the owner one WhatsApp
+  message (to the CEO phone set in executive settings), in the persona
+  language, naming the reason and saying that replies continue. A manual
+  pause sends nothing. The owner's own chat is never held or counted by
+  the gate, so the alert gets through while the pause is in force. With no
+  owner number set, the alert is skipped and logged.
 
 Counters are durable (SQLite beside the send ledger), keyed per transport
 account and recorded once per intent at transport acceptance, so restarts
