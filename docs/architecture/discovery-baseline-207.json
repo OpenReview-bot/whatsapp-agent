@@ -13,9 +13,9 @@
     {
       "id": "full",
       "permits": "readOnly off, no allowlist (standalone-managed)",
-      "count": 140,
-      "toolListJsonBytes": 62388,
-      "estimatedTokens": 15592,
+      "count": 247,
+      "toolListJsonBytes": 154601,
+      "estimatedTokens": 38620,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
@@ -30,6 +30,17 @@
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_send_interactive",
+        "whatsapp_send_poll",
+        "whatsapp_get_poll_results",
+        "whatsapp_close_poll",
+        "whatsapp_send_location",
+        "whatsapp_send_contact",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_update",
+        "whatsapp_live_location_stop",
+        "whatsapp_list_shareable_sources",
+        "whatsapp_send_shareable_location",
+        "whatsapp_send_shareable_contact",
         "whatsapp_get_status",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_archive_requeue",
@@ -55,15 +66,28 @@
         "whatsapp_check_reply_window",
         "whatsapp_get_usage_summary",
         "whatsapp_query_sql_readonly",
+        "whatsapp_get_outbound_health",
+        "whatsapp_pause_outbound",
+        "whatsapp_resume_outbound",
         "whatsapp_get_persona_settings",
         "whatsapp_update_persona_settings",
         "whatsapp_design_voice_ai",
         "whatsapp_create_designed_voice",
+        "whatsapp_clone_voice",
+        "whatsapp_reclone_voice",
+        "whatsapp_erase_voice_samples",
+        "whatsapp_list_designed_voices",
+        "whatsapp_revoke_designed_voice_consent",
+        "whatsapp_delete_designed_voice",
+        "whatsapp_rename_designed_voice",
         "whatsapp_connect_whatsapp",
+        "whatsapp_get_pairing",
         "whatsapp_disconnect_whatsapp",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_simulate_reply",
         "whatsapp_list_drafts",
+        "whatsapp_get_draft_calibration",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_reject_draft",
         "whatsapp_retry_send_intent",
         "whatsapp_delete_chat",
@@ -72,6 +96,11 @@
         "whatsapp_update_contact_dossier",
         "whatsapp_get_predictive_scores",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
+        "whatsapp_apply_flywheel_proposal",
+        "whatsapp_revert_flywheel_lesson",
         "whatsapp_get_learning_state",
         "whatsapp_add_learning_rule",
         "whatsapp_trigger_reflection",
@@ -83,12 +112,17 @@
         "whatsapp_update_contact_stage",
         "whatsapp_create_tag",
         "whatsapp_delete_tag",
+        "whatsapp_rename_tag",
+        "whatsapp_label_sync_status",
+        "whatsapp_reconcile_labels",
         "whatsapp_update_quick_reply",
         "whatsapp_delete_quick_reply",
         "whatsapp_render_quick_reply",
         "whatsapp_create_automation",
         "whatsapp_delete_automation",
         "whatsapp_list_webhooks",
+        "whatsapp_list_webhook_alerts",
+        "whatsapp_acknowledge_webhook_alert",
         "whatsapp_create_webhook",
         "whatsapp_update_webhook_events",
         "whatsapp_test_webhook",
@@ -99,6 +133,8 @@
         "whatsapp_list_api_keys",
         "whatsapp_create_api_key",
         "whatsapp_delete_api_key",
+        "whatsapp_chatwoot_status",
+        "whatsapp_chatwoot_redrive_dead",
         "whatsapp_list_broadcasts",
         "whatsapp_get_broadcast",
         "whatsapp_preview_broadcast_audience",
@@ -123,6 +159,8 @@
         "whatsapp_apply_catalog_feed",
         "whatsapp_catalog_sync_health",
         "whatsapp_list_sales_orders",
+        "whatsapp_store_event_log",
+        "whatsapp_order_timeline",
         "whatsapp_list_brand_sources",
         "whatsapp_add_brand_source",
         "whatsapp_delete_brand_source",
@@ -154,17 +192,86 @@
         "whatsapp_list_external_mcp",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_operation",
+        "whatsapp_cancel_operation",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_set_fast_decision_state",
-        "whatsapp_list_calls"
+        "whatsapp_list_calls",
+        "whatsapp_send_file",
+        "whatsapp_send_voice_note",
+        "whatsapp_group_metadata",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_create",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_subject",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_leave",
+        "whatsapp_group_audit",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_group_join_policy_update",
+        "whatsapp_claim_backfill_status",
+        "whatsapp_backfill_claim_traces",
+        "whatsapp_search_messages",
+        "whatsapp_get_message_context",
+        "whatsapp_resolve_contact",
+        "whatsapp_get_contact_chats",
+        "whatsapp_get_last_interaction",
+        "whatsapp_download_media",
+        "whatsapp_get_chat_history_coverage",
+        "whatsapp_fetch_older_history",
+        "whatsapp_get_verification_stats",
+        "whatsapp_get_contact_verification",
+        "whatsapp_recheck_whatsapp_number",
+        "whatsapp_list_verification_records",
+        "whatsapp_status_list",
+        "whatsapp_status_get",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_create",
+        "whatsapp_status_cancel",
+        "whatsapp_status_reschedule",
+        "whatsapp_status_delete",
+        "whatsapp_status_repost",
+        "whatsapp_find_free_slots",
+        "whatsapp_book_appointment",
+        "whatsapp_reschedule_appointment",
+        "whatsapp_cancel_appointment",
+        "whatsapp_join_waitlist",
+        "whatsapp_get_reminder_channels",
+        "whatsapp_set_reminder_channels",
+        "whatsapp_test_reminder_channel",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_manage_reminder_suppression",
+        "whatsapp_list_reminder_optouts",
+        "whatsapp_get_booking_payments",
+        "whatsapp_set_booking_payments",
+        "whatsapp_manage_booking_payment",
+        "whatsapp_configure_public_booking_page",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_remove_public_booking_page",
+        "whatsapp_list_public_waitlist",
+        "whatsapp_remove_public_waitlist_entry",
+        "whatsapp_set_public_waitlist_urgency",
+        "whatsapp_get_agenda_message_settings",
+        "whatsapp_set_agenda_message_settings",
+        "whatsapp_list_agenda_consent_aliases",
+        "whatsapp_revoke_agenda_consent_alias",
+        "whatsapp_list_appointments",
+        "whatsapp_offer_booking_slots",
+        "whatsapp_list_booking_offers"
       ]
     },
     {
       "id": "read-only",
       "permits": "readOnly on, no allowlist (standalone-none)",
-      "count": 69,
-      "toolListJsonBytes": 25604,
-      "estimatedTokens": 6401,
+      "count": 114,
+      "toolListJsonBytes": 59213,
+      "estimatedTokens": 14797,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
@@ -174,6 +281,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_context_status",
         "whatsapp_decompress_fold",
+        "whatsapp_get_poll_results",
+        "whatsapp_list_shareable_sources",
         "whatsapp_get_status",
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_conversation_lifecycle",
@@ -187,21 +296,31 @@
         "whatsapp_check_reply_window",
         "whatsapp_get_usage_summary",
         "whatsapp_query_sql_readonly",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_design_voice_ai",
+        "whatsapp_list_designed_voices",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_simulate_reply",
         "whatsapp_list_drafts",
+        "whatsapp_get_draft_calibration",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_rsi_status",
         "whatsapp_search_learning_harness",
         "whatsapp_list_crm_contacts",
+        "whatsapp_label_sync_status",
         "whatsapp_render_quick_reply",
         "whatsapp_list_webhooks",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_list_api_keys",
+        "whatsapp_chatwoot_status",
         "whatsapp_list_broadcasts",
         "whatsapp_get_broadcast",
         "whatsapp_preview_broadcast_audience",
@@ -215,6 +334,8 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_catalog_sync_health",
         "whatsapp_list_sales_orders",
+        "whatsapp_store_event_log",
+        "whatsapp_order_timeline",
         "whatsapp_list_brand_sources",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_list_brand_conflicts",
@@ -233,62 +354,109 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_external_mcp",
         "whatsapp_get_ai_traffic",
+        "whatsapp_get_operation",
         "whatsapp_get_fast_decision_tasks",
-        "whatsapp_list_calls"
+        "whatsapp_list_calls",
+        "whatsapp_group_metadata",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_audit",
+        "whatsapp_group_join_requests",
+        "whatsapp_group_join_policy_get",
+        "whatsapp_claim_backfill_status",
+        "whatsapp_search_messages",
+        "whatsapp_get_message_context",
+        "whatsapp_resolve_contact",
+        "whatsapp_get_contact_chats",
+        "whatsapp_get_last_interaction",
+        "whatsapp_download_media",
+        "whatsapp_get_chat_history_coverage",
+        "whatsapp_get_verification_stats",
+        "whatsapp_get_contact_verification",
+        "whatsapp_list_verification_records",
+        "whatsapp_status_list",
+        "whatsapp_status_get",
+        "whatsapp_status_preview_audience",
+        "whatsapp_find_free_slots",
+        "whatsapp_get_reminder_channels",
+        "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
+        "whatsapp_get_booking_payments",
+        "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
+        "whatsapp_get_agenda_message_settings",
+        "whatsapp_list_agenda_consent_aliases",
+        "whatsapp_list_appointments",
+        "whatsapp_list_booking_offers"
       ]
     },
     {
       "id": "allowlist-reader",
       "permits": "allowlist = reader set, readOnly off",
-      "count": 4,
-      "toolListJsonBytes": 1927,
-      "estimatedTokens": 482,
+      "count": 8,
+      "toolListJsonBytes": 10275,
+      "estimatedTokens": 2569,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
         "whatsapp_search_chat_memory",
-        "whatsapp_get_status"
+        "whatsapp_get_status",
+        "whatsapp_search_messages",
+        "whatsapp_get_message_context",
+        "whatsapp_download_media",
+        "whatsapp_get_chat_history_coverage"
       ]
     },
     {
       "id": "allowlist-reader-write",
       "permits": "allowlist = reader+write set, readOnly off",
-      "count": 6,
-      "toolListJsonBytes": 2848,
-      "estimatedTokens": 712,
+      "count": 10,
+      "toolListJsonBytes": 11447,
+      "estimatedTokens": 2862,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
         "whatsapp_search_chat_memory",
         "whatsapp_send_message",
         "whatsapp_get_status",
-        "whatsapp_approve_draft"
+        "whatsapp_approve_draft",
+        "whatsapp_search_messages",
+        "whatsapp_get_message_context",
+        "whatsapp_download_media",
+        "whatsapp_get_chat_history_coverage"
       ]
     },
     {
       "id": "read-only+allowlist-reader",
       "permits": "readOnly on, allowlist = reader set (g04-scoped-reader)",
-      "count": 4,
-      "toolListJsonBytes": 1927,
-      "estimatedTokens": 482,
+      "count": 8,
+      "toolListJsonBytes": 10275,
+      "estimatedTokens": 2569,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
         "whatsapp_search_chat_memory",
-        "whatsapp_get_status"
+        "whatsapp_get_status",
+        "whatsapp_search_messages",
+        "whatsapp_get_message_context",
+        "whatsapp_download_media",
+        "whatsapp_get_chat_history_coverage"
       ]
     },
     {
       "id": "read-only+allowlist-reader-write",
       "permits": "readOnly on, allowlist = reader+write set (read filter dominates)",
-      "count": 4,
-      "toolListJsonBytes": 1927,
-      "estimatedTokens": 482,
+      "count": 8,
+      "toolListJsonBytes": 10275,
+      "estimatedTokens": 2569,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
         "whatsapp_search_chat_memory",
-        "whatsapp_get_status"
+        "whatsapp_get_status",
+        "whatsapp_search_messages",
+        "whatsapp_get_message_context",
+        "whatsapp_download_media",
+        "whatsapp_get_chat_history_coverage"
       ]
     },
     {
@@ -308,54 +476,54 @@
   ],
   "topToolsBySchemaBytes": [
     {
-      "name": "whatsapp_send_interactive",
-      "bytes": 1560,
-      "estimatedTokens": 388
+      "name": "whatsapp_update_persona_settings",
+      "bytes": 2824,
+      "estimatedTokens": 706
     },
     {
-      "name": "whatsapp_update_sales_deal",
-      "bytes": 1261,
-      "estimatedTokens": 316
+      "name": "whatsapp_clone_voice",
+      "bytes": 2482,
+      "estimatedTokens": 619
     },
     {
-      "name": "whatsapp_upsert_sales_product",
-      "bytes": 1145,
-      "estimatedTokens": 287
+      "name": "whatsapp_search_messages",
+      "bytes": 2461,
+      "estimatedTokens": 616
     },
     {
       "name": "whatsapp_create_webhook",
-      "bytes": 1120,
-      "estimatedTokens": 280
+      "bytes": 2336,
+      "estimatedTokens": 584
     },
     {
-      "name": "whatsapp_update_persona_settings",
-      "bytes": 1114,
-      "estimatedTokens": 279
-    },
-    {
-      "name": "whatsapp_set_fast_decision_state",
-      "bytes": 1047,
-      "estimatedTokens": 262
+      "name": "whatsapp_list_chats",
+      "bytes": 2225,
+      "estimatedTokens": 557
     },
     {
       "name": "whatsapp_test_webhook",
-      "bytes": 928,
-      "estimatedTokens": 232
-    },
-    {
-      "name": "whatsapp_context_find",
-      "bytes": 918,
-      "estimatedTokens": 230
-    },
-    {
-      "name": "whatsapp_create_broadcast",
-      "bytes": 903,
-      "estimatedTokens": 226
+      "bytes": 2144,
+      "estimatedTokens": 536
     },
     {
       "name": "whatsapp_update_webhook_events",
-      "bytes": 890,
-      "estimatedTokens": 223
+      "bytes": 2106,
+      "estimatedTokens": 527
+    },
+    {
+      "name": "whatsapp_set_reminder_channels",
+      "bytes": 2095,
+      "estimatedTokens": 523
+    },
+    {
+      "name": "whatsapp_group_join_policy_update",
+      "bytes": 1925,
+      "estimatedTokens": 482
+    },
+    {
+      "name": "whatsapp_set_booking_payments",
+      "bytes": 1811,
+      "estimatedTokens": 453
     }
   ],
   "tasks": [
@@ -368,29 +536,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
           "calls": 1,
-          "bytesTransferred": 2817,
-          "pagesTotal": 28
+          "bytesTransferred": 6213,
+          "pagesTotal": 50
         },
         "10": {
           "calls": 1,
-          "bytesTransferred": 5132,
-          "pagesTotal": 14
+          "bytesTransferred": 9491,
+          "pagesTotal": 25
         },
         "20": {
           "calls": 1,
-          "bytesTransferred": 10550,
-          "pagesTotal": 7
+          "bytesTransferred": 19175,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -402,29 +570,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 3,
-          "bytesTransferred": 8373,
-          "pagesTotal": 28
+          "calls": 5,
+          "bytesTransferred": 21581,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 2,
-          "bytesTransferred": 10550,
-          "pagesTotal": 14
+          "calls": 3,
+          "bytesTransferred": 24039,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 1,
-          "bytesTransferred": 10550,
-          "pagesTotal": 7
+          "calls": 2,
+          "bytesTransferred": 28483,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -437,29 +605,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 11,
-          "bytesTransferred": 23353,
-          "pagesTotal": 28
+          "calls": 16,
+          "bytesTransferred": 50987,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 6,
-          "bytesTransferred": 25006,
-          "pagesTotal": 14
+          "calls": 8,
+          "bytesTransferred": 50987,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 3,
-          "bytesTransferred": 25006,
-          "pagesTotal": 7
+          "calls": 4,
+          "bytesTransferred": 50987,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 2,
-          "bytesTransferred": 43860,
-          "pagesTotal": 3
+          "bytesTransferred": 59999,
+          "pagesTotal": 5
         }
       }
     },
@@ -472,29 +640,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 6,
-          "bytesTransferred": 14514,
-          "pagesTotal": 28
+          "calls": 8,
+          "bytesTransferred": 28483,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 3,
-          "bytesTransferred": 14514,
-          "pagesTotal": 14
+          "calls": 4,
+          "bytesTransferred": 28483,
+          "pagesTotal": 25
         },
         "20": {
           "calls": 2,
-          "bytesTransferred": 18096,
-          "pagesTotal": 7
+          "bytesTransferred": 28483,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -506,29 +674,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 20,
-          "bytesTransferred": 43860,
-          "pagesTotal": 28
+          "calls": 27,
+          "bytesTransferred": 80067,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 10,
-          "bytesTransferred": 43860,
-          "pagesTotal": 14
+          "calls": 14,
+          "bytesTransferred": 82959,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 5,
-          "bytesTransferred": 43860,
-          "pagesTotal": 7
+          "calls": 7,
+          "bytesTransferred": 82959,
+          "pagesTotal": 13
         },
         "50": {
-          "calls": 2,
-          "bytesTransferred": 43860,
-          "pagesTotal": 3
+          "calls": 3,
+          "bytesTransferred": 86568,
+          "pagesTotal": 5
         }
       }
     },
@@ -541,29 +709,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 5,
-          "bytesTransferred": 12741,
-          "pagesTotal": 28
+          "calls": 7,
+          "bytesTransferred": 26481,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 3,
-          "bytesTransferred": 14514,
-          "pagesTotal": 14
+          "calls": 4,
+          "bytesTransferred": 28483,
+          "pagesTotal": 25
         },
         "20": {
           "calls": 2,
-          "bytesTransferred": 18096,
-          "pagesTotal": 7
+          "bytesTransferred": 28483,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -576,29 +744,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
           "calls": 3,
-          "bytesTransferred": 8373,
-          "pagesTotal": 28
+          "bytesTransferred": 14167,
+          "pagesTotal": 50
         },
         "10": {
           "calls": 2,
-          "bytesTransferred": 10550,
-          "pagesTotal": 14
+          "bytesTransferred": 19175,
+          "pagesTotal": 25
         },
         "20": {
           "calls": 1,
-          "bytesTransferred": 10550,
-          "pagesTotal": 7
+          "bytesTransferred": 19175,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -611,29 +779,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 13,
-          "bytesTransferred": 26953,
-          "pagesTotal": 28
+          "calls": 19,
+          "bytesTransferred": 57857,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 7,
-          "bytesTransferred": 29296,
-          "pagesTotal": 14
+          "calls": 10,
+          "bytesTransferred": 59999,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 4,
-          "bytesTransferred": 34430,
-          "pagesTotal": 7
+          "calls": 5,
+          "bytesTransferred": 59999,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 2,
-          "bytesTransferred": 43860,
-          "pagesTotal": 3
+          "bytesTransferred": 59999,
+          "pagesTotal": 5
         }
       }
     },
@@ -646,29 +814,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 14,
-          "bytesTransferred": 29296,
-          "pagesTotal": 28
+          "calls": 21,
+          "bytesTransferred": 62105,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 7,
-          "bytesTransferred": 29296,
-          "pagesTotal": 14
+          "calls": 11,
+          "bytesTransferred": 69373,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 4,
-          "bytesTransferred": 34430,
-          "pagesTotal": 7
+          "calls": 6,
+          "bytesTransferred": 72830,
+          "pagesTotal": 13
         },
         "50": {
-          "calls": 2,
-          "bytesTransferred": 43860,
-          "pagesTotal": 3
+          "calls": 3,
+          "bytesTransferred": 86568,
+          "pagesTotal": 5
         }
       }
     },
@@ -681,29 +849,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 8,
-          "bytesTransferred": 18096,
-          "pagesTotal": 28
+          "calls": 10,
+          "bytesTransferred": 32286,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 4,
-          "bytesTransferred": 18096,
-          "pagesTotal": 14
+          "calls": 5,
+          "bytesTransferred": 32286,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 2,
-          "bytesTransferred": 18096,
-          "pagesTotal": 7
+          "calls": 3,
+          "bytesTransferred": 41721,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -718,29 +886,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 3,
-          "bytesTransferred": 8373,
-          "pagesTotal": 28
+          "calls": 5,
+          "bytesTransferred": 21581,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 2,
-          "bytesTransferred": 10550,
-          "pagesTotal": 14
+          "calls": 3,
+          "bytesTransferred": 24039,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 1,
-          "bytesTransferred": 10550,
-          "pagesTotal": 7
+          "calls": 2,
+          "bytesTransferred": 28483,
+          "pagesTotal": 13
         },
         "50": {
           "calls": 1,
-          "bytesTransferred": 21486,
-          "pagesTotal": 3
+          "bytesTransferred": 32286,
+          "pagesTotal": 5
         }
       }
     },
@@ -753,96 +921,96 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 62388,
-        "estimatedTokens": 15592
+        "bytesTransferred": 154601,
+        "estimatedTokens": 38620
       },
       "paging": {
         "5": {
-          "calls": 20,
-          "bytesTransferred": 43860,
-          "pagesTotal": 28
+          "calls": 27,
+          "bytesTransferred": 80067,
+          "pagesTotal": 50
         },
         "10": {
-          "calls": 10,
-          "bytesTransferred": 43860,
-          "pagesTotal": 14
+          "calls": 14,
+          "bytesTransferred": 82959,
+          "pagesTotal": 25
         },
         "20": {
-          "calls": 5,
-          "bytesTransferred": 43860,
-          "pagesTotal": 7
+          "calls": 7,
+          "bytesTransferred": 82959,
+          "pagesTotal": 13
         },
         "50": {
-          "calls": 2,
-          "bytesTransferred": 43860,
-          "pagesTotal": 3
+          "calls": 3,
+          "bytesTransferred": 86568,
+          "pagesTotal": 5
         }
       }
     }
   ],
   "inventory": {
-    "fileBytes": 265818,
-    "contractCount": 141,
-    "contractSchemaBytesTotal": 62869,
+    "fileBytes": 531216,
+    "contractCount": 248,
+    "contractSchemaBytesTotal": 155146,
     "modes": [
       {
         "id": "standalone-managed",
-        "count": 140,
-        "toolListJsonBytes": 62388
+        "count": 247,
+        "toolListJsonBytes": 154601
       },
       {
         "id": "standalone-none",
-        "count": 69,
-        "toolListJsonBytes": 25604
+        "count": 114,
+        "toolListJsonBytes": 59213
       },
       {
         "id": "g04-scoped-reader",
-        "count": 4,
-        "toolListJsonBytes": 1927
+        "count": 8,
+        "toolListJsonBytes": 10275
       },
       {
         "id": "full-baileys",
-        "count": 141,
-        "toolListJsonBytes": 63021
+        "count": 248,
+        "toolListJsonBytes": 155405
       },
       {
         "id": "full-meta-cloud",
-        "count": 141,
-        "toolListJsonBytes": 63021
+        "count": 248,
+        "toolListJsonBytes": 155405
       },
       {
         "id": "core-minimal-baileys",
-        "count": 140,
-        "toolListJsonBytes": 62388
+        "count": 247,
+        "toolListJsonBytes": 154601
       },
       {
         "id": "core-minimal-meta-cloud",
-        "count": 140,
-        "toolListJsonBytes": 62388
+        "count": 247,
+        "toolListJsonBytes": 154601
       }
     ]
   },
   "capabilities": {
-    "payloadBytes": 397,
-    "payloadBytesNonePresent": 523,
-    "estimatedTokens": 100
+    "payloadBytes": 602,
+    "payloadBytesNonePresent": 784,
+    "estimatedTokens": 151
   },
   "latency": {
     "toolsList": {
       "samples": 100,
-      "minMs": 0.253,
-      "p50Ms": 0.334,
-      "p95Ms": 1.66,
-      "maxMs": 42.11,
-      "meanMs": 0.905
+      "minMs": 0.313,
+      "p50Ms": 0.483,
+      "p95Ms": 1.931,
+      "maxMs": 2.231,
+      "meanMs": 0.629
     },
     "describeCapabilitiesAllPresent": {
       "samples": 20,
       "minMs": 0,
       "p50Ms": 0,
-      "p95Ms": 0.002,
-      "maxMs": 0.002,
-      "meanMs": 0
+      "p95Ms": 0.003,
+      "maxMs": 0.003,
+      "meanMs": 0.001
     },
     "describeCapabilitiesNonePresent": {
       "samples": 20,
@@ -850,7 +1018,7 @@
       "p50Ms": 0,
       "p95Ms": 0.001,
       "maxMs": 0.001,
-      "meanMs": 0
+      "meanMs": 0.001
     }
   }
 }

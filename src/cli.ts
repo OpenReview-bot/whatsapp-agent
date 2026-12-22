@@ -478,11 +478,48 @@ async function eventsCommand(flags: string[]) {
   }
 }
 
+/** #201 slice 3: pairing through the running agent over the pinned-TLS attach channel. */
+async function pairViaOwner(phoneNumber?: string) {
+  const { connectAttachedClient, readRuntimeAttachClientConfig } = await import('./mcp/runtime-attach-client');
+  const { pairThroughOwner } = await import('./mcp/attached-pairing');
+  const QRCode = await import('qrcode');
+  let client: Awaited<ReturnType<typeof connectAttachedClient>> | undefined;
+  try {
+    client = await connectAttachedClient(readRuntimeAttachClientConfig(process.env));
+    const remote = client;
+    const outcome = await pairThroughOwner({
+      caller: { callTool: (name, toolArgs) => remote.callTool({ name, arguments: toolArgs }) },
+      ...(phoneNumber ? { phone: phoneNumber } : {}),
+      show: async (kind, value) => {
+        if (kind === 'code') console.log(`\n🔑 [Pairing Code] Enter this 8-digit code on WhatsApp: ${value}\n`);
+        else console.log(`\n${await QRCode.toString(value, { type: 'terminal', small: true })}\nScan this in WhatsApp > Linked devices.\n`);
+      },
+    });
+    if (outcome === 'connected') console.log('\n✅ The agent is connected to WhatsApp.\n');
+    else if (outcome === 'already_connected') console.log('The agent is already connected to WhatsApp; nothing to pair.');
+    else {
+      console.error('Pairing did not finish in time. Run this again for a fresh code.');
+      process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error(`Pairing through the agent failed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  } finally {
+    await client?.close();
+  }
+}
+
 async function pair(phoneNumber?: string) {
-  // #201 slice 1: a running agent owns the session; never start a second socket beside it.
-  const refusal = pairRefusal(await probeOwner({ env: process.env }));
+  // #201: a running agent owns the session; never start a second socket beside it. With the
+  // pairing grant configured, pair through the agent instead.
+  const owner = await probeOwner({ env: process.env });
+  const refusal = pairRefusal(owner);
+  if (refusal && owner.reachable && owner.transportMode === 'baileys' && process.env.RUNTIME_ATTACH_PAIR === '1') {
+    await pairViaOwner(phoneNumber);
+    return;
+  }
   if (refusal) {
-    console.error(refusal);
+    console.error(`${refusal} To pair from this terminal through the agent, set RUNTIME_ATTACH_PAIR=1 with the runtime attach settings on both sides.`);
     process.exitCode = 1;
     return;
   }

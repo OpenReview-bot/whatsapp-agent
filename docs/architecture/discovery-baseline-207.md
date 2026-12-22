@@ -1,6 +1,6 @@
 # #207 discovery baseline (option 1B)
 
-Decision-free sizing study for #206 decision 4, measured at `08d154c`.
+Decision-free sizing study for #206 decision 4, measured at `aa83162b`.
 It implements no progressive discovery and makes no enablement claim;
 AC-12 task-success and safety verdicts belong to the post-#206 benchmark.
 
@@ -18,45 +18,45 @@ Reproduce: `bun --no-env-file scripts/discovery-baseline.ts --write` (regenerate
 
 | Scope state | Permits | Tools | Payload bytes | Est. tokens (chars/4) |
 | --- | --- | ---: | ---: | ---: |
-| full | readOnly off, no allowlist (standalone-managed) | 140 | 62388 | 15592 |
-| read-only | readOnly on, no allowlist (standalone-none) | 69 | 25604 | 6401 |
-| allowlist-reader | allowlist = reader set, readOnly off | 4 | 1927 | 482 |
-| allowlist-reader-write | allowlist = reader+write set, readOnly off | 6 | 2848 | 712 |
-| read-only+allowlist-reader | readOnly on, allowlist = reader set (g04-scoped-reader) | 4 | 1927 | 482 |
-| read-only+allowlist-reader-write | readOnly on, allowlist = reader+write set (read filter dominates) | 4 | 1927 | 482 |
+| full | readOnly off, no allowlist (standalone-managed) | 247 | 154601 | 38620 |
+| read-only | readOnly on, no allowlist (standalone-none) | 114 | 59213 | 14797 |
+| allowlist-reader | allowlist = reader set, readOnly off | 8 | 10275 | 2569 |
+| allowlist-reader-write | allowlist = reader+write set, readOnly off | 10 | 11447 | 2862 |
+| read-only+allowlist-reader | readOnly on, allowlist = reader set (g04-scoped-reader) | 8 | 10275 | 2569 |
+| read-only+allowlist-reader-write | readOnly on, allowlist = reader+write set (read filter dominates) | 8 | 10275 | 2569 |
 | allowlist-empty | allowlist = empty set, readOnly off | 0 | 12 | 3 |
 
 ## Largest tool schemas (full mode)
 
 | Tool | Schema bytes | Est. tokens |
 | --- | ---: | ---: |
-| whatsapp_send_interactive | 1560 | 388 |
-| whatsapp_update_sales_deal | 1261 | 316 |
-| whatsapp_upsert_sales_product | 1145 | 287 |
-| whatsapp_create_webhook | 1120 | 280 |
-| whatsapp_update_persona_settings | 1114 | 279 |
-| whatsapp_set_fast_decision_state | 1047 | 262 |
-| whatsapp_test_webhook | 928 | 232 |
-| whatsapp_context_find | 918 | 230 |
-| whatsapp_create_broadcast | 903 | 226 |
-| whatsapp_update_webhook_events | 890 | 223 |
+| whatsapp_update_persona_settings | 2824 | 706 |
+| whatsapp_clone_voice | 2482 | 619 |
+| whatsapp_search_messages | 2461 | 616 |
+| whatsapp_create_webhook | 2336 | 584 |
+| whatsapp_list_chats | 2225 | 557 |
+| whatsapp_test_webhook | 2144 | 536 |
+| whatsapp_update_webhook_events | 2106 | 527 |
+| whatsapp_set_reminder_channels | 2095 | 523 |
+| whatsapp_group_join_policy_update | 1925 | 482 |
+| whatsapp_set_booking_payments | 1811 | 453 |
 
 ## #203 inventory size
 
-- Inventory file bytes: 265818
-- Contracts: 141; summed contract schema bytes: 62869
-- Mode standalone-managed: 140 tools, 62388 bytes
-- Mode standalone-none: 69 tools, 25604 bytes
-- Mode g04-scoped-reader: 4 tools, 1927 bytes
-- Mode full-baileys: 141 tools, 63021 bytes
-- Mode full-meta-cloud: 141 tools, 63021 bytes
-- Mode core-minimal-baileys: 140 tools, 62388 bytes
-- Mode core-minimal-meta-cloud: 140 tools, 62388 bytes
+- Inventory file bytes: 531216
+- Contracts: 248; summed contract schema bytes: 155146
+- Mode standalone-managed: 247 tools, 154601 bytes
+- Mode standalone-none: 114 tools, 59213 bytes
+- Mode g04-scoped-reader: 8 tools, 10275 bytes
+- Mode full-baileys: 248 tools, 155405 bytes
+- Mode full-meta-cloud: 248 tools, 155405 bytes
+- Mode core-minimal-baileys: 247 tools, 154601 bytes
+- Mode core-minimal-meta-cloud: 247 tools, 154601 bytes
 
 ## describeCapabilities
 
-- Payload bytes (all dependencies present): 397 (est. 100 tokens)
-- Payload bytes (none present): 523
+- Payload bytes (all dependencies present): 602 (est. 151 tokens)
+- Payload bytes (none present): 784
 
 ## Latency (in-memory transport, this machine; environment-dependent)
 
@@ -64,9 +64,9 @@ p50 is the steady-state cost; p95/max include runtime (GC/scheduling) pauses obs
 
 | Series | Samples | p50 ms | p95 ms | max ms | mean ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tools/list (full) | 100 | 0.334 | 1.66 | 42.11 | 0.905 |
-| describeCapabilities (all present) | 20 | 0 | 0.002 | 0.002 | 0 |
-| describeCapabilities (none present) | 20 | 0 | 0.001 | 0.001 | 0 |
+| tools/list (full) | 100 | 0.483 | 1.931 | 2.231 | 0.629 |
+| describeCapabilities (all present) | 20 | 0 | 0.003 | 0.003 | 0.001 |
+| describeCapabilities (none present) | 20 | 0 | 0.001 | 0.001 | 0.001 |
 
 ## Representative tasks: full mode vs simulated flat paging
 
@@ -74,22 +74,22 @@ Full mode is always 1 call carrying the whole payload. Paging cells are calls / 
 
 | Task | Tools needed | Full bytes | Page 5 | Page 10 | Page 20 | Page 50 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| triage-unread | whatsapp_list_chats, whatsapp_get_messages | 62388 | 1 / 2817 | 1 / 5132 | 1 / 10550 | 1 / 21486 |
-| status-check | whatsapp_get_status | 62388 | 3 / 8373 | 2 / 10550 | 1 / 10550 | 1 / 21486 |
-| memory-recall | whatsapp_search_chat_memory, whatsapp_get_contact_dossier | 62388 | 11 / 23353 | 6 / 25006 | 3 / 25006 | 2 / 43860 |
-| crm-overview | whatsapp_get_crm_overview, whatsapp_get_conversation_metrics | 62388 | 6 / 14514 | 3 / 14514 | 2 / 18096 | 1 / 21486 |
-| sales-pipeline-review | whatsapp_get_sales_pipeline | 62388 | 20 / 43860 | 10 / 43860 | 5 / 43860 | 2 / 43860 |
-| approve-draft | whatsapp_list_chats, whatsapp_approve_draft | 62388 | 5 / 12741 | 3 / 14514 | 2 / 18096 | 1 / 21486 |
-| send-followup | whatsapp_get_messages, whatsapp_send_message | 62388 | 3 / 8373 | 2 / 10550 | 1 / 10550 | 1 / 21486 |
-| tag-management | whatsapp_list_tags, whatsapp_create_tag | 62388 | 13 / 26953 | 7 / 29296 | 4 / 34430 | 2 / 43860 |
-| automation-setup | whatsapp_list_automations, whatsapp_create_automation | 62388 | 14 / 29296 | 7 / 29296 | 4 / 34430 | 2 / 43860 |
-| usage-audit | whatsapp_get_usage_summary, whatsapp_query_sql_readonly | 62388 | 8 / 18096 | 4 / 18096 | 2 / 18096 | 1 / 21486 |
-| reader-attach | whatsapp_get_status, whatsapp_list_chats, whatsapp_get_messages, whatsapp_search_chat_memory | 62388 | 3 / 8373 | 2 / 10550 | 1 / 10550 | 1 / 21486 |
-| catalog-upsert | whatsapp_get_sales_pipeline, whatsapp_upsert_sales_product | 62388 | 20 / 43860 | 10 / 43860 | 5 / 43860 | 2 / 43860 |
+| triage-unread | whatsapp_list_chats, whatsapp_get_messages | 154601 | 1 / 6213 | 1 / 9491 | 1 / 19175 | 1 / 32286 |
+| status-check | whatsapp_get_status | 154601 | 5 / 21581 | 3 / 24039 | 2 / 28483 | 1 / 32286 |
+| memory-recall | whatsapp_search_chat_memory, whatsapp_get_contact_dossier | 154601 | 16 / 50987 | 8 / 50987 | 4 / 50987 | 2 / 59999 |
+| crm-overview | whatsapp_get_crm_overview, whatsapp_get_conversation_metrics | 154601 | 8 / 28483 | 4 / 28483 | 2 / 28483 | 1 / 32286 |
+| sales-pipeline-review | whatsapp_get_sales_pipeline | 154601 | 27 / 80067 | 14 / 82959 | 7 / 82959 | 3 / 86568 |
+| approve-draft | whatsapp_list_chats, whatsapp_approve_draft | 154601 | 7 / 26481 | 4 / 28483 | 2 / 28483 | 1 / 32286 |
+| send-followup | whatsapp_get_messages, whatsapp_send_message | 154601 | 3 / 14167 | 2 / 19175 | 1 / 19175 | 1 / 32286 |
+| tag-management | whatsapp_list_tags, whatsapp_create_tag | 154601 | 19 / 57857 | 10 / 59999 | 5 / 59999 | 2 / 59999 |
+| automation-setup | whatsapp_list_automations, whatsapp_create_automation | 154601 | 21 / 62105 | 11 / 69373 | 6 / 72830 | 3 / 86568 |
+| usage-audit | whatsapp_get_usage_summary, whatsapp_query_sql_readonly | 154601 | 10 / 32286 | 5 / 32286 | 3 / 41721 | 1 / 32286 |
+| reader-attach | whatsapp_get_status, whatsapp_list_chats, whatsapp_get_messages, whatsapp_search_chat_memory | 154601 | 5 / 21581 | 3 / 24039 | 2 / 28483 | 1 / 32286 |
+| catalog-upsert | whatsapp_get_sales_pipeline, whatsapp_upsert_sales_product | 154601 | 27 / 80067 | 14 / 82959 | 7 / 82959 | 3 / 86568 |
 
 ## Reading for #206 decision 4
 
-- The scope filter already in `permitsTool` is the cheapest discovery lever measured: read-only scope cuts the payload from 62388 to 25604 bytes with no protocol change; an allowlist cuts it to the reader payload above.
+- The scope filter already in `permitsTool` is the cheapest discovery lever measured: read-only scope cuts the payload from 154601 to 59213 bytes with no protocol change; an allowlist cuts it to the reader payload above.
 - Flat paging only wins when a task's tools sit early in advertised order; tasks whose tools sit late (see catalog-upsert) transfer nearly the full payload across many calls. Page size trades calls against bytes roughly linearly in this simulation because order carries no task locality — that is the gap a taxonomy (#204) would have to close.
 - tools/list latency is dominated by payload construction/serialization at this size, not transport; describeCapabilities is roughly two to three orders of magnitude cheaper per call at p50 and its payload is negligible next to one tools/list response.
 - Token figures are chars/4 estimates over exact bytes. A provider-tokenizer count (brief decision 3) can replace the estimator without changing the harness shape.

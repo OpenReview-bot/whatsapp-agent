@@ -46,7 +46,7 @@ Note: `.env.example` lists `DATA_DIR` and `GOOGLE_CLOUD_LOCATION`. The runtime e
 bun run dev                 # starts the server and the agent
 ```
 
-Open `http://localhost:3000`. The pairing dialog shows a QR code. In WhatsApp, open Linked devices and scan it. To use an 8-digit pairing code instead, stop `bun run dev` first (both use the session in `./data/session`), run `bun run cli pair <phone>` and enter the code shown in the terminal. While the agent is running, `pair` refuses and points you to the dashboard instead of opening a second connection. To watch messages, receipts and connection changes from a terminal, run `bun run cli events` (it uses `AGENT_DASHBOARD_TOKEN` when the dashboard has one; message text and pairing codes are never printed). `--since <id>` resumes after the last event id it showed.
+Open `http://localhost:3000`. The pairing dialog shows a QR code. In WhatsApp, open Linked devices and scan it. To use an 8-digit pairing code instead, stop `bun run dev` first (both use the session in `./data/session`), run `bun run cli pair <phone>` and enter the code shown in the terminal. While the agent is running, `pair` refuses and points you to the dashboard instead of opening a second connection, unless the runtime attach pairing grant is set up (`RUNTIME_ATTACH_PAIR=1` on both sides): then it pairs through the agent and draws the QR in the terminal. To watch messages, receipts and connection changes from a terminal, run `bun run cli events` (it uses `AGENT_DASHBOARD_TOKEN` when the dashboard has one; message text and pairing codes are never printed). `--since <id>` resumes after the last event id it showed.
 
 The session is stored under `./data`. Back that directory up like a credential.
 

@@ -16,6 +16,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../src/server/sse';
 import type { PairingState } from '../src/domain/types';
 import { createAttachedMcpRuntime, readRuntimeAttachClientConfig, verifyRuntimeAttach } from '../src/mcp/runtime-attach-client';
+import { pairThroughOwner } from '../src/mcp/attached-pairing';
 import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function certificate(dir: string, name: string) {
@@ -302,6 +303,94 @@ it('binds write authority to the negotiated grant and preserves unread state (#2
   } finally {
     if (previousWrite === undefined) delete process.env.RUNTIME_ATTACH_WRITE;
     else process.env.RUNTIME_ATTACH_WRITE = previousWrite;
+    await Promise.allSettled(clients.map(c => c.close()));
+    await Promise.allSettled(shutdowns.map(close => close()));
+    await lifecycle.shutdown('MANUAL');
+    memoryStore.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const names = async (client: Client) => (await client.listTools()).tools.map(t => t.name);
+
+it('grants pairing only through its own scope, and pairs through the owner (#201)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-attach-pair-'));
+  const tls = certificate(dir, 'owner');
+  const token = randomBytes(32).toString('base64url');
+  const runtimeId = randomUUID();
+  const lifecycle = new ProcessLifecycleCoordinator();
+  const memoryStore = new MemoryStore({ dataDir: join(dir, 'owner-data') });
+  const whatsappClient = new WhatsAppSocketClient();
+  let state: PairingState = { state: 'disconnected', updatedAt: 0 };
+  const starts: Array<string | undefined> = [];
+  whatsappClient.getState = () => state;
+  whatsappClient.start = async (phone?: string) => {
+    starts.push(phone);
+    state = { state: 'pairing_code_ready', pairingCode: 'ABCD1234', updatedAt: 1 };
+  };
+  const clients: Client[] = [];
+  const shutdowns: Array<() => Promise<void>> = [];
+  try {
+    // An owner that did not opt into pairing refuses the scope.
+    const plain = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls, write: true });
+    try {
+      const refused: unknown = await verifyRuntimeAttach({ token, runtimeId, port: plain.port, certificate: tls.cert, write: false, pair: true }).catch((reason: unknown) => reason);
+      expect(refused).toMatchObject({ message: expect.stringContaining('FORBIDDEN') });
+    } finally {
+      await plain.stop(true);
+    }
+
+    const port = await bootWithRuntimeAttach({ token, runtimeId, port: 0, tls, write: true, pair: true }, lifecycle, async (boundPort, registerRuntimeReadMcp) => {
+      createApiServer({ memoryStore, whatsappClient, sse: new SSEBroadcaster(), moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memoryStore), registerRuntimeReadMcp });
+      if (!boundPort) throw new Error('Missing port');
+      return boundPort;
+    });
+    for (const grant of [{ write: false }, { write: true }, { write: false, pair: true }]) {
+      const attached = await createAttachedMcpRuntime({ token, runtimeId, port, certificate: tls.cert, ...grant });
+      shutdowns.push(attached.shutdown);
+      const client = new Client({ name: 'pair-scope-test', version: '1' });
+      clients.push(client);
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await attached.server.connect(remote);
+      await client.connect(local);
+    }
+    const [reader, writer, pairer] = clients;
+    if (!reader || !writer || !pairer) throw new Error('Missing clients');
+    for (const client of [reader, writer]) {
+      expect(await names(client)).not.toContain('whatsapp_get_pairing');
+      expect(await names(client)).not.toContain('whatsapp_connect_whatsapp');
+    }
+    const pairTools = await names(pairer);
+    expect(pairTools).toContain('whatsapp_get_pairing');
+    expect(pairTools).toContain('whatsapp_connect_whatsapp');
+    expect(pairTools).not.toContain('whatsapp_send_message');
+    const deniedForWriter = CallToolResultSchema.parse(await writer.callTool({ name: 'whatsapp_get_pairing', arguments: {} }));
+    expect(deniedForWriter.isError).toBe(true);
+
+    // A random proof in the pairing header is refused, like a forged write proof.
+    const forgedPairOptions = {
+      method: 'POST', tls: { ca: tls.cert },
+      headers: { authorization: `Bearer ${token}`, 'x-runtime-id': runtimeId, 'x-runtime-protocol-version': '1', 'x-runtime-pair-grant': `${randomBytes(32).toString('base64url')}.${randomBytes(32).toString('base64url')}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    };
+    const forged = await fetch(`https://127.0.0.1:${port}/internal/runtime/v1/mcp`, forgedPairOptions);
+    expect(forged.status).toBe(403);
+
+    const shown: string[] = [];
+    let polls = 0;
+    const outcome = await pairThroughOwner({
+      caller: { callTool: (name, args) => pairer.callTool({ name, arguments: args }) },
+      phone: '201000000201',
+      show: (kind, value) => { shown.push(`${kind}:${value}`); },
+      sleep: async () => {
+        polls += 1;
+        if (polls === 2) state = { state: 'connected', updatedAt: 2 };
+      },
+    });
+    expect(outcome).toBe('connected');
+    expect(starts).toEqual(['201000000201']);
+    expect(shown).toEqual(['code:ABCD1234']);
+  } finally {
     await Promise.allSettled(clients.map(c => c.close()));
     await Promise.allSettled(shutdowns.map(close => close()));
     await lifecycle.shutdown('MANUAL');

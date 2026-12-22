@@ -55,7 +55,7 @@ listener's certificate, then proxies the owner's tools. Nothing is enabled unles
 `RUNTIME_ATTACH_ID` and `RUNTIME_ATTACH_PORT` are all set, and the token may not be the dashboard or capability
 token.
 
-Two scopes exist:
+Three scopes exist, and one attached session holds one of them:
 
 - **read** (`runtime:attach`): `whatsapp_get_status`, `whatsapp_list_chats`, `whatsapp_get_messages`,
   `whatsapp_search_chat_memory`. This is what an attached client gets by default.
@@ -64,6 +64,12 @@ Two scopes exist:
   TLS listener: `RUNTIME_ATTACH_CERT_FILE` and `RUNTIME_ATTACH_KEY_FILE` must both be set, otherwise the
   configuration is rejected at startup. The client asks for this scope with the same variable and fails
   closed if the grant it gets back is not the one it asked for.
+- **pair** (`runtime:attach:pair`, #201): the reads plus `whatsapp_connect_whatsapp` and
+  `whatsapp_get_pairing` (the 8-digit pairing code, or the QR text while a QR is shown), and never the send
+  tools. Pairing issues session credentials, so it is its own grant: the owner enables it only with
+  `RUNTIME_ATTACH_PAIR=1` on the TLS listener, the write grant never includes it, and a client sets
+  `RUNTIME_ATTACH_PAIR=1` (not together with `RUNTIME_ATTACH_WRITE`) to ask for it. `bun run cli pair` uses it
+  to pair through a running agent and draws the QR in the terminal; the QR text and the code are never logged.
 
 A write-granted client sends through the owner's own delivery path, so the send ledger still applies: the
 caller's `mutationId` is the stable key, the same key with the same payload replays the same intent, and the
@@ -83,7 +89,7 @@ attach credential, whatever the caller asks for.
 | Postgres / Supabase | `DATASTORE` (postgres fails closed), `DATABASE_URL`, `DATABASE_TRANSACTION_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` |
 | Features | `CONTEXT_FOLD_ENABLED`, `AGENT_MEDIA_PYTHON` |
 | Runtime mode (#202) | `WA_RUNTIME_MODE`: `owner` (default; only the running agent opens the WhatsApp session, a standalone MCP runner is read-only unless attached) or `legacy` (a standalone MCP runner may own the session with `MCP_WHATSAPP_CHANNEL=managed` or unset; the attach gateway is refused). Switching is a flip and a restart; neither mode writes to the data directory. |
-| Runtime attach (an attached stdio MCP client reading and sending through the owner process; see [Runtime attach](#runtime-attach)) | `RUNTIME_ATTACH_TOKEN`, `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_CERT_FILE`, `RUNTIME_ATTACH_KEY_FILE` (server), `RUNTIME_ATTACH_CA_FILE` (client), `RUNTIME_ATTACH_WRITE` |
+| Runtime attach (an attached stdio MCP client reading and sending through the owner process; see [Runtime attach](#runtime-attach)) | `RUNTIME_ATTACH_TOKEN`, `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_CERT_FILE`, `RUNTIME_ATTACH_KEY_FILE` (server), `RUNTIME_ATTACH_CA_FILE` (client), `RUNTIME_ATTACH_WRITE`, `RUNTIME_ATTACH_PAIR` |
 | GitHub review app | `GITHUB_APP_WEBHOOK_SECRET` (the other `GITHUB_APP_*` and `SOURCERY_TOKEN` values are in `.env.example`) |
 | Chatwoot bridge (#504) | `CHATWOOT_API_TOKEN` (agent API access token for the mirror), `CHATWOOT_WEBHOOK_SECRET` (the Chatwoot webhook's signing secret; reply-back stays disabled without it). Base URL, account, inbox, the default Chatwoot agent ID, the local-assignee → Chatwoot-agent map, the media/labels/assignment/status sync toggles, the multi-inbox routes (tag/phone-prefix/chat-kind, first match wins), and the group/LID/snooze toggles are owner settings in the dashboard, not env. |
 

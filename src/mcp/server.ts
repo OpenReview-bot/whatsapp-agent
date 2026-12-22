@@ -317,6 +317,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       canonicalizeJid: connection.canonicalizeJid?.bind(connection),
       start: connection.start?.bind(connection),
       disconnect: connection.disconnect?.bind(connection),
+      getPairingQrText: connection.getPairingQrText?.bind(connection),
     },
     getDelivery,
   };

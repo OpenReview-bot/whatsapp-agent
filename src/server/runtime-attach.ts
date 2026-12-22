@@ -7,8 +7,10 @@ const PROTOCOL_VERSION = 1;
 const ATTACH_PATH = '/internal/runtime/v1/attach';
 const ATTACH_SCOPE = 'runtime:attach';
 const ATTACH_WRITE_SCOPE = 'runtime:attach:write';
+/** #201 slice 3: pairing issues session credentials, so it is its own scope, never part of the write grant. */
+const ATTACH_PAIR_SCOPE = 'runtime:attach:pair';
 export const READ_MCP_PATH = '/internal/runtime/v1/mcp';
-export type RuntimeReadMcpHandler = (request: Request, write: boolean) => Promise<Response>;
+export type RuntimeReadMcpHandler = (request: Request, write: boolean, pair?: boolean) => Promise<Response>;
 
 export interface RuntimeAttachConfig {
   token: string;
@@ -20,11 +22,20 @@ export interface RuntimeAttachConfig {
    * path. Off unless RUNTIME_ATTACH_WRITE=1, and never on a plaintext listener.
    */
   write?: boolean;
+  /**
+   * #201 slice 3: opt-in. An attached client may start pairing and read the pairing code or QR
+   * text. Off unless RUNTIME_ATTACH_PAIR=1, never on a plaintext listener, and never with writes.
+   */
+  pair?: boolean;
 }
 
-/** The tools an attach credential may call: reads only, unless the owner opted into writes. */
-export function runtimeAttachAllowedTools(write: boolean): ReadonlySet<string> {
+/** Tools a pair grant adds to the reads: start pairing, and read the code or QR text it produced. */
+export const RUNTIME_ATTACH_PAIR_TOOLS = ['whatsapp_connect_whatsapp', 'whatsapp_get_pairing'] as const;
+
+/** The tools an attach credential may call: reads only, unless the owner opted into writes or pairing. */
+export function runtimeAttachAllowedTools(write: boolean, pair = false): ReadonlySet<string> {
   const readOnly = ['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory', 'whatsapp_search_messages', 'whatsapp_get_message_context', 'whatsapp_download_media', 'whatsapp_get_chat_history_coverage'];
+  if (pair) return new Set([...readOnly, ...RUNTIME_ATTACH_PAIR_TOOLS]);
   return new Set(write ? [...readOnly, 'whatsapp_send_message', 'whatsapp_approve_draft'] : readOnly);
 }
 
@@ -44,6 +55,7 @@ export function readRuntimeAttachConfig(env: Readonly<Record<string, string | un
   if (token === undefined && runtimeId === undefined && port === undefined && certFile === undefined && keyFile === undefined) return undefined;
   const config: RuntimeAttachConfig = { token: token ?? '', runtimeId: runtimeId ?? '', port: Number(port ?? '') };
   if (env.RUNTIME_ATTACH_WRITE === '1') config.write = true;
+  if (env.RUNTIME_ATTACH_PAIR === '1') config.pair = true;
   validateConfig(config, false);
   if (config.token === env.AGENT_DASHBOARD_TOKEN || config.token === env.AGENT_CAPABILITIES_OWNER_TOKEN) {
     throw new Error('Runtime attach requires a separate credential');
@@ -55,6 +67,7 @@ export function readRuntimeAttachConfig(env: Readonly<Record<string, string | un
   }
   // #200: a write grant is never carried on the plaintext listener.
   if (config.write && !config.tls) throw new Error('Runtime attach writes require the pinned TLS listener');
+  if (config.pair && !config.tls) throw new Error('Runtime attach pairing requires the pinned TLS listener');
   return config;
 }
 
@@ -86,13 +99,19 @@ export function startRuntimeAttachGateway(
   const expected = digest(config.token);
   const runtimeId = config.runtimeId;
   if (config.write && !config.tls) throw new Error('Runtime attach writes require the pinned TLS listener');
+  if (config.pair && !config.tls) throw new Error('Runtime attach pairing requires the pinned TLS listener');
   // Each gateway has a fresh, private signing key. The shared attach credential
-  // alone grants reads; writes require a proof issued by explicit negotiation.
+  // alone grants reads; writes and pairing each require a proof issued by explicit
+  // negotiation for that scope, so one proof never unlocks the other.
   const grantKey = randomBytes(32);
-  const sign = (nonce: string) => createHmac('sha256', grantKey).update(`${runtimeId}:${ATTACH_WRITE_SCOPE}:${nonce}`).digest('base64url');
-  const validWriteGrant = (proof: string): boolean => {
+  const sign = (scope: string, nonce: string) => createHmac('sha256', grantKey).update(`${runtimeId}:${scope}:${nonce}`).digest('base64url');
+  const validGrant = (scope: string, proof: string): boolean => {
     const match = /^([A-Za-z0-9_-]{43})[.]([A-Za-z0-9_-]{43})$/.exec(proof);
-    return Boolean(match?.[1] && match[2] && timingSafeEqual(digest(match[2]), digest(sign(match[1]))));
+    return Boolean(match?.[1] && match[2] && timingSafeEqual(digest(match[2]), digest(sign(scope, match[1]))));
+  };
+  const issueGrant = (scope: string) => {
+    const nonce = randomBytes(32).toString('base64url');
+    return `${nonce}.${sign(scope, nonce)}`;
   };
   return Bun.serve({
     hostname: '127.0.0.1',
@@ -130,9 +149,13 @@ export function startRuntimeAttachGateway(
         if (request.headers.get('x-runtime-protocol-version') !== String(PROTOCOL_VERSION)) return denial(409, 'VERSION_MISMATCH');
         if (!isReady()) return denial(503, 'UNAVAILABLE');
         const proof = request.headers.get('x-runtime-write-grant');
-        const write = config.write === true && proof !== null && validWriteGrant(proof);
+        const pairProof = request.headers.get('x-runtime-pair-grant');
+        if (proof !== null && pairProof !== null) return denial(403, 'FORBIDDEN');
+        const write = config.write === true && proof !== null && validGrant(ATTACH_WRITE_SCOPE, proof);
         if (proof !== null && !write) return denial(403, 'FORBIDDEN');
-        return readMcp(request, write);
+        const pair = config.pair === true && pairProof !== null && validGrant(ATTACH_PAIR_SCOPE, pairProof);
+        if (pairProof !== null && !pair) return denial(403, 'FORBIDDEN');
+        return readMcp(request, write, pair);
       }
       let body: unknown;
       try {
@@ -154,13 +177,16 @@ export function startRuntimeAttachGateway(
           typeof body.runtimeId !== 'string' || typeof body.protocolVersion !== 'number' ||
           typeof body.scope !== 'string') return denial(400, 'INVALID_ARGUMENT');
       const granted = body.scope === ATTACH_WRITE_SCOPE && config.write ? ATTACH_WRITE_SCOPE
+        : body.scope === ATTACH_PAIR_SCOPE && config.pair ? ATTACH_PAIR_SCOPE
         : body.scope === ATTACH_SCOPE ? ATTACH_SCOPE : undefined;
       if (body.runtimeId !== runtimeId || !granted) return denial(403, 'FORBIDDEN');
       if (body.protocolVersion !== PROTOCOL_VERSION) return denial(409, 'VERSION_MISMATCH');
       if (!isReady()) return denial(503, 'UNAVAILABLE');
       if (granted === ATTACH_WRITE_SCOPE) {
-        const nonce = randomBytes(32).toString('base64url');
-        return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted], writeGrant: `${nonce}.${sign(nonce)}` });
+        return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted], writeGrant: issueGrant(granted) });
+      }
+      if (granted === ATTACH_PAIR_SCOPE) {
+        return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted], pairGrant: issueGrant(granted) });
       }
       return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted] });
     },
@@ -177,8 +203,8 @@ export async function bootWithRuntimeAttach<T>(
   if (!config) return boot();
   let ready = false;
   let readMcp: RuntimeReadMcpHandler | undefined;
-  const server = startRuntimeAttachGateway(config, () => ready, (request, write) =>
-    readMcp ? readMcp(request, write) : Promise.resolve(denial(503, 'UNAVAILABLE')));
+  const server = startRuntimeAttachGateway(config, () => ready, (request, write, pair) =>
+    readMcp ? readMcp(request, write, pair) : Promise.resolve(denial(503, 'UNAVAILABLE')));
   const stop = async () => {
     ready = false;
     await server.stop(true);

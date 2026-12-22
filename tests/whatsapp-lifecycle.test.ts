@@ -736,3 +736,23 @@ describe('WA-014 patch-baileys compatibility guard', () => {
     expect(result.code).not.toBe(0);
   });
 });
+
+describe('#201 raw QR text for an authorized terminal', () => {
+  it('holds the raw QR only while a QR is shown, and never puts it in the published state', async () => {
+    const { client, sockets } = makeClient();
+    await client.start();
+    const socket = sockets[0];
+    if (!socket) throw new Error('Expected initial socket');
+    expect(client.getPairingQrText()).toBeUndefined();
+    await socket.emitAndFlush('connection.update', { qr: 'raw-qr-payload' });
+    await sleep(0);
+    expect(client.getState().state).toBe('qr_ready');
+    expect(client.getPairingQrText()).toBe('raw-qr-payload');
+    expect(JSON.stringify(client.getState())).not.toContain('raw-qr-payload');
+    await socket.emitAndFlush('connection.update', { connection: 'open' });
+    await sleep(0);
+    expect(client.getState().state).toBe('connected');
+    expect(client.getPairingQrText()).toBeUndefined();
+    await client.disconnect();
+  });
+});
