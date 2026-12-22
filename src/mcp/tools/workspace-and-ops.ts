@@ -1,4 +1,5 @@
 import { resolveDataDir } from '../../domain/data-dir';
+import { sendOperationView } from '../../domain/send-operation';
 import { cleanWorkspaceData } from '../../server/workspace-cleaner';
 import {
   type McpToolDefinition,
@@ -250,6 +251,44 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
       return typeof (radar as { getSummary?: (l?: number) => unknown }).getSummary === 'function'
         ? (radar as { getSummary: (l?: number) => unknown }).getSummary(limit)
         : { available: true };
+    },
+  },
+  {
+    name: 'whatsapp_get_operation',
+    description: 'Durable handle for one send operation (send intent): state, terminal flag, whether it can still be cancelled, last attempt and recent state history. Payload-free: message text and media are never returned.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { operationId: { type: 'string', description: 'Send intent ID returned when the send was queued' } },
+      required: ['operationId'],
+    },
+    handler: async (args, ctx) => {
+      const view = sendOperationView(ctx.memoryStore.getSendLedger(), requiredString(args.operationId, 'operationId').trim());
+      if (!view) throw new Error('Operation not found');
+      return { operation: view };
+    },
+  },
+  {
+    name: 'whatsapp_cancel_operation',
+    description: 'Cancel a send operation that is still queued. An operation a send already claimed runs to an outcome and cannot be cancelled. Requires confirm: true.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        operationId: { type: 'string', description: 'Send intent ID' },
+        confirm: { type: 'boolean', description: 'Must be true to cancel' },
+      },
+      required: ['operationId', 'confirm'],
+    },
+    handler: async (args, ctx) => {
+      const operationId = requiredString(args.operationId, 'operationId').trim();
+      if (optionalBoolean(args.confirm, 'confirm') !== true) throw new Error('confirm: true is required to cancel an operation');
+      const result = ctx.getDelivery().cancelQueued(operationId);
+      const view = sendOperationView(ctx.memoryStore.getSendLedger(), operationId);
+      if (!view) throw new Error('Operation not found');
+      return { cancelled: result.cancelled, operation: view };
     },
   },
 ];
