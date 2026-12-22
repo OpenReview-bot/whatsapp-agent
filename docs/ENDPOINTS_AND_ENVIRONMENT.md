@@ -88,6 +88,7 @@ attach credential, whatever the caller asks for.
 | Meta Cloud | `META_CLOUD_ACCESS_TOKEN`, `META_CLOUD_APP_SECRET`, `META_CLOUD_VERIFY_TOKEN`, `META_CLOUD_PHONE_NUMBER_ID`, `META_CLOUD_BUSINESS_ACCOUNT_ID`, `META_CLOUD_GRAPH_VERSION` |
 | Postgres / Supabase | `DATASTORE` (postgres fails closed), `DATABASE_URL`, `DATABASE_TRANSACTION_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` |
 | Features | `CONTEXT_FOLD_ENABLED`, `AGENT_MEDIA_PYTHON` |
+| MCP discovery (#206) | `MCP_TOOLS_PAGE_SIZE`: a positive number pages `tools/list` with scope-bound cursors; unset means one full page and every cursor is refused. |
 | Runtime mode (#202) | `WA_RUNTIME_MODE`: `owner` (default; only the running agent opens the WhatsApp session, a standalone MCP runner is read-only unless attached) or `legacy` (a standalone MCP runner may own the session with `MCP_WHATSAPP_CHANNEL=managed` or unset; the attach gateway is refused). Switching is a flip and a restart; neither mode writes to the data directory. |
 | Runtime attach (an attached stdio MCP client reading and sending through the owner process; see [Runtime attach](#runtime-attach)) | `RUNTIME_ATTACH_TOKEN`, `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_CERT_FILE`, `RUNTIME_ATTACH_KEY_FILE` (server), `RUNTIME_ATTACH_CA_FILE` (client), `RUNTIME_ATTACH_WRITE`, `RUNTIME_ATTACH_PAIR` |
 | GitHub review app | `GITHUB_APP_WEBHOOK_SECRET` (the other `GITHUB_APP_*` and `SOURCERY_TOKEN` values are in `.env.example`) |

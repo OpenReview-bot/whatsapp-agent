@@ -373,6 +373,8 @@ An unclassified tool is refused fail-closed. The contract test asserts every adv
 
 A session sees only the tools its scope allows (#206). Calling a tool outside that scope returns exactly what calling a name that does not exist returns, `Unknown tool: <name>`, with no wording about modes, grants or scope, so a probe cannot learn what is hidden. The server logs the denial reason as `mcp_tool_call_denied` for the operator.
 
+`tools/list` returns one full page by default. Setting `MCP_TOOLS_PAGE_SIZE` to a positive number turns paging on (#206): each page ends with an opaque `nextCursor` bound to this server instance and to the session's scope. A cursor that is malformed, came from another session or server, was minted under a different scope or tool catalog, or points past the end is refused as `Invalid cursor` with no partial page, and while paging is off every cursor is refused.
+
 ### Untrusted framing on reads
 
 One serializer frames every JSON tool result before it leaves the server. Customer-originated text is wrapped with the canonical #444 breakout-proof tags and carries structured provenance (`origin: customer|owner|agent|system`, `chatId`, `messageId`):

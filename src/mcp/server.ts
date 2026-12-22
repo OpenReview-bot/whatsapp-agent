@@ -4,8 +4,11 @@ import { attachClaimGateTraces } from '../domain/rule-trace-pairing';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
-  ListToolsRequestSchema
+  ListToolsRequestSchema,
+  McpError,
+  ErrorCode
 } from '@modelcontextprotocol/sdk/types.js';
+import { createDiscoveryPager, DiscoveryCursorError, discoveryScopeFingerprint, resolveToolsPageSize } from './discovery-cursor';
 import { SendIntentService } from '../domain/send-intent-service';
 import { createWhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { LiveShareService } from '../domain/live-share-service';
@@ -126,6 +129,8 @@ export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsa
   sendIntents?: SendIntentService;
   /** Trusted owner-side discovery and invocation restriction, never caller supplied. */
   allowedTools?: ReadonlySet<string>;
+  /** #206: tools/list page size; unset reads MCP_TOOLS_PAGE_SIZE, and no value means one full page. */
+  toolsPageSize?: number;
   /** Attached delivery calls need an explicit idempotency key; reads never mutate state. */
   runtimeAttached?: boolean;
   /** #581: shared lethal-trifecta session state (taint + approvals). Defaults to a per-server state. */
@@ -1253,17 +1258,27 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       ]
     });
   const knownToolNames = new Set(buildAllTools().tools.map((tool) => tool.name));
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  // #206 (decision 4A): paging is off unless configured; a cursor is bound to this session's scope.
+  const toolPager = createDiscoveryPager({ pageSize: deps.toolsPageSize ?? resolveToolsPageSize(process.env.MCP_TOOLS_PAGE_SIZE) });
+  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
     const all = buildAllTools();
     // #581: every advertised tool carries its trifecta tier as annotations so
     // MCP hosts can distinguish reads from exfiltration-capable calls.
-    return {
-      tools: all.tools.filter((t) => permitsTool(t.name)).map((tool) => {
-        if ('annotations' in tool && tool.annotations) return tool;
-        const tier = classifyMcpTool(tool.name)?.tier;
-        return Object.assign({}, tool, { annotations: { readOnlyHint: tier === 'read', destructiveHint: tier === 'exfil' } });
-      })
-    };
+    const visible = all.tools.filter((t) => permitsTool(t.name)).map((tool) => {
+      if ('annotations' in tool && tool.annotations) return tool;
+      const tier = classifyMcpTool(tool.name)?.tier;
+      return Object.assign({}, tool, { annotations: { readOnlyHint: tier === 'read', destructiveHint: tier === 'exfil' } });
+    });
+    const scope = discoveryScopeFingerprint(principal.kind, visible.map((tool) => tool.name));
+    try {
+      const page = toolPager.page(visible, scope, request.params?.cursor);
+      return { tools: page.items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+    } catch (error) {
+      if (!(error instanceof DiscoveryCursorError)) throw error;
+      logEvent('warn', 'mcp_tools_cursor_rejected', { principal: principal.kind, reason: error.reason });
+      // One answer for every bad cursor; the reason stays in the server log.
+      throw new McpError(ErrorCode.InvalidParams, 'Invalid cursor');
+    }
   });
 
   // Call tool handler
