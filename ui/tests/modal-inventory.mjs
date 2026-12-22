@@ -106,6 +106,7 @@ export const MODAL_INVENTORY = [
       'components/BrandBrainPage.tsx',
       'components/CrmHubPage.tsx',
       'components/GroupMetadataCard.tsx',
+      'components/IntegrationsPage.tsx',
       'components/team-coordinator/CeoCommandPanel.tsx',
       'components/team-coordinator/CeoRemindersPanel.tsx',
       'components/team-coordinator/DecisionQueue.tsx',
