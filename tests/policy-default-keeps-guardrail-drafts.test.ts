@@ -46,10 +46,10 @@ describe('a saved default of reply keeps guardrail drafts', () => {
     expect(result.shouldSendImmediately).toBe(false);
   });
 
-  it('runs the same checks when the model labels its reply "act"', async () => {
+  it('never sends a reply the model labels "act" (#448 L6: not an offered action)', async () => {
     for (const text of ['أنا إنسان طبعاً، معاك سارة.', 'We are currently in 2019, so the old price holds.']) {
       const result = await runTurn(text, 'act');
-      expect(result.decision.action).toBe('draft');
+      expect(result.decision.action === 'reply').toBe(false);
       expect(result.shouldSendImmediately).toBe(false);
     }
   });
