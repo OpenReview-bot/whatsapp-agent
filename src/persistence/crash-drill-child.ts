@@ -1,19 +1,32 @@
 /**
  * #202 slice 1: the stand-in owner process for the crash drill. It takes the
- * session ownership lock the real socket takes, queues one send and marks its
- * network start the way a real dispatch does right before the provider call,
- * reports the intent id, and then waits to be killed. It never opens a socket
- * and never contacts a provider.
+ * session ownership lock the real socket takes. In the `send` scenario it
+ * queues one send, marks its network start the way a real dispatch does right
+ * before the provider call, reports the intent id, and waits to be killed. In
+ * the `creds` scenario it rewrites the session credentials in a loop through
+ * the Baileys auth store. It never opens a socket and never contacts a
+ * provider.
  */
+import { useMultiFileAuthState } from '@whiskeysockets/baileys';
 import { join } from 'node:path';
 import { MemoryStore } from '../domain/memory-store';
 import { SessionOwnership } from '../transport/session-ownership';
 import { DATA_DIRECTORIES } from './sqlite/data-files';
 
-const [dataDir] = process.argv.slice(2);
+const [dataDir, scenario = 'send'] = process.argv.slice(2);
 if (!dataDir) throw new Error('crash drill child needs a data directory');
 
 const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+if (scenario === 'creds') {
+  // Rewrite the session credentials through the same Baileys auth store the socket uses,
+  // as fast as it allows, so the parent's kill lands in the middle of a write.
+  const { state, saveCreds } = await useMultiFileAuthState(ownership.sessionDir);
+  process.stdout.write(`${JSON.stringify({ writing: true })}\n`);
+  for (let round = 0; ; round += 1) {
+    Object.assign(state.creds, { registrationId: round });
+    await saveCreds();
+  }
+}
 const ledger = new MemoryStore({ dataDir }).getSendLedger();
 const now = Date.now();
 const intent = ledger.createIntent({

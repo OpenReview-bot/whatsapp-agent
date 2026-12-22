@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCrashDrill } from '../src/persistence/crash-drill';
+import { runModeRollbackDrill } from '../src/persistence/mode-drill';
 import { formatDrillReport } from '../src/persistence/install-drills';
 import { DATA_DIRECTORIES } from '../src/persistence/sqlite/data-files';
 import { SessionOwnership } from '../src/transport/session-ownership';
@@ -34,6 +35,8 @@ describe('crash drill (#202)', () => {
       'restart marks the interrupted send uncertain',
       'nothing resends the uncertain send automatically',
       'databases pass the integrity check after the kill',
+      'owner killed mid credential write with SIGKILL',
+      'session credentials still load after the kill',
       'canary-secret absence in drill outputs',
     ]);
     expect(formatDrillReport(report)).toStartWith('Drill crash: PASS');
@@ -49,5 +52,18 @@ describe('crash drill (#202)', () => {
     } finally {
       held.release();
     }
+  });
+});
+
+describe('mode rollback drill (#202)', () => {
+  test('owner, legacy and owner again leave the data byte-identical', async () => {
+    const report = await runModeRollbackDrill({ workDir: scratch(), keep: true });
+    expect(report.steps.filter((step) => !step.ok)).toEqual([]);
+    expect(report.ok).toBe(true);
+    expect(report.canaryHits).toEqual([]);
+    expect(report.digests.start).toBeTruthy();
+    expect(report.digests.end === report.digests.start).toBe(true);
+    expect(report.steps.filter((step) => step.name.endsWith('store reopens with the data unchanged'))).toHaveLength(3);
+    expect(formatDrillReport(report)).toStartWith('Drill mode-rollback: PASS');
   });
 });
