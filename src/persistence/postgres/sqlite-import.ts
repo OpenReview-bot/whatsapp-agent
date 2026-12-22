@@ -303,6 +303,17 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #222: sandbox verification runs move with their drafts.
   table('main', 'integration_draft_verifications',
     ['id','draft_id','manifest_digest','verdict','checks_json','run_by','started_at','finished_at'],
+    ['id']),
+  // #223: revision states, published tools and the append-only audit move together.
+  table('main', 'integration_revisions',
+    ['draft_id','scope_id','integration_id','revision','state','manifest_digest','risk_digest','approved_by','approved_at',
+      'activated_at','revoked_at','revoke_reason'],
+    ['draft_id']),
+  table('main', 'integration_published_tools',
+    ['scope_id','integration_id','tool_name','effect','draft_id','manifest_digest'],
+    ['scope_id','integration_id','tool_name']),
+  table('main', 'integration_audit',
+    ['id','scope_id','integration_id','draft_id','action','actor','manifest_digest','detail','at'],
     ['id'])
 ];
 
@@ -326,6 +337,10 @@ const INTEGRATION_DRAFT_TABLES = new Set([
 // #222: verification runs arrived with integrations.manifest_drafts version 2.
 const INTEGRATION_VERIFICATION_TABLES = new Set([
   'integration_draft_verifications',
+]);
+// #223: lifecycle tables arrived with the integrations.lifecycle store.
+const INTEGRATION_LIFECYCLE_TABLES = new Set([
+  'integration_revisions', 'integration_published_tools', 'integration_audit',
 ]);
 // #461 remainder: message-delivery tables arrived with the template
 // fallback (agenda.message_delivery), so an older source without them is
@@ -421,6 +436,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   knowledge_chunks: ['id'],
   integration_manifest_drafts: ['revision','blocked','created_at','superseded_at'],
   integration_draft_verifications: ['started_at','finished_at'],
+  integration_revisions: ['revision','approved_at','activated_at','revoked_at'],
+  integration_audit: ['at'],
   agent_workflows: ['created_at','updated_at'],
   agent_tool_runs: ['created_at','updated_at'],
   brand_sheet_connectors: ['enabled','updated_at'],
@@ -542,6 +559,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (BOOKING_OFFERS_TABLES.has(spec.table) && existing.size === 0 && isPreBookingOffersSource(db)) return;
   if (INTEGRATION_DRAFT_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationDraftSource(db)) return;
   if (INTEGRATION_VERIFICATION_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationVerificationSource(db)) return;
+  if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a
@@ -870,6 +888,12 @@ function isPreIntegrationVerificationSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'integrations.manifest_drafts' AND version >= 2").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreIntegrationLifecycleSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'integrations.lifecycle'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -921,6 +945,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (BOOKING_OFFERS_TABLES.has(expected) && !found.has(expected) && isPreBookingOffersSource(db)) continue;
     if (INTEGRATION_DRAFT_TABLES.has(expected) && !found.has(expected) && isPreIntegrationDraftSource(db)) continue;
     if (INTEGRATION_VERIFICATION_TABLES.has(expected) && !found.has(expected) && isPreIntegrationVerificationSource(db)) continue;
+    if (INTEGRATION_LIFECYCLE_TABLES.has(expected) && !found.has(expected) && isPreIntegrationLifecycleSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

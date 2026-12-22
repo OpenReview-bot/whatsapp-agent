@@ -366,6 +366,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // fable_whatsapp.db, #221 slice 2
   integration_manifest_drafts: none('imported integration manifests and their risk reviews, with no contact fields'),
   integration_draft_verifications: none('sandbox verification runs of integration drafts, with no contact fields'),
+  integration_revisions: none('approval and activation state of integration revisions, with no contact fields'),
+  integration_published_tools: none('tools of active integration revisions, with no contact fields'),
+  integration_audit: none('append-only audit of integration approvals and revocations, with no contact fields'),
   prompt_versions: none('immutable prompt layer versions, with no contact fields'),
   prompt_pointers: none('the version each scope currently resolves to, with no contact fields'),
   // attribution.sqlite

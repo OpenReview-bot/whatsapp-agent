@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 39;
+const VERSION = 40;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -51,6 +51,7 @@ const AGENDA_PUBLIC_BOOKING_SQL = readFileSync(new URL('./migrations/036_agenda_
 const BOOKING_OFFERS_SQL = readFileSync(new URL('./migrations/037_agenda_booking_offers.sql', import.meta.url), 'utf8');
 const INTEGRATION_DRAFTS_SQL = readFileSync(new URL('./migrations/038_integration_manifest_drafts.sql', import.meta.url), 'utf8');
 const INTEGRATION_VERIFICATIONS_SQL = readFileSync(new URL('./migrations/039_integration_verifications.sql', import.meta.url), 'utf8');
+const INTEGRATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/040_integration_lifecycle.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -107,6 +108,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(BOOKING_OFFERS_SQL),
     ...getMigrationStatements(INTEGRATION_DRAFTS_SQL),
     ...getMigrationStatements(INTEGRATION_VERIFICATIONS_SQL),
+    ...getMigrationStatements(INTEGRATION_LIFECYCLE_SQL),
   ];
 }
 
@@ -362,6 +364,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(39)) {
       for (const stmt of getMigrationStatements(INTEGRATION_VERIFICATIONS_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [39, Date.now()]);
+      applied = true;
+    }
+    // Version 40 adds approval, activation and revocation of integration revisions (issue #223).
+    if (!versions.includes(40)) {
+      for (const stmt of getMigrationStatements(INTEGRATION_LIFECYCLE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [40, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

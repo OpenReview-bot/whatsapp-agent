@@ -702,7 +702,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
   // #221 slice 2: owner import of integration specs as drafts (no network, nothing activated).
   if (dashboardToken.trim()) {
-    registerIntegrationDraftRoutes(app, { drafts: () => deps.memoryStore.getIntegrationDraftStore(), verifier: deps.integrationVerifier ?? new SandboxVerifier() }, isVerifiedDashboardOwner);
+    registerIntegrationDraftRoutes(app, { drafts: () => deps.memoryStore.getIntegrationDraftStore(), verifier: deps.integrationVerifier ?? new SandboxVerifier(), lifecycle: () => deps.memoryStore.getIntegrationLifecycleStore() }, isVerifiedDashboardOwner);
   }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for

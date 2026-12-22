@@ -35,7 +35,7 @@ export const integrationTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_integration_draft',
-    description: 'Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, and the latest sandbox verification of that exact manifest (null when none ran). Read-only.',
+    description: 'Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, the latest sandbox verification of that exact manifest (null when none ran), and its approval state: approved, active, inactive or revoked (null when not approved). Read-only.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -48,7 +48,19 @@ export const integrationTools: McpToolDefinition[] = [
       const draftId = requiredString(args.draftId, 'draftId');
       const draft = drafts.get(draftId);
       if (!draft) throw new Error('Integration draft not found');
-      return { draft, latestVerification: drafts.latestVerification(draftId) ?? null };
+      return {
+        draft,
+        latestVerification: drafts.latestVerification(draftId) ?? null,
+        revision: ctx.memoryStore.getIntegrationLifecycleStore().revision(draftId) ?? null,
+      };
     },
+  },
+  {
+    name: 'whatsapp_list_published_integration_tools',
+    description: 'List the integration tools that may run now: each tool of every active, unrevoked integration revision, with its effect and the manifest digest it was approved under. Read-only; approving, activating and revoking stay owner dashboard actions.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => ({ tools: ctx.memoryStore.getIntegrationLifecycleStore().publishedTools() }),
   },
 ];
