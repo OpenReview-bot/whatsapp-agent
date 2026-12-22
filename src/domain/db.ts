@@ -12,6 +12,7 @@ import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
 import { OutboundBudgetStore } from './outbound-budget';
 import { FastDecisionStore } from '../ai/fast-decision/observation-store';
+import { DecisionEnvelopeStore } from '../ai/decision-envelope';
 import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
@@ -901,6 +902,7 @@ export class SqliteStore {
   private crmStore: CrmStore;
   private chatwootStore: ChatwootStore;
   private fastDecisionStore: FastDecisionStore;
+  private decisionEnvelopeStore: DecisionEnvelopeStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
   private groupStore: GroupStore;
@@ -944,6 +946,7 @@ export class SqliteStore {
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.chatwootStore = new ChatwootStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
+      this.decisionEnvelopeStore = new DecisionEnvelopeStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
       this.groupStore = new GroupStore(this.db);
@@ -4184,6 +4187,11 @@ export class SqliteStore {
   /** #456: Jev fast-decision observations + lifecycle state. */
   getFastDecisionStore(): FastDecisionStore {
     return this.fastDecisionStore;
+  }
+
+  /** #214: insert-only decision envelopes captured at decision time. */
+  getDecisionEnvelopeStore(): DecisionEnvelopeStore {
+    return this.decisionEnvelopeStore;
   }
 
   getIdempotencyReceipts(): IdempotencyReceiptStore {

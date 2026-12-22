@@ -695,6 +695,11 @@ export class MemoryStore {
     return this.sqlite.getFastDecisionStore();
   }
 
+  /** #214: insert-only decision envelopes captured at decision time. */
+  getDecisionEnvelopeStore() {
+    return this.sqlite.getDecisionEnvelopeStore();
+  }
+
   getTransportHealthStore() {
     return this.sqlite.getTransportHealthStore();
   }
