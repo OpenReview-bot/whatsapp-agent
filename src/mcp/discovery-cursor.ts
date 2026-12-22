@@ -5,7 +5,8 @@
  * exact names it may see), signed with a key that lives only in this server instance. A cursor that
  * is malformed, signed elsewhere, minted under a different scope or catalog, or points past the end
  * is refused with a typed reason and no partial page. Whether listing pages at all is a separate
- * setting (#207 decides the default), so with paging off every presented cursor is refused.
+ * setting, off by default per the #207 benchmark verdict (docs/architecture/discovery-baseline-207.md),
+ * so with paging off every presented cursor is refused.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 

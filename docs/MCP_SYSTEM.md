@@ -373,7 +373,7 @@ An unclassified tool is refused fail-closed. The contract test asserts every adv
 
 A session sees only the tools its scope allows (#206). Calling a tool outside that scope returns exactly what calling a name that does not exist returns, `Unknown tool: <name>`, with no wording about modes, grants or scope, so a probe cannot learn what is hidden. The server logs the denial reason as `mcp_tool_call_denied` for the operator.
 
-`tools/list` returns one full page by default. Setting `MCP_TOOLS_PAGE_SIZE` to a positive number turns paging on (#206): each page ends with an opaque `nextCursor` bound to this server instance and to the session's scope. A cursor that is malformed, came from another session or server, was minted under a different scope or tool catalog, or points past the end is refused as `Invalid cursor` with no partial page, and while paging is off every cursor is refused.
+`tools/list` returns one full page by default. Setting `MCP_TOOLS_PAGE_SIZE` to a positive number turns paging on (#206): each page ends with an opaque `nextCursor` bound to this server instance and to the session's scope. A cursor that is malformed, came from another session or server, was minted under a different scope or tool catalog, or points past the end is refused as `Invalid cursor` with no partial page, and while paging is off every cursor is refused. Paging stays off by default: the #207 benchmark ([discovery-baseline-207.md](architecture/discovery-baseline-207.md)) found the cursor contract safe on every scope and page size, but a client that must see every tool to choose still walks all pages, and live-model task success under paging has not been measured.
 
 ### Untrusted framing on reads
 

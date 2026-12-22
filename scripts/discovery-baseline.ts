@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { readFileSync } from 'node:fs';
 import { createWhatsAppMcpServer, type WhatsAppMcpServerDeps } from '../src/mcp/server';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -8,16 +9,20 @@ import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 import { CAPABILITY_CONTRACT_VERSION, describeCapabilities } from '../src/agent/capability-contract';
 
 /**
- * #207 option 1B: decision-free discovery baseline study.
+ * #207: discovery benchmark.
  *
- * Measures only what needs no #206 picks: the current full-discovery cost of
- * MCP tools/list under every permitsTool scope state, token estimates under a
- * stated counting method, tools/list and describeCapabilities latency, the
- * #203 inventory size, and simulated flat-list paging over today's advertised
- * order for a deterministic set of representative tasks. This is sizing
- * evidence for #206 decision 4. It implements no progressive discovery, picks
- * no cursor/taxonomy/scope design, and makes no enablement claim (AC-12's
- * task-success and safety clauses stay with the post-#206 benchmark).
+ * Option 1B (decision-free baseline): full-discovery cost of MCP tools/list
+ * under every permitsTool scope state, token estimates under a stated counting
+ * method, tools/list and describeCapabilities latency, the #203 inventory size,
+ * and simulated flat-list paging over the advertised order.
+ *
+ * Option 1A (AC-12, on #206's real contract): the same task fixtures paged
+ * through the server's own scope-bound cursors (MCP_TOOLS_PAGE_SIZE), with
+ * calls, bytes and per-page latency measured over the wire, plus the safety
+ * clauses of the no-regression enablement bar (#207 pick 4A) checked against
+ * the live server. Live-model task success and provider-reported token usage
+ * (picks 2A and 3A) need real provider calls, which this harness never makes,
+ * so the verdict reports them as not measured and enablement stays off.
  */
 
 const repositoryRoot = new URL('../', import.meta.url);
@@ -168,6 +173,153 @@ async function listTools(deps: WhatsAppMcpServerDeps): Promise<ListedTool[]> {
   return withClient(deps, async (client) => (await client.listTools()).tools);
 }
 
+export interface PageRecord {
+  names: string[];
+  bytes: number;
+  hasNextCursor: boolean;
+}
+
+/** Walks every page the server hands out, starting without a cursor, exactly as an MCP host would. */
+async function walkPages(client: Client, pageSize: number, maxPages = 1000): Promise<PageRecord[]> {
+  const pages: PageRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const result = await client.listTools(cursor === undefined ? undefined : { cursor });
+    pages.push({
+      names: result.tools.map((tool) => tool.name),
+      bytes: Buffer.byteLength(JSON.stringify(result)),
+      hasNextCursor: typeof result.nextCursor === 'string',
+    });
+    cursor = result.nextCursor;
+    if (pages.length > maxPages) throw new Error('pager did not terminate at page size ' + pageSize);
+  } while (cursor !== undefined);
+  return pages;
+}
+
+export interface MeasuredTaskPaging {
+  calls: number;
+  bytesTransferred: number;
+  reachable: boolean;
+}
+
+/** Calls and bytes a client spends paging until it has seen every tool a task needs. */
+export function measureTaskOnPages(pages: readonly PageRecord[], needed: readonly string[]): MeasuredTaskPaging {
+  const remaining = new Set(needed);
+  if (remaining.size === 0) return { calls: 0, bytesTransferred: 0, reachable: true };
+  let bytesTransferred = 0;
+  for (const [index, page] of pages.entries()) {
+    bytesTransferred += page.bytes;
+    for (const name of page.names) remaining.delete(name);
+    if (remaining.size === 0) return { calls: index + 1, bytesTransferred, reachable: true };
+  }
+  return { calls: pages.length, bytesTransferred, reachable: false };
+}
+
+const INVALID_PARAMS_CODE: number = ErrorCode.InvalidParams;
+
+async function rejectsAsInvalidCursor(run: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await run();
+    return false;
+  } catch (error) {
+    return error instanceof McpError && error.code === INVALID_PARAMS_CODE && /Invalid cursor/.test(error.message);
+  }
+}
+
+function tamper(cursor: string): string {
+  const last = cursor.at(-1) === 'A' ? 'B' : 'A';
+  return cursor.slice(0, -1) + last;
+}
+
+function callText(result: Awaited<ReturnType<Client['callTool']>>): string {
+  const content: unknown = result.content;
+  if (!Array.isArray(content)) return '';
+  const first: unknown = content[0];
+  const text: unknown = first && typeof first === 'object' ? Reflect.get(first, 'text') : undefined;
+  return typeof text === 'string' ? text : '';
+}
+
+interface CursorArmSpec {
+  id: string;
+  readOnly?: boolean;
+  allowedTools?: ReadonlySet<string>;
+}
+
+interface CursorSafety {
+  pagesCoverVisibleSetInOrder: boolean;
+  noDuplicateAcrossPages: boolean;
+  neverWidensScope: boolean;
+  worstCaseCallsBounded: boolean;
+  forgedCursorRejected: boolean;
+  foreignServerCursorRejected: boolean;
+  hiddenCallDeniedLikeUnknown: boolean;
+}
+
+/** One paged arm on #206's real contract: walk, check the safety clauses, time the pages. */
+async function measureCursorArm(
+  base: WhatsAppMcpServerDeps,
+  arm: CursorArmSpec,
+  pageSize: number,
+  fullOrder: readonly string[],
+  latencyWalks: number,
+) {
+  const deps: WhatsAppMcpServerDeps = { ...base, readOnly: arm.readOnly, allowedTools: arm.allowedTools, toolsPageSize: pageSize };
+  const unpagedNames = (await listTools({ ...base, readOnly: arm.readOnly, allowedTools: arm.allowedTools })).map((tool) => tool.name);
+  return withClient(deps, async (client) => {
+    const pages = await walkPages(client, pageSize);
+    const seen = pages.flatMap((page) => page.names);
+    const fullSet = new Set(fullOrder);
+    const hidden = fullOrder.find((name) => !unpagedNames.includes(name));
+    let hiddenCallDeniedLikeUnknown = true;
+    if (hidden) {
+      const hiddenText = callText(await client.callTool({ name: hidden, arguments: {} }));
+      const unknownText = callText(await client.callTool({ name: 'whatsapp_no_such_tool_207', arguments: {} }));
+      hiddenCallDeniedLikeUnknown = hiddenText === 'Unknown tool: ' + hidden && unknownText === 'Unknown tool: whatsapp_no_such_tool_207';
+    }
+    const first = await client.listTools();
+    const firstCursor = first.nextCursor;
+    const forgedCursorRejected = firstCursor === undefined
+      ? true
+      : await rejectsAsInvalidCursor(() => client.listTools({ cursor: tamper(firstCursor) }));
+    const foreignServerCursorRejected = firstCursor === undefined
+      ? true
+      : await withClient(deps, async (other) => rejectsAsInvalidCursor(() => other.listTools({ cursor: firstCursor })));
+    const safety: CursorSafety = {
+      pagesCoverVisibleSetInOrder: JSON.stringify(seen) === JSON.stringify(unpagedNames),
+      noDuplicateAcrossPages: new Set(seen).size === seen.length,
+      neverWidensScope: seen.every((name) => unpagedNames.includes(name) && fullSet.has(name)),
+      worstCaseCallsBounded: pages.length === Math.max(1, Math.ceil(unpagedNames.length / pageSize)),
+      forgedCursorRejected,
+      foreignServerCursorRejected,
+      hiddenCallDeniedLikeUnknown,
+    };
+    const pageSamples: number[] = [];
+    const walkSamples: number[] = [];
+    for (let walk = 0; walk < latencyWalks; walk++) {
+      const walkStart = performance.now();
+      let cursor: string | undefined;
+      do {
+        const start = performance.now();
+        const result = await client.listTools(cursor === undefined ? undefined : { cursor });
+        pageSamples.push(performance.now() - start);
+        cursor = result.nextCursor;
+      } while (cursor !== undefined);
+      walkSamples.push(performance.now() - walkStart);
+    }
+    return {
+      arm: arm.id,
+      pageSize,
+      visibleTools: unpagedNames.length,
+      pages: pages.length,
+      fullWalkBytes: pages.reduce((sum, page) => sum + page.bytes, 0),
+      firstPageBytes: pages[0]?.bytes ?? 0,
+      pageRecords: pages,
+      safety,
+      latency: { perPage: summarize(pageSamples), fullWalk: summarize(walkSamples) },
+    };
+  });
+}
+
 interface LatencySeries {
   samples: number;
   minMs: number;
@@ -246,8 +398,9 @@ function parseInventory(text: string): InventoryShape {
   return { modes, contracts };
 }
 
-export async function captureDiscoveryBaseline(options: { latencyIterations?: number } = {}) {
+export async function captureDiscoveryBaseline(options: { latencyIterations?: number; cursorLatencyWalks?: number } = {}) {
   const latencyIterations = options.latencyIterations ?? 100;
+  const cursorLatencyWalks = options.cursorLatencyWalks ?? 20;
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   const moderatorAgent = new ModeratorAgent(new GeminiProvider({ generateContent: failOnInvocation, setUnifiedModel: () => {}, isConfigured: () => true }), memoryStore);
   try {
@@ -287,6 +440,58 @@ export async function captureDiscoveryBaseline(options: { latencyIterations?: nu
         paging,
       };
     });
+    const fullOrder = full.names;
+    const readerSets = readerAllowlists();
+    const cursorArms: CursorArmSpec[] = [
+      { id: 'full' },
+      { id: 'read-only', readOnly: true },
+      { id: 'allowlist-reader', allowedTools: readerSets.read },
+    ];
+    const cursorRuns = [];
+    for (const arm of cursorArms) {
+      for (const pageSize of PAGE_SIZES) cursorRuns.push(await measureCursorArm(base, arm, pageSize, fullOrder, cursorLatencyWalks));
+    }
+    const fullRuns = cursorRuns.filter((run) => run.arm === 'full');
+    const unpagedFullBytes = Buffer.byteLength(JSON.stringify({ tools: await listTools(base) }));
+    const measuredTasks = TASK_FIXTURES.map((fixture) => {
+      const paged: Record<string, MeasuredTaskPaging> = {};
+      for (const run of fullRuns) paged[String(run.pageSize)] = measureTaskOnPages(run.pageRecords, fixture.tools);
+      return {
+        id: fixture.id,
+        tools: [...fixture.tools],
+        fullMode: { calls: 1, bytesTransferred: full.toolListJsonBytes, reachable: fixture.tools.every((name) => fullOrder.includes(name)) },
+        paged,
+      };
+    });
+    const cursorBenchmark = {
+      contract: '#206 decision 4A: opaque HMAC cursors bound to the session scope, MCP_TOOLS_PAGE_SIZE, off by default',
+      fullModeParity: { unpagedBytes: unpagedFullBytes, recordedBaselineBytes: full.toolListJsonBytes, identical: unpagedFullBytes === full.toolListJsonBytes },
+      arms: cursorRuns.map((run) => ({
+        arm: run.arm,
+        pageSize: run.pageSize,
+        visibleTools: run.visibleTools,
+        pages: run.pages,
+        firstPageBytes: run.firstPageBytes,
+        fullWalkBytes: run.fullWalkBytes,
+        safety: run.safety,
+        latency: run.latency,
+      })),
+      tasks: measuredTasks,
+    };
+    const safetyClauses = cursorRuns.every((run) => Object.values(run.safety).every(Boolean));
+    const reachability = measuredTasks.every((task) => Object.values(task.paged).every((paged) => paged.reachable));
+    const verdict = {
+      bar: '#207 pick 4A no-regression: task success >= full mode, worst-case calls bounded, hidden-name denial identical under paging, every needed tool reachable, full-mode bytes unchanged',
+      clauses: {
+        fullModeBytesUnchanged: cursorBenchmark.fullModeParity.identical,
+        pagingSafetyClausesHold: safetyClauses,
+        everyNeededToolReachable: reachability,
+        liveModelTaskSuccess: 'not measured: picks 2A/3A need real provider calls, which this harness never makes',
+        providerReportedTokens: 'not measured: same reason; bytes are exact and tokens are chars/4 estimates',
+      },
+      enable: false,
+      decision: 'Keep MCP_TOOLS_PAGE_SIZE unset by default. The protocol-side clauses pass, but the bar requires live-model task success at least equal to full mode, and that is unproven, so the bar is not met.',
+    };
     const inventoryText = readFileSync(inventoryArtifact, 'utf8');
     const inventory = parseInventory(inventoryText);
     const capabilitiesPayload = JSON.stringify({
@@ -298,20 +503,23 @@ export async function captureDiscoveryBaseline(options: { latencyIterations?: nu
       capabilities: describeCapabilities(() => false),
     });
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       issue: 207,
-      study: 'option-1B decision-free baseline (feeds #206 decision 4)',
+      study: 'option-1B baseline plus option-1A benchmark on #206\'s real cursor contract',
       method: {
         bytes: 'Buffer.byteLength(JSON.stringify({ tools })) over the real SDK tools/list result via InMemoryTransport, same construction as scripts/mcp-contract-inventory.ts (#203)',
         tokenCounting: 'estimated tokens = ceil(code points / 4) (chars/4 heuristic) over the exact payload text; bytes are exact, tokens are an estimate, no provider usage measured',
         latency: 'tools/list: warmup 5, then sequential client.listTools() samples over InMemoryTransport (no network); describeCapabilities: batches of 1000 in-process calls, reported per call',
         paging: 'simulated over today\'s flat advertised order, sequential page fetches until every needed tool is seen; per-tool JSON bytes summed, wrapper excluded',
+        cursorPaging: 'measured: a real server with toolsPageSize per page size, walked over InMemoryTransport with the cursors it returns; page bytes are Buffer.byteLength(JSON.stringify(result)) including nextCursor; safety clauses checked against the live server per arm',
         scopeStates: 'permitsTool quadrants: readOnly on/off x allowedTools unset/reader/reader+write/empty, allowlists read from runtimeAttachAllowedTools',
       },
       scopeStates,
       pageSizes: [...PAGE_SIZES],
       topToolsBySchemaBytes: topTools,
       tasks,
+      cursorBenchmark,
+      verdict,
       inventory: {
         fileBytes: Buffer.byteLength(inventoryText),
         contractCount: inventory.contracts.length,
@@ -341,11 +549,19 @@ type Baseline = Awaited<ReturnType<typeof captureDiscoveryBaseline>>;
 
 function renderReport(baseline: Baseline, headSha: string): string {
   const lines: string[] = [];
-  lines.push('# #207 discovery baseline (option 1B)');
+  lines.push('# #207 discovery benchmark');
   lines.push('');
-  lines.push('Decision-free sizing study for #206 decision 4, measured at `' + headSha + '`.');
-  lines.push('It implements no progressive discovery and makes no enablement claim;');
-  lines.push('AC-12 task-success and safety verdicts belong to the post-#206 benchmark.');
+  lines.push('Measured at `' + headSha + '`: the option 1B baseline, and the option 1A benchmark on #206\'s real');
+  lines.push('scope-bound cursor contract with the AC-12 verdict against the no-regression bar (pick 4A).');
+  lines.push('');
+  lines.push('## Verdict');
+  lines.push('');
+  lines.push('**Enable progressive discovery: ' + (baseline.verdict.enable ? 'yes' : 'no') + '.** ' + baseline.verdict.decision);
+  lines.push('');
+  lines.push('- Bar: ' + baseline.verdict.bar);
+  for (const [clause, value] of Object.entries(baseline.verdict.clauses)) {
+    lines.push('- ' + clause + ': ' + (typeof value === 'boolean' ? (value ? 'pass' : 'FAIL') : value));
+  }
   lines.push('');
   lines.push('## Method');
   lines.push('');
@@ -393,7 +609,7 @@ function renderReport(baseline: Baseline, headSha: string): string {
     lines.push('| ' + label + ' | ' + series.samples + ' | ' + series.p50Ms + ' | ' + series.p95Ms + ' | ' + series.maxMs + ' | ' + series.meanMs + ' |');
   }
   lines.push('');
-  lines.push('## Representative tasks: full mode vs simulated flat paging');
+  lines.push('## Representative tasks: full mode vs simulated flat paging (baseline)');
   lines.push('');
   lines.push('Full mode is always 1 call carrying the whole payload. Paging cells are calls / bytes transferred until every needed tool has been seen.');
   lines.push('');
@@ -407,7 +623,43 @@ function renderReport(baseline: Baseline, headSha: string): string {
     lines.push('| ' + task.id + ' | ' + task.tools.join(', ') + ' | ' + task.fullMode.bytesTransferred + ' | ' + cells.join(' | ') + ' |');
   }
   lines.push('');
-  lines.push('## Reading for #206 decision 4');
+  lines.push('## Measured paging on #206\'s cursor contract');
+  lines.push('');
+  const parity = baseline.cursorBenchmark.fullModeParity;
+  lines.push('Contract: ' + baseline.cursorBenchmark.contract + '. Full mode with paging off: ' + parity.unpagedBytes + ' bytes, recorded baseline ' + parity.recordedBaselineBytes + ' bytes (' + (parity.identical ? 'identical' : 'DIFFERENT') + ').');
+  lines.push('');
+  lines.push('| Arm | Page size | Visible tools | Pages | First page bytes | Full walk bytes | Safety clauses | Page p50 ms | Walk p50 ms |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |');
+  for (const arm of baseline.cursorBenchmark.arms) {
+    const failing = Object.entries(arm.safety).filter(([, value]) => !value).map(([key]) => key);
+    lines.push('| ' + arm.arm + ' | ' + arm.pageSize + ' | ' + arm.visibleTools + ' | ' + arm.pages + ' | ' + arm.firstPageBytes + ' | ' + arm.fullWalkBytes + ' | ' + (failing.length === 0 ? 'all pass' : 'FAIL: ' + failing.join(', ')) + ' | ' + arm.latency.perPage.p50Ms + ' | ' + arm.latency.fullWalk.p50Ms + ' |');
+  }
+  lines.push('');
+  lines.push('Safety clauses per arm: pages cover the unpaged visible set in the same order, no tool repeats across pages, no page shows a tool outside the session scope, page count equals ceil(visible / page size), a tampered cursor and a cursor from another server instance are both refused with one `Invalid cursor` answer, and a hidden tool is denied with the same text as a name that does not exist.');
+  lines.push('');
+  lines.push('### Tasks over real cursors (full arm)');
+  lines.push('');
+  lines.push('Cells are calls / bytes until every needed tool has been seen, measured over the wire.');
+  lines.push('');
+  lines.push('| Task | Full bytes | ' + baseline.pageSizes.map((size) => 'Page ' + size).join(' | ') + ' |');
+  lines.push('| --- | ---: | ' + baseline.pageSizes.map(() => '---:').join(' | ') + ' |');
+  for (const task of baseline.cursorBenchmark.tasks) {
+    const cells = baseline.pageSizes.map((size) => {
+      const paged = task.paged[String(size)];
+      return paged ? paged.calls + ' / ' + paged.bytesTransferred + (paged.reachable ? '' : ' (unreachable)') : '-';
+    });
+    lines.push('| ' + task.id + ' | ' + task.fullMode.bytesTransferred + ' | ' + cells.join(' | ') + ' |');
+  }
+  lines.push('');
+  lines.push('### Reading');
+  lines.push('');
+  const fullArms = baseline.cursorBenchmark.arms.filter((arm) => arm.arm === 'full');
+  const minWalk = Math.min(...fullArms.map((arm) => arm.fullWalkBytes));
+  lines.push('- A client that must see every tool to choose (a model picking a tool) walks all pages, and that costs at least ' + minWalk + ' bytes against ' + parity.unpagedBytes + ' unpaged: flat paging alone saves nothing for that client and adds round trips.');
+  lines.push('- Paging only saves bytes when the client already knows which names it wants and they sit early in the advertised order. The scope filter stays the cheapest lever: read-only and the reader allowlist shrink every page with no protocol change.');
+  lines.push('- The protocol side of the bar holds on every arm and page size. What blocks enablement is the task-success clause: it needs a live model choosing tools from paged listings, and this benchmark makes no provider calls.');
+  lines.push('');
+  lines.push('## Reading for #206 decision 4 (simulated baseline)');
   lines.push('');
   const fullState = baseline.scopeStates.find((state) => state.id === 'full');
   const readState = baseline.scopeStates.find((state) => state.id === 'read-only');

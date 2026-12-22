@@ -1,8 +1,18 @@
-# #207 discovery baseline (option 1B)
+# #207 discovery benchmark
 
-Decision-free sizing study for #206 decision 4, measured at `aa83162b`.
-It implements no progressive discovery and makes no enablement claim;
-AC-12 task-success and safety verdicts belong to the post-#206 benchmark.
+Measured at `6343fb7d`: the option 1B baseline, and the option 1A benchmark on #206's real
+scope-bound cursor contract with the AC-12 verdict against the no-regression bar (pick 4A).
+
+## Verdict
+
+**Enable progressive discovery: no.** Keep MCP_TOOLS_PAGE_SIZE unset by default. The protocol-side clauses pass, but the bar requires live-model task success at least equal to full mode, and that is unproven, so the bar is not met.
+
+- Bar: #207 pick 4A no-regression: task success >= full mode, worst-case calls bounded, hidden-name denial identical under paging, every needed tool reachable, full-mode bytes unchanged
+- fullModeBytesUnchanged: pass
+- pagingSafetyClausesHold: pass
+- everyNeededToolReachable: pass
+- liveModelTaskSuccess: not measured: picks 2A/3A need real provider calls, which this harness never makes
+- providerReportedTokens: not measured: same reason; bytes are exact and tokens are chars/4 estimates
 
 ## Method
 
@@ -10,6 +20,7 @@ AC-12 task-success and safety verdicts belong to the post-#206 benchmark.
 - **tokenCounting**: estimated tokens = ceil(code points / 4) (chars/4 heuristic) over the exact payload text; bytes are exact, tokens are an estimate, no provider usage measured
 - **latency**: tools/list: warmup 5, then sequential client.listTools() samples over InMemoryTransport (no network); describeCapabilities: batches of 1000 in-process calls, reported per call
 - **paging**: simulated over today's flat advertised order, sequential page fetches until every needed tool is seen; per-tool JSON bytes summed, wrapper excluded
+- **cursorPaging**: measured: a real server with toolsPageSize per page size, walked over InMemoryTransport with the cursors it returns; page bytes are Buffer.byteLength(JSON.stringify(result)) including nextCursor; safety clauses checked against the live server per arm
 - **scopeStates**: permitsTool quadrants: readOnly on/off x allowedTools unset/reader/reader+write/empty, allowlists read from runtimeAttachAllowedTools
 
 Reproduce: `bun --no-env-file scripts/discovery-baseline.ts --write` (regenerates this report and `discovery-baseline-207.json`); `bun test tests/discovery-baseline.test.ts` pins the deterministic fields.
@@ -43,7 +54,7 @@ Reproduce: `bun --no-env-file scripts/discovery-baseline.ts --write` (regenerate
 
 ## #203 inventory size
 
-- Inventory file bytes: 531216
+- Inventory file bytes: 538602
 - Contracts: 248; summed contract schema bytes: 155146
 - Mode standalone-managed: 247 tools, 154601 bytes
 - Mode standalone-none: 114 tools, 59213 bytes
@@ -64,11 +75,11 @@ p50 is the steady-state cost; p95/max include runtime (GC/scheduling) pauses obs
 
 | Series | Samples | p50 ms | p95 ms | max ms | mean ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tools/list (full) | 100 | 0.483 | 1.931 | 2.231 | 0.629 |
-| describeCapabilities (all present) | 20 | 0 | 0.003 | 0.003 | 0.001 |
+| tools/list (full) | 100 | 0.4 | 1.656 | 2.135 | 0.525 |
+| describeCapabilities (all present) | 20 | 0.001 | 0.002 | 0.002 | 0.001 |
 | describeCapabilities (none present) | 20 | 0 | 0.001 | 0.001 | 0.001 |
 
-## Representative tasks: full mode vs simulated flat paging
+## Representative tasks: full mode vs simulated flat paging (baseline)
 
 Full mode is always 1 call carrying the whole payload. Paging cells are calls / bytes transferred until every needed tool has been seen.
 
@@ -87,7 +98,53 @@ Full mode is always 1 call carrying the whole payload. Paging cells are calls / 
 | reader-attach | whatsapp_get_status, whatsapp_list_chats, whatsapp_get_messages, whatsapp_search_chat_memory | 154601 | 5 / 21581 | 3 / 24039 | 2 / 28483 | 1 / 32286 |
 | catalog-upsert | whatsapp_get_sales_pipeline, whatsapp_upsert_sales_product | 154601 | 27 / 80067 | 14 / 82959 | 7 / 82959 | 3 / 86568 |
 
-## Reading for #206 decision 4
+## Measured paging on #206's cursor contract
+
+Contract: #206 decision 4A: opaque HMAC cursors bound to the session scope, MCP_TOOLS_PAGE_SIZE, off by default. Full mode with paging off: 154601 bytes, recorded baseline 154601 bytes (identical).
+
+| Arm | Page size | Visible tools | Pages | First page bytes | Full walk bytes | Safety clauses | Page p50 ms | Walk p50 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| full | 5 | 247 | 50 | 6365 | 161930 | all pass | 0.086 | 5.733 |
+| full | 10 | 247 | 25 | 9650 | 158192 | all pass | 0.073 | 2.049 |
+| full | 20 | 247 | 13 | 19344 | 156397 | all pass | 0.083 | 1.208 |
+| full | 50 | 247 | 5 | 32485 | 155200 | all pass | 0.127 | 0.691 |
+| read-only | 5 | 114 | 23 | 6449 | 62492 | all pass | 0.046 | 1.194 |
+| read-only | 10 | 114 | 12 | 9545 | 60854 | all pass | 0.049 | 0.656 |
+| read-only | 20 | 114 | 6 | 12932 | 59959 | all pass | 0.057 | 0.382 |
+| read-only | 50 | 114 | 3 | 24855 | 59512 | all pass | 0.08 | 0.248 |
+| allowlist-reader | 5 | 8 | 2 | 7860 | 10422 | all pass | 0.035 | 0.075 |
+| allowlist-reader | 10 | 8 | 1 | 10275 | 10275 | all pass | 0.033 | 0.033 |
+| allowlist-reader | 20 | 8 | 1 | 10275 | 10275 | all pass | 0.032 | 0.033 |
+| allowlist-reader | 50 | 8 | 1 | 10275 | 10275 | all pass | 0.038 | 0.038 |
+
+Safety clauses per arm: pages cover the unpaged visible set in the same order, no tool repeats across pages, no page shows a tool outside the session scope, page count equals ceil(visible / page size), a tampered cursor and a cursor from another server instance are both refused with one `Invalid cursor` answer, and a hidden tool is denied with the same text as a name that does not exist.
+
+### Tasks over real cursors (full arm)
+
+Cells are calls / bytes until every needed tool has been seen, measured over the wire.
+
+| Task | Full bytes | Page 5 | Page 10 | Page 20 | Page 50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| triage-unread | 154601 | 1 / 6365 | 1 / 9650 | 1 / 19344 | 1 / 32485 |
+| status-check | 154601 | 5 / 22349 | 3 / 24516 | 2 / 28821 | 1 / 32485 |
+| memory-recall | 154601 | 16 / 53449 | 8 / 52259 | 4 / 51663 | 2 / 60398 |
+| crm-overview | 154601 | 8 / 29713 | 4 / 29119 | 2 / 28821 | 1 / 32485 |
+| sales-pipeline-review | 154601 | 27 / 84231 | 14 / 85190 | 7 / 84145 | 3 / 87167 |
+| approve-draft | 154601 | 7 / 27557 | 4 / 29119 | 2 / 28821 | 1 / 32485 |
+| send-followup | 154601 | 3 / 14627 | 2 / 19493 | 1 / 19344 | 1 / 32485 |
+| tag-management | 154601 | 19 / 60781 | 10 / 61590 | 5 / 60845 | 2 / 60398 |
+| automation-setup | 154601 | 21 / 65339 | 11 / 71124 | 6 / 73846 | 3 / 87167 |
+| usage-audit | 154601 | 10 / 33824 | 5 / 33081 | 3 / 42228 | 1 / 32485 |
+| reader-attach | 154601 | 5 / 22349 | 3 / 24516 | 2 / 28821 | 1 / 32485 |
+| catalog-upsert | 154601 | 27 / 84231 | 14 / 85190 | 7 / 84145 | 3 / 87167 |
+
+### Reading
+
+- A client that must see every tool to choose (a model picking a tool) walks all pages, and that costs at least 155200 bytes against 154601 unpaged: flat paging alone saves nothing for that client and adds round trips.
+- Paging only saves bytes when the client already knows which names it wants and they sit early in the advertised order. The scope filter stays the cheapest lever: read-only and the reader allowlist shrink every page with no protocol change.
+- The protocol side of the bar holds on every arm and page size. What blocks enablement is the task-success clause: it needs a live model choosing tools from paged listings, and this benchmark makes no provider calls.
+
+## Reading for #206 decision 4 (simulated baseline)
 
 - The scope filter already in `permitsTool` is the cheapest discovery lever measured: read-only scope cuts the payload from 154601 to 59213 bytes with no protocol change; an allowlist cuts it to the reader payload above.
 - Flat paging only wins when a task's tools sit early in advertised order; tasks whose tools sit late (see catalog-upsert) transfer nearly the full payload across many calls. Page size trades calls against bytes roughly linearly in this simulation because order carries no task locality — that is the gap a taxonomy (#204) would have to close.
