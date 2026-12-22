@@ -44,6 +44,7 @@ This document distinguishes implemented features, verified tests, and work still
 - [ ] Check HTTPS, token rotation, rate controls, audit logs and multi-user roles before exposing publicly
 - [ ] Run Arabic RTL, English LTR, keyboard accessibility, mobile viewport and slow-network checks
 - [ ] Write installation, troubleshooting and upgrade guides for early business pilots
+- [ ] Run `bun run cli pilot-check --out <folder> --signoff "<name>"` and keep the evidence bundle: it runs the drills, a migration rehearsal and the pairing-approval check, and records a sign-off only on all green (see docs/runbooks/account-migration-cutover.md)
 
 ## Platform boundaries
 

@@ -54,9 +54,13 @@ function snapshot(dir: string): string[] {
   return out;
 }
 
-/** The runtime-use lock and SQLite's shared-memory index are not data; a read refreshes the index. */
+/**
+ * The runtime-use lock and SQLite's side files are not data: a read refreshes the shared-memory
+ * index, and closing the last connection may remove an empty write-ahead log. The row content is
+ * checked separately through the fingerprint.
+ */
 function dataOnly(line: string): boolean {
-  return !line.includes('.wa-runtime-use.lock') && !line.includes('-shm:');
+  return !line.includes('.wa-runtime-use.lock') && !/-(?:shm|wal|journal):/.test(line);
 }
 
 function setup() {
@@ -132,6 +136,7 @@ describe('journaled account migration (#220 AC-25)', () => {
     expect(combinedDigest(dataDirDigest(account.dataDir))).toBe(outcome.journal.sourceFingerprint);
     expect(readFileSync(join(account.dataDir, 'session', 'creds.json'), 'utf8')).toContain('201000000002');
     expect(snapshot(source).filter(dataOnly)).toEqual(before);
+    expect(combinedDigest(dataDirDigest(source))).toBe(outcome.journal.sourceFingerprint);
     // Rerunning a finished migration does nothing.
     const again = runAccountMigration(base);
     expect(again.ok && again.ranPhases).toEqual([]);
