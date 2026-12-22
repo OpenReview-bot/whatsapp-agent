@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, CalendarDays, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
+import { BookOpen, Blocks, CalendarDays, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { AppShell } from './layout/AppShell';
 import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
@@ -43,6 +43,11 @@ const LazyStatusPage = lazy(() =>
 
 const LazyAgendaPage = lazy(() =>
   import('./AgendaPage').then(mod => ({ default: mod.AgendaPage })),
+);
+
+// #224: integration authoring loads only when the owner opens it.
+const LazyIntegrationsPage = lazy(() =>
+  import('./IntegrationsPage').then(mod => ({ default: mod.IntegrationsPage })),
 );
 
 // Settings load on navigation too; their styles stay global in app-styles.css.
@@ -200,11 +205,12 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm' | 'agenda'>(() =>
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm' | 'agenda' | 'integrations'>(() =>
     typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/crm' ? 'crm' :
     typeof window !== 'undefined' && window.location.pathname === '/agenda' ? 'agenda' :
+    typeof window !== 'undefined' && window.location.pathname === '/integrations' ? 'integrations' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
     typeof window !== 'undefined' && window.location.pathname === '/status' ? 'status' :
     typeof window !== 'undefined' && (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats'
@@ -224,6 +230,7 @@ export function DashboardCockpit() {
       (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
       window.location.pathname === '/crm' ? 'crm' :
       window.location.pathname === '/agenda' ? 'agenda' :
+      window.location.pathname === '/integrations' ? 'integrations' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
       window.location.pathname === '/status' ? 'status' :
       (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats';
@@ -971,6 +978,16 @@ export function DashboardCockpit() {
     if (window.history.state?.waAgenda) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
+  const openIntegrations = () => {
+    if (page === 'integrations') return;
+    window.history.pushState({ waIntegrations: true }, '', '/integrations');
+    setPage('integrations');
+    setInspectorOpen(false);
+  };
+  const closeIntegrations = () => {
+    if (window.history.state?.waIntegrations) window.history.back();
+    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
+  };
   const closeSettings = () => {
     window.history.replaceState(null, '', '/');
     setPage('chats');
@@ -1001,6 +1018,7 @@ export function DashboardCockpit() {
     team: tr('الفريق', 'Team'),
     crm: tr('CRM', 'CRM'),
     agenda: tr('الأجندة', 'Agenda'),
+    integrations: tr('الـ Integrations', 'Integrations'),
   };
 
   const sidebarGroups: SidebarGroup[] = [
@@ -1064,6 +1082,14 @@ export function DashboardCockpit() {
           icon: <CalendarDays size={17} />,
           active: page === 'agenda',
           onClick: () => guardNavigation(openAgenda),
+        },
+        {
+          id: 'integrations',
+          label: tr('الـ Integrations', 'Integrations'),
+          ariaLabel: tr('الـ Integrations', 'Integrations'),
+          icon: <Blocks size={17} />,
+          active: page === 'integrations',
+          onClick: () => guardNavigation(openIntegrations),
         },
       ],
     },
@@ -1243,6 +1269,8 @@ export function DashboardCockpit() {
         <Suspense fallback={null}><LazyCrmHubPage onClose={closeCrm} /></Suspense>
       ) : page === 'agenda' ? (
         <Suspense fallback={null}><LazyAgendaPage onClose={closeAgenda} initialContactId={agendaContactId} /></Suspense>
+      ) : page === 'integrations' ? (
+        <Suspense fallback={null}><LazyIntegrationsPage onClose={closeIntegrations} /></Suspense>
       ) : (
       <>
         {securityAlert && (
