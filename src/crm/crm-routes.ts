@@ -2,7 +2,7 @@ import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-b
 import type { Context, Hono } from 'hono';
 import { normalizeIdempotencyKey, type IdempotencyReceiptStore } from '../domain/idempotency-receipts';
 import type { MemoryStore } from '../domain/memory-store';
-import { respondIdempotent, runIdempotent } from '../server/idempotency';
+import { respondIdempotent, runIdempotent, type IdempotentOutcome } from '../server/idempotency';
 import type { ContactDossier, ContactStage } from '../domain/types';
 import type { SendIntentService } from '../domain/send-intent-service';
 import type { SSEBroadcaster } from '../server/sse';
@@ -150,6 +150,27 @@ function v1ContactView(key: ScopedApiKeyRecord, dossier: ContactDossier, tags: s
     ...(dossier.stage ? { stage: dossier.stage } : {}),
     updatedAt: dossier.updatedAt, tags,
   };
+}
+
+const V1_CONTACT_IDENTITY_FIELDS = ['chatId', 'name', 'phone', 'stage', 'updatedAt', 'tags'] as const;
+
+/**
+ * #448 L2: a replayed write returns the body stored when it first ran, which
+ * may predate the dossier scope split. Narrow its `data` to the identity view
+ * when the replaying key lacks `contacts:read:dossier`.
+ */
+export function scopeReplayedContactOutcome(key: ScopedApiKeyRecord, outcome: IdempotentOutcome): IdempotentOutcome {
+  if (outcome.kind !== 'replayed' || hasApiScope(key.scopes, 'contacts:read:dossier')) return outcome;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(outcome.bodyText);
+  } catch {
+    return outcome;
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.data)) return outcome;
+  const data = parsed.data;
+  const narrowed = Object.fromEntries(V1_CONTACT_IDENTITY_FIELDS.filter((field) => field in data).map((field) => [field, data[field]]));
+  return { ...outcome, bodyText: JSON.stringify({ ...parsed, data: narrowed }) };
 }
 
 export interface CrmRoutesDeps {
@@ -1200,7 +1221,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         },
       };
     });
-    return respondIdempotent(c, outcome, 'v1');
+    return respondIdempotent(c, scopeReplayedContactOutcome(auth.key, outcome), 'v1');
   });
 
   app.get('/api/v1/conversations', (c) => {
