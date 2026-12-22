@@ -13,12 +13,13 @@ import type {CeoCommandHandler} from './team-coordinator/executive/ceo-command-h
 import {ConversationQueueError, ExecutionQueue} from './execution-queue';
 import {hashChatId, logEvent} from '../observability/safe-log';
 import {isBookingSelectionId} from '../domain/booking-lane';
+import {buildTurnEnvelope, type TurnLane} from '../ai/decision-envelope';
 
 export type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
   /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
-  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'|'getMessage'|'saveClaimGateTrace'>>
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'|'getMessage'|'saveClaimGateTrace'|'getDecisionEnvelopeStore'>>
   /** #416: only the per-chat ledger read the cap needs, so a stub is enough in tests. */
   &Partial<{getSendLedger:()=>{countAutopilotReplyTurns:(chatId:string,messageId:string,cap:number)=>number}}>;
   /** #416: owner setting, 0 or absent turns the cap off, which is the default. */
@@ -36,6 +37,22 @@ type CoordinatorDependencies={
 export class AgentTurnCoordinator {
   private readonly queue: ExecutionQueue;
   private readonly turnTimeoutMs: number;
+  /** #214 slice 3: which lane produced each result, read once when the turn's envelope is written. */
+  private readonly lanes = new WeakMap<DecisionResult, TurnLane>();
+  private tag(result: DecisionResult, lane: TurnLane): DecisionResult {
+    this.lanes.set(result, lane);
+    return result;
+  }
+  /** Insert-only turn envelope; a failed write never changes the turn. */
+  private recordTurnEnvelope(message: ChatMessage, result: DecisionResult, lane: TurnLane): void {
+    const store = this.deps.memory.getDecisionEnvelopeStore;
+    if (typeof store !== 'function') return;
+    try {
+      store.call(this.deps.memory).append(buildTurnEnvelope(message, result.decision, lane, Date.now()));
+    } catch (err: unknown) {
+      logEvent('warn', 'turn_envelope_write_failed', { chat: hashChatId(message.chatId), error: describeError(err) });
+    }
+  }
   constructor(private readonly deps:CoordinatorDependencies, options: { turnTimeoutMs?: number; maxChats?: number } = {}){
     this.turnTimeoutMs = options.turnTimeoutMs ?? 45_000;
     this.queue = new ExecutionQueue({ timeoutMs: this.turnTimeoutMs, maxKeys: options.maxChats ?? 1000 });
@@ -192,6 +209,9 @@ export class AgentTurnCoordinator {
         }
       }
 
+      const lane = this.lanes.get(result) ?? (result === deletedResult ? 'answered_deleted'
+        : result.decision.intent === 'processing_timeout' ? 'timeout' : 'unknown');
+      this.recordTurnEnvelope(focal.deleted ? message : focal.message, result, lane);
       if (!deliver) return result;
       try {
         await deliver(result);
@@ -281,19 +301,21 @@ export class AgentTurnCoordinator {
     // so a stale slot tap re-offers instead of falling into free-text lanes.
     if (!message.isFromMe && (message.interactiveSelection?.status === 'matched' ||
         (message.interactiveSelection && isBookingSelectionId(message.interactiveSelection.selectedId)))) {
-      return this.deps.moderator.processInboundMessage(message, burstSize ? { burstSize } : undefined);
+      return this.tag(await this.deps.moderator.processInboundMessage(message, burstSize ? { burstSize } : undefined), 'moderator_selection');
     }
     if (this.deps.ceoCommand && !message.isFromMe) {
       try {
         const ceoDecision = await this.deps.ceoCommand.tryHandle(message);
-        if (ceoDecision) return ceoDecision;
+        if (ceoDecision) return this.tag(ceoDecision, 'ceo_command');
       } catch {
         // Non-executive or failed parse falls through to normal chat handling.
       }
     }
     const capHold = this.checkAutopilotReplyCap(message);
-    if (capHold) return capHold;
-    return this.standDownAfterAutomation(message, await this.processCustomerTurn(message, burstSize), automation);
+    if (capHold) return this.tag(capHold, 'reply_cap');
+    const customer = await this.processCustomerTurn(message, burstSize);
+    const final = this.standDownAfterAutomation(message, customer, automation);
+    return final === customer ? final : this.tag(final, 'automation_standdown');
   }
   /**
    * #415: deterministic automation output wins the turn. The moderator stands down only
@@ -381,10 +403,10 @@ export class AgentTurnCoordinator {
        !message.chatId.endsWith('@g.us')){
       try{
         const planned=await this.deps.planner.process(message);
-        if(planned)return planned;
+        if(planned)return this.tag(planned,'planner');
       }catch{
         // A failed durable replay guard may conceal a completed provider write.
-        return {decision:{action:'ignore',intent:'provider_unknown',reasoning:'Inbound planner failed closed',confidence:1,simulatedDelayMs:0},shouldSendImmediately:false};
+        return this.tag({decision:{action:'ignore',intent:'provider_unknown',reasoning:'Inbound planner failed closed',confidence:1,simulatedDelayMs:0},shouldSendImmediately:false},'planner_failed');
       }
     }
     const validBrand=!!this.deps.brandId && /^[A-Za-z0-9_-]{1,64}$/.test(this.deps.brandId);
@@ -401,12 +423,12 @@ export class AgentTurnCoordinator {
       } catch {
         // Fall back to standard moderator policy if sales turn fails.
       }
-      if (salesResult) return this.salesOutcome(message, salesResult.decision, salesResult.shouldSendImmediately);
+      if (salesResult) return this.tag(this.salesOutcome(message, salesResult.decision, salesResult.shouldSendImmediately), 'sales');
     }
     const readOnlyStock=/\bSKU[-_][A-Za-z0-9_-]{1,80}\b/i.test(message.text??'');
     const permitted=this.deps.enabled && validBrand && activeMode==='autopilot' &&
       !message.isFromMe && message.type==='text' && !message.chatId.endsWith('@g.us') && readOnlyStock;
-    if(!permitted || !this.deps.brandId)return this.deps.moderator.processInboundMessage(message, burstSize ? { burstSize } : undefined);
+    if(!permitted || !this.deps.brandId)return this.tag(await this.deps.moderator.processInboundMessage(message, burstSize ? { burstSize } : undefined),'moderator');
     try{
       const resolved=await this.deps.operator.resolve({
         brandId:this.deps.brandId,contactId:message.chatId,text:message.text,
@@ -417,18 +439,18 @@ export class AgentTurnCoordinator {
         // #320: an operator reply is checked against the values the operator itself used, so a price
         // it read from the provider sends and one it did not read waits for the owner.
         const claimGate=resolved.claims?commercialClaimGate(resolved.reply,resolved.claims):undefined;
-        if(claimGate && claimGate.unverified.length>0)return this.heldOperatorOutcome(message,resolved.reply,claimGate);
+        if(claimGate && claimGate.unverified.length>0)return this.tag(this.heldOperatorOutcome(message,resolved.reply,claimGate),'operator_held');
         this.persistClaimGate(message, claimGate);
-        return {
+        return this.tag({
           decision:{
             action:'reply',intent:'general_faq',replyText:resolved.reply,
             reasoning:'Verified read-only inventory connector',confidence:1,
             simulatedDelayMs:0,sendAsVoiceNote:false,
             ...(claimGate&&claimGate.claims.length>0?{claimGate}:{})
           },shouldSendImmediately:true
-        };
+        },'operator');
       }
     }catch{ /* provider/model failures retain the existing moderation path */ }
-    return this.deps.moderator.processInboundMessage(message);
+    return this.tag(await this.deps.moderator.processInboundMessage(message),'moderator');
   }
 }

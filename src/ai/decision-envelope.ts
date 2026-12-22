@@ -23,7 +23,17 @@ import type { AgentDecision, ChatMessage } from '../domain/types';
 
 export const DECISION_ENVELOPE_VERSION = 1;
 
-export type DecisionKind = 'moderator';
+export type DecisionKind = 'moderator' | 'turn';
+
+/**
+ * #214 slice 3: which lane of the turn coordinator produced the turn's final verdict. A moderator
+ * turn also writes its own `moderator` envelope; the `turn` envelope records what the turn finally
+ * did, including lanes that never reach the moderator and stand-downs that override it.
+ */
+export type TurnLane =
+  | 'moderator' | 'moderator_selection' | 'ceo_command' | 'reply_cap' | 'automation_standdown'
+  | 'planner' | 'planner_failed' | 'sales' | 'operator' | 'operator_held'
+  | 'answered_deleted' | 'timeout' | 'unknown';
 
 export interface EnvelopeEvidence {
   /** Reference to the stored inbound message; the text itself is not copied. */
@@ -35,6 +45,8 @@ export interface EnvelopeEvidence {
   rulesInjected: string[];
   tools: { name: string; risk: string; decision: string; ok: boolean | null }[];
   grounding: { mode: string; state: string; hits: number; truncated: boolean } | null;
+  /** Turn envelopes only: the coordinator lane that produced the verdict. */
+  lane?: TurnLane;
 }
 
 export interface EnvelopeVerdict {
@@ -71,6 +83,15 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 /** Build the envelope for one moderator turn. Pure: no I/O, no clock beyond `decidedAt`. */
 export function buildModeratorEnvelope(message: Pick<ChatMessage, 'id' | 'chatId' | 'text'>, decision: AgentDecision, decidedAt: number, id = `denv_${randomUUID()}`): DecisionEnvelope {
+  return buildEnvelope('moderator', message, decision, decidedAt, id);
+}
+
+/** #214 slice 3: the turn coordinator's final verdict and the lane that produced it. */
+export function buildTurnEnvelope(message: Pick<ChatMessage, 'id' | 'chatId' | 'text'>, decision: AgentDecision, lane: TurnLane, decidedAt: number, id = `denv_${randomUUID()}`): DecisionEnvelope {
+  return buildEnvelope('turn', message, decision, decidedAt, id, lane);
+}
+
+function buildEnvelope(kind: DecisionKind, message: Pick<ChatMessage, 'id' | 'chatId' | 'text'>, decision: AgentDecision, decidedAt: number, id: string, lane?: TurnLane): DecisionEnvelope {
   const text = typeof message.text === 'string' && message.text.length > 0 ? message.text : null;
   const routing = decision.modelRouting;
   const stamp = decision.promptStamp;
@@ -88,6 +109,7 @@ export function buildModeratorEnvelope(message: Pick<ChatMessage, 'id' | 'chatId
       name: call.namespacedName, risk: call.risk, decision: call.decision, ok: call.ok ?? null,
     })),
     grounding: decision.grounding ? { ...decision.grounding } : null,
+    ...(lane ? { lane } : {}),
   };
   const reply = decision.replyText ?? '';
   const verdict: EnvelopeVerdict = {
@@ -99,7 +121,7 @@ export function buildModeratorEnvelope(message: Pick<ChatMessage, 'id' | 'chatId
     interactive: decision.interactive !== undefined,
     booking: decision.booking?.kind ?? null,
   };
-  const body = { id, envelopeVersion: DECISION_ENVELOPE_VERSION, kind: 'moderator' as const, chatId: message.chatId, evidence, verdict, decidedAt };
+  const body = { id, envelopeVersion: DECISION_ENVELOPE_VERSION, kind, chatId: message.chatId, evidence, verdict, decidedAt };
   return { ...body, contentHash: sha256(canonicalJson(body)) };
 }
 
@@ -122,7 +144,7 @@ export function verifyEnvelope(envelope: DecisionEnvelope): boolean {
 function parseRow(value: unknown): DecisionEnvelope {
   if (!isRecord(value)) throw new TypeError('Invalid decision envelope row');
   const { id, envelope_version: version, kind, chat_id: chatId, evidence_json: evidenceJson, verdict_json: verdictJson, decided_at: decidedAt, content_hash: contentHash } = value;
-  if (typeof id !== 'string' || typeof version !== 'number' || kind !== 'moderator' || typeof chatId !== 'string' ||
+  if (typeof id !== 'string' || typeof version !== 'number' || (kind !== 'moderator' && kind !== 'turn') || typeof chatId !== 'string' ||
       typeof evidenceJson !== 'string' || typeof verdictJson !== 'string' || typeof decidedAt !== 'number' || typeof contentHash !== 'string') {
     throw new TypeError('Invalid decision envelope row');
   }
