@@ -35,7 +35,8 @@ import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactM
 import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
-import { pairRefusal, probeOwner } from './observability/owner-probe';
+import { localOwnerAddress, pairRefusal, probeOwner } from './observability/owner-probe';
+import { tailEvents } from './observability/event-tail';
 import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
 import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
@@ -450,6 +451,31 @@ async function simulate(rawArgs: string[]) {
     console.log(`Suggested Reaction: ${result.decision.suggestedReaction}`);
   }
   console.log(`\n(Execution time: ${elapsed}ms)`);
+}
+
+/** #201: tail the running agent's event stream; message text and pairing material never print. */
+async function eventsCommand(flags: string[]) {
+  const sinceIndex = flags.indexOf('--since');
+  const since = sinceIndex === -1 ? undefined : flags[sinceIndex + 1];
+  if (sinceIndex !== -1 && !since) {
+    console.error('Usage: bun run cli events [--since <id>] [--all]');
+    process.exitCode = 1;
+    return;
+  }
+  const controller = new AbortController();
+  process.once('SIGINT', () => controller.abort());
+  const error = await tailEvents({
+    address: localOwnerAddress(process.env),
+    token: process.env.AGENT_DASHBOARD_TOKEN?.trim() || undefined,
+    ...(since ? { since } : {}),
+    all: flags.includes('--all'),
+    write: (line) => console.log(`${new Date().toISOString()} ${line}`),
+    signal: controller.signal,
+  });
+  if (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
 }
 
 async function pair(phoneNumber?: string) {
@@ -908,7 +934,7 @@ async function drillsCommand(flags: string[]) {
   if (failed) process.exitCode = 1;
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'templates', 'simulate', 'pair', 'db']);
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -994,6 +1020,9 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
   case 'pair':
     await pair(args[0]);
     break;
+  case 'events':
+    await eventsCommand(args);
+    break;
   case 'db':
     if (args[0] === 'status') {
       // #248: read-only; prints each data file's schema versions for support.
@@ -1018,6 +1047,8 @@ Usage:
   bun run cli templates [list|sync]  Show or refresh synced Meta template approval statuses
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
+  bun run cli events [--since <id>] [--all]
+                                     Tail the running agent's messages, receipts and connection state
   bun run cli db status              Show the schema version of each data file
   bun run cli fast-decisions [list|replay]
                                      Jev fast-decision lifecycle cards; replay seeds concordance
