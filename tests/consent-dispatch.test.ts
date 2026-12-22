@@ -200,7 +200,13 @@ describe('#211 fair batch selection', () => {
     for (let index = 0; index < 30; index++) ledger.createIntent(input({ sourceId: `burst-${index}`, text: `part ${index}` }));
     ledger.createIntent(input({ chatId: OTHER, sourceId: 'other-1' }));
     const now = Date.now() + 1000;
+    // Only the picked intents load their full payload; deferred ones are read as ids and chats.
+    const realGetIntent = ledger.getIntent.bind(ledger);
+    let payloadLoads = 0;
+    ledger.getIntent = (id: string) => { payloadLoads += 1; return realGetIntent(id); };
     const fair = ledger.dueFair(now, 5);
+    ledger.getIntent = realGetIntent;
+    expect(payloadLoads).toBe(5);
     expect(fair.intents.map((intent) => intent.chatId)).toContain(OTHER);
     expect(fair.intents.length).toBe(5);
     expect(fair.deferred).toBe(26);

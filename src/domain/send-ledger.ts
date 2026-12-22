@@ -1577,9 +1577,20 @@ export class SendLedger {
    * What does not fit stays queued for the next sweep and is counted.
    */
   dueFair(now = Date.now(), limit = 20, window = 500): { intents: SendIntent[]; deferred: number; windowFull: boolean } {
-    const candidates = this.due(now, Math.max(limit, window));
-    const intents = fairSelect(candidates, limit);
-    return { intents, deferred: candidates.length - intents.length, windowFull: candidates.length >= Math.max(limit, window) };
+    // Select on ids and chats only; full payloads (which can carry media) load for the picked few.
+    const span = Math.max(limit, window);
+    const candidates = this.db.prepare(`
+      SELECT id, chat_id FROM send_intents WHERE state='queued' AND next_attempt_at <= ?
+      ORDER BY created_at ASC LIMIT ?
+    `).all(now, span).flatMap((row) => {
+      if (!isRecord(row) || typeof row.id !== 'string' || typeof row.chat_id !== 'string') return [];
+      return [{ id: row.id, chatId: row.chat_id }];
+    });
+    const intents = fairSelect(candidates, limit).flatMap((picked) => {
+      const intent = this.getIntent(picked.id);
+      return intent ? [intent] : [];
+    });
+    return { intents, deferred: candidates.length - intents.length, windowFull: candidates.length >= span };
   }
 
   due(now = Date.now(), limit = 20): SendIntent[] {
