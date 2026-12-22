@@ -368,8 +368,8 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   });
 
   // List available tools
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const all = {
+  // #206: one catalog for listing and for deciding what a call may name.
+  const buildAllTools = () => ({
       tools: [
         {
           name: 'whatsapp_list_chats',
@@ -1251,7 +1251,10 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           return entry;
         })
       ]
-    };
+    });
+  const knownToolNames = new Set(buildAllTools().tools.map((tool) => tool.name));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const all = buildAllTools();
     // #581: every advertised tool carries its trifecta tier as annotations so
     // MCP hosts can distinguish reads from exfiltration-capable calls.
     return {
@@ -1266,9 +1269,15 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   // Call tool handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    const toolAuthorization = authorizeTool(name);
-    if (!toolAuthorization.allowed) {
-      return { isError: true, content: [{ type: 'text', text: toolAuthorization.message }] };
+    // #206 (decision 5A): a tool outside this session's scope is denied exactly like a name that does
+    // not exist, so a probe learns nothing about what is hidden. The reason stays in the server log.
+    const toolAuthorization = knownToolNames.has(name) ? authorizeTool(name) : undefined;
+    if (!toolAuthorization?.allowed) {
+      logEvent('warn', 'mcp_tool_call_denied', {
+        tool: name.slice(0, 80), principal: principal.kind,
+        reason: toolAuthorization ? toolAuthorization.code : 'unknown_tool',
+      });
+      return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name.slice(0, 80)}` }] };
     }
     if (deps.allowedTools && (name === 'whatsapp_list_chats' || name === 'whatsapp_get_messages' || name === 'whatsapp_search_messages')) {
       const limit = args?.limit;
