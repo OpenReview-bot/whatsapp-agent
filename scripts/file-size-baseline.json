@@ -6,7 +6,7 @@
     "src/agent/group-admin-service.ts": 1293,
     "src/agent/proactive-intelligence-store.ts": 820,
     "src/agent/team-coordinator/executive/ceo-command-handler.ts": 898,
-    "src/agent/team-coordinator/executive/ceo-settings.ts": 2190,
+    "src/agent/team-coordinator/executive/ceo-settings.ts": 1826,
     "src/agent/team-coordinator/executive/followup-autopilot.ts": 748,
     "src/ai/moderator-agent.ts": 2272,
     "src/ai/temporal-guard.ts": 640,
