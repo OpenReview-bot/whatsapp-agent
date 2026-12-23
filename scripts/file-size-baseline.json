@@ -1,6 +1,6 @@
 {
   "files": {
-    "src/agenda/owner-agenda.ts": 2335,
+    "src/agenda/owner-agenda.ts": 1842,
     "src/agenda/public-booking.ts": 1059,
     "src/agent/broadcast-orchestrator.ts": 1036,
     "src/agent/group-admin-service.ts": 1293,
