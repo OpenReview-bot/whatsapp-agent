@@ -382,7 +382,10 @@ export function buildIssueReport(
   const latestVersion = npmData.latestVersion;
   const latestCommitSha = commits[0]?.sha ?? '';
   const updateKind = determineUpdateKind(localVersion, latestVersion, commits.length);
-  const isAhead = updateKind !== 'none';
+  // Only a newer npm release is something to act on: the pinned version can be upgraded to it.
+  // Commits on master after the pinned release are listed in the report but are not installable,
+  // and master almost always has some, so they never open an Action Required issue by themselves.
+  const isAhead = updateKind === 'major' || updateKind === 'minor' || updateKind === 'patch';
 
   const nowIso = new Date().toISOString();
   const state: WatchdogState = {
