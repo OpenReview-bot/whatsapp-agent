@@ -83,14 +83,14 @@ describe('structured runtime logging (#264)', () => {
     const text = JSON.stringify(config);
     expect(text).toContain('"files":["src/**/*.ts"],"rules":{"no-console":"error"}');
     // The only files allowed to write to the console are the logger itself and the CLIs.
-    const allowed = ['src/cli.ts', 'src/mcp/cli.ts', 'src/evaluation-lab/cli.ts', 'src/persistence/postgres/cli.ts', 'src/observability/safe-log.ts'];
+    const allowed = ['src/cli.ts', 'src/cli-contact-command.ts', 'src/cli-doctor-command.ts', 'src/cli-operations-command.ts', 'src/mcp/cli.ts', 'src/evaluation-lab/cli.ts', 'src/persistence/postgres/cli.ts', 'src/observability/safe-log.ts'];
     expect(text).toContain(`"files":${JSON.stringify(allowed)},"rules":{"no-console":"off"}`);
     expect(text.split('"no-console":"off"')).toHaveLength(2);
   });
 
   it('has no console call in runtime source outside the logger and the CLIs', () => {
     const root = join(import.meta.dir, '..');
-    const allowed = new Set(['src/cli.ts', 'src/mcp/cli.ts', 'src/evaluation-lab/cli.ts', 'src/persistence/postgres/cli.ts', 'src/observability/safe-log.ts']);
+    const allowed = new Set(['src/cli.ts', 'src/cli-contact-command.ts', 'src/cli-doctor-command.ts', 'src/cli-operations-command.ts', 'src/mcp/cli.ts', 'src/evaluation-lab/cli.ts', 'src/persistence/postgres/cli.ts', 'src/observability/safe-log.ts']);
     const offenders = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' })
       .filter((file) => file.endsWith('.ts'))
       .map((file) => `src/${file.split('\\').join('/')}`)

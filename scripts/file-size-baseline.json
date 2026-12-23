@@ -4,7 +4,6 @@
     "src/agent/group-admin-service.ts": 1293,
     "src/agent/team-coordinator/executive/ceo-settings.ts": 1826,
     "src/ai/moderator-agent.ts": 2272,
-    "src/cli.ts": 1123,
     "src/crm/crm-routes.ts": 1265,
     "src/crm/crm-store.ts": 1502,
     "src/domain/db.ts": 1600,

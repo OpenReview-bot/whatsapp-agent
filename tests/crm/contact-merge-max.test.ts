@@ -394,11 +394,36 @@ describe('contact dedupe CLI (#414 max)', () => {
     check.close();
   }, 60_000);
 
+  test('a repeat merge finishes an attribution carry the first run left behind', async () => {
+    const { dir, cli } = await cliHarness('contact-merge-cli-carry-retry');
+    const seed = new MemoryStore({ dataDir: dir });
+    seedPair(seed);
+    seed.close();
+    expect(cli('contact', 'merge', LEGACY, CANON, '--yes').code).toBe(0);
+    const { AttributionStore } = await import('../../src/attribution/store');
+    const { dataFilePath } = await import('../../src/persistence/sqlite/data-files');
+    const dbPath = dataFilePath('attribution', dir);
+    const left = new AttributionStore({ dbPath });
+    left.recordTouch({ brandId: 'default', chatId: LEGACY, platform: 'meta', clickId: 'clid-left', capturedAt: 1 });
+    left.close();
+    const again = cli('contact', 'merge', LEGACY, CANON, '--yes');
+    expect(again.code).toBe(0);
+    expect(again.out).toContain('Already merged');
+    const check = new AttributionStore({ dbPath });
+    expect(check.listTouches('default', LEGACY)).toHaveLength(0);
+    expect(check.listTouches('default', CANON).map((t) => t.clickId)).toEqual(['clid-left']);
+    check.close();
+  }, 60_000);
+
   test('backfill refuses without --yes and canonicalizes with it', async () => {
     const { dir, cli } = await cliHarness('contact-backfill-cli');
     const seed = new MemoryStore({ dataDir: dir });
     seed.saveDossier({ chatId: LEGACY, name: 'Legacy', phone: '+01012345678', stage: 'lead', facts: [], commitments: [], updatedAt: 1 });
     seed.close();
+    const badBatch = cli('contact', 'backfill', '--apply', '--yes', '--batch', 'abc');
+    expect(badBatch.code).toBe(1);
+    expect(badBatch.out).toContain('--batch N');
+    expect(cli('contact', 'backfill', '--batch', '0').code).toBe(1);
     const refused = cli('contact', 'backfill', '--apply');
     expect(refused.code).toBe(1);
     expect(refused.out).toContain('--yes');
