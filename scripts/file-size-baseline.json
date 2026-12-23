@@ -32,7 +32,7 @@
     "src/evaluation-lab/runner.ts": 1027,
     "src/flywheel/flywheel-store.ts": 809,
     "src/identity/contact-directory.ts": 743,
-    "src/index.ts": 2769,
+    "src/index.ts": 2657,
     "src/integrations/chatwoot/chatwoot-bridge.ts": 1545,
     "src/integrations/chatwoot/chatwoot-store.ts": 937,
     "src/mcp/client-manager.ts": 749,
