@@ -173,7 +173,7 @@ whose denial is exercised by a test.
 
 ### attribution
 
-- Owner: `src/attribution/store.ts`, `src/attribution/meta-capi.ts`
+- Owner: `src/attribution/store.ts`, `src/attribution/attribution-schema.ts`, `src/attribution/meta-capi.ts`
 - Scope key today: brand_id on touches and conversions; attribution_secret stores the per-brand signing secret.
 - Migration risk: medium — Secrets are brand-keyed; conversion events must not be attributed across accounts sharing a brand.
 - Proof: partial — no negative test yet; blocks multiplexing

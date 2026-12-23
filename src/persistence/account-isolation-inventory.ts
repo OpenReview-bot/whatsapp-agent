@@ -202,7 +202,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'attribution',
     category: 'store',
-    ownerPaths: ['src/attribution/store.ts', 'src/attribution/meta-capi.ts'],
+    ownerPaths: ['src/attribution/store.ts', 'src/attribution/attribution-schema.ts', 'src/attribution/meta-capi.ts'],
     scopeKey: 'brand_id on touches and conversions; attribution_secret stores the per-brand signing secret.',
     migrationRisk: 'medium',
     migrationNote: 'Secrets are brand-keyed; conversion events must not be attributed across accounts sharing a brand.',
