@@ -427,7 +427,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'group-store',
     category: 'store',
-    ownerPaths: ['src/domain/group-store.ts'],
+    ownerPaths: ['src/domain/group-store.ts', 'src/domain/group-schema.ts'],
     scopeKey: 'Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.',
     migrationRisk: 'medium',
     migrationNote: 'Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.',
