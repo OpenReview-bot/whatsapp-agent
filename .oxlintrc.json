@@ -77,6 +77,8 @@
     {
       "files": [
         "src/cli.ts",
+        "src/cli-contact-command.ts",
+        "src/cli-doctor-command.ts",
         "src/mcp/cli.ts",
         "src/evaluation-lab/cli.ts",
         "src/persistence/postgres/cli.ts",
