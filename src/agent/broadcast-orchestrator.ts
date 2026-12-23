@@ -19,8 +19,6 @@ import type { MemoryStore } from '../domain/memory-store';
 import {
   describeMetaTemplate,
   syncMetaTemplateLifecycle,
-  templateSendBlockReason,
-  type MetaTemplateRecord,
   type MetaTemplateStore,
   type MetaTemplateSummary,
 } from '../domain/meta-template-lifecycle';
@@ -29,15 +27,9 @@ import {
   resolveTemplateBodyParameters,
   resolveTemplateButtonParameter,
   resolveTemplateHeaderParameter,
-  validateTemplateVariableCount,
-  validateTemplateVariableValues,
 } from '../domain/template-variables';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import {
-  checkOutboundUrl,
-  checkOutboundUrlDeliverable,
-  guardedFetch,
-  readBodyCapped,
   type DnsLookup,
 } from '../security/ssrf-guard';
 import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
@@ -45,12 +37,24 @@ import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { commercialClaimGate } from '../domain/commercial-claims';
 import { BAILEYS_ACCOUNT_KEY, type OutboundGate } from '../domain/outbound-budget';
-import type { VerificationDecision, WhatsAppVerificationService } from '../domain/whatsapp-verification';import type { BroadcastComposer } from './broadcast-composer';
+import type { WhatsAppVerificationService } from '../domain/whatsapp-verification';import type { BroadcastComposer } from './broadcast-composer';
+import {
+  assertMediaUrlDeliverable,
+  assertMediaUrlLiteral,
+  assertStudioSendAllowed,
+  campaignUsesMeta,
+  preflightTemplateCampaign,
+  resolveMediaBuffer,
+  resolveTransport,
+  syncedTemplate,
+  templateBlockReason,
+  verificationSkipReason,
+  notOnWhatsAppError,
+  isWithinQuietHours,
+} from './broadcast-send-checks';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
-const MAX_MEDIA_FETCH_BYTES = 16 * 1024 * 1024;
-
 export interface CreateBroadcastInput {
   name: string;
   goal: string;
@@ -90,28 +94,6 @@ export interface BroadcastOrchestratorDeps {
   mediaFetchImpl?: typeof fetch;
   mediaLookupImpl?: DnsLookup;
   mediaAllowPrivate?: boolean;
-}
-
-/** #493: the operator-facing skip reason for a proven not-on-WhatsApp verdict. */
-function notOnWhatsAppError(decision: VerificationDecision): string {
-  const verifiedAt = decision.checkedAt !== undefined
-    ? ` (verified ${new Date(decision.checkedAt).toISOString()})`
-    : '';
-  return `Not on WhatsApp: this number is not registered on WhatsApp${verifiedAt}. Recheck from verification settings if the number registers.`;
-}
-
-function isWithinQuietHours(pacing: BroadcastPacingConfig, now: number): boolean {
-  if (!pacing.quietHours) return false;
-  const { from, to, timeZone } = pacing.quietHours;
-  try {
-    const hourStr = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone }).format(new Date(now));
-    const hour = Number(hourStr) % 24;
-    if (from === to) return false;
-    if (from < to) return hour >= from && hour < to;
-    return hour >= from || hour < to;
-  } catch {
-    return true;
-  }
 }
 
 export class BroadcastOrchestrator {
@@ -172,94 +154,6 @@ export class BroadcastOrchestrator {
     };
   }
 
-  private syncedTemplate(richContent: BroadcastRichContent): MetaTemplateRecord | undefined {
-    if (!this.deps.templateStore || !richContent.templateName) return undefined;
-    return this.deps.templateStore.getTemplate(richContent.templateName, richContent.templateLanguage || 'en_US');
-  }
-
-  /** Why this campaign's template may not dispatch now, or null when it may. */
-  private templateBlockReason(richContent: BroadcastRichContent): string | null {
-    if (!this.deps.templateStore || !richContent.templateName) return null;
-    return templateSendBlockReason(
-      this.syncedTemplate(richContent), this.deps.templateStore.getSyncState(), richContent.templateName
-    );
-  }
-
-  private campaignUsesMeta(input: CreateBroadcastInput): boolean {
-    const transport = input.transport ?? 'auto';
-    if (transport === 'meta-cloud') return true;
-    if (transport === 'baileys') return false;
-    try {
-      return this.resolveTransport('auto') === 'meta-cloud';
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Campaign-level template preflight: everything provable before any
-   * recipient work — lifecycle gate, variable count against the campaign
-   * body and the synced body, header media/text-variable and button
-   * parameter requirements from the synced template, and typo'd values.
-   */
-  private preflightTemplateCampaign(input: CreateBroadcastInput): void {
-    const richContent = input.richContent;
-    validateTemplateVariableCount(richContent.templateBody, richContent.templateVariables);
-    validateTemplateVariableValues({
-      bindings: richContent.templateVariables,
-      headerVariable: richContent.templateHeaderVariable,
-      buttonValues: richContent.templateButtons?.map((button) => button.urlOrPayload),
-      values: richContent.templateVariableValues,
-    });
-    if (input.templateVariableValuesByChatId && isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
-      for (const values of Object.values(input.templateVariableValuesByChatId)) {
-        validateTemplateVariableValues({
-          bindings: richContent.templateVariables,
-          headerVariable: richContent.templateHeaderVariable,
-          buttonValues: richContent.templateButtons?.map((button) => button.urlOrPayload),
-          values,
-        });
-      }
-    }
-    if (!richContent.templateName || !this.campaignUsesMeta(input)) return;
-    const blockReason = this.templateBlockReason(richContent);
-    if (blockReason) throw new Error(blockReason);
-    const synced = this.syncedTemplate(richContent);
-    if (!synced) return;
-    if (richContent.templateVariables !== undefined) {
-      if (synced.bodyText && synced.bodyText !== richContent.templateBody) {
-        validateTemplateVariableCount(synced.bodyText, richContent.templateVariables);
-      }
-    } else if ((synced.bodyVariableCount ?? 0) > 1) {
-      // A legacy single-parameter send cannot satisfy a multi-variable body;
-      // the synced body proves it before any recipient is created.
-      throw new Error(`Meta template "${synced.name}" requires ${synced.bodyVariableCount} body variables; configure templateVariables to bind them`);
-    }
-    const headerFormat = synced.headerFormat;
-    if (headerFormat === 'IMAGE' || headerFormat === 'VIDEO' || headerFormat === 'DOCUMENT') {
-      const required = headerFormat.toLowerCase();
-      if (richContent.templateHeaderMediaType && richContent.templateHeaderMediaType !== required) {
-        throw new Error(`Meta template "${synced.name}" header requires ${required} media but the campaign provides ${richContent.templateHeaderMediaType}`);
-      }
-      if (!richContent.templateHeaderMediaUrl?.trim()) {
-        throw new Error(`Meta template "${synced.name}" header requires a ${required} media URL (templateHeaderMediaUrl)`);
-      }
-    }
-    if (headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0 && !richContent.templateHeaderVariable) {
-      throw new Error(`Meta template "${synced.name}" header requires a {{1}} variable; set templateHeaderVariable`);
-    }
-    if (richContent.templateHeaderVariable && !(headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0)) {
-      throw new Error(`Meta template "${synced.name}" header has no text variable, but templateHeaderVariable is set`);
-    }
-    synced.buttons?.forEach((button, index) => {
-      if (!button.urlHasVariable) return;
-      const campaignButton = richContent.templateButtons?.[index];
-      if (!campaignButton || campaignButton.type !== 'url' || !campaignButton.urlOrPayload?.trim()) {
-        throw new Error(`Meta template "${synced.name}" button ${index + 1} requires a URL parameter (templateButtons[${index}].urlOrPayload)`);
-      }
-    });
-  }
-
   async createCampaign(input: CreateBroadcastInput): Promise<{
     campaign: BroadcastCampaignSummary;
     recipients: BroadcastRecipient[];
@@ -268,7 +162,7 @@ export class BroadcastOrchestrator {
     // #417: a binding/body count mismatch, a non-sendable synced template, or
     // an unbound header/button variable dooms every recipient, so fail the
     // campaign here instead of failing each recipient at dispatch.
-    this.preflightTemplateCampaign(input);
+    preflightTemplateCampaign(this.deps, input);
     if (input.templateVariableValuesByChatId !== undefined && !isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
       throw new Error('Invalid template variable values');
     }
@@ -278,8 +172,8 @@ export class BroadcastOrchestrator {
     if (input.richContent.compositionMode && (input.transport === 'meta-cloud' || (input.transport !== 'baileys' && this.deps.defaultTransport === 'meta-cloud'))) throw new Error('Studio requires verified Meta template consent integration before enabling Meta transport');
     if (input.richContent.compositionMode && input.richContent.kind === 'template') throw new Error('Studio does not support unverified templates');
     if (input.richContent.compositionMode && input.followUp?.enabled) throw new Error('Studio follow-ups require a new reviewed campaign');
-    this.assertMediaUrlLiteral(input.richContent.mediaUrl);
-    this.assertMediaUrlLiteral(input.richContent.templateHeaderMediaUrl);
+    assertMediaUrlLiteral(this.deps, input.richContent.mediaUrl);
+    assertMediaUrlLiteral(this.deps, input.richContent.templateHeaderMediaUrl);
     const approvalMode: BroadcastApprovalMode = input.approvalMode ?? 'preview_approve';
     const transport: BroadcastTransport = input.transport ?? 'auto';
     const followUp: BroadcastFollowUpConfig = {
@@ -306,7 +200,7 @@ export class BroadcastOrchestrator {
     // proven not-on-WhatsApp contact becomes a skipped recipient with the
     // reason surfaced; unknown verdicts proceed (fail-safe). Meta-bound
     // campaigns skip this entirely — the Cloud API validates server-side.
-    const verificationDecisions = this.deps.verification && !this.campaignUsesMeta(input)
+    const verificationDecisions = this.deps.verification && !campaignUsesMeta(this.deps, input)
       ? await this.deps.verification.verifyMany(contacts.map((contact) => contact.chatId), { source: 'onwhatsapp' })
       : undefined;
     const composedRecipients: Array<{
@@ -510,7 +404,7 @@ export class BroadcastOrchestrator {
       // may have flipped since campaign creation (deregistration, stale
       // cache refresh); only a proven not-on-WhatsApp skips, with the
       // reason surfaced on the recipient.
-      const verificationSkip = await this.verificationSkipReason(recipient.chatId, latestCampaign.transport);
+      const verificationSkip = await verificationSkipReason(this.deps, recipient.chatId, latestCampaign.transport);
       if (verificationSkip) {
         const skipped = this.deps.store.updateRecipientDelivery(recipient.id, { status: 'skipped', error: verificationSkip, nextFollowUpAt: null });
         if (skipped) this.deps.publish?.('broadcast_recipient_updated', skipped);
@@ -526,7 +420,7 @@ export class BroadcastOrchestrator {
         this.deps.store.updateRecipientDelivery(recipient.id, {status: 'skipped', error: 'Contact no longer eligible'});
         continue;
       }
-      if (this.resolveTransport(latestCampaign.transport) === 'baileys' && this.deps.whatsappClient?.getState().state !== 'connected') {
+      if (resolveTransport(this.deps, latestCampaign.transport) === 'baileys' && this.deps.whatsappClient?.getState().state !== 'connected') {
         this.deps.store.updateCampaignStatus(campaignId, 'paused');
         this.publishCampaign(campaignId);
         return;
@@ -540,9 +434,9 @@ export class BroadcastOrchestrator {
       // #417: the template lifecycle can change mid-campaign (a webhook
       // pause, a re-sync). Pause with recipients intact instead of burning
       // them on sends Meta will reject; approving again resumes dispatch.
-      if (this.resolveTransport(latestCampaign.transport) === 'meta-cloud' &&
+      if (resolveTransport(this.deps, latestCampaign.transport) === 'meta-cloud' &&
           (recipient.richContent.kind === 'template' || recipient.richContent.templateName)) {
-        const blockReason = this.templateBlockReason(recipient.richContent);
+        const blockReason = templateBlockReason(this.deps, recipient.richContent);
         if (blockReason) {
           logEvent('warn', 'broadcast_template_gate_paused', { campaignId, reason: blockReason });
           this.deps.store.updateCampaignStatus(campaignId, 'paused');
@@ -555,7 +449,7 @@ export class BroadcastOrchestrator {
       // budget. A budget/pause hold pauses the campaign with recipients
       // intact (resuming dispatch continues where it stopped); a cold
       // eligibility refusal skips the recipient with the reason recorded.
-      if (this.deps.outboundGate && this.resolveTransport(latestCampaign.transport) === 'baileys') {
+      if (this.deps.outboundGate && resolveTransport(this.deps, latestCampaign.transport) === 'baileys') {
         const admission = this.deps.outboundGate.admit({
           accountKey: BAILEYS_ACCOUNT_KEY,
           intentKey: `broadcast:${recipient.id}`,
@@ -690,121 +584,20 @@ export class BroadcastOrchestrator {
     }
   }
 
-  /**
-   * #493: the surfaced skip reason when this recipient is proven
-   * not-on-WhatsApp for a Baileys-bound campaign, else undefined. Unknown
-   * verdicts and Meta-bound campaigns never skip (fail-safe / server-side
-   * validation).
-   */
-  private async verificationSkipReason(chatId: string, transport: BroadcastTransport): Promise<string | undefined> {
-    const verification = this.deps.verification;
-    if (!verification) return undefined;
-    let resolved: 'baileys' | 'meta-cloud';
-    try {
-      resolved = this.resolveTransport(transport);
-    } catch {
-      return undefined;
-    }
-    if (resolved !== 'baileys') return undefined;
-    const decision = await verification.check(chatId);
-    return decision.status === 'not_on_whatsapp' ? notOnWhatsAppError(decision) : undefined;
-  }
-
-  private resolveTransport(preferred: BroadcastTransport): 'baileys' | 'meta-cloud' {
-    if (preferred === 'baileys' || preferred === 'meta-cloud') return preferred;
-    if (this.deps.defaultTransport) return this.deps.defaultTransport;
-    if (this.deps.whatsappClient) return 'baileys';
-    if (this.deps.metaClient) return 'meta-cloud';
-    throw new Error('No WhatsApp transport is configured');
-  }
-
-  private mediaGuardOptions(): { allowPrivate: boolean; lookupImpl?: DnsLookup; fetchImpl?: typeof fetch } {
-    return {
-      allowPrivate: this.deps.mediaAllowPrivate ?? process.env.NODE_ENV === 'test',
-      lookupImpl: this.deps.mediaLookupImpl,
-      fetchImpl: this.deps.mediaFetchImpl,
-    };
-  }
-
-  /** Fail fast at campaign creation: media links must be public HTTPS without credentials. */
-  private assertMediaUrlLiteral(url: string | undefined): void {
-    if (!url) return;
-    const check = checkOutboundUrl(url, { allowPrivate: this.mediaGuardOptions().allowPrivate });
-    if (!check.ok) throw new Error(`Broadcast media URL rejected: ${check.message}`);
-  }
-
-  /** Send-time DNS deliverability check for media links handed to Meta (Meta resolves independently). */
-  private async assertMediaUrlDeliverable(url: string): Promise<void> {
-    const { allowPrivate, lookupImpl } = this.mediaGuardOptions();
-    const check = await checkOutboundUrlDeliverable(url, { allowPrivate, lookupImpl });
-    if (!check.ok) throw new Error(`Broadcast media URL rejected: ${check.message}`);
-  }
-
-  private async resolveMediaBuffer(content: BroadcastRichContent): Promise<Buffer> {
-    if (content.mediaBase64) {
-      const cleaned = content.mediaBase64.includes(',') ? (content.mediaBase64.split(',')[1] ?? '') : content.mediaBase64;
-      return Buffer.from(cleaned, 'base64');
-    }
-    if (content.mediaUrl) {
-      // The media URL is caller/agent-influenced and this server fetches
-      // it: run the SSRF guard (public HTTPS, DNS-validated, pinned
-      // connect, bounded cross-origin GET redirects re-validated per
-      // hop) and enforce the size cap during transfer, not after.
-      const { allowPrivate, lookupImpl, fetchImpl } = this.mediaGuardOptions();
-      const res = await guardedFetch(
-        content.mediaUrl,
-        { method: 'GET', headers: { Accept: '*/*' } },
-        {
-          surface: 'broadcast-media',
-          allowPrivate,
-          lookupImpl,
-          fetchImpl,
-          redirectPolicy: 'media',
-          maxRedirects: 5,
-          timeoutMs: 15_000,
-        },
-      );
-      if (!res.ok) throw new Error(`Failed to fetch media URL: ${res.message}`);
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(`Failed to fetch media URL (HTTP ${res.status})`);
-      }
-      const declared = Number(res.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > MAX_MEDIA_FETCH_BYTES) {
-        throw new Error('Media exceeds 16 MB limit');
-      }
-      try {
-        return await readBodyCapped(res.body, MAX_MEDIA_FETCH_BYTES);
-      } catch {
-        throw new Error('Media exceeds 16 MB limit');
-      }
-    }
-    throw new Error('Rich media requires mediaBase64 or mediaUrl');
-  }
-
-  private assertStudioSendAllowed(campaign: BroadcastCampaign, recipient: BroadcastRecipient): void {
-    if (!campaign.richContent.compositionMode) return;
-    const current = this.deps.store.getCampaign(campaign.id);
-    if (!current || current.status !== 'running' || this.deps.store.isOptedOut(recipient.chatId) ||
-        !this.deps.store.findEligibleAudience({chatIds:[recipient.chatId],skipActiveHours:campaign.audienceFilter.skipActiveHours},this.now()).length ||
-        isWithinQuietHours(current.pacing,this.now()) ||
-        (current.startedAt !== undefined && current.pacing.maxWindowMinutes !== undefined && this.now() >= current.startedAt + current.pacing.maxWindowMinutes * 60000) ||
-        this.deps.whatsappClient?.getState().state !== 'connected') throw new Error('Send preconditions changed');
-  }
-
   private async sendToRecipient(
     campaign: BroadcastCampaign,
     recipient: BroadcastRecipient,
     text: string,
     richContent: BroadcastRichContent
   ): Promise<{ messageId: string; transportUsed: 'baileys' | 'meta-cloud' }> {
-    const transportUsed = this.resolveTransport(campaign.transport);
+    const transportUsed = resolveTransport(this.deps, campaign.transport);
 
     if (transportUsed === 'baileys') {
       const wa = this.deps.whatsappClient;
       if (!wa) throw new Error('Baileys transport is not available');
 
       if (richContent.kind === 'image' || richContent.kind === 'video' || richContent.kind === 'document') {
-        const buffer = await this.resolveMediaBuffer(richContent);
+        const buffer = await resolveMediaBuffer(this.deps, richContent);
         const mediaPayload =
           richContent.kind === 'image'
             ? { kind: 'image' as const, buffer, caption: text, mimetype: richContent.mimeType }
@@ -817,7 +610,7 @@ export class BroadcastOrchestrator {
                 mimetype: richContent.mimeType || 'application/pdf',
                 caption: text,
               };
-        this.assertStudioSendAllowed(campaign, recipient);
+        assertStudioSendAllowed(this.deps, this.now, campaign, recipient);
         const res = await wa.sendRichMedia(recipient.chatId, mediaPayload);
         return { messageId: res.messageId, transportUsed };
       }
@@ -825,12 +618,12 @@ export class BroadcastOrchestrator {
       if (richContent.kind === 'voice_note' && !this.deps.voiceSynthesizer?.available) throw new Error(this.deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis unavailable');
       if (richContent.kind === 'voice_note' && this.deps.voiceSynthesizer) {
         const audio = await this.deps.voiceSynthesizer.synthesizeVoice(text, this.deps.voiceName?.(recipient.chatId) ?? 'Kore');
-        this.assertStudioSendAllowed(campaign, recipient);
+        assertStudioSendAllowed(this.deps, this.now, campaign, recipient);
         const res = await wa.sendVoiceNote(recipient.chatId, audio);
         return { messageId: res.messageId, transportUsed };
       }
 
-      this.assertStudioSendAllowed(campaign, recipient);
+      assertStudioSendAllowed(this.deps, this.now, campaign, recipient);
       const res = await wa.sendMessage(recipient.chatId, text);
       return { messageId: res.messageId, transportUsed };
     }
@@ -848,9 +641,9 @@ export class BroadcastOrchestrator {
       }
       // #417: re-check the lifecycle at send time (follow-ups reach here
       // without the dispatch loop's gate).
-      const blockReason = this.templateBlockReason(richContent);
+      const blockReason = templateBlockReason(this.deps, richContent);
       if (blockReason) throw new Error(blockReason);
-      const synced = this.syncedTemplate(richContent);
+      const synced = syncedTemplate(this.deps, richContent);
       const contact = {
         name: audience?.name ?? recipient.contactName,
         phoneNumber: audience?.phoneNumber ?? recipient.phoneNumber,
@@ -865,7 +658,7 @@ export class BroadcastOrchestrator {
               : undefined;
       const headerMediaType = richContent.templateHeaderMediaType ?? syncedHeaderMedia;
       if (headerMediaType && richContent.templateHeaderMediaUrl) {
-        await this.assertMediaUrlDeliverable(richContent.templateHeaderMediaUrl);
+        await assertMediaUrlDeliverable(this.deps, richContent.templateHeaderMediaUrl);
         const headerParam =
           headerMediaType === 'image'
             ? { type: 'image' as const, image: { link: richContent.templateHeaderMediaUrl } }
@@ -960,7 +753,7 @@ export class BroadcastOrchestrator {
     }
 
     if ((richContent.kind === 'image' || richContent.kind === 'video' || richContent.kind === 'document' || richContent.kind === 'voice_note') && richContent.mediaUrl) {
-      await this.assertMediaUrlDeliverable(richContent.mediaUrl);
+      await assertMediaUrlDeliverable(this.deps, richContent.mediaUrl);
       const kind = richContent.kind === 'voice_note' ? 'audio' : richContent.kind;
       const res = await meta.sendRichMedia({
         to: recipient.chatId,
@@ -1068,7 +861,7 @@ export class BroadcastOrchestrator {
 
       // #493: a number deregistered since the original send must not get
       // the follow-up; the confirmed original delivery stays untouched.
-      const followUpSkip = await this.verificationSkipReason(recipient.chatId, campaign.transport);
+      const followUpSkip = await verificationSkipReason(this.deps, recipient.chatId, campaign.transport);
       if (followUpSkip) {
         this.deps.store.updateRecipientDelivery(recipient.id, {
           status: recipient.status,
@@ -1112,7 +905,7 @@ export class BroadcastOrchestrator {
       const latest = this.deps.store.getRecipient(recipient.id);
       const latestCampaign = this.deps.store.getCampaign(campaign.id);
       if (!latest || latest.repliedAt || this.deps.store.isOptedOut(recipient.chatId) || !latestCampaign || !['running','completed'].includes(latestCampaign.status) || isWithinQuietHours(campaign.pacing, this.now()) || !this.deps.store.findEligibleAudience({chatIds:[recipient.chatId]}, this.now()).length) continue;
-      if (this.resolveTransport(campaign.transport) === 'baileys' && this.deps.whatsappClient?.getState().state !== 'connected') continue;
+      if (resolveTransport(this.deps, campaign.transport) === 'baileys' && this.deps.whatsappClient?.getState().state !== 'connected') continue;
       // Clear the due time before crossing the transport boundary; an interrupted send is not replayed.
       this.deps.store.updateRecipientDelivery(recipient.id, {status: latest.status, nextFollowUpAt: null});
       let followUpSent: { messageId: string; transportUsed: 'baileys' | 'meta-cloud' };
