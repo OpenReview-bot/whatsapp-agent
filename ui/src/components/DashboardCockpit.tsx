@@ -1,24 +1,35 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAccountSwitchGuard } from '../account-switch';
-import { BookOpen, Blocks, CalendarDays, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
-import { StatusDot } from './ui/status-dot';
+import {
+  X,
+} from 'lucide-react';
 import { AppShell } from './layout/AppShell';
-import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
 import { api } from '../api/client';
 import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
 import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
-import type { AgentDraft, AgentMode, ChatMessage, ConversationStatus, GroupPolicy, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
-import { isRenderableHold } from '../api/draft-hold-guard';
+import type {
+  AgentDraft,
+  AgentMode,
+  ChatMessage,
+  ConversationStatus,
+  GroupPolicy,
+  ChatSummary,
+  ModeratorPersona,
+  PolicyConfig,
+  SystemStatus,
+} from '../api/types';
 import { ChatList } from './ChatList';
 import { ChatThread } from './ChatThread';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
-import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
 import { sendThenRefresh } from '../lib/owner-send';
 import { usePendingApprovalsTitle } from '../hooks/usePendingApprovalsTitle';
+import { useDashboardEventStream } from './dashboard-event-stream';
+import { useDashboardSidebar, type DashboardPage } from './dashboard-sidebar';
+import { DashboardTopbarActions } from './DashboardTopbarActions';
 
 const LazyTeamCoordinatorPage = lazy(() =>
   import('./team-coordinator/TeamCoordinatorPage').then(mod => ({ default: mod.TeamCoordinatorPage })),
@@ -56,7 +67,6 @@ const LazyPersonaSettingsPage = lazy(() =>
   import('./PersonaSettingsPage').then(mod => ({ default: mod.PersonaSettingsPage })),
 );
 
-
 const handleConnect = async (phone?: string, refresh?: boolean) => {
   await api.connect(phone, refresh);
 };
@@ -65,104 +75,10 @@ const handleDisconnect = async () => {
   await api.disconnect();
 };
 
-type EventPayload = Record<string, unknown>;
-
-function isRecord(value: unknown): value is EventPayload {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function optionalString(value: unknown) {
-  return value === undefined || typeof value === 'string';
-}
-
-function readEvent(event: MessageEvent<unknown>) {
-  if (typeof event.data !== 'string') return undefined;
-  const value: unknown = JSON.parse(event.data);
-  return isRecord(value) ? value : undefined;
-}
-
-function isMessageStatus(value: unknown): value is NonNullable<ChatMessage['status']> {
-  return value === 'pending' || value === 'sent' || value === 'delivered' || value === 'read';
-}
-
-function isChatMessage(value: EventPayload): value is EventPayload & ChatMessage {
-  const { type, status, quotedMessage, reactions, deliveryState } = value;
-  return typeof value.id === 'string' && typeof value.chatId === 'string' &&
-    typeof value.sender === 'string' && typeof value.text === 'string' &&
-    typeof value.timestamp === 'number' && typeof value.isFromMe === 'boolean' &&
-    (type === 'text' || type === 'audio' || type === 'image' || type === 'video' || type === 'document' || type === 'other' || type === 'call') &&
-    (status === undefined || isMessageStatus(status)) &&
-    (deliveryState === undefined || deliveryState === 'queued' || deliveryState === 'attempting' ||
-      deliveryState === 'uncertain' || deliveryState === 'failed') &&
-    (value.lastAttemptAt === undefined || typeof value.lastAttemptAt === 'number') &&
-    [value.editedAt, value.editCount, value.deletedAt].every((field) => field === undefined || typeof field === 'number') &&
-    [value.senderName, value.mediaUrl, value.transcription, value.replyToId,
-      value.sendIntentId, value.nativeMessageId].every(optionalString) &&
-    (reactions === undefined || (Array.isArray(reactions) && reactions.every((emoji: unknown) => typeof emoji === 'string'))) &&
-    (quotedMessage === undefined || (isRecord(quotedMessage) && typeof quotedMessage.id === 'string' &&
-      typeof quotedMessage.sender === 'string' && typeof quotedMessage.text === 'string' &&
-      optionalString(quotedMessage.senderName) && optionalString(quotedMessage.type)));
-}
-
-function isRoutingTrace(value: unknown) {
-  return value === undefined || (isRecord(value) && typeof value.selectedModel === 'string' &&
-    (value.tier === 'trivial' || value.tier === 'standard' || value.tier === 'complex') &&
-    typeof value.confidence === 'number' && typeof value.routerLatencyMs === 'number' &&
-    typeof value.reason === 'string' && (value.bypassed === undefined || typeof value.bypassed === 'boolean'));
-}
-
-function isDraft(value: EventPayload): value is EventPayload & AgentDraft {
-  const { status, toolCall } = value;
-  return [value.id, value.chatId, value.incomingMessageId, value.incomingText,
-    value.proposedReply, value.reasoning].every((field) => typeof field === 'string') &&
-    typeof value.confidence === 'number' && typeof value.createdAt === 'number' &&
-    (status === 'pending' || status === 'approved' || status === 'rejected' || status === 'sent' || status === 'expired') &&
-    (value.expiresAt === undefined || typeof value.expiresAt === 'number') &&
-    // #416: any hold with a note renders; an unknown kind is a generic held draft, never hidden.
-    (value.hold === undefined || isRenderableHold(value.hold)) &&
-    (value.sendAsVoiceNote === undefined || typeof value.sendAsVoiceNote === 'boolean') &&
-    isRoutingTrace(value.modelRouting) &&
-    (toolCall === undefined || (isRecord(toolCall) && typeof toolCall.namespacedName === 'string' &&
-      typeof toolCall.serverName === 'string' && typeof toolCall.toolName === 'string' && isRecord(toolCall.args) &&
-      (toolCall.risk === 'readOnly' || toolCall.risk === 'mutating') &&
-      optionalString(toolCall.reason) && optionalString(toolCall.proposedFollowUp)));
-}
-
-function isThoughtDecision(value: unknown): value is ModeratorThought['decision'] {
-  return isRecord(value) && typeof value.intent === 'string' &&
-    typeof value.reasoning === 'string' && typeof value.confidence === 'number' &&
-    isRoutingTrace(value.modelRouting) &&
-    (value.automationStandDown === undefined || (isRecord(value.automationStandDown) &&
-      (value.automationStandDown.outcome === 'draft' || value.automationStandDown.outcome === 'suppressed') &&
-      typeof value.automationStandDown.handoffNote === 'string'));
-}
-
-function isConnectionState(value: unknown): value is SystemStatus['state'] {
-  return value === 'disconnected' || value === 'connecting' || value === 'qr_ready' ||
-    value === 'pairing_code_ready' || value === 'connected' || value === 'failed';
-}
-
-function readConnectedUser(value: unknown) {
-  if (isRecord(value) && typeof value.id === 'string') {
-    return { id: value.id, name: typeof value.name === 'string' ? value.name : undefined,
-      phone: typeof value.phone === 'string' ? value.phone : undefined };
-  }
-  return undefined;
-}
-
-async function refreshChats(setChats: (chats: ChatSummary[]) => void) {
-  try {
-    const response = await api.listChats();
-    if (response.chats) setChats(response.chats);
-  } catch (error) {
-    console.warn('Failed to refresh chats:', error);
-  }
-}
-
 export function DashboardCockpit() {
   // #219: reload when the account behind this address changes, so nothing stale stays on screen.
   useAccountSwitchGuard();
-  const { language, setLanguage, direction, tr } = useLocale();
+  const { direction, tr } = useLocale();
   const ownerAccess = useOwnerAccess();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
@@ -208,7 +124,7 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm' | 'agenda' | 'integrations'>(() =>
+  const [page, setPage] = useState<DashboardPage>(() =>
     typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/crm' ? 'crm' :
@@ -405,366 +321,12 @@ export function DashboardCockpit() {
     return () => clearInterval(chatListTimer);
   }, []);
 
-  // Setup Server-Sent Events (SSE) for live streaming (mounted once)
-  useEffect(() => {
-    const bootstrapTimer = window.setTimeout(() => void loadInitialData(), 0);
-
-    const eventSource = new EventSource('/api/events');
-    // #213: a reconnect replays missed events from Last-Event-ID; when the
-    // gap is gone the server says so and the snapshot is reloaded instead.
-    eventSource.addEventListener('resync_required', () => void loadInitialData());
-
-    eventSource.addEventListener('state_change', (e: MessageEvent) => {
-      try {
-        const update = readEvent(e);
-        if (!update || !isConnectionState(update.state) || typeof update.updatedAt !== 'number') return;
-        const { state, updatedAt } = update;
-        setStatus((prev) => ({
-          ...prev,
-          state,
-          updatedAt,
-          pendingDraftsCount: prev?.pendingDraftsCount ?? 0,
-          connectedUser: 'connectedUser' in update ? readConnectedUser(update.connectedUser) : prev?.connectedUser,
-          error: typeof update.error === 'string' ? update.error : undefined,
-          qrDataUrl: typeof update.qrDataUrl === 'string' ? update.qrDataUrl : undefined,
-          pairingCode: typeof update.pairingCode === 'string' ? update.pairingCode : undefined
-        }));
-      } catch {
-        console.debug('[Dashboard] Ignored malformed state change');
-      }
-    });
-
-    // #451: watchdog alert transitions update the connection surface live;
-    // the next status load reconciles the full facts.
-    eventSource.addEventListener('transport_alert', () => {
-      setStatus((prev) => prev ? {
-        ...prev,
-        transportHealth: {
-          mute: true,
-          capability: prev.transportHealth?.capability ?? 'ack',
-          episodeAgeMs: prev.transportHealth?.episodeAgeMs ?? 0,
-          unackedCount: prev.transportHealth?.unackedCount ?? 0,
-          transportFailureCount: prev.transportHealth?.transportFailureCount ?? 0,
-          lastConfirmationAt: prev.transportHealth?.lastConfirmationAt ?? null,
-          stuckConnecting: prev.transportHealth?.stuckConnecting ?? false,
-          recycleAttemptsInWindow: prev.transportHealth?.recycleAttemptsInWindow ?? 0,
-          alertActive: true,
-        },
-      } : prev);
-    });
-
-    eventSource.addEventListener('transport_alert_resolved', () => {
-      setStatus((prev) => prev?.transportHealth ? {
-        ...prev,
-        transportHealth: { ...prev.transportHealth, mute: false, alertActive: false },
-      } : prev);
-    });
-
-    // #453: webhook alert transitions update the sidebar badge live; the
-    // payload summary is authoritative, the next status load reconciles.
-    const onWebhookAlertEvent = (e: MessageEvent) => {
-      try {
-        const update = readEvent(e);
-        const summary = update && typeof update === 'object' ? (update as { summary?: unknown }).summary : undefined;
-        if (!summary || typeof summary !== 'object') return;
-        const { active, acknowledged, oldestActiveAgeMs } = summary as {
-          active?: unknown; acknowledged?: unknown; oldestActiveAgeMs?: unknown;
-        };
-        if (typeof active !== 'number' || typeof acknowledged !== 'number') return;
-        setStatus((prev) => prev ? {
-          ...prev,
-          webhookAlerts: {
-            active,
-            acknowledged,
-            ...(typeof oldestActiveAgeMs === 'number' ? { oldestActiveAgeMs } : {}),
-          },
-        } : prev);
-      } catch {
-        console.debug('[Dashboard] Ignored malformed webhook alert event');
-      }
-    };
-    eventSource.addEventListener('crm_webhook_alert', onWebhookAlertEvent);
-    eventSource.addEventListener('crm_webhook_alert_resolved', onWebhookAlertEvent);
-
-    eventSource.addEventListener('open', () => {
-      syncRef.current.noteStreamOpen();
-      if (streamDroppedRef.current) {
-        streamDroppedRef.current = false;
-        void loadInitialData();
-      }
-    });
-
-    eventSource.addEventListener('error', () => {
-      streamDroppedRef.current = true;
-      setSyncHealth(syncRef.current.noteStreamDrop());
-      scheduleResync();
-    });
-
-    eventSource.addEventListener('new_message', (e: MessageEvent) => {
-      try {
-        const newMsg = readEvent(e);
-        if (!newMsg || !isChatMessage(newMsg)) return;
-        const activeId = selectedChatIdRef.current;
-        if (activeId === newMsg.chatId) {
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === newMsg.id)) return prev;
-            return [...prev, newMsg];
-          });
-        }
-
-        void refreshChats(setChats);
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    // #504: a live-location anchor pin moved — replace it in place.
-    eventSource.addEventListener('message_updated', (e: MessageEvent) => {
-      try {
-        const updated = readEvent(e);
-        if (!updated || !isChatMessage(updated)) return;
-        if (selectedChatIdRef.current !== updated.chatId) return;
-        setMessages((prev) => prev.map((message) => (message.id === updated.id ? updated : message)));
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('message_status', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (!payload) return;
-        const { chatId, messageId, status: messageStatus } = payload;
-        if (typeof chatId !== 'string' || typeof messageId !== 'string' || !isMessageStatus(messageStatus)) return;
-        if (selectedChatIdRef.current !== chatId) return;
-        setMessages((prev) => prev.map((message) =>
-          message.id === messageId && message.isFromMe ? { ...message, status: messageStatus } : message
-        ));
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('send_intent', (e: MessageEvent) => {
-      let chatId: unknown;
-      try {
-        chatId = readEvent(e)?.chatId;
-      } catch {
-        console.debug('[Dashboard] Ignored malformed send intent');
-        return;
-      }
-      const refreshMessages = async () => {
-        try {
-          if (typeof chatId !== 'string' || chatId !== selectedChatIdRef.current) return;
-          const response = await api.getMessages(chatId);
-          if (chatId === selectedChatIdRef.current) setMessages(response.messages);
-        } catch (error) {
-          console.warn('[Delivery] Could not refresh message states:', error);
-        }
-      };
-      void refreshMessages();
-    });
-
-    // #497: a poll vote/close changed the tally; refetch so the thread bubble
-    // renders the store's hydrated snapshot, never a client-side guess.
-    eventSource.addEventListener('poll_updated', (e: MessageEvent) => {
-      let chatId: unknown;
-      try {
-        chatId = readEvent(e)?.chatId;
-      } catch {
-        console.debug('[Dashboard] Ignored malformed poll update');
-        return;
-      }
-      void (async () => {
-        try {
-          if (typeof chatId !== 'string' || chatId !== selectedChatIdRef.current) return;
-          const response = await api.getMessages(chatId);
-          if (chatId === selectedChatIdRef.current) setMessages(response.messages);
-        } catch (error) {
-          console.warn('[Polls] Could not refresh poll tallies:', error);
-        }
-      })();
-    });
-
-    eventSource.addEventListener('agent_thought', (e: MessageEvent) => {
-      try {
-        const thought = readEvent(e);
-        if (thought && typeof thought.chatId === 'string' && typeof thought.messageId === 'string' && isThoughtDecision(thought.decision)) {
-          setLatestThought({ chatId: thought.chatId, messageId: thought.messageId, decision: thought.decision });
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('security_alert', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (payload && typeof payload.chatId === 'string' && typeof payload.reason === 'string') {
-          const categories = Array.isArray(payload.categories)
-            ? payload.categories.filter((c): c is string => typeof c === 'string')
-            : [];
-          setSecurityAlert({ chatId: payload.chatId, reason: payload.reason, categories });
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed security_alert event');
-      }
-    });
-
-    eventSource.addEventListener('message_reaction', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (!payload) return;
-        const { chatId, messageId, emoji } = payload;
-        const activeId = selectedChatIdRef.current;
-        if (typeof chatId === 'string' && activeId === chatId && typeof messageId === 'string') {
-          setMessages((prev) =>
-            prev.map((m) => {
-              if (m.id === messageId) {
-                const current = m.reactions || [];
-                const updated = typeof emoji === 'string' && emoji
-                  ? Array.from(new Set([...current, emoji]))
-                  : current;
-                return { ...m, reactions: updated };
-              }
-              return m;
-            })
-          );
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    // #495: a sender edit corrects the bubble in place; a delete
-    // tombstones it. Neither event carries superseded content.
-    eventSource.addEventListener('message_edited', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (!payload) return;
-        const { chatId, messageId, text, editedAt, editCount } = payload;
-        if (typeof chatId !== 'string' || typeof messageId !== 'string' || typeof text !== 'string') return;
-        if (selectedChatIdRef.current === chatId) {
-          setMessages((prev) => prev.map((message) =>
-            message.id === messageId
-              ? { ...message, text, editedAt: typeof editedAt === 'number' ? editedAt : message.editedAt, editCount: typeof editCount === 'number' ? editCount : message.editCount }
-              : message
-          ));
-        }
-        void refreshChats(setChats);
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('message_deleted', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (!payload) return;
-        const { chatId, messageId, deletedAt } = payload;
-        if (typeof chatId !== 'string' || typeof messageId !== 'string') return;
-        if (selectedChatIdRef.current === chatId) {
-          setMessages((prev) => prev.map((message) =>
-            message.id === messageId
-              ? { ...message, text: '', transcription: undefined, deletedAt: typeof deletedAt === 'number' ? deletedAt : Date.now() }
-              : message
-          ));
-        }
-        void refreshChats(setChats);
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('new_draft', (e: MessageEvent) => {
-      try {
-        const draft = readEvent(e);
-        if (draft && isDraft(draft)) {
-          setDrafts((prev) => [draft, ...prev.filter((d) => d.id !== draft.id)]);
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('draft_updated', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (typeof payload?.draftId === 'string') {
-          setDrafts((prev) => prev.filter((d) => d.id !== payload.draftId));
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('chat_updated', () => {
-      void refreshChats(setChats);
-    });
-
-    // #500: a call arrived or changed state. The timeline entry itself rides
-    // new_message; this refresh keeps its outcome text and the chat list honest.
-    const onCallEvent = (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        void refreshChats(setChats);
-        const chatId = payload?.chatId;
-        if (typeof chatId !== 'string' || chatId !== selectedChatIdRef.current) return;
-        void (async () => {
-          try {
-            const response = await api.getMessages(chatId);
-            if (chatId === selectedChatIdRef.current) setMessages(response.messages);
-          } catch (error) {
-            console.warn('[Calls] Could not refresh messages:', error);
-          }
-        })();
-      } catch {
-        console.debug('[Dashboard] Ignored malformed call event');
-      }
-    };
-    eventSource.addEventListener('call.received', onCallEvent);
-    eventSource.addEventListener('call_updated', onCallEvent);
-
-    // #415: a stand-down holds or suppresses the reply; the draft itself arrives via
-    // new_draft, this refresh keeps chat rows and counts honest for suppressions too.
-    eventSource.addEventListener('automation_standdown', () => {
-      void refreshChats(setChats);
-    });
-
-    eventSource.addEventListener('chat_deleted', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (typeof payload?.chatId === 'string') {
-          setChats((prev) => prev.filter((c) => c.id !== payload.chatId));
-          if (selectedChatIdRef.current === payload.chatId) {
-            setSelectedChatId(undefined);
-            setMessages([]);
-            setMobileView('list');
-          }
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    eventSource.addEventListener('messages_cleared', (e: MessageEvent) => {
-      try {
-        const payload = readEvent(e);
-        if (typeof payload?.chatId === 'string' && selectedChatIdRef.current === payload.chatId) {
-          setMessages([]);
-        }
-      } catch {
-        console.debug('[Dashboard] Ignored malformed event');
-      }
-    });
-
-    return () => {
-      window.clearTimeout(bootstrapTimer);
-      window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = undefined;
-      eventSource.close();
-    };
-  }, [loadInitialData, scheduleResync]);
+  // Server-sent events for live streaming (mounted once).
+  useDashboardEventStream({
+    setStatus, setChats, setSelectedChatId, setMessages, setDrafts, syncRef, setSyncHealth,
+    retryTimerRef, streamDroppedRef, setLatestThought, setSecurityAlert, selectedChatIdRef,
+    setMobileView, loadInitialData, scheduleResync,
+  });
 
   // Handlers
   const handleSendMessage = async (text: string, replyToMessageId?: string, clientMutationId?: string) => {
@@ -1012,242 +574,18 @@ export function DashboardCockpit() {
     });
   };
 
-  const pageTitles: Record<typeof page, string> = {
-    chats: tr('الدردشات', 'Inbox'),
-    settings: tr('الإعدادات', 'Settings'),
-    brain: tr('التخصيص', 'Customization'),
-    broadcast: tr('البث الذكي', 'Broadcast'),
-    status: tr('حالة واتساب', 'WhatsApp Status'),
-    team: tr('الفريق', 'Team'),
-    crm: tr('CRM', 'CRM'),
-    agenda: tr('الأجندة', 'Agenda'),
-    integrations: tr('الـ Integrations', 'Integrations'),
-  };
-
-  const sidebarGroups: SidebarGroup[] = [
-    {
-      id: 'workspace',
-      heading: tr('مساحة العمل', 'Workspace'),
-      items: [
-        {
-          id: 'chats',
-          label: tr('الدردشات', 'Inbox'),
-          ariaLabel: tr('الدردشات', 'Inbox'),
-          icon: <MessageCircle size={17} />,
-          active: page === 'chats',
-          badge: pendingDraftChatIds.length > 0 ? pendingDraftChatIds.length : undefined,
-          onClick: () => navigateToInbox('assistant'),
-        },
-        {
-          id: 'broadcast',
-          label: tr('البث الذكي', 'Broadcast'),
-          ariaLabel: tr('البث الذكي', 'Broadcast'),
-          icon: <Radio size={17} />,
-          active: page === 'broadcast',
-          onClick: () => guardNavigation(openBroadcast),
-        },
-        {
-          id: 'status',
-          label: tr('حالة واتساب', 'WhatsApp Status'),
-          ariaLabel: tr('حالة واتساب', 'WhatsApp Status'),
-          icon: <CircleDashed size={17} />,
-          active: page === 'status',
-          onClick: () => guardNavigation(openStatus),
-        },
-        {
-          id: 'brain',
-          label: tr('التخصيص', 'Customization'),
-          ariaLabel: tr('التخصيص', 'Customization'),
-          icon: <BookOpen size={17} />,
-          active: page === 'brain',
-          onClick: () => guardNavigation(openBrain),
-        },
-        {
-          id: 'team',
-          label: tr('الفريق', 'Team'),
-          ariaLabel: tr('الفريق', 'Team'),
-          icon: <Users size={17} />,
-          active: page === 'team',
-          onClick: () => guardNavigation(openTeam),
-        },
-        {
-          id: 'crm',
-          label: 'CRM',
-          ariaLabel: 'CRM',
-          icon: <Kanban size={17} />,
-          active: page === 'crm',
-          onClick: () => guardNavigation(openCrm),
-        },
-        {
-          id: 'agenda',
-          label: tr('الأجندة', 'Agenda'),
-          ariaLabel: tr('الأجندة', 'Agenda'),
-          icon: <CalendarDays size={17} />,
-          active: page === 'agenda',
-          onClick: () => guardNavigation(openAgenda),
-        },
-        {
-          id: 'integrations',
-          label: tr('الـ Integrations', 'Integrations'),
-          ariaLabel: tr('الـ Integrations', 'Integrations'),
-          icon: <Blocks size={17} />,
-          active: page === 'integrations',
-          onClick: () => guardNavigation(openIntegrations),
-        },
-      ],
-    },
-  ];
-
-  // #451: connected-but-silent must not read as healthy. The watchdog
-  // recycles the socket; while mute lasts (or its alert is active) the
-  // device label says so instead of a plain "Connected".
-  const transportMute = status?.transportHealth?.mute === true || status?.transportHealth?.alertActive === true;
-  const deviceStatusLabel =
-    status?.state === 'connected' && transportMute
-      ? tr('متصل لكن صامت — جارٍ الإصلاح التلقائي', 'Connected but silent — auto-repair running')
-      : status?.state === 'connected'
-      ? tr('متصل', 'Connected')
-      : status?.state === 'connecting'
-      ? tr('جارٍ الاتصال...', 'Connecting...')
-      : status?.state === 'qr_ready' || status?.state === 'pairing_code_ready'
-      ? tr('بانتظار مسح الرمز أو الربط', 'Awaiting pairing')
-      : status?.state === 'failed'
-      ? tr('فشل الاتصال', 'Connection failed')
-      : tr('غير متصل', 'Disconnected');
-
-  // #413: Meta phone quality + messaging tier, with freshness named — a stale
-  // or unavailable health signal is never shown as healthy.
-  const metaHealth = status?.metaPhoneHealth;
-  const metaHealthLabel = !metaHealth
-    ? ''
-    : metaHealth.unavailable || metaHealth.state === 'unavailable' || metaHealth.state === 'pending'
-      ? tr('صحة رقم Meta غير متاحة', 'Meta number health unavailable')
-      : `${tr('جودة Meta', 'Meta quality')} ${metaHealth.qualityRating ?? 'UNKNOWN'} · ${metaHealth.messagingLimitState === 'unavailable'
-        ? tr('الحد غير متاح', 'tier unavailable')
-        : metaHealth.messagingLimit?.kind === 'unlimited'
-          ? tr('غير محدود', 'unlimited')
-          : metaHealth.messagingLimit?.perDay
-            ? `${metaHealth.messagingLimit.perDay.toLocaleString()}/${tr('يوم', 'day')}`
-            : tr('حد غير معروف', 'unknown tier')}${metaHealth.stale ? ` (${tr('بيانات قديمة', 'stale')})` : ''}`;
-  const metaHealthVariant: 'success' | 'neutral' = !metaHealth || metaHealth.unavailable || metaHealth.state === 'unavailable' || metaHealth.state === 'pending'
-    ? 'neutral'
-    : metaHealth.qualityRating === 'GREEN' && !metaHealth.stale && metaHealth.messagingLimitState !== 'unavailable'
-      ? 'success'
-      : 'neutral';
-
-  // #494: proxied egress is visible where the owner looks, with its
-  // reachability named — a configured-but-dead proxy fails closed, so
-  // the label must never read as healthy while it is unreachable.
-  const egressProxy = status?.transportHealth?.egressProxy;
-  const egressProxyLabel = !egressProxy?.configured
-    ? ''
-    : egressProxy.state === 'reachable'
-      ? `${tr('بروكسي الخروج', 'Egress proxy')} ${egressProxy.endpoint ?? ''} · ${tr('يعمل', 'reachable')}`
-      : egressProxy.state === 'invalid'
-        ? tr('بروكسي الخروج: إعداد غير صالح — الاتصال متوقف', 'Egress proxy: invalid config — connection refused')
-        : egressProxy.state === 'unreachable'
-          ? tr('بروكسي الخروج: غير متاح — الاتصال متوقف', 'Egress proxy: unreachable — connection refused')
-          : `${tr('بروكسي الخروج', 'Egress proxy')} ${egressProxy.endpoint ?? ''}`;
-
-  // #453: a tripped webhook breaker must be visible where the owner looks,
-  // not only inside the CRM hub. Acknowledged alerts stay quiet here.
-  const webhookAlertsActive = status?.webhookAlerts?.active ?? 0;
-  const webhookAlertsLabel = webhookAlertsActive > 0
-    ? tr(`${webhookAlertsActive} تنبيه ويب هوك يحتاج انتباهًا`, `${webhookAlertsActive} webhook alert(s) need attention`)
-    : '';
-
-  const sidebarFooterItems: SidebarItem[] = [
-    ...(webhookAlertsActive > 0 ? [{
-      id: 'webhook-alerts',
-      label: tr('تنبيهات الويب هوك', 'Webhook Alerts'),
-      ariaLabel: webhookAlertsLabel,
-      icon: <Webhook size={17} />,
-      trailing: (
-        <StatusDot
-          variant="neutral"
-          label={webhookAlertsLabel}
-          isPulsing
-        />
-      ),
-      onClick: () => guardNavigation(openCrm),
-    }] : []),
-    ...(egressProxy?.configured ? [{
-      id: 'egress-proxy',
-      label: tr('بروكسي الخروج', 'Egress Proxy'),
-      ariaLabel: tr('حالة بروكسي الخروج', 'Egress proxy status'),
-      icon: <Smartphone size={17} />,
-      trailing: (
-        <StatusDot
-          variant={egressProxy.state === 'reachable' ? 'success' : 'neutral'}
-          label={egressProxyLabel}
-          isPulsing={egressProxy.state === 'unknown'}
-        />
-      ),
-      onClick: () => setIsPairingOpen(true),
-    }] : []),
-    ...(metaHealth ? [{
-      id: 'meta-health',
-      label: tr('صحة رقم Meta', 'Meta Number Health'),
-      ariaLabel: tr('صحة رقم Meta', 'Meta number health'),
-      icon: <Smartphone size={17} />,
-      trailing: (
-        <StatusDot
-          variant={metaHealthVariant}
-          label={metaHealthLabel}
-          isPulsing={metaHealth.state === 'pending'}
-        />
-      ),
-      onClick: () => setIsPairingOpen(true),
-    }] : []),
-    {
-      id: 'device',
-      label: tr('الجهاز المرتبط', 'Linked Device'),
-      ariaLabel: tr('إدارة الجهاز المرتبط', 'Linked device'),
-      icon: <Smartphone size={17} />,
-      trailing: (
-        <StatusDot
-          variant={status?.state === 'connected' && !transportMute ? 'success' : 'neutral'}
-          label={deviceStatusLabel}
-          isPulsing={status?.state === 'connecting' || transportMute}
-        />
-      ),
-      onClick: () => setIsPairingOpen(true),
-    },
-    {
-      id: 'settings',
-      label: tr('الإعدادات', 'Settings'),
-      ariaLabel: tr('الإعدادات', 'Settings'),
-      icon: <Settings2 size={17} />,
-      active: page === 'settings',
-      onClick: openSettings,
-    },
-  ];
+  const { pageTitles, sidebarGroups, sidebarFooterItems, transportMute } = useDashboardSidebar({
+    tr, status, page, pendingDraftChatIds, guardNavigation, setIsPairingOpen, navigateToInbox,
+    openSettings, openBrain, openBroadcast, openStatus, openTeam, openCrm, openAgenda, openIntegrations,
+  });
 
   const topbarActions = (
-    <>
-      <fieldset className="wa-language-switch" style={{ minInlineSize: 0, margin: 0 }} aria-label={tr('لغة الواجهة', 'Interface language')}>
-        <button type="button" aria-pressed={language === 'ar'} className={language === 'ar' ? 'is-active' : ''} onClick={() => setLanguage('ar')}>عربي</button>
-        <button type="button" aria-pressed={language === 'en'} className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
-      </fieldset>
-      <button type="button" className={'wa-connection ' + (status?.state === 'connected' && !transportMute ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
-        {status?.state === 'connected' && !transportMute ? <Wifi size={16} /> : <WifiOff size={16} />}
-        <span>{status?.state === 'connected' && transportMute ? tr('متصل لكن صامت', 'Connected but silent') : status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
-      </button>
-      {ownerAccess.required && (
-        <>
-          <span className="wa-header-separator" aria-hidden="true" />
-          {signOutError && <span role="alert" className="wa-signout-error">{tr('تعذّر تسجيل الخروج', 'Could not sign out')}</span>}
-          <OwnerSignOutButton onSignOut={handleSignOut} pending={signingOut} />
-        </>
-      )}
-      {page === 'chats' && (
-        <button type="button" className="wa-header-agent-trigger" onClick={toggleInspector} aria-controls="wa-agent-panel" aria-expanded={inspectorVisible} aria-label={(inspectorVisible ? tr('طي المساعد', 'Hide assistant') : tr('عرض المساعد', 'Show assistant')) + (pendingDraftChatIds.length > 0 ? ' ' + pendingDraftChatIds.length : '')}>
-          <span aria-hidden="true" style={{ display: 'contents' }}><PanelRight size={17} /></span>
-          <span>{inspectorVisible ? tr('طي المساعد', 'Hide assistant') : tr('عرض المساعد', 'Show assistant')}</span>
-          {pendingDraftChatIds.length > 0 && <span className="saas-nav-badge wa-count">{pendingDraftChatIds.length}</span>}
-        </button>
-      )}
-    </>
+    <DashboardTopbarActions
+      status={status} transportMute={transportMute} page={page} ownerAccessRequired={ownerAccess.required}
+      signingOut={signingOut} signOutError={signOutError} pendingDraftCount={pendingDraftChatIds.length}
+      inspectorVisible={inspectorVisible} onOpenPairing={() => setIsPairingOpen(true)}
+      onSignOut={handleSignOut} onToggleInspector={toggleInspector}
+    />
   );
 
   return (
@@ -1321,5 +659,4 @@ export function DashboardCockpit() {
     </AppShell>
   );
 }
-
 

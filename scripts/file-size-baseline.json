@@ -19,7 +19,6 @@
     "src/server/api.ts": 1686,
     "src/transport/meta-cloud-api.ts": 1297,
     "src/transport/whatsapp-socket.ts": 2102,
-    "ui/src/api/client.ts": 1445,
-    "ui/src/components/DashboardCockpit.tsx": 1182
+    "ui/src/api/client.ts": 1445
   }
 }
