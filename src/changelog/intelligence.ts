@@ -6,8 +6,8 @@ import {
 } from "../ai/providers/llm-provider";
 import type { CorrelatedChangeGroup } from "./correlator";
 import { classifyLifecycle, type ReleaseRecord } from "./lifecycle";
+import { projectToPublicEntry } from "./public-entry";
 import {
-  projectToPublicEntry,
   SCHEMA_VERSION,
   type EditorialLedger,
   type EvidenceClaim,
