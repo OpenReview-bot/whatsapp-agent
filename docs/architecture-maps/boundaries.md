@@ -39,7 +39,7 @@ Every outbound network call is bounded by strict timeouts, exponential backoff, 
 
 | External Target | Protocol | Calling Module | Timeout / Policy | Failure Impact | Citation |
 |---|---|---|---|---|---|
-| **Meta Graph API** | HTTPS REST | `MetaCloudApi` | 15,000ms timeout | Ambiguous failure $\rightarrow$ `uncertain` in SendLedger | [`meta-cloud-api.ts:40`](../../src/transport/meta-cloud-api.ts#L40) |
+| **Meta Graph API** | HTTPS REST | `MetaCloudApi` | 15,000ms timeout | Ambiguous failure $\rightarrow$ `uncertain` in SendLedger | [`meta-cloud-core.ts:64`](../../src/transport/meta-cloud-core.ts#L64) |
 | **Google Gemini API** | HTTPS REST | `GeminiClient` | 30,000ms timeout; 3 retries | Fallback to next model; fails to human review draft | [`gemini-client.ts:80`](../../src/ai/gemini-client.ts#L80) |
 | **WhatsApp Socket** | WebSocket TLS | `WhatsAppSocketClient` | Jittered exponential backoff | Socket reconnect loop; queues outbound messages | [`whatsapp-socket.ts:167`](../../src/transport/whatsapp-socket.ts#L167) |
 | **Supabase Postgres** | PostgreSQL | `PostgresLearningStore` | 5,000ms connect timeout | Fails open; logs warning; local SQLite unaffected | [`learning-store.ts:34`](../../src/persistence/postgres/learning-store.ts#L34) |

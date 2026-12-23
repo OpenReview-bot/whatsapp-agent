@@ -187,7 +187,7 @@ flowchart TD
 - **Responsibility**: Manages raw Baileys WebSocket connection (`@whiskeysockets/baileys`) and Meta Cloud Graph API adapter with media upload/download and reconnection jitter.
 - **Public Entry Points**:
   - `src/transport/whatsapp-socket.ts:167` (`WhatsAppSocketClient`)
-  - `src/transport/meta-cloud-api.ts:264` (`MetaCloudApi`)
+  - `src/transport/meta-cloud-api.ts:56` (`MetaCloudApi`)
   - `src/transport/capabilities.ts:15` (`resolveTransportCapabilities`)
 - **Internal Dependencies**: `src/domain`, `src/agent`, `src/ai`, `src/observability`
 - **Internal Dependents**: `src/server`, `src/index.ts`

@@ -4,7 +4,7 @@ Status: typed transport adapter and local contract tests are ready. It is **not 
 
 ## Integration contract
 
-Source: `src/transport/meta-cloud-api.ts`
+Source: `src/transport/meta-cloud-api.ts` (webhook intake), which extends `MetaCloudApiCore` in `meta-cloud-core.ts` (sends and Graph calls). Shapes are in `meta-cloud-types.ts`, errors in `meta-cloud-errors.ts`, and webhook parsing in `meta-cloud-webhook.ts`.
 
 - `new MetaCloudApi({ config, fetch?, now?, onEvent? })` binds one brand's specific WhatsApp Business Account ID and phone number ID
 - `sendText({ to, text, lastInboundAtMs })` permits free-form replies only inside a 24-hour customer service window established by a verified inbound message
