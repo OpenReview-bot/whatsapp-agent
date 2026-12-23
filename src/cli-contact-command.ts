@@ -52,6 +52,11 @@ export function contactDedupe(options: string[]): boolean {
       }
       const batchFlag = options.indexOf('--batch');
       const batchSize = batchFlag >= 0 ? Number(options[batchFlag + 1]) : undefined;
+      if (batchSize !== undefined && (!Number.isSafeInteger(batchSize) || batchSize < 1)) {
+        console.log(CONTACT_USAGE);
+        process.exitCode = 1;
+        return true;
+      }
       let cursor: string | undefined;
       let renamed = 0;
       let phoneFieldsFixed = 0;

@@ -399,6 +399,10 @@ describe('contact dedupe CLI (#414 max)', () => {
     const seed = new MemoryStore({ dataDir: dir });
     seed.saveDossier({ chatId: LEGACY, name: 'Legacy', phone: '+01012345678', stage: 'lead', facts: [], commitments: [], updatedAt: 1 });
     seed.close();
+    const badBatch = cli('contact', 'backfill', '--apply', '--yes', '--batch', 'abc');
+    expect(badBatch.code).toBe(1);
+    expect(badBatch.out).toContain('--batch N');
+    expect(cli('contact', 'backfill', '--batch', '0').code).toBe(1);
     const refused = cli('contact', 'backfill', '--apply');
     expect(refused.code).toBe(1);
     expect(refused.out).toContain('--yes');
