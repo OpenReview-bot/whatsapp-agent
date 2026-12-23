@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { CallRecord, VerificationDecisionView, VerificationStats, WorkspaceStats } from '../api/types';
+import type {
+  CallRecord,
+  VerificationDecisionView,
+  VerificationStats,
+  WorkspaceStats,
+} from '../api/types';
 import { api } from '../api/client';
 import type { useLocale } from '../locale-context';
 
