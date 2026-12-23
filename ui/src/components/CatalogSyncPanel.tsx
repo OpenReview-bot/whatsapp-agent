@@ -17,20 +17,17 @@ import { useLocale } from '../locale-context';
 import {
   confirmedSwingIds,
   deriveSyncBadge,
+  feedFormat,
   groupPlanChanges,
-  lifecycleStep,
   mappingRows,
   MAX_CATALOG_PHOTOS,
-  ORDER_LIFECYCLE,
+  money,
   photoIssues,
   providerNeedsApiCredentials,
   safePhotoUrl,
   validatePhotoUrls,
 } from './catalog-sync-helpers';
-
-function money(cents: number, currency: string): string {
-  return `${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
-}
+import { CatalogOrderTimeline } from './CatalogOrderTimeline';
 
 interface SectionErrors {
   feed?: string;
@@ -48,10 +45,6 @@ interface SourceDraft {
   priceSwingThresholdPct: string;
   enabled: boolean;
   mapping: Record<string, string>;
-}
-
-function feedFormat(value: string): CatalogFeedSourceDto['format'] {
-  return value === 'json' || value === 'csv' || value === 'xml' ? value : 'auto';
 }
 
 interface PhotoRow {
@@ -629,28 +622,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
           <div className="bb-actions">
             <button className="bb-button" type="button" disabled={busy} onClick={() => openTimeline(order.id)}>{tr('عرض الخط الزمني', 'View timeline')}</button>
           </div>
-          {selectedOrderId === order.id && timeline && <div>
-            <ol className="cs-steps" aria-label={tr('مراحل الطلب', 'Order stages')}>
-              {ORDER_LIFECYCLE.map((step, index) => (
-                <li key={step} data-state={lifecycleStep(timeline.order.status) >= index ? 'done' : 'todo'}>{statusLabel(step)}</li>
-              ))}
-              {(timeline.order.status === 'cancelled' || timeline.order.status === 'refunded') && <li data-state="done">{statusLabel(timeline.order.status)}</li>}
-            </ol>
-            <ol className="cs-timeline">
-              {timeline.entries.map((entry) => (
-                <li key={`${entry.kind}-${entry.at}-${entry.eventType ?? ''}-${entry.status ?? ''}`}>
-                  <bdi>{formatTime(entry.at)}</bdi> · {entry.kind === 'order_created'
-                    ? tr('أُنشئ الطلب', 'Order created')
-                    : entry.kind === 'payment_confirmed'
-                      ? tr('تأكد الدفع', 'Payment confirmed')
-                      : entry.kind === 'order_updated'
-                        ? tr('حُدّث الطلب', 'Order updated')
-                        : <><span dir="ltr">{entry.eventType}</span> · {entry.status}</>}
-                  {entry.error ? <> · <span dir="auto">{entry.error}</span></> : null}
-                </li>
-              ))}
-            </ol>
-          </div>}
+          {selectedOrderId === order.id && timeline && <CatalogOrderTimeline timeline={timeline} statusLabel={statusLabel} formatTime={formatTime} />}
         </div>
       ))}
     </section>
