@@ -36,7 +36,7 @@
     "src/integrations/chatwoot/chatwoot-bridge.ts": 1545,
     "src/integrations/chatwoot/chatwoot-store.ts": 937,
     "src/mcp/client-manager.ts": 749,
-    "src/mcp/server.ts": 2268,
+    "src/mcp/server.ts": 1404,
     "src/mcp/tools/agenda.ts": 666,
     "src/mcp/tools/crm-extended.ts": 610,
     "src/mcp/trifecta-guard.ts": 754,
