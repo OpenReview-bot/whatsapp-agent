@@ -54,9 +54,11 @@ describe('decision replay (#214 slice 2)', () => {
     ]);
     expect(report.rerun).toBeUndefined();
     expect(report.realEffects).toBe(0);
-    // The report carries no customer text and no reply text.
+    // The report carries no customer text and no reply text. The reply is checked by its words,
+    // not by the bare "250", which a random envelope id or hash can contain.
     expect(JSON.stringify(report)).not.toContain('الشنطة');
-    expect(JSON.stringify(report)).not.toContain('250');
+    expect(JSON.stringify(report)).not.toContain('السعر 250 جنيه');
+    expect(JSON.stringify(report)).not.toContain('جنيه');
   });
 
   it('marks a missing or edited input incomplete and never re-runs it', async () => {
