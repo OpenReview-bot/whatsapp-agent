@@ -178,7 +178,7 @@ export function ChatMessageRow({
               </div>
             </div>
           ))}
-          {message.interactive && (
+          {message.deletedAt === undefined && message.interactive && (
             <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
               {message.interactive.kind === 'buttons'
                 ? message.interactive.buttons.map((button) => (
@@ -196,7 +196,7 @@ export function ChatMessageRow({
                 ))}
             </div>
           )}
-          {message.interactiveSelection && (
+          {message.deletedAt === undefined && message.interactiveSelection && (
             <div className="wa-selection-chip" dir="auto">
               <MousePointerClick size={13} aria-hidden="true" />
               <span>{tr('اختيار العميل', 'Customer choice')}: {message.interactiveSelection.selectedTitle}</span>
@@ -205,7 +205,7 @@ export function ChatMessageRow({
               )}
             </div>
           )}
-          {pollSnapshot && (
+          {message.deletedAt === undefined && pollSnapshot && (
             <section className="wa-poll" aria-label={tr('استطلاع', 'Poll')}>
               <div className="wa-poll-header">
                 <strong dir="auto">{pollSnapshot.question}</strong>
