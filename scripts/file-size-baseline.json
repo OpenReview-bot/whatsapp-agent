@@ -21,7 +21,7 @@
     "src/domain/db.ts": 1600,
     "src/domain/draft-outcomes.ts": 969,
     "src/domain/enterprise-memory.ts": 1494,
-    "src/domain/event-catalog.ts": 1729,
+    "src/domain/event-catalog.ts": 936,
     "src/domain/group-store.ts": 837,
     "src/domain/learning-memory.ts": 788,
     "src/domain/location-contact-message.ts": 705,
