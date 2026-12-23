@@ -1,13 +1,55 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
-import type { Context, Hono } from 'hono';
-import { getConnInfo } from 'hono/bun';
-import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
-import { canonicalizePhoneDigits } from '../crm/phone';
 import { isRecord } from '../domain/sqlite-values';
-import { runMigrations } from '../persistence/sqlite/migrations';
-import { dashboardLoginPeer, readTrustedLoginProxies } from '../server/dashboard-auth';
 import type { OwnerAgenda } from './owner-agenda';
+import { migratePublicBookingSchema } from './public-booking-schema';
+import {
+  MAX_ACTIVE_PER_CONTACT,
+  MAX_OFFER_DELIVERY_ATTEMPTS,
+  MAX_TOKEN_LENGTH,
+  MAX_WAITLIST_WINDOW_MS,
+  MIN,
+  WindowLimiter,
+  cleanText,
+  digest,
+  maskContact,
+  normalizePhone,
+  phoneChatId,
+  validEmail,
+  validSlug,
+} from './public-booking-input';
+import {
+  type BookingRow,
+  type OfferDeliveryRow,
+  type OwnerPublicBooking,
+  type OwnerPublicWaitlistEntry,
+  type PageRow,
+  type PublicBookingView,
+  type PublicClaimResult,
+  type PublicHoldResult,
+  type PublicManageResult,
+  type PublicOfferDelivery,
+  type PublicPage,
+  type PublicPageInfo,
+  type PublicWaitlistJoinResult,
+  type PublicWaitlistResult,
+  type PublicWaitlistRow,
+  type PublicWaitlistView,
+} from './public-booking-types';
+export type {
+  OwnerPublicBooking,
+  OwnerPublicWaitlistEntry,
+  PublicBookingView,
+  PublicClaimResult,
+  PublicHoldResult,
+  PublicManageResult,
+  PublicOfferDelivery,
+  PublicPage,
+  PublicPageInfo,
+  PublicWaitlistJoinResult,
+  PublicWaitlistResult,
+  PublicWaitlistView,
+} from './public-booking-types';
 
 /**
  * Public booking page (#461 remainder).
@@ -25,279 +67,6 @@ import type { OwnerAgenda } from './owner-agenda';
  * token scoped to one appointment; the owner can revoke it by version bump.
  */
 
-const MIN = 60_000;
-const MAX_BODY_BYTES = 8_192;
-const MAX_TOKEN_LENGTH = 512;
-const MAX_ACTIVE_PER_CONTACT = 3;
-const RESERVED_SLUGS = new Set([
-  'api', 'book', 'start', 'lp', 'manage', 'waitlist', 'admin', 'agenda', 'public',
-  'health', 'healthz', 'readyz', 'auth', 'funnel', 'brands', 'agent', 'v1',
-  'static', 'assets', 'favicon', 'robots', 'sitemap', 'login', 'dashboard',
-]);
-
-export interface PublicPage {
-  slug: string;
-  serviceId: string;
-  providerId: string;
-  title: string;
-  description: string;
-  enabled: boolean;
-  path: string;
-}
-
-export interface PublicPageInfo {
-  slug: string;
-  title: string;
-  description: string;
-  durationMin: number;
-  timeZone: string;
-}
-
-export interface PublicBookingView {
-  status: string;
-  startMs: number;
-  endMs: number;
-  timeZone: string;
-  title: string;
-  name: string;
-  contactMasked: string;
-  meetingUrl: string | null;
-  canCancel: boolean;
-  canReschedule: boolean;
-  managePath: string;
-}
-
-export interface OwnerPublicBooking {
-  appointmentId: string;
-  slug: string;
-  name: string;
-  phone: string | null;
-  email: string | null;
-  status: string;
-  startMs: number;
-  endMs: number;
-  meetingUrl: string | null;
-  createdAtMs: number;
-}
-
-export type PublicHoldResult =
-  | { ok: true; holdId: string; expiresAtMs: number; token: string }
-  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
-
-export type PublicManageResult =
-  | { ok: true; booking: PublicBookingView; token?: string }
-  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
-
-export interface PublicWaitlistView {
-  status: string;
-  position: number;
-  title: string;
-  timeZone: string;
-  name: string;
-  contactMasked: string;
-  earliestMs: number;
-  latestMs: number;
-  offer: { startMs: number; endMs: number; expiresAtMs: number } | null;
-  waitlistPath: string;
-}
-
-export type PublicWaitlistJoinResult =
-  | { ok: true; token: string; waitlist: PublicWaitlistView }
-  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
-
-export type PublicWaitlistResult =
-  | { ok: true; waitlist: PublicWaitlistView }
-  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
-
-export type PublicClaimResult =
-  | { ok: true; booking: PublicBookingView; token: string }
-  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
-
-export interface OwnerPublicWaitlistEntry {
-  entryId: string;
-  slug: string;
-  name: string;
-  phone: string | null;
-  email: string | null;
-  status: string;
-  urgency: number;
-  earliestMs: number;
-  latestMs: number;
-  offerStartMs: number | null;
-  offerExpiresAtMs: number | null;
-  offersMissed: number;
-  createdAtMs: number;
-  /** WhatsApp offer delivery state (#461): pending/sent/held/failed/lapsed. */
-  deliveryState: string | null;
-  deliveryRoute: string | null;
-  /** Why a held delivery cannot send yet; the owner action that unblocks it. */
-  holdReason: string | null;
-}
-
-/** One WhatsApp offer delivery (#461): text carries the signed claim link. */
-export interface PublicOfferDelivery {
-  entryId: string;
-  appointmentId: string;
-  chatId: string;
-  claimPath: string;
-  text: string;
-  startMs: number;
-  expiresAtMs: number;
-  /** Template-variable values + consent evidence (#461 template fallback). */
-  name: string;
-  serviceTitle: string;
-  providerId: string;
-  timeZone: string;
-  locale: string;
-  consentAtMs: number;
-}
-
-interface PublicWaitlistRow {
-  entry_id: string; slug: string; name: string;
-  phone: string | null; email: string | null; contact_id: string;
-  locale: string; token_version: number; consent_at_ms: number; created_at_ms: number;
-}
-
-interface OfferDeliveryRow {
-  entry_id: string; appointment_id: string; chat_id: string; claim_path: string;
-  state: string; attempts: number; route: string | null; hold_reason: string | null;
-}
-
-const MAX_OFFER_DELIVERY_ATTEMPTS = 3;
-const MAX_WAITLIST_WINDOW_MS = 62 * 24 * 60 * MIN;
-
-interface PageRow {
-  slug: string; service_id: string; provider_id: string;
-  title: string; description: string; enabled: number;
-}
-
-interface BookingRow {
-  appointment_id: string; slug: string; name: string;
-  phone: string | null; email: string | null; contact_id: string;
-  token_version: number; consent_at_ms: number; created_at_ms: number;
-}
-
-function validSlug(slug: unknown): slug is string {
-  if (typeof slug !== 'string' || slug.length < 3 || slug.length > 63) return false;
-  if (RESERVED_SLUGS.has(slug)) return false;
-  for (let i = 0; i < slug.length; i++) {
-    const ch = slug.charAt(i);
-    const alnum = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
-    if (!alnum && ch !== '-') return false;
-    if (ch === '-' && (i === 0 || i === slug.length - 1)) return false;
-  }
-  return true;
-}
-
-function cleanText(value: unknown, min: number, max: number): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (trimmed.length < min || trimmed.length > max) return null;
-  for (let i = 0; i < trimmed.length; i++) {
-    const code = trimmed.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return null;
-  }
-  return trimmed;
-}
-
-/** Linear email check (no backtracking regex over untrusted input). */
-function validEmail(value: string): boolean {
-  if (value.length < 5 || value.length > 254) return false;
-  const at = value.indexOf('@');
-  if (at < 1 || at > 64 || value.indexOf('@', at + 1) !== -1) return false;
-  const local = value.slice(0, at);
-  const domain = value.slice(at + 1);
-  if (local.startsWith('.') || local.endsWith('.') || domain.length < 4) return false;
-  let dots = 0;
-  let labelLen = 0;
-  let lastDot = -1;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value.charAt(i);
-    if (ch === ' ' || ch.charCodeAt(0) < 0x21 || ch.charCodeAt(0) === 0x7f) return false;
-  }
-  for (let i = 0; i < domain.length; i++) {
-    const ch = domain.charAt(i);
-    if (ch === '.') {
-      if (labelLen === 0) return false;
-      dots++;
-      labelLen = 0;
-      lastDot = i;
-      continue;
-    }
-    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '-';
-    if (!ok || (ch === '-' && labelLen === 0)) return false;
-    labelLen++;
-  }
-  if (dots < 1 || labelLen < 2) return false;
-  for (let i = lastDot + 1; i < domain.length; i++) {
-    const ch = domain.charAt(i);
-    if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return false;
-  }
-  return true;
-}
-
-/** Normalize to +digits (or digits); 7-15 digits, linear scan. */
-function normalizePhone(value: string): string | null {
-  if (value.length > 32) return null;
-  let digits = '';
-  let plus = false;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value.charAt(i);
-    if (ch >= '0' && ch <= '9') digits += ch;
-    else if (ch === '+' && i === 0) plus = true;
-    else if (ch === ' ' || ch === '-' || ch === '(' || ch === ')') continue;
-    else return null;
-  }
-  if (digits.length < 7 || digits.length > 15) return null;
-  return (plus ? '+' : '') + digits;
-}
-
-/**
- * WhatsApp chat id for a stored public phone (#461): canonicalized through
- * the one CRM normalizer so a trunk-0 form lands on the same JID the send
- * boundary and the consent-alias binder compute. Uncanonicalizable input
- * keeps its digit form, which holds unbound rather than misdelivering.
- */
-function phoneChatId(phone: string): string {
-  const canonical = canonicalizePhoneDigits(phone);
-  return `${canonical ?? phone.replace('+', '')}@s.whatsapp.net`;
-}
-
-function maskContact(phone: string | null, email: string | null): string {
-  if (phone) return `•••${phone.slice(-2)}`;
-  if (email) {
-    const at = email.indexOf('@');
-    return `${email.slice(0, 1)}•••@${email.slice(at + 1)}`;
-  }
-  return '•••';
-}
-
-function digest(value: string): Buffer {
-  return createHash('sha256').update(value, 'utf8').digest();
-}
-
-/** Fixed-window limiter with bounded memory (O(1) oldest eviction). */
-class WindowLimiter {
-  private readonly buckets = new Map<string, { count: number; resetAtMs: number }>();
-
-  constructor(private readonly maxEntries = 10_000) {}
-
-  /** Returns 0 when allowed, else seconds until the window resets. */
-  hit(key: string, limit: number, windowMs: number, nowMs: number): number {
-    const bucket = this.buckets.get(key);
-    if (!bucket || bucket.resetAtMs <= nowMs) {
-      if (this.buckets.size >= this.maxEntries) {
-        const oldest = this.buckets.keys().next().value;
-        if (oldest !== undefined) this.buckets.delete(oldest);
-      }
-      this.buckets.set(key, { count: 1, resetAtMs: nowMs + windowMs });
-      return 0;
-    }
-    bucket.count++;
-    return bucket.count <= limit ? 0 : Math.max(1, Math.ceil((bucket.resetAtMs - nowMs) / 1000));
-  }
-}
-
 export class PublicBooking {
   private readonly limiter = new WindowLimiter();
   private secretCache: string | undefined;
@@ -308,80 +77,7 @@ export class PublicBooking {
     private readonly agenda: OwnerAgenda,
     private readonly now: () => number = Date.now,
   ) {
-    runMigrations(db, 'agenda.public_booking', [{
-      version: 1, name: 'public_pages_and_bookings', up: () => db.exec(`
-        CREATE TABLE IF NOT EXISTS agenda_public_pages (
-          brand_id TEXT NOT NULL, slug TEXT NOT NULL,
-          service_id TEXT NOT NULL, provider_id TEXT NOT NULL,
-          title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-          enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
-          created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
-          PRIMARY KEY (brand_id, slug)
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS agenda_public_bookings (
-          brand_id TEXT NOT NULL, appointment_id TEXT NOT NULL,
-          slug TEXT NOT NULL, name TEXT NOT NULL,
-          phone TEXT, email TEXT, contact_id TEXT NOT NULL,
-          token_version INTEGER NOT NULL DEFAULT 1 CHECK(token_version >= 1),
-          consent_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
-          PRIMARY KEY (brand_id, appointment_id)
-        ) STRICT;
-        CREATE INDEX IF NOT EXISTS idx_agenda_public_bookings_contact
-          ON agenda_public_bookings(brand_id, contact_id);
-        CREATE TABLE IF NOT EXISTS agenda_public_secrets (
-          brand_id TEXT NOT NULL PRIMARY KEY, secret_hex TEXT NOT NULL
-        ) STRICT;
-      `),
-    }, {
-      // #461 remainder: public waitlist joins. The queue row itself lives in
-      // agenda_waitlist (shared urgency/FIFO/lapse rules); this table carries
-      // the visitor identity and consent evidence, and offer deliveries track
-      // the WhatsApp claim-link sends with bounded tick retries.
-      version: 2, name: 'public_waitlist', up: () => db.exec(`
-        CREATE TABLE IF NOT EXISTS agenda_public_waitlist (
-          brand_id TEXT NOT NULL, entry_id TEXT NOT NULL,
-          slug TEXT NOT NULL, name TEXT NOT NULL,
-          phone TEXT, email TEXT, contact_id TEXT NOT NULL,
-          locale TEXT NOT NULL DEFAULT 'en' CHECK(locale IN ('ar','en')),
-          token_version INTEGER NOT NULL DEFAULT 1 CHECK(token_version >= 1),
-          consent_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
-          PRIMARY KEY (brand_id, entry_id)
-        ) STRICT;
-        CREATE INDEX IF NOT EXISTS idx_agenda_public_waitlist_contact
-          ON agenda_public_waitlist(brand_id, contact_id);
-        CREATE TABLE IF NOT EXISTS agenda_public_offer_deliveries (
-          brand_id TEXT NOT NULL, entry_id TEXT NOT NULL, appointment_id TEXT NOT NULL,
-          chat_id TEXT NOT NULL, claim_path TEXT NOT NULL,
-          state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','sent','failed','lapsed')),
-          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
-          created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
-          PRIMARY KEY (brand_id, entry_id, appointment_id)
-        ) STRICT;
-      `),
-    }, {
-      // #461 remainder: Meta template fallback. A delivery that cannot send
-      // yet (closed 24h window without a usable approved template, or an
-      // unbound recipient identity) holds with a named reason instead of
-      // burning its bounded retries; the route records text vs template.
-      version: 3, name: 'offer_delivery_holds', up: () => db.exec(`
-        CREATE TABLE agenda_public_offer_deliveries_v3 (
-          brand_id TEXT NOT NULL, entry_id TEXT NOT NULL, appointment_id TEXT NOT NULL,
-          chat_id TEXT NOT NULL, claim_path TEXT NOT NULL,
-          state TEXT NOT NULL DEFAULT 'pending'
-            CHECK(state IN ('pending','sent','held','failed','lapsed')),
-          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
-          route TEXT, hold_reason TEXT,
-          created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
-          PRIMARY KEY (brand_id, entry_id, appointment_id)
-        ) STRICT;
-        INSERT INTO agenda_public_offer_deliveries_v3
-          (brand_id,entry_id,appointment_id,chat_id,claim_path,state,attempts,created_at_ms,updated_at_ms)
-          SELECT brand_id,entry_id,appointment_id,chat_id,claim_path,state,attempts,created_at_ms,updated_at_ms
-          FROM agenda_public_offer_deliveries;
-        DROP TABLE agenda_public_offer_deliveries;
-        ALTER TABLE agenda_public_offer_deliveries_v3 RENAME TO agenda_public_offer_deliveries;
-      `),
-    }]);
+    migratePublicBookingSchema(db);
   }
 
   private secret(): string {
@@ -1099,157 +795,4 @@ export class PublicBooking {
       'UPDATE agenda_public_waitlist SET token_version=token_version+1 WHERE brand_id=? AND entry_id=?',
       [this.brandId, entryId]).changes === 1;
   }
-}
-
-// --- HTTP surface ----------------------------------------------------------
-
-function peerOf(c: Context): string {
-  let transport = 'unknown';
-  try {
-    transport = getConnInfo(c).remote.address ?? 'unknown';
-  } catch {
-    transport = 'unknown';
-  }
-  return dashboardLoginPeer(transport, c.req.header('x-forwarded-for'),
-    readTrustedLoginProxies(process.env.AGENT_DASHBOARD_TRUSTED_PROXY));
-}
-
-function statusFor(error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'):
-  400 | 404 | 409 | 429 | 503 {
-  return error === 'not_found' ? 404 : error === 'invalid' ? 400
-    : error === 'rate_limited' ? 429 : error === 'calendar_unverified' ? 503 : 409;
-}
-
-function errorBody(error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'): { error: string } {
-  return {
-    error: error === 'not_found' ? 'Not found'
-      : error === 'calendar_unverified' ? 'temporarily_unavailable' : error,
-  };
-}
-
-/** Bounded JSON read (FL-072): declared length pre-check + capped stream. */
-async function readPublicJson(c: Context): Promise<{ tooLarge: boolean; body: Record<string, unknown> | null }> {
-  if (Number(c.req.header('content-length') ?? 0) > MAX_BODY_BYTES) return { tooLarge: true, body: null };
-  try {
-    const parsed: unknown = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, MAX_BODY_BYTES));
-    return { tooLarge: false, body: isRecord(parsed) ? parsed : null };
-  } catch (err) {
-    return { tooLarge: err instanceof MediaTooLargeError, body: null };
-  }
-}
-
-function rangeOf(c: Context): { fromMs: number; toMs: number } | null {
-  const fromMs = Number(c.req.query('fromMs'));
-  const toMs = Number(c.req.query('toMs'));
-  if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs < 0 || toMs <= fromMs ||
-      toMs - fromMs > 7 * 24 * 60 * MIN) return null;
-  return { fromMs, toMs };
-}
-
-export function registerPublicBookingRoutes(app: Hono, booking: PublicBooking): void {
-  app.use('/api/public/*', async (c, next) => {
-    c.header('Cache-Control', 'no-store');
-    const retry = booking.guardPeer(peerOf(c), c.req.method === 'GET' ? 'read' : 'write');
-    if (retry) {
-      c.header('Retry-After', String(retry));
-      return c.json({ error: 'rate_limited' }, 429);
-    }
-    await next();
-    return undefined;
-  });
-
-  app.post('/api/public/booking/:slug/waitlist', async (c) => {
-    const { tooLarge, body } = await readPublicJson(c);
-    if (tooLarge) return c.json({ error: 'Payload too large' }, 413);
-    if (!body) return c.json({ error: 'invalid' }, 400);
-    const result = await booking.joinWaitlist(c.req.param('slug'), body, peerOf(c));
-    if (!result.ok) {
-      if (result.retryAfterSec) c.header('Retry-After', String(result.retryAfterSec));
-      return c.json(errorBody(result.error), statusFor(result.error));
-    }
-    return c.json({ token: result.token, waitlist: result.waitlist }, 201);
-  });
-
-  app.get('/api/public/booking/waitlist/:token', (c) => {
-    const view = booking.waitlistView(c.req.param('token'));
-    return view ? c.json({ waitlist: view }) : c.json({ error: 'Not found' }, 404);
-  });
-
-  app.post('/api/public/booking/waitlist/:token/claim', async (c) => {
-    const result = await booking.claimWaitlist(c.req.param('token'));
-    return result.ok ? c.json({ booking: result.booking, token: result.token })
-      : c.json(errorBody(result.error), statusFor(result.error));
-  });
-
-  app.post('/api/public/booking/waitlist/:token/leave', async (c) => {
-    const result = await booking.leaveWaitlist(c.req.param('token'));
-    return result.ok ? c.json({ waitlist: result.waitlist })
-      : c.json(errorBody(result.error), statusFor(result.error));
-  });
-
-  app.get('/api/public/booking/:slug', (c) => {
-    const page = booking.publicPage(c.req.param('slug'));
-    return page ? c.json({ page }) : c.json({ error: 'Not found' }, 404);
-  });
-
-  app.get('/api/public/booking/:slug/slots', async (c) => {
-    const range = rangeOf(c);
-    if (!range) return c.json({ error: 'invalid' }, 400);
-    const result = await booking.publicSlots(c.req.param('slug'), range.fromMs, range.toMs);
-    if (!result) return c.json({ error: 'Not found' }, 404);
-    if (result.status === 'sync_stale') return c.json({ error: 'temporarily_unavailable' }, 503);
-    return c.json(result);
-  });
-
-  app.post('/api/public/booking/:slug/hold', async (c) => {
-    const { tooLarge, body } = await readPublicJson(c);
-    if (tooLarge) return c.json({ error: 'Payload too large' }, 413);
-    if (!body) return c.json({ error: 'invalid' }, 400);
-    const result = await booking.hold(c.req.param('slug'), body, peerOf(c));
-    if (!result.ok) {
-      if (result.retryAfterSec) c.header('Retry-After', String(result.retryAfterSec));
-      return c.json(errorBody(result.error), statusFor(result.error));
-    }
-    return c.json({ holdId: result.holdId, expiresAtMs: result.expiresAtMs, token: result.token }, 201);
-  });
-
-  app.post('/api/public/booking/confirm', async (c) => {
-    const { tooLarge, body } = await readPublicJson(c);
-    if (tooLarge) return c.json({ error: 'Payload too large' }, 413);
-    if (!body || typeof body.token !== 'string' || Object.keys(body).length !== 1) {
-      return c.json({ error: 'invalid' }, 400);
-    }
-    const result = await booking.confirm(body.token);
-    return result.ok ? c.json({ booking: result.booking })
-      : c.json(errorBody(result.error), statusFor(result.error));
-  });
-
-  app.get('/api/public/booking/manage/:token', (c) => {
-    const view = booking.view(c.req.param('token'));
-    return view ? c.json({ booking: view }) : c.json({ error: 'Not found' }, 404);
-  });
-
-  app.get('/api/public/booking/manage/:token/slots', async (c) => {
-    const range = rangeOf(c);
-    if (!range) return c.json({ error: 'invalid' }, 400);
-    const result = await booking.slotsForToken(c.req.param('token'), range.fromMs, range.toMs);
-    if (!result) return c.json({ error: 'Not found' }, 404);
-    if (result.status === 'sync_stale') return c.json({ error: 'temporarily_unavailable' }, 503);
-    return c.json(result);
-  });
-
-  app.post('/api/public/booking/manage/:token/cancel', async (c) => {
-    const result = await booking.cancel(c.req.param('token'));
-    return result.ok ? c.json({ booking: result.booking })
-      : c.json(errorBody(result.error), statusFor(result.error));
-  });
-
-  app.post('/api/public/booking/manage/:token/reschedule', async (c) => {
-    const { tooLarge, body } = await readPublicJson(c);
-    if (tooLarge) return c.json({ error: 'Payload too large' }, 413);
-    if (!body || Object.keys(body).length !== 1) return c.json({ error: 'invalid' }, 400);
-    const result = await booking.reschedule(c.req.param('token'), body.startMs);
-    return result.ok ? c.json({ booking: result.booking, token: result.token })
-      : c.json(errorBody(result.error), statusFor(result.error));
-  });
 }

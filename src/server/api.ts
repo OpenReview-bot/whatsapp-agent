@@ -5,7 +5,7 @@ import type { AttributionStore } from '../attribution/store';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import type { OwnerAgenda } from '../agenda/owner-agenda';
 import { registerOwnerAgendaRoutes } from '../agenda/owner-agenda-routes';
-import { registerPublicBookingRoutes } from '../agenda/public-booking';
+import { registerPublicBookingRoutes } from '../agenda/public-booking-routes';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import type { GroupAdminService } from '../agent/group-admin-service';
