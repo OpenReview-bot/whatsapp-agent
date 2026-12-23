@@ -1,8 +1,3 @@
-import {
-  autoAcceptedDigestMark, claimStaleStageFor, isAutoAcceptEligible, renderAutoAcceptedNotice,
-  renderClaimParkedEmployeeNote, renderClaimParkedNotice, renderClaimStaleEscalation,
-  renderClaimStaleReminder, verificationInstructions,
-} from './completion-verification';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 import type { SSEEventType } from '../../../server/sse';
@@ -11,13 +6,19 @@ import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread
 import { isInsideWorkingHours, zonedSlot } from '../../../domain/zoned-time';
 import { decideDueNudge } from './nudge-disposition';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
-import { rankDigestItems } from '../../../domain/digest-ranking';
-import { radarDealLabel, type RadarDigestData, type RadarExecutiveContext, type RadarTickResult } from '../../../sales/radar-alerts';
+import { type RadarDigestData, type RadarExecutiveContext, type RadarTickResult } from '../../../sales/radar-alerts';
 import {
   checkInWindowMinutesFor, effectiveExecutionMode, isContractPastDue, maxPrivateCheckInsFor, nudgeLimitFor,
 } from './contract-policy';
 import { contractBriefingLogicalId, contractDigestFragment, renderContractBriefing } from './contract-briefing';
 import { mapTaskEscalated, type CatalogEmission, type TaskEscalationCause } from '../../../domain/event-catalog';
+import {
+  deliverDueReminders,
+  maybeSendDailyDigest,
+  sweepCompletionClaims,
+  type DigestAttemptState,
+} from './followup-autopilot-steps';
+export { MAX_DIGEST_ATTEMPTS_PER_SLOT } from './followup-autopilot-steps';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -49,8 +50,6 @@ export interface FollowUpAutopilotDeps {
   emitCatalog?: (emission: CatalogEmission) => void;
 }
 
-/** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
-export const MAX_DIGEST_ATTEMPTS_PER_SLOT = 3;
 /** A nudge that could not be delivered is retried after this delay without counting as a nudge. */
 export const NUDGE_RETRY_BACKOFF_MINUTES = 15;
 /** #289: a nudge waits while the employee or the CEO wrote this recently. */
@@ -60,9 +59,6 @@ export const CHECK_IN_WINDOW_MINUTES = 60;
 /** #303: missed agreed times that get a private check-in; the next miss goes to the CEO. High-criticality contracts allow one (contract-policy). */
 export const MAX_PRIVATE_CHECK_INS = 2;
 const REACHABLE_STEP_MINUTES = 5;
-/** #302: with no previous digest recorded, the first one reports the last day. */
-const DIGEST_WINDOW_FALLBACK_MS = 24 * 60 * 60_000;
-
 function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number): boolean {
   if (quietStart === quietEnd) return false;
   if (quietStart < quietEnd) {
@@ -99,7 +95,7 @@ export class FollowUpAutopilot {
   private timer: ReturnType<typeof setInterval> | null = null;
   private isTicking = false;
   private readonly now: () => number;
-  private digestAttempts: { slot: string; count: number } | null = null;
+  private readonly digestAttempts: DigestAttemptState = { current: null };
 
   constructor(private readonly deps: FollowUpAutopilotDeps) {
     this.now = deps.now ?? Date.now;
@@ -134,7 +130,7 @@ export class FollowUpAutopilot {
       let escalated = 0;
 
       // Reminders the CEO set go out at the time the CEO chose, quiet hours or not.
-      await this.deliverDueReminders(nowMs);
+      await deliverDueReminders(this.deps, nowMs);
 
       // #295: a wait that is over goes back to the mediator outside quiet hours, whether or not
       // follow-up nudges are on, since mediation runs on every employee report.
@@ -151,7 +147,7 @@ export class FollowUpAutopilot {
       let claimsStaleNotified = 0;
       let claimsParked = 0;
       if (settings.ceoPhone && !isInsideQuietHours(zonedSlot(nowMs, settings.timeZone).hour, settings.quietStartHour, settings.quietEndHour)) {
-        const sweep = await this.sweepCompletionClaims(nowMs, settings).catch((err: unknown) => {
+        const sweep = await sweepCompletionClaims(this.deps, nowMs, settings).catch((err: unknown) => {
           logEvent('warn', 'executive_claim_sweep_failed', { error: describeErrorDetail(err) });
           return { autoAccepted: 0, staleNotified: 0, parked: 0 };
         });
@@ -390,7 +386,7 @@ export class FollowUpAutopilot {
         }
       }
 
-      const digestSent = await this.maybeSendDailyDigest(nowMs);
+      const digestSent = await maybeSendDailyDigest(this.deps, this.digestAttempts, nowMs);
       return { nudged, escalated, digestSent, radarAlerted, claimsAutoAccepted, claimsStaleNotified, claimsParked };
     } finally {
       this.isTicking = false;
@@ -649,233 +645,5 @@ export class FollowUpAutopilot {
       : brief;
     await this.deps.sendDirectMessage(thread.ceoChatId, briefWithContract, `escalation:${thread.chatId}:${thread.taskKey}`)
       .catch((err: unknown) => logEvent('warn', 'executive_escalation_notify_failed', { error: describeError(err) }));
-  }
-
-  /**
-   * Opens the conversation with the CEO for each reminder that is due. Each reminder has a fixed
-   * logical ID, so a retry after a crash reuses the same ledger intent and is never sent twice.
-   */
-  private async deliverDueReminders(nowMs: number): Promise<number> {
-    let sent = 0;
-    for (const reminder of this.deps.store.reminders.listDue(nowMs)) {
-      // The CEO's chat must accept assistant-initiated sends; one first seen here is opened for them.
-      if (this.deps.memoryStore.getChat && this.deps.memoryStore.saveChat && !this.deps.memoryStore.getChat(reminder.ceoChatId)) {
-        const digits = reminder.ceoChatId.replace(/@.*/, '');
-        this.deps.memoryStore.saveChat({
-          id: reminder.ceoChatId, name: `+${digits}`, phoneNumber: `+${digits}`, unreadCount: 0,
-          lastMessage: '', lastTimestamp: nowMs, isGroup: false, agentMode: 'autopilot',
-        });
-      }
-      try {
-        await this.deps.sendDirectMessage(reminder.ceoChatId, reminder.message, `ceo_reminder:${reminder.id}`);
-        this.deps.store.reminders.markSent(reminder.id, nowMs);
-        this.deps.publishSse('chat_updated', { chatId: reminder.ceoChatId });
-        sent++;
-      } catch (err: unknown) {
-        const after = this.deps.store.reminders.recordFailedAttempt(reminder.id);
-        logEvent('warn', 'executive_reminder_send_failed', {
-          error: describeErrorDetail(err), gaveUp: after?.status === 'cancelled',
-        });
-      }
-    }
-    return sent;
-  }
-
-  /**
-   * #305 remainder: ages every open completion claim. Auto-accept settles first when the owner's
-   * setting allows it; otherwise the stale ladder reminds, escalates, and finally parks the claim
-   * back into follow-up. Each rung sends once (the stage is recorded before the next tick reads it).
-   */
-  private async sweepCompletionClaims(nowMs: number, settings: CeoExecutiveSettings): Promise<{ autoAccepted: number; staleNotified: number; parked: number }> {
-    let autoAccepted = 0;
-    let staleNotified = 0;
-    let parked = 0;
-    const thresholds = {
-      remindHours: settings.claimStaleRemindHours,
-      escalateHours: settings.claimStaleEscalateHours,
-      parkHours: settings.claimStaleParkHours,
-    };
-    for (const claim of this.deps.store.listOpenCompletionClaims()) {
-      const thread = this.deps.store.getFollowUpThread(claim.threadId);
-      if (!thread || thread.completionClaimRef !== claim.ref) continue;
-      const label = thread.employeeName ? `${thread.employeeName} (+${thread.chatId.replace(/@.*/, '')})` : `+${thread.chatId.replace(/@.*/, '')}`;
-      const revisionCurrent = claim.contractRevision === (thread.contract?.revision ?? null);
-      if (isAutoAcceptEligible({
-        criticality: claim.criticality, claimedAt: claim.claimedAt, now: nowMs,
-        autoAcceptHours: settings.claimAutoAcceptHours, revisionCurrent,
-      })) {
-        const settlement = this.deps.store.autoAcceptCompletionClaim(claim.ref, nowMs);
-        if (settlement.kind === 'settled') {
-          autoAccepted++;
-          await this.deps.sendDirectMessage(
-            thread.ceoChatId,
-            renderAutoAcceptedNotice({ locale: settings.messageLocale, label, task: thread.taskSummary }),
-            `claim_auto_accepted:${claim.ref}`
-          ).catch((err: unknown) => logEvent('warn', 'executive_claim_auto_accept_notify_failed', { error: describeError(err) }));
-          this.deps.publishSse('chat_updated', { chatId: thread.chatId });
-          continue;
-        }
-      }
-      const stage = claimStaleStageFor(nowMs - claim.claimedAt, thresholds);
-      if (stage === 'parked' && claim.staleStage !== 'parked') {
-        const settlement = this.deps.store.parkCompletionClaim(claim.ref, nowMs);
-        if (settlement.kind !== 'settled') continue;
-        parked++;
-        await this.deps.sendDirectMessage(
-          thread.ceoChatId,
-          renderClaimParkedNotice({ locale: settings.messageLocale, label, task: thread.taskSummary }),
-          `claim_parked:${claim.ref}`
-        ).catch((err: unknown) => logEvent('warn', 'executive_claim_park_notify_failed', { error: describeError(err) }));
-        await this.deps.sendDirectMessage(
-          thread.chatId,
-          renderClaimParkedEmployeeNote({ locale: settings.messageLocale, task: thread.taskSummary }),
-          `claim_parked_employee:${claim.ref}`
-        ).catch((err: unknown) => logEvent('warn', 'executive_claim_park_employee_failed', { error: describeError(err) }));
-        this.deps.publishSse('chat_updated', { chatId: thread.chatId });
-      } else if (stage === 'escalated' && claim.staleStage !== 'escalated' && claim.staleStage !== 'parked') {
-        this.deps.store.advanceCompletionClaimStale(claim.ref, 'escalated', nowMs);
-        staleNotified++;
-        await this.deps.sendDirectMessage(
-          thread.ceoChatId,
-          renderClaimStaleEscalation({ locale: settings.messageLocale, label, task: thread.taskSummary, ref: claim.ref }),
-          `claim_stale_escalation:${claim.ref}`
-        ).catch((err: unknown) => logEvent('warn', 'executive_claim_stale_notify_failed', { error: describeError(err) }));
-      } else if (stage === 'reminded' && claim.staleStage === 'none') {
-        this.deps.store.advanceCompletionClaimStale(claim.ref, 'reminded', nowMs);
-        staleNotified++;
-        await this.deps.sendDirectMessage(
-          thread.ceoChatId,
-          renderClaimStaleReminder({ locale: settings.messageLocale, label, task: thread.taskSummary, ref: claim.ref }),
-          `claim_stale_reminder:${claim.ref}`
-        ).catch((err: unknown) => logEvent('warn', 'executive_claim_stale_notify_failed', { error: describeError(err) }));
-      }
-    }
-    return { autoAccepted, staleNotified, parked };
-  }
-
-  private async maybeSendDailyDigest(nowMs: number): Promise<boolean> {
-    const settings = this.deps.store.getSettings();
-    if (!settings.ceoPhone || settings.digestTimes.length === 0) return false;
-    const { dateKey, hour, minute } = zonedSlot(nowMs, settings.timeZone);
-    const nowMinutes = hour * 60 + minute;
-
-    let matchedSlot: string | null = null;
-    for (const timeStr of settings.digestTimes) {
-      const [hhStr, mmStr] = timeStr.split(':');
-      const targetMinutes = Number(hhStr) * 60 + Number(mmStr);
-      if (nowMinutes >= targetMinutes && nowMinutes < targetMinutes + 15) {
-        matchedSlot = `${dateKey}-${timeStr}`;
-        break;
-      }
-    }
-    if (!matchedSlot || settings.lastDigestSlot === matchedSlot) return false;
-
-    // #302: report only what changed since the previous digest, and only what still waits on the CEO.
-    const windowStart = settings.lastDigestAt ?? nowMs - DIGEST_WINDOW_FALLBACK_MS;
-    const { completed, open } = this.deps.store.listDigestWindow(windowStart, nowMs);
-    const conflicts = this.deps.store.listConflicts(20).filter((c) => c.status === 'escalated_to_ceo' || c.status === 'open');
-    // #465 remainder: active radar alerts still wait on the CEO; ones resolved in the window close the loop.
-    const radar = this.deps.radarAlerts?.digestData(windowStart, nowMs);
-    const radarActive = radar?.active ?? [];
-    const radarResolved = radar?.resolved ?? [];
-    if (completed.length === 0 && open.length === 0 && conflicts.length === 0 && radarActive.length === 0 && radarResolved.length === 0) {
-      this.deps.store.updateSettings({ lastDigestSlot: matchedSlot }, nowMs);
-      return false;
-    }
-
-    const done: string[] = [];
-    const blocked: string[] = [];
-    const waiting: string[] = [];
-
-    // #306: replies kept for the digest show here as the classifier's summary and the agreed time.
-    const summaries = this.deps.store.latestReplySummaries();
-    // #307: what needs the CEO first, then what is late or nearly late, then the owner's priorities,
-    // then the rest - so a stuck item is not the one cut at five lines.
-    const prioritiesById = new Map(this.deps.store.listPriorities(nowMs).map((priority) => [priority.id, priority]));
-    const priorityOf = (priorityId: string | null | undefined) => (priorityId ? prioritiesById.get(priorityId) : undefined);
-    const rankedOpen = rankDigestItems(
-      open.map((thread) => Object.assign({}, thread, { priorityRank: priorityOf(thread.priorityId)?.rank ?? null })),
-      { now: nowMs }
-    ).map((entry) => entry.task);
-    for (const t of completed) {
-      const label = t.employeeName || t.chatId.replace(/@.*/, '');
-      const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
-      const fragment = t.contract ? ` · ${contractDigestFragment(t.contract, settings.timeZone)}` : '';
-      // #305 AC4: a completion nobody reviewed is labelled as such, never blended into reviewed work.
-      const autoAccepted = this.deps.store.completionDecisionForThread(t.id)?.decision === 'auto_accepted';
-      done.push(`• ${label}: ${t.taskSummary}${fragment}${summary ? ` · ${summary}` : ''}${autoAccepted ? ` · ${autoAcceptedDigestMark(settings.messageLocale)}` : ''}`);
-    }
-    for (const t of rankedOpen) {
-      const label = t.employeeName || t.chatId.replace(/@.*/, '');
-      const etaSlot = t.state === 'eta_committed' && t.etaAt !== null ? zonedSlot(t.etaAt, settings.timeZone) : null;
-      const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
-      const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
-      // #307: the line says which priority the work serves, so its place in the list is explained.
-      const priority = priorityOf(t.priorityId);
-      const goal = priority ? ` · 🎯 ${priority.title}` : '';
-      // #304 remainder: the line carries what "done" means and by when, from the stored contract.
-      const fragment = t.contract ? ` · ${contractDigestFragment(t.contract, settings.timeZone)}` : '';
-      const latest = `${eta}${goal}${fragment}${summary ? ` · ${summary}` : ''}`;
-      if (t.state === 'awaiting_verification') {
-        if (!t.completionClaimRef || t.ceoChatId !== `${settings.ceoPhone}@s.whatsapp.net`) continue;
-        // #305: the digest shows how long the claim has waited, so staleness is visible daily.
-        const claim = this.deps.store.getCompletionClaim(t.completionClaimRef);
-        const waitedHours = claim ? Math.max(0, Math.floor((nowMs - claim.claimedAt) / 3_600_000)) : 0;
-        const waited = waitedHours > 0 ? ` · ⏳ ${waitedHours}h` : '';
-        blocked.push(`• ${label}: ${t.taskSummary}${latest}${waited}\n${verificationInstructions(settings.messageLocale, t.completionClaimRef)}`);
-      } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
-        // The summary usually restates the blocker, so the line shows one or the other.
-        const why = summary ? '' : t.blockerReason ? ` · ${t.blockerReason}` : '';
-        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${why}${latest}`);
-      } else {
-        waiting.push(`• ${label}: ${t.taskSummary}${latest}`);
-      }
-    }
-    const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
-    for (const c of conflicts) {
-      blocked.push(`• ⚖️ ${messages.conflictLabel} (${c.id}): ${c.summary}`);
-    }
-    for (const alert of radarActive) {
-      blocked.push(`• ${messages.radarDigestLine({
-        label: radarDealLabel(alert.chatId),
-        stage: alert.stage,
-        severity: alert.severity,
-        severityScore: alert.severityScore,
-        resolved: false
-      })}`);
-    }
-    for (const alert of radarResolved) {
-      done.push(`• ${messages.radarDigestLine({
-        label: radarDealLabel(alert.chatId),
-        stage: alert.stage,
-        severity: alert.severity,
-        severityScore: alert.severityScore,
-        resolved: true
-      })}`);
-    }
-
-    const digestText = messages.digest({ time: matchedSlot.slice(11), done, blocked, waiting });
-
-    const attempts = this.digestAttempts?.slot === matchedSlot ? this.digestAttempts.count : 0;
-    if (attempts >= MAX_DIGEST_ATTEMPTS_PER_SLOT) return false;
-    this.digestAttempts = { slot: matchedSlot, count: attempts + 1 };
-
-    const ceoChatId = `${settings.ceoPhone}@s.whatsapp.net`;
-    try {
-      await this.deps.sendDirectMessage(ceoChatId, digestText, `digest:${matchedSlot}:${ceoChatId}`);
-    } catch (err: unknown) {
-      // WA-AUDIT-02: leave lastDigestSlot unset so a later tick in the same window retries.
-      const attempt = attempts + 1;
-      logEvent('warn', 'executive_digest_failed', {
-        slot: matchedSlot.slice(11), attempt, maxAttempts: MAX_DIGEST_ATTEMPTS_PER_SLOT, error: describeErrorDetail(err)
-      });
-      this.deps.publishSse('message_delivery_failed', {
-        chatId: ceoChatId, reason: 'executive_digest_failed', slot: matchedSlot, attempt, maxAttempts: MAX_DIGEST_ATTEMPTS_PER_SLOT
-      });
-      return false;
-    }
-    this.digestAttempts = null;
-    this.deps.store.updateSettings({ lastDigestSlot: matchedSlot, lastDigestAt: nowMs }, nowMs);
-    return true;
   }
 }
