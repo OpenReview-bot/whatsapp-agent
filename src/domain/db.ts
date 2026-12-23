@@ -40,6 +40,8 @@ import { MediaDescriptorStore, createMediaDescriptorTable } from './media-descri
 import { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import { PollStore } from './poll-store';
 import { DecisionTraceStore } from './decision-trace-store';
+import { RuleWindowStore } from './rule-window-store';
+import { ContactMemoryStore } from './contact-memory-store';
 import { createLiveShareSessionsTable, LiveShareSessionStore, type LiveShareSession } from './live-share-store';
 import { toPollSnapshot } from './poll-message';
 import { scrubCredentials } from './learning-memory';
@@ -200,6 +202,8 @@ export class SqliteStore {
   private whatsappVerificationStore: WhatsAppVerificationStore;
   private pollStore: PollStore;
   private decisionTraces: DecisionTraceStore;
+  private ruleWindows: RuleWindowStore;
+  private contactMemories: ContactMemoryStore;
   private liveShareSessions: LiveShareSessionStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
@@ -254,6 +258,8 @@ export class SqliteStore {
       this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
       this.pollStore = new PollStore(this.db);
       this.decisionTraces = new DecisionTraceStore(this.db);
+      this.ruleWindows = new RuleWindowStore(this.db);
+      this.contactMemories = new ContactMemoryStore(this.db);
       this.liveShareSessions = new LiveShareSessionStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
@@ -2998,58 +3004,16 @@ export class SqliteStore {
 
   // --- Continuous rule windows (#321) ---
 
-  /** This chat's open continuous-rule windows, keyed by rule id. */
   getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {
-    const rows = this.db.query('SELECT rule_id, turns_remaining, continuous_turns, last_fired_at FROM rule_windows WHERE chat_id = ?;')
-      .all(chatId);
-    const windows = new Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }>();
-    for (const row of rows) {
-      const record = sqliteRow(row);
-      const turnsRemaining = record.turns_remaining;
-      const continuousTurns = record.continuous_turns;
-      if (typeof turnsRemaining !== 'number' || !Number.isInteger(turnsRemaining) || turnsRemaining <= 0) continue;
-      if (typeof continuousTurns !== 'number' || !Number.isInteger(continuousTurns) || continuousTurns <= 1) continue;
-      windows.set(textColumn(record, 'rule_id'), {
-        turnsRemaining,
-        continuousTurns,
-        lastFiredAt: typeof record.last_fired_at === 'number' ? record.last_fired_at : 0
-      });
-    }
-    return windows;
+    return this.ruleWindows.getRuleWindows(chatId);
   }
 
-  /**
-   * Replaces a chat's windows with the set the last turn resolved to, in one transaction: a
-   * window that expired or whose rule was edited away is deleted, never left behind. Bounded
-   * per chat; a chat cannot accumulate windows past the rule cap by much, and the bound keeps a
-   * corrupt write from growing the table without limit.
-   */
   saveRuleWindows(
     chatId: string,
     windows: ReadonlyArray<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>,
     now: number
   ) {
-    const bounded = windows
-      .filter((window) => Number.isInteger(window.turnsRemaining) && window.turnsRemaining > 0
-        && Number.isInteger(window.continuousTurns) && window.continuousTurns > 1)
-      .slice(0, 64);
-    const write = this.db.transaction(() => {
-      this.db.prepare('DELETE FROM rule_windows WHERE chat_id = $chat_id;').run({ $chat_id: chatId });
-      for (const window of bounded) {
-        this.db.prepare(`
-          INSERT INTO rule_windows (chat_id, rule_id, turns_remaining, continuous_turns, last_fired_at, updated_at)
-          VALUES ($chat_id, $rule_id, $turns_remaining, $continuous_turns, $last_fired_at, $updated_at);
-        `).run({
-          $chat_id: chatId,
-          $rule_id: window.ruleId,
-          $turns_remaining: window.turnsRemaining,
-          $continuous_turns: window.continuousTurns,
-          $last_fired_at: now,
-          $updated_at: now
-        });
-      }
-    });
-    write();
+    return this.ruleWindows.saveRuleWindows(chatId, windows, now);
   }
 
   /** #415: expire due held drafts; idempotent, returns the ids expired by this call. */
@@ -3129,12 +3093,7 @@ export class SqliteStore {
     content: string,
     createdAt: number = Date.now()
   ): { id: string; brand_id: string; jid: string; content: string; created_at: number } {
-    const id = crypto.randomUUID();
-    this.db.run(
-      'INSERT INTO contact_memories (id, brand_id, jid, content, created_at) VALUES (?, ?, ?, ?, ?);',
-      [id, brandId, jid, content, createdAt]
-    );
-    return { id, brand_id: brandId, jid, content, created_at: createdAt };
+    return this.contactMemories.saveContactMemory(brandId, jid, content, createdAt);
   }
 
   getContactMemories(
@@ -3142,41 +3101,15 @@ export class SqliteStore {
     jid: string,
     asOfTimestamp?: number
   ): Array<{ id: string; brand_id: string; jid: string; content: string; created_at: number }> {
-    const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
-    const rows = hasCutoff
-      ? this.db.query(
-          'SELECT * FROM contact_memories WHERE brand_id = ? AND jid = ? AND created_at <= ? ORDER BY created_at ASC;'
-        ).all(brandId, jid, asOfTimestamp)
-      : this.db.query(
-          'SELECT * FROM contact_memories WHERE brand_id = ? AND jid = ? ORDER BY created_at ASC;'
-        ).all(brandId, jid);
-
-    return rows.map((value) => {
-      const row = sqliteRow(value);
-      return {
-        id: textColumn(row, 'id'),
-        brand_id: textColumn(row, 'brand_id'),
-        jid: textColumn(row, 'jid'),
-        content: textColumn(row, 'content'),
-        created_at: numberColumn(row, 'created_at')
-      };
-    });
+    return this.contactMemories.getContactMemories(brandId, jid, asOfTimestamp);
   }
 
   deleteContactMemory(brandId: string, jid: string, memoryId: string): boolean {
-    const res = this.db.run(
-      'DELETE FROM contact_memories WHERE id = ? AND brand_id = ? AND jid = ?;',
-      [memoryId, brandId, jid]
-    );
-    return res.changes > 0;
+    return this.contactMemories.deleteContactMemory(brandId, jid, memoryId);
   }
 
   clearContactMemories(brandId: string, jid: string): number {
-    const res = this.db.run(
-      'DELETE FROM contact_memories WHERE brand_id = ? AND jid = ?;',
-      [brandId, jid]
-    );
-    return res.changes;
+    return this.contactMemories.clearContactMemories(brandId, jid);
   }
 
   // --- Learning States & Reflections ---
