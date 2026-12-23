@@ -57,6 +57,13 @@ await test('renders live tallies with percentages and a close action for an own 
   assert.doesNotMatch(html, /1\. S/);
 });
 
+await test('a deleted poll renders as a tombstone with no tallies or close action', () => {
+  const html = render('en', direct, true, [{ ...openPollMessage, text: '', deletedAt: 1_700_000_001_000 }]);
+  assert.match(html, /This message was deleted/);
+  assert.doesNotMatch(html, /Which size\?/);
+  assert.doesNotMatch(html, /Close poll/);
+});
+
 await test('offers no close action for inbound or already-closed polls', () => {
   const inbound = render('en', direct, true, [{ ...openPollMessage, isFromMe: false }]);
   assert.doesNotMatch(inbound, /Close poll/);

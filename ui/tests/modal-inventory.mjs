@@ -161,8 +161,8 @@ export const MODAL_INVENTORY = [
   {
     id: 'chat-manage-dialog',
     surface: 'Inbox',
-    component: 'ChatThread',
-    module: 'components/ChatThread.tsx',
+    component: 'ChatManageDialog',
+    module: 'components/ChatManageDialog.tsx',
     kind: 'inline-dialog',
     ssr: 'static-source',
     heading: { en: 'Manage conversation data', ar: 'إدارة بيانات المحادثة' },
@@ -191,6 +191,6 @@ export const MODAL_INVENTORY = [
 // is a modal missing from the inventory above.
 export const DIALOG_ELEMENT_MODULES = [
   'components/ToolDialog.tsx',
-  'components/ChatThread.tsx',
+  'components/ChatManageDialog.tsx',
   'components/PersonaSettingsPage.tsx'
 ];

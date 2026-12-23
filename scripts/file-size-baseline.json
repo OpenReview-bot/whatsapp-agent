@@ -22,7 +22,6 @@
     "ui/src/api/client.ts": 1445,
     "ui/src/api/types.ts": 1234,
     "ui/src/components/AgendaPage.tsx": 1059,
-    "ui/src/components/ChatThread.tsx": 927,
     "ui/src/components/DashboardCockpit.tsx": 1182
   }
 }
