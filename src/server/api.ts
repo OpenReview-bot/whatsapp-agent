@@ -22,6 +22,7 @@ import { registerProactiveRoutes } from './proactive-routes';
 import { registerPersonaRoutes } from './persona-routes';
 import { registerInboundOpsRoutes } from './inbound-ops-routes';
 import { registerFunnelRoutes } from './funnel-routes';
+import { registerDatabaseRoutes } from './database-routes';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -137,7 +138,7 @@ import { registerClaimBackfillRoutes } from './claim-backfill-routes';
 import type { LabelSyncService } from '../crm/label-sync-service';
 import { registerChatwootRoutes } from '../integrations/chatwoot/chatwoot-routes';
 import type { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
-import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
+import { normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
 import { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
@@ -168,8 +169,7 @@ import { SecretProposalStore } from '../security/secret-proposals';
 import { registerFounderRoutes } from './founder-routes';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
-import { RetentionScheduler, type RetentionSweepReport } from '../persistence/retention-sweep';
-import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
+import type { RetentionScheduler } from '../persistence/retention-sweep';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import { registerFlywheelRoutes, type FlywheelRouteDeps } from './flywheel-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
@@ -197,41 +197,6 @@ function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string 
 
 // A short heartbeat survives reverse proxies that drop idle HTTP streams after 10 seconds.
 export const SSE_KEEP_ALIVE_MS = 5000;
-
-/** #452: compact sweep summary for the health surface; the full report lives on /api/db/retention. */
-function summarizeSweep(report: RetentionSweepReport): Record<string, unknown> {
-  return {
-    ok: report.ok,
-    dryRun: report.dryRun,
-    startedAt: report.startedAt,
-    durationMs: report.durationMs,
-    emptied: report.tables.reduce((sum, t) => sum + t.emptied, 0),
-    deleted: report.tables.reduce((sum, t) => sum + t.deleted, 0),
-    budgetExhausted: report.budgetExhausted,
-    failedTables: report.tables.filter((t) => t.status === 'failed').map((t) => t.table),
-  };
-}
-
-/** #452: operator-readable resolved retention policy, rationale included. */
-function serializeRetentionPolicy(policy: ResolvedRetentionPolicy): Record<string, unknown> {
-  return {
-    enabled: policy.enabled,
-    batchSize: policy.batchSize,
-    runBudgetRows: policy.runBudgetRows,
-    intervalMs: policy.intervalMs,
-    dbWarnBytes: policy.dbWarnBytes,
-    tableWarnBytes: policy.tableWarnBytes,
-    warnings: policy.warnings,
-    tables: Object.fromEntries(Object.values(policy.tables).map((t) => [t.table, {
-      ...(t.emptyAfterMs === undefined ? {} : { emptyAfterMs: t.emptyAfterMs }),
-      ...(t.emptyFailedAfterMs === undefined ? {} : { emptyFailedAfterMs: t.emptyFailedAfterMs }),
-      deleteAfterMs: t.deleteAfterMs,
-      floorMs: t.floorMs,
-      ceilingMs: t.ceilingMs,
-      rationale: t.rationale,
-    }])),
-  };
-}
 
 export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
@@ -608,13 +573,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
 
-  // #452: retention lifecycle. The runtime passes its started scheduler; an
-  // unstarted one keeps the operator routes functional in embedded/test use.
-  const retention = deps.retention ?? new RetentionScheduler({
-    runSweep: (policy, options) => deps.memoryStore.runRetentionSweep(policy, options),
-    diagnostics: deps.diagnostics,
-    onVacuum: () => deps.memoryStore.checkpointAndVacuum(),
-  });
 
   // #442: pin Host before anything else can act on the request. Only loopback
   // and operator-configured hosts reach the API in any mode, so a rebound
@@ -1350,70 +1308,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
-  app.get('/api/db/health', async (c) => {
-    const { testDatabaseConnection } = await import('./supabase');
-    const health = await testDatabaseConnection();
-    // #452: local SQLite breakdown alongside the Supabase probe, so growth is
-    // visible where it actually happens. A local failure never masks the probe.
-    let local: Record<string, unknown>;
-    try {
-      const sizes = deps.memoryStore.getTableSizeBreakdown();
-      const last = retention.lastReport();
-      local = {
-        dbSizeBytes: sizes.dbSizeBytes,
-        freelistBytes: sizes.freelistBytes,
-        pageCount: sizes.pageCount,
-        tables: sizes.tables,
-        retention: {
-          enabled: retention.policy().enabled,
-          lastSweep: last ? summarizeSweep(last) : null,
-        },
-      };
-    } catch (err) {
-      local = { error: describeErrorDetail(err) };
-    }
-    return c.json({ ...health, local });
-  });
-
-  // #452: retention operator surface — resolved policy, last sweep, manual run.
-  app.get('/api/db/retention', (c) => {
-    return c.json({
-      policy: serializeRetentionPolicy(retention.policy()),
-      lastSweep: retention.lastReport(),
-    });
-  });
-
-  app.post('/api/db/retention/run', async (c) => {
-    const body = await c.req.json().catch(() => ({}));
-    const dryRun = isRecord(body) && body.dryRun === true;
-    const vacuum = isRecord(body) && body.vacuum === true;
-    const report = retention.runNow({ dryRun, vacuum });
-    // A failed sweep answers 500 with the full partial report: failure surfaces.
-    return c.json(report, report.ok ? 200 : 500);
-  });
-
-  // #454: operator view of the idempotency receipt ledger — how many keys
-  // are in flight vs replayable, and the windows that bound them. Counts
-  // only: keys and stored bodies never leave through this surface.
-  app.get('/api/db/idempotency', (c) => {
-    return c.json({
-      receipts: idempotency.counts(),
-      ttlMs: IDEMPOTENCY_TTL_MS,
-      reservationMs: IDEMPOTENCY_RESERVATION_MS,
-    });
-  });
-
-  // #579: media descriptor/cache operator surface — counts and bytes only,
-  // never retrieval material or file paths.
-  app.get('/api/db/media', (c) => {
-    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
-    return c.json(deps.mediaRetrieval.stats());
-  });
-
-  app.post('/api/db/media/sweep', async (c) => {
-    if (!deps.mediaRetrieval) return c.json({ error: 'Media retrieval is not configured' }, 503);
-    return c.json(await deps.mediaRetrieval.sweepCache());
-  });
+  registerDatabaseRoutes(app, deps, idempotency);
 
   app.post('/api/connect', async (c) => {
     if (deps.transportMode === 'meta-cloud') {
