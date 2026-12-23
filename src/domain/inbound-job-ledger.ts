@@ -178,7 +178,11 @@ function decodePayload(value: unknown, row: InboundJobRow): ChatMessage {
     text: value.text,
     timestamp: value.timestamp,
     isFromMe: value.isFromMe,
-    type: readChoice(value.type, ['text', 'audio', 'image', 'video', 'document', 'other'], 'inbound job payload type'),
+    // Every type a stored message can have (the messages table's own list): a live location pin,
+    // contact card, sticker or live-location start gets a reply job like any other message.
+    type: readChoice(value.type, [
+      'text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'poll', 'location', 'contact', 'live-location',
+    ], 'inbound job payload type'),
     mediaUrl: optionalText('mediaUrl'),
     mediaBuffer: decodeMedia(value.mediaBuffer),
     transcription: optionalText('transcription'),
