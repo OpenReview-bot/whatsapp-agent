@@ -142,7 +142,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'broadcast',
     category: 'store',
-    ownerPaths: ['src/domain/broadcast-store.ts', 'src/domain/broadcast-types.ts'],
+    ownerPaths: ['src/domain/broadcast-store.ts', 'src/domain/broadcast-types.ts', 'src/domain/broadcast-schema.ts'],
     scopeKey: 'Campaigns and recipients carry brand_id and chat_id; opt-outs are chat-keyed.',
     migrationRisk: 'medium',
     migrationNote: 'Opt-outs and recipient eligibility are per sending number in WhatsApp policy; brand keying alone does not separate two numbers of one brand.',

@@ -131,7 +131,7 @@ whose denial is exercised by a test.
 
 ### broadcast
 
-- Owner: `src/domain/broadcast-store.ts`, `src/domain/broadcast-types.ts`
+- Owner: `src/domain/broadcast-store.ts`, `src/domain/broadcast-types.ts`, `src/domain/broadcast-schema.ts`
 - Scope key today: Campaigns and recipients carry brand_id and chat_id; opt-outs are chat-keyed.
 - Migration risk: medium — Opt-outs and recipient eligibility are per sending number in WhatsApp policy; brand keying alone does not separate two numbers of one brand.
 - Proof: partial — no negative test yet; blocks multiplexing
