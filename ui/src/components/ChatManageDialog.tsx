@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { ChatSummary } from '../api/types';
 import { api } from '../api/client';
@@ -10,14 +10,18 @@ export interface ChatManageDialogProps {
   onClose: () => void;
   onBack: () => void;
   onError: (message: string) => void;
+  /** Owned by the thread, so a request still running keeps both actions disabled after a reopen. */
+  actionLoading: boolean;
+  setActionLoading: Dispatch<SetStateAction<boolean>>;
   onDeleteChat?: (chatId: string) => Promise<void>;
   onClearMessages?: (chatId: string) => Promise<void>;
 }
 
 /** The chat thread's manage-data dialog: clear the messages or delete the conversation. */
-export function ChatManageDialog({ chat, onClose, onBack, onError: setError, onDeleteChat, onClearMessages }: ChatManageDialogProps) {
+export function ChatManageDialog({
+  chat, onClose, onBack, onError: setError, actionLoading, setActionLoading, onDeleteChat, onClearMessages,
+}: ChatManageDialogProps) {
   const { tr } = useLocale();
-  const [actionLoading, setActionLoading] = useState(false);
   const manageDialogRef = useModalDismiss(true, onClose);
   return (
     <div

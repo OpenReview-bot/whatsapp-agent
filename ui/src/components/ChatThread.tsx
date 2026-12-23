@@ -117,6 +117,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [confirmRetryId, setConfirmRetryId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [showManageModal, setShowManageModal] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
   const [contextStatus, setContextStatus] = useState<ContextBudgetStatus | null>(null);
   const [ruleWindows, setRuleWindows] = useState<RuleWindowView[]>([]);
   const [showContextModal, setShowContextModal] = useState(false);
@@ -626,6 +627,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       {showManageModal && (
         <ChatManageDialog
           chat={chat} onClose={() => setShowManageModal(false)} onBack={onBack} onError={setError}
+          actionLoading={actionLoading} setActionLoading={setActionLoading}
           onDeleteChat={onDeleteChat} onClearMessages={onClearMessages}
         />
       )}
