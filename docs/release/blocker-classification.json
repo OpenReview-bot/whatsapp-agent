@@ -1,0 +1,49 @@
+{
+  "buckets": {
+    "release-blocking": "Must close before a release is cut.",
+    "release-note-risk": "May stay open; the release notes name the risk.",
+    "deferred": "Not part of this release; no release-note entry needed."
+  },
+  "items": {
+    "194": {
+      "bucket": "release-blocking",
+      "reason": "The parent outcome closes only on the owner's sign-off of a release-evidence bundle."
+    },
+    "270": {
+      "bucket": "deferred",
+      "reason": "P3 module split for maintainability; no behaviour change."
+    },
+    "286": {
+      "bucket": "deferred",
+      "reason": "Research epic for later releases."
+    },
+    "299": {
+      "bucket": "deferred",
+      "reason": "Research epic for later releases."
+    },
+    "315": {
+      "bucket": "deferred",
+      "reason": "Research epic for later releases."
+    },
+    "327": {
+      "bucket": "deferred",
+      "reason": "Research epic for later releases."
+    },
+    "505": {
+      "bucket": "deferred",
+      "reason": "Multi-number design is settled as one process per account; further questions are future work."
+    },
+    "592": {
+      "bucket": "deferred",
+      "reason": "The 1.13.0 release pull request is on hold by the owner's word."
+    },
+    "718": {
+      "bucket": "release-note-risk",
+      "reason": "Provider follow-ups need live credentials; live model behaviour is not verified."
+    },
+    "739": {
+      "bucket": "deferred",
+      "reason": "README presentation change; not part of the release evidence."
+    }
+  }
+}

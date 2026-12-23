@@ -1,0 +1,28 @@
+{
+  "requiredChecks": [
+    "Run Unit, Integration & UI Quality Gates",
+    "Typecheck and Lint (blocking)",
+    "TruffleHog Secret Scanning",
+    "Qlty Code Quality Gate",
+    "TypeScript, Oxlint & UI Gate",
+    "Repository Dependency Security Audit",
+    "Analyze javascript-typescript",
+    "Analyze python",
+    "Verify Documentation Integrity"
+  ],
+  "rollbackArtifacts": [
+    "src/persistence/backup.ts",
+    "src/persistence/install-drills.ts",
+    "src/persistence/second-owner-drill.ts",
+    "src/accounts/account-migration.ts",
+    "tests/backup-restore.test.ts",
+    "docs/runbooks/install-upgrade-rollback-drills.md",
+    "docs/runbooks/account-migration-cutover.md"
+  ],
+  "liveClaims": [],
+  "pilot": {
+    "approved": false,
+    "evidence": null,
+    "scope": "Synthetic evidence only. A live pilot is a follow-up gate: it starts only after bun run cli pilot-check passes and the owner signs off, and live claims wait for its evidence."
+  }
+}
