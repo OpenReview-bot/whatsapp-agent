@@ -162,7 +162,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'identity-directory',
     category: 'store',
-    ownerPaths: ['src/identity/contact-directory.ts'],
+    ownerPaths: ['src/identity/contact-directory.ts', 'src/identity/contact-directory-schema.ts'],
     scopeKey: 'brand_id on every table; UNIQUE(brand_id, jid) on aliases; resolution joins on brand.',
     migrationRisk: 'low',
     migrationNote: 'Brand keying is complete and enforced by constraints; account multiplexing maps account→brand or adds an account key beside brand_id.',

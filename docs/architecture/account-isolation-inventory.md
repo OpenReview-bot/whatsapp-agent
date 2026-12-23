@@ -145,7 +145,7 @@ whose denial is exercised by a test.
 
 ### identity-directory
 
-- Owner: `src/identity/contact-directory.ts`
+- Owner: `src/identity/contact-directory.ts`, `src/identity/contact-directory-schema.ts`
 - Scope key today: brand_id on every table; UNIQUE(brand_id, jid) on aliases; resolution joins on brand.
 - Migration risk: low — Brand keying is complete and enforced by constraints; account multiplexing maps account→brand or adds an account key beside brand_id.
 - Proof: proven — negative test: `tests/account-isolation-negative.test.ts :: identity directory: a JID observed under brand A does not resolve under brand B`
