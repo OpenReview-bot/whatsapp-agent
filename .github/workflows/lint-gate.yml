@@ -65,6 +65,8 @@ jobs:
           if [ -f changelog-site/package.json ]; then (cd changelog-site && bun install --frozen-lockfile); fi
       - name: Strict lint
         run: bun run lint:ts
+      - name: File size policy
+        run: bun run check:file-size
       - name: Strict type check
         run: bun run typecheck
       - name: Backend tests
