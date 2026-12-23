@@ -24,7 +24,6 @@
     "ui/src/components/AgendaPage.tsx": 1059,
     "ui/src/components/ChatThread.tsx": 927,
     "ui/src/components/DashboardCockpit.tsx": 1182,
-    "ui/src/components/PersonaSettingsPage.tsx": 1049,
     "ui/src/components/team-coordinator/CeoCommandPanel.tsx": 1010
   }
 }
