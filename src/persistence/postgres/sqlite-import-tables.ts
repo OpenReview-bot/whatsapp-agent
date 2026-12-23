@@ -362,3 +362,17 @@ export const PAYMENT_TABLES = new Set([
 export const PUBLIC_WAITLIST_TABLES = new Set([
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
 ]);
+
+/** Every SQL identifier the import writes must come from SQLITE_TABLES. */
+export const ALLOWED_TABLES = new Set(SQLITE_TABLES.map(s => s.table));
+const ALLOWED_COLUMNS = new Set([
+  ...SQLITE_TABLES.flatMap(s => s.columns.concat(s.primaryKey)),
+  'brand_id'
+]);
+
+export function quoted(name: string): string {
+  if (!ALLOWED_TABLES.has(name) && !ALLOWED_COLUMNS.has(name)) {
+    throw new Error(`Unrecognized SQL identifier: ${name}`);
+  }
+  return '"' + name + '"';
+}

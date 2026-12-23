@@ -8,6 +8,7 @@ import { openReadOnlyDatabase } from '../sqlite/datastore';
 import { DATA_FILES, type DataFileSpec } from '../sqlite/data-files';
 import {
   AGENDA_TABLES,
+  ALLOWED_TABLES,
   BOOKING_OFFERS_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
@@ -19,6 +20,7 @@ import {
   REMINDER_TABLES,
   SQLITE_TABLES,
   type TableSpec,
+  quoted,
 } from './sqlite-import-tables';
 export { SQLITE_TABLES } from './sqlite-import-tables';
 
@@ -38,18 +40,6 @@ function requireBrand(brand: string): void {
   if (!brand || brand.length > 128 || hasControlChar || brand.trim() !== brand) {
     throw new Error('Explicit valid --legacy-brand is required for legacy conversations');
   }
-}
-const ALLOWED_TABLES = new Set(SQLITE_TABLES.map(s => s.table));
-const ALLOWED_COLUMNS = new Set([
-  ...SQLITE_TABLES.flatMap(s => [...s.columns, ...s.primaryKey]),
-  'brand_id'
-]);
-
-function quoted(name: string): string {
-  if (!ALLOWED_TABLES.has(name) && !ALLOWED_COLUMNS.has(name)) {
-    throw new Error(`Unrecognized SQL identifier: ${name}`);
-  }
-  return '"' + name + '"';
 }
 function columnNames(spec: TableSpec): string[] {
   return spec.addLegacyBrand ? ['brand_id', ...spec.columns] : [...spec.columns];
