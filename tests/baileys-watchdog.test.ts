@@ -194,6 +194,41 @@ describe('Baileys Watchdog - Agent Directive & Issue Payload Generation', () => 
       expect(parsedState.latestCommitSha).toBe('9841cdb24ef34a6ffcb6da665e18c631a3794b7f');
     }
   });
+
+  it('does not ask for action when only unreleased master commits are newer than the pinned release', () => {
+    // #830: pinned 7.3.0 was the latest npm release, master had three docs commits after it, and the
+    // watchdog opened an Action Required issue on every run after the previous one was closed.
+    const npmData: BaileysNpmMetadata = {
+      distTags: { latest: '7.3.0' },
+      latestVersion: '7.3.0',
+      modifiedAt: '2026-12-22T12:00:00Z',
+      versions: ['7.2.4', '7.3.0']
+    };
+    const commits: BaileysGitHubCommit[] = [
+      {
+        sha: '1ac84f8d6bde119ad38c6e151583ecaa27ff1919',
+        shortSha: '1ac84f8',
+        message: 'Merge pull request #3331 from WhiskeySockets/docs/comment-style',
+        date: '2026-12-23T04:00:00Z',
+        author: 'Maintainer',
+        htmlUrl: 'https://github.com/WhiskeySockets/Baileys/commit/1ac84f8'
+      }
+    ];
+    const assessment = assessPatchCompatibility('7.3.0', '7.3.0', '^7\\.', commits, []);
+    const report = buildIssueReport('7.3.0', npmData, [], commits, assessment);
+
+    expect(report.updateKind).toBe('commits_ahead');
+    expect(report.isAhead).toBe(false);
+  });
+
+  it('asks for action for a newer patch, minor or major release', () => {
+    const commits: BaileysGitHubCommit[] = [];
+    for (const [pinned, latest] of [['7.3.0', '7.3.1'], ['7.3.0', '7.4.0'], ['7.3.0', '8.0.0']] as const) {
+      const npmData: BaileysNpmMetadata = { distTags: { latest }, latestVersion: latest, modifiedAt: '2026-12-23T00:00:00Z', versions: [pinned, latest] };
+      const report = buildIssueReport(pinned, npmData, [], commits, assessPatchCompatibility(pinned, latest, '^7\\.', commits, []));
+      expect(report.isAhead).toBe(true);
+    }
+  });
 });
 
 describe('Baileys Watchdog - Local Config Reader & GitHub Reconciler', () => {
