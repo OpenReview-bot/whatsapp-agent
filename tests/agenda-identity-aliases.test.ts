@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
-import { OwnerAgenda, registerOwnerAgendaRoutes, type WhatsAppSendSnapshot } from '../src/agenda/owner-agenda';
+import { OwnerAgenda, type WhatsAppSendSnapshot } from '../src/agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
 import { PublicBooking, registerPublicBookingRoutes } from '../src/agenda/public-booking';
 import {
   ContactIdentityDirectory, IdentityEvidenceError, RecipientBindingChangedError,

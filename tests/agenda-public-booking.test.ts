@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
-import { OwnerAgenda, registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda';
+import { OwnerAgenda } from '../src/agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
 import { PublicBooking, registerPublicBookingRoutes } from '../src/agenda/public-booking';
 import { AGENDA_BINDING, AGENDA_SCHEDULE, FakeCalendar, fakeCalendarFactory } from './helpers/agenda-fakes';
 

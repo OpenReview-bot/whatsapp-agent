@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
-import { OwnerAgenda, registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda';
+import { OwnerAgenda } from '../src/agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
 import { parseCalendarBinding } from '../src/agenda/calendar-binding';
 import {
   OAuthAcquisition, OAuthAcquisitionError, pkceChallenge, validRedirectUri,
