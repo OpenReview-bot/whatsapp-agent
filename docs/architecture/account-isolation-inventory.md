@@ -75,7 +75,7 @@ whose denial is exercised by a test.
 
 ### meta-cloud-transport
 
-- Owner: `src/transport/meta-cloud-api.ts`, `src/transport/meta-inbound-media.ts`, `src/transport/egress-proxy.ts`
+- Owner: `src/transport/meta-cloud-api.ts`, `src/transport/meta-cloud-core.ts`, `src/transport/meta-inbound-media.ts`, `src/transport/egress-proxy.ts`
 - Scope key today: Single configured phoneNumberId; inbound webhooks are matched to it and sends stamp transportAccountId.
 - Migration risk: medium — Per-account phoneNumberId routing and webhook fan-out; the transportAccountId stamp already exists on send intents.
 - Proof: proven — negative test: `tests/meta-runtime-composition.test.ts :: owner sends one native prompt and sees only the verified canonical selection (wrong transportAccountId rejected with 400)`
