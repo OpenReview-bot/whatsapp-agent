@@ -1482,7 +1482,7 @@
     {
       "name": "whatsapp_acknowledge_webhook_alert",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -2224,7 +2224,7 @@
     {
       "name": "whatsapp_chatwoot_redrive_dead",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -2255,7 +2255,7 @@
     {
       "name": "whatsapp_chatwoot_status",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3069,7 +3069,7 @@
     {
       "name": "whatsapp_create_api_key",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3401,7 +3401,7 @@
     {
       "name": "whatsapp_create_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3594,7 +3594,7 @@
     {
       "name": "whatsapp_delete_api_key",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3931,7 +3931,7 @@
     {
       "name": "whatsapp_delete_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -6218,7 +6218,7 @@
     {
       "name": "whatsapp_get_webhook_deliveries",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7416,7 +7416,7 @@
     {
       "name": "whatsapp_list_api_keys",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8545,7 +8545,7 @@
     {
       "name": "whatsapp_list_webhook_alerts",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8577,7 +8577,7 @@
     {
       "name": "whatsapp_list_webhooks",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -9722,7 +9722,7 @@
     {
       "name": "whatsapp_redrive_webhook_delivery",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -10279,7 +10279,7 @@
     {
       "name": "whatsapp_resume_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -12818,7 +12818,7 @@
     {
       "name": "whatsapp_test_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -13499,7 +13499,7 @@
     {
       "name": "whatsapp_update_webhook_events",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],

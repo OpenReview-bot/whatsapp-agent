@@ -46,3 +46,13 @@ export function readNullableSqliteText(row: Record<string, unknown>, field: stri
 export function readNullableSqliteNumber(row: Record<string, unknown>, field: string): number | null {
   return row[field] === null ? null : readSqliteNumber(row, field);
 }
+
+/** Parses stored JSON text; empty or malformed text reads as undefined. */
+export function parseJson(raw: string | undefined): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}

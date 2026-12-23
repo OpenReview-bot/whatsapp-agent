@@ -1,14 +1,14 @@
 /**
  * SQLite row decoders and pure record helpers for SqliteStore, moved out of db.ts (#270) with no
- * behavior change: column readers, message, draft, chat and live-share decoders, dossier fact
- * provenance (#625), and the claim-gate and rule-trace decoders.
+ * behavior change: column readers, message, draft, chat and live-share decoders, and the claim-gate
+ * and rule-trace decoders. Dossier fact provenance (#625) lives in dossier-records.ts, re-exported here.
  */
 import { parseConversationStatus } from './conversation-lifecycle';
 import { isNativeChoiceReceipt, validateInteractivePayload } from './interactive-message';
 import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
 import { validatePollPayload } from './poll-message';
 import { parseShareSelection } from './shareable-sources';
-import { isRecord } from './sqlite-values';
+import { isRecord, parseJson } from './sqlite-values';
 import {
   EXECUTIVE_DRAFT_PURPOSES,
   GROUP_POLICIES,
@@ -20,11 +20,11 @@ import {
   type ConversationLifecycleEvent,
   type ConversationStatus,
   type DecisionRuleTrace,
-  type DossierFactProvenance,
-  type DossierFactRecord,
   type ExecutiveDraftOrigin,
   type PromptStamp,
 } from './types';
+
+export * from './dossier-records';
 
 export const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -68,15 +68,6 @@ export function optionalNumber(row: Record<string, unknown>, column: string): nu
 
 export function enumColumn<T extends string>(row: Record<string, unknown>, column: string, ...allowed: T[]): T {
   return allowed.find((value) => value === row[column]) ?? invalidColumn(column);
-}
-
-export function parseJson(raw: string | undefined): unknown {
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
 }
 
 export function stringArray(value: unknown): string[] | undefined {
@@ -405,127 +396,6 @@ export function decodePromptStamp(value: unknown): PromptStamp | undefined {
       layer === 'platform' || layer === 'tenant' || layer === 'campaign')
     : [];
   return { hash: value.hash, layers, ...(degraded.length > 0 ? { degraded } : {}) };
-}
-
-// --- #625 dossier fact provenance -------------------------------------------
-
-export type DossierRecordKind = 'fact' | 'commitment';
-
-export interface DossierCorrectionOutcome {
-  changed: boolean;
-  staled: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
-  retracted: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
-  surviving: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
-}
-
-export interface DossierReextractionOutcome {
-  reactivated: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
-  retracted: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
-  added: Array<{ kind: DossierRecordKind; record: DossierFactRecord }>;
-}
-
-export interface DossierFactAuditEntry {
-  id: string;
-  chatId: string;
-  recordId: string;
-  kind: DossierRecordKind;
-  action: string;
-  detail: Record<string, unknown>;
-  createdAt: number;
-}
-
-export interface DossierExtractInput {
-  text: string;
-  sourceMessageIds?: string[];
-}
-
-export const DOSSIER_STATUSES: ReadonlySet<string> = new Set(['active', 'stale', 'retracted', 'superseded']);
-export const DOSSIER_PROVENANCES: ReadonlySet<string> = new Set(['extraction', 'operator', 'unknown']);
-export const DOSSIER_RETRACT_REASONS: ReadonlySet<string> = new Set([
-  'source_edited', 'source_deleted', 'support_vanished', 'operator',
-]);
-
-/** Fact identity for re-extraction matching: whitespace/case-insensitive, never fuzzy. */
-export function normalizeDossierFactText(text: string): string {
-  return text.trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-export function isDossierFactRecord(value: unknown): value is DossierFactRecord {
-  if (!isRecord(value)) return false;
-  return typeof value.id === 'string' && typeof value.text === 'string'
-    && Array.isArray(value.sourceMessageIds)
-    && value.sourceMessageIds.every((id: unknown) => typeof id === 'string')
-    && typeof value.provenance === 'string' && DOSSIER_PROVENANCES.has(value.provenance)
-    && typeof value.status === 'string' && DOSSIER_STATUSES.has(value.status)
-    && typeof value.createdAt === 'number' && typeof value.updatedAt === 'number'
-    && (value.retractReason === undefined
-      || (typeof value.retractReason === 'string' && DOSSIER_RETRACT_REASONS.has(value.retractReason)));
-}
-
-/** Records from a meta column; legacy rows without meta synthesize unknown-provenance records. */
-export function decodeDossierRecords(metaRaw: string | undefined, legacyTexts: string[], updatedAt: number): DossierFactRecord[] {
-  const parsed = parseJson(metaRaw);
-  if (Array.isArray(parsed)) {
-    const records = parsed.filter(isDossierFactRecord);
-    if (records.length > 0 || legacyTexts.length === 0) return records;
-  }
-  // Pre-#625 rows (or a meta column lost to an older writer): the texts are
-  // real but their sources are not determinable — honest `unknown`, which
-  // stales on the next correction in the chat instead of asserting forever.
-  return legacyTexts.map((text, index) => ({
-    id: `legacy:${index}:${normalizeDossierFactText(text).slice(0, 64)}`,
-    text,
-    sourceMessageIds: [],
-    provenance: 'unknown' as const,
-    status: 'active' as const,
-    createdAt: updatedAt,
-    updatedAt,
-  }));
-}
-
-export function activeDossierTexts(records: DossierFactRecord[]): string[] {
-  return records.filter((record) => record.status === 'active').map((record) => record.text);
-}
-
-export function newDossierRecord(
-  text: string, provenance: DossierFactProvenance, sourceMessageIds: string[], now: number,
-): DossierFactRecord {
-  return {
-    id: crypto.randomUUID(), text, sourceMessageIds: [...new Set(sourceMessageIds)],
-    provenance, status: 'active', createdAt: now, updatedAt: now,
-  };
-}
-
-/**
- * Reconcile an operator-supplied text list (PUT dossier, MCP replace) with
- * stored records: kept texts keep their records, removed texts retract as
- * operator edits, new texts become operator records. Tombstones survive.
- */
-export function reconcileDossierRecords(
-  existing: DossierFactRecord[], texts: string[], now: number,
-): { records: DossierFactRecord[]; retracted: DossierFactRecord[] } {
-  const wanted = new Map<string, string>();
-  for (const text of texts) {
-    const trimmed = text.trim();
-    if (trimmed) wanted.set(normalizeDossierFactText(trimmed), trimmed);
-  }
-  const retracted: DossierFactRecord[] = [];
-  const records = existing.map((record) => {
-    if (record.status !== 'active' && record.status !== 'stale') return record;
-    if (wanted.has(normalizeDossierFactText(record.text))) return record;
-    const tombstone: DossierFactRecord = {
-      ...record, status: 'retracted', retractedAt: now, retractReason: 'operator', updatedAt: now,
-    };
-    retracted.push(tombstone);
-    return tombstone;
-  });
-  const live = new Set(records
-    .filter((record) => record.status === 'active' || record.status === 'stale')
-    .map((record) => normalizeDossierFactText(record.text)));
-  for (const [key, text] of wanted) {
-    if (!live.has(key)) records.push(newDossierRecord(text, 'operator', [], now));
-  }
-  return { records, retracted };
 }
 
 /** The id prefixes executive drafts were saved under before #308 recorded their origin. */

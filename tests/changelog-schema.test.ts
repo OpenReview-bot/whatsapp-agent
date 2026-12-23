@@ -3,9 +3,9 @@ import {
   buildCanonicalChangeId,
   parseProductChange,
   parsePublicationManifest,
-  projectToPublicEntry,
   type ProductChange,
 } from "../src/changelog/schema";
+import { projectToPublicEntry } from "../src/changelog/public-entry";
 import { parsePrChangelogMetadata } from "../src/changelog/pr-metadata";
 
 const FULL_SHA_1 = "d2f241730ffff91f6eb39f22d83eb33dd458144f";
