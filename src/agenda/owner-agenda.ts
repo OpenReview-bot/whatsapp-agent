@@ -32,21 +32,17 @@ import {
 import { PublicBooking, type PublicOfferDelivery } from './public-booking';
 import { AgendaWaitlist, type WaitlistEntry } from './waitlist';
 import {
-  parseReminderChannels, parseReminderTransports, renderReminderText, renderTestText,
+  parseReminderChannels, parseReminderTransports, renderTestText,
   resolveSmtp, resolveSmsWebhook, sendSmtpMail, sendSmsWebhook, normalizePhone,
-  DEFAULT_WHATSAPP_LEAD_MINUTES,
   type ReminderChannel, type ReminderChannels, type ReminderLocale, type ReminderTransports,
   type SmtpSocketFactory,
 } from './reminder-channels';
 import {
-  ReminderStore, REMINDER_MAX_ATTEMPTS, REMINDER_RETRY_LADDER_MS, TERMINAL_DELIVERY_STATES,
-  type ReminderContact, type ReminderDelivery, type ReminderDeliveryState,
-  type ReminderOptoutEvent, type ReminderSuppression,
+  ReminderStore,
+  type ReminderContact, type ReminderDelivery, type ReminderOptoutEvent, type ReminderSuppression,
 } from './reminder-deliveries';
 import {
-  planWhatsAppReminderRoute, reminderTemplateSendable, renderReminderTemplateParameters,
-  validateReminderTemplateConfig,
-  type ReminderTemplateRegistryEntry, type ReminderTemplateState,
+  reminderTemplateSendable, validateReminderTemplateConfig, type ReminderTemplateRegistryEntry,
 } from './reminder-template';
 import {
   BALANCE_OUTSTANDING_STATES, BookingPaymentStore, CONFIRM_ELIGIBLE_PAYMENT_STATES,
@@ -55,6 +51,7 @@ import {
 } from './booking-payments';
 import { AgendaBookingPayments, type AppointmentPaymentView } from './agenda-booking-payments';
 import { DAY, DIRECT_CHAT, MIN, id, int, keys } from './agenda-guards';
+import { AgendaReminderDispatch } from './agenda-reminder-dispatch';
 export type { AppointmentPaymentView } from './agenda-booking-payments';
 
 /** SendLedger intent states, mirrored so the agenda never imports the ledger. */
@@ -143,25 +140,8 @@ const CALENDAR_FRESH_MS = 30_000;
 const MAX_SYNC_ATTEMPTS = 5;
 const MAX_EXTERNAL_BUSY = 250;
 /** Template hold reasons (#461 remainder): held rows carrying one re-plan per tick. */
-/** A public booker whose consent alias the owner revoked: re-checked every tick (#461). */
-const IDENTITY_UNBOUND = 'identity_unbound';
-const TEMPLATE_HOLD_REASONS: ReadonlySet<string> = new Set([
-  'template_not_configured', 'template_unapproved', 'template_variable_missing', 'dispatch_blocked',
-  IDENTITY_UNBOUND,
-]);
-/** A held template reminder re-plans at most this often. */
-const TEMPLATE_HOLD_REPLAN_MS = 15 * MIN;
 
-/** Zoned "YYYY-MM-DD" + "HH:MM" for template start bindings. */
-function zonedStartParts(startMs: number, timeZone: string): { date: string; time: string } {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date(startMs));
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '';
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
-}
-type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & {
+export type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & {
   serviceId: string; durationMin: number;
   /** Person-filter override for this service; null inherits the binding filter. */
   personFilter: PersonFilter | null;
@@ -361,6 +341,7 @@ export class OwnerAgenda {
   private readonly reminders: ReminderStore;
   private readonly payments: BookingPaymentStore;
   private readonly bookingPayments: AgendaBookingPayments;
+  private readonly reminderDispatch: AgendaReminderDispatch;
   private readonly messages: AgendaMessageStore;
   private readonly bookingOffers: AgendaBookingOffers;
   private bookingOfferDelivery: OwnerAgendaDeps['deliverBookingOffer'];
@@ -390,6 +371,15 @@ export class OwnerAgenda {
       emit: (type: 'payment_paid', appointment: AgendaReservation) => this.emit(type, appointment),
     };
     this.bookingPayments = new AgendaBookingPayments(host);
+    this.reminderDispatch = new AgendaReminderDispatch({
+      brandId, reminders: this.reminders, reservations: this.reservations, deps,
+      listSchedules: () => this.listSchedules(),
+      readSchedule: (serviceId: string, providerId: string) => this.readSchedule(serviceId, providerId),
+      unsubscribeUrlFor: (channel: ReminderChannel, address: string) => this.unsubscribeUrlFor(channel, address),
+      smsInboundConfigured: () => this.smsInboundConfigured(),
+      balanceDueFor: (appointment: AgendaReservation) => this.bookingPayments.balanceDueFor(appointment),
+      publicReminderTarget: (reservationId: string) => this.publicBooking().publicReminderTarget(reservationId),
+    });
     this.messages = new AgendaMessageStore(db, brandId);
     this.bookingOffers = new AgendaBookingOffers(db);
     this.bookingOfferDelivery = deps.deliverBookingOffer;
@@ -1491,7 +1481,7 @@ export class OwnerAgenda {
       if (settled.syncState !== 'synced') syncStillFailing++;
     }
     const promoted = await this.promote(new Set(lapsed.map(entry => entry.id)));
-    const reminderCounts = await this.dispatchReminders(nowMs);
+    const reminderCounts = await this.reminderDispatch.dispatchReminders(nowMs);
     // Internal waitlist offers (#461): expire what time overtook, then
     // attempt everything due. Held rows re-plan here every tick. Booking
     // reminders are not on this queue: dispatchReminders owns them.
@@ -1507,401 +1497,6 @@ export class OwnerAgenda {
       balancesOverdue, balanceCheckoutsMinted,
       noShows, syncRetried, syncStillFailing, ...reminderCounts, messagesHeld,
     };
-  }
-
-  /**
-   * Reminder dispatch (#461, unified): create due delivery rows for
-   * confirmed reservations on every enabled channel — WhatsApp included,
-   * at the service's leads (default 1440m when unconfigured, the shipped
-   * proactive lead) — reconcile in-flight WhatsApp sends against the
-   * SendLedger, then attempt due rows with suppression, transport, and
-   * retry semantics.
-   */
-  private async dispatchReminders(nowMs: number): Promise<{
-    remindersSent: number; remindersFailed: number; remindersSettled: number;
-  }> {
-    const counts = { remindersSent: 0, remindersFailed: 0, remindersSettled: 0 };
-    const tally = (outcome: ReminderDeliveryState) => {
-      if (outcome === 'sent') counts.remindersSent++;
-      else if (outcome === 'failed' || outcome === 'dead') counts.remindersFailed++;
-      else if (outcome !== 'pending') counts.remindersSettled++;
-    };
-    const schedules = this.listSchedules();
-    if (schedules.length > 0) {
-      const maxLeadMs = Math.max(DEFAULT_WHATSAPP_LEAD_MINUTES,
-        ...schedules.flatMap(s => s.reminderChannels?.leadMinutes ?? [])) * MIN;
-      const upcoming = this.reservations.listUpcoming(this.brandId, nowMs, nowMs + maxLeadMs, 200);
-      for (const reservation of upcoming) {
-        const config = schedules.find(s =>
-          s.serviceId === reservation.serviceId && s.providerId === reservation.providerId);
-        if (!config) continue;
-        const channels = config.reminderChannels;
-        const leads = channels?.leadMinutes ?? [DEFAULT_WHATSAPP_LEAD_MINUTES];
-        for (const lead of leads) {
-          if (reservation.startMs - lead * MIN > nowMs) continue;
-          if (channels?.email) {
-            this.reminders.ensureDelivery(this.brandId, {
-              reservationId: reservation.id, contactId: reservation.contactId,
-              channel: 'email', leadMinutes: lead, startMs: reservation.startMs,
-            }, nowMs);
-          }
-          if (channels?.sms) {
-            this.reminders.ensureDelivery(this.brandId, {
-              reservationId: reservation.id, contactId: reservation.contactId,
-              channel: 'sms', leadMinutes: lead, startMs: reservation.startMs,
-            }, nowMs);
-          }
-          if (channels?.whatsapp ?? true) {
-            this.reminders.ensureDelivery(this.brandId, {
-              reservationId: reservation.id, contactId: reservation.contactId,
-              channel: 'whatsapp', leadMinutes: lead, startMs: reservation.startMs,
-            }, nowMs);
-          }
-        }
-      }
-    }
-    for (const delivery of this.reminders.listReconcilable(this.brandId, 50)) {
-      tally(this.reconcileWhatsAppDelivery(delivery, nowMs));
-    }
-    for (const delivery of this.reminders.listDue(this.brandId, nowMs, 20)) {
-      tally(await this.attemptReminder(delivery, nowMs));
-    }
-    return counts;
-  }
-
-  /**
-   * Plan one WhatsApp reminder attempt (#461 remainder): Baileys and
-   * in-window Meta keep the text path; out-of-window Meta rides the
-   * owner-configured approved template; anything else holds with a named
-   * reason. Template state is re-read from the synced registry on every
-   * plan — approval at save time never substitutes for approval now.
-   */
-  private planWhatsAppRoute(
-    delivery: ReminderDelivery, reservation: AgendaReservation, nowMs: number,
-  ): { route: 'text' } | { route: 'template'; parameters: string[] } | { route: 'hold'; reason: string } {
-    const port = this.deps.whatsappReminder;
-    const transportKind = port?.transportKind ?? 'baileys';
-    const lastInboundAtMs = port?.lastInboundAtMs?.(this.reminderChatId(delivery) ?? delivery.contactId) ?? 0;
-    const template = this.reminders.getTransports(this.brandId).whatsappTemplate;
-    let state: ReminderTemplateState = 'unconfigured';
-    let parameters: string[] | null = null;
-    if (template) {
-      const entry = port?.templateRegistry?.(template.name, template.languageCode);
-      if (!reminderTemplateSendable(entry) || !port?.submitTemplate) {
-        state = 'unapproved';
-      } else {
-        const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
-        const { date, time } = zonedStartParts(reservation.startMs, serviceSchedule?.timeZone ?? 'UTC');
-        parameters = renderReminderTemplateParameters(template.bindings, {
-          name: this.deps.contactName?.(delivery.contactId) ?? null,
-          service: reservation.serviceId,
-          provider: reservation.providerId,
-          start: `${date} ${time}`,
-          link: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
-          minutesLeft: (reservation.startMs - nowMs) / MIN,
-        });
-        state = parameters === null ? 'variable_missing' : 'sendable';
-      }
-    }
-    const plan = planWhatsAppReminderRoute({ transportKind, lastInboundAtMs, nowMs, template: state });
-    if (plan.route === 'template') return { route: 'template', parameters: parameters ?? [] };
-    return plan;
-  }
-
-  /**
-   * Map SendLedger (or legacy proactive) truth onto a WhatsApp row.
-   * Send state is never invented here: accepted/delivered/read settle
-   * sent, uncertain stays uncertain and is never resent, failed joins
-   * the retry ladder under a fresh revision.
-   */
-  private reconcileWhatsAppDelivery(delivery: ReminderDelivery, nowMs: number): ReminderDeliveryState {
-    if (TERMINAL_DELIVERY_STATES.has(delivery.state)) return delivery.state;
-    const settle = (state: ReminderDeliveryState, countAttempt: boolean,
-      nextAttemptMs: number | null, lastError: string | null) => {
-      this.reminders.reconcileOutcome(this.brandId, delivery.id,
-        { state, countAttempt, nextAttemptMs, lastError }, nowMs);
-      return state;
-    };
-    if (delivery.state === 'held') {
-      // Template holds (#461 remainder) re-plan every tick: the window may
-      // reopen or the template may be approved. A hold never burns an
-      // attempt; it releases to pending only when a route can send, and
-      // updates its named reason when the blocker changed.
-      if (delivery.lastError !== null && TEMPLATE_HOLD_REASONS.has(delivery.lastError)) {
-        if (delivery.nextAttemptMs !== null && delivery.nextAttemptMs > nowMs) return 'held';
-        const reservation = this.reservations.get(this.brandId, delivery.reservationId);
-        if (!reservation || reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs) {
-          return settle('skipped_cancelled', false, null, 'reservation_changed');
-        }
-        if (nowMs >= reservation.startMs) return settle('missed', false, null, 'window_passed');
-        // A revoked public-booker identity releases only once fresh consent
-        // binds it again; the check is local, so it runs every tick.
-        if (this.consentAliasRevoked(delivery)) {
-          return delivery.lastError === IDENTITY_UNBOUND ? 'held' : settle('held', false, nowMs, IDENTITY_UNBOUND);
-        }
-        const plan = this.planWhatsAppRoute(delivery, reservation, nowMs);
-        if (plan.route === 'hold') {
-          return plan.reason === delivery.lastError
-            ? 'held'
-            : settle('held', false, nowMs + TEMPLATE_HOLD_REPLAN_MS, plan.reason);
-        }
-        return settle('pending', false, nowMs, null);
-      }
-      const legacy = this.deps.legacyWhatsAppReminder?.(delivery.reservationId, delivery.contactId);
-      if (legacy?.state === 'sent') {
-        if (legacy.intentId) {
-          this.reminders.linkSendIntent(this.brandId, delivery.id, legacy.intentId, 1, nowMs);
-        }
-        return settle('sent', true, null, 'legacy_proactive');
-      }
-      if (legacy?.state === 'draft_pending') return 'held';
-      return settle('pending', false, nowMs, null); // draft dropped: the ledger sends it
-    }
-    const port = this.deps.whatsappReminder;
-    if (!port || !delivery.sendIntentId) return delivery.state;
-    const snapshot = port.lookupById(delivery.sendIntentId);
-    if (!snapshot) return delivery.state;
-    switch (snapshot.state) {
-      case 'accepted': case 'delivered': case 'read':
-        return settle('sent', false, null, null);
-      case 'uncertain':
-        return settle('uncertain', false, null, 'send_uncertain');
-      case 'failed': case 'superseded': {
-        // A dispatch-time template policy refusal (#461 remainder) holds
-        // instead of joining the retry ladder: nothing was sent, the
-        // blocker is configuration/approval, and the appointment start —
-        // not an attempt cap — bounds the wait. The attempt was counted at
-        // submission, so the next submit takes a fresh revision.
-        if (snapshot.policyDenied && delivery.sendRoute === 'template') {
-          return settle('held', false, nowMs + TEMPLATE_HOLD_REPLAN_MS, 'dispatch_blocked');
-        }
-        // Already mapped onto the ladder: never push the retry clock again.
-        if (delivery.state === 'failed') return 'failed';
-        const attempts = Math.max(delivery.attempts, delivery.sendRevision ?? 1);
-        if (attempts >= REMINDER_MAX_ATTEMPTS) {
-          return settle('dead', false, null, `send_${snapshot.state}`);
-        }
-        const delay = REMINDER_RETRY_LADDER_MS[attempts - 1] ??
-          REMINDER_RETRY_LADDER_MS[REMINDER_RETRY_LADDER_MS.length - 1] ?? 0;
-        return settle('failed', false, nowMs + delay, `send_${snapshot.state}`);
-      }
-      default: // queued | attempting: still in flight, claim nothing
-        return delivery.state;
-    }
-  }
-
-  private async attemptReminder(
-    delivery: ReminderDelivery, nowMs: number,
-  ): Promise<ReminderDelivery['state']> {
-    const settle = (state: ReminderDelivery['state'], address: string | null, lastError: string | null) => {
-      this.reminders.recordOutcome(this.brandId, delivery.id,
-        { state, address, countAttempt: false, nextAttemptMs: null, lastError }, nowMs);
-      return state;
-    };
-    const reservation = this.reservations.get(this.brandId, delivery.reservationId);
-    if (!reservation || reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs) {
-      return settle('skipped_cancelled', delivery.address, 'reservation_changed');
-    }
-    if (nowMs >= reservation.startMs) return settle('missed', delivery.address, 'window_passed');
-    // Suppression parity: a global engagement opt-out blocks every
-    // channel before any transport runs.
-    if (this.deps.isContactOptedOut?.(delivery.contactId)) {
-      return settle('suppressed', delivery.address, 'contact_opted_out');
-    }
-    if (delivery.channel === 'whatsapp') {
-      return this.attemptWhatsAppReminder(delivery, reservation, nowMs);
-    }
-    const contact = this.reminders.getContact(this.brandId, delivery.contactId);
-    const address = delivery.channel === 'email'
-      ? contact?.email ?? null
-      : contact?.smsPhone ?? normalizePhone(delivery.contactId);
-    if (!address) return settle('no_address', null, 'no_address_on_file');
-    if (this.reminders.isSuppressed(this.brandId, delivery.channel, address)) {
-      return settle('suppressed', address, 'address_suppressed');
-    }
-    const env = this.deps.env ?? process.env;
-    const transports = this.reminders.getTransports(this.brandId);
-    const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
-    const locale: ReminderLocale = contact?.locale ?? this.deps.contactLocale?.(delivery.contactId) ?? 'en';
-    // Opt-out copy rides only when its surface resolves: the email gets
-    // a signed unsubscribe link (footer + List-Unsubscribe headers), the
-    // SMS names STOP only while the inbound webhook can hear it.
-    const unsubscribeUrl = delivery.channel === 'email' ? this.unsubscribeUrlFor('email', address) : null;
-    const { subject, text } = renderReminderText({
-      serviceId: reservation.serviceId, startMs: reservation.startMs,
-      timeZone: serviceSchedule?.timeZone ?? 'UTC',
-      meetingUrl: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
-      nowMs, locale,
-      unsubscribeUrl,
-      smsStopHint: delivery.channel === 'sms' && this.smsInboundConfigured(),
-      balanceDue: this.bookingPayments.balanceDueFor(reservation),
-    });
-    let result: { ok: true; code: 'sent' } | { ok: false; permanent: boolean; code: string };
-    if (delivery.channel === 'email') {
-      const smtp = transports.smtp ? resolveSmtp(transports.smtp, env) : null;
-      if (!smtp) return settle('unconfigured', address, 'smtp_unconfigured');
-      result = await sendSmtpMail(smtp,
-        { to: address, subject, text, listUnsubscribeUrl: unsubscribeUrl }, this.deps.smtpSocketFactory);
-    } else {
-      const webhook = transports.smsWebhook ? resolveSmsWebhook(transports.smsWebhook, env) : null;
-      if (!webhook) return settle('unconfigured', address, 'sms_unconfigured');
-      result = await sendSmsWebhook(webhook, {
-        to: address, text, reservationId: reservation.id, locale, leadMinutes: delivery.leadMinutes,
-      }, { senderImpl: this.deps.smsSender, lookupImpl: this.deps.smsLookup, nowMs });
-    }
-    if (result.ok) {
-      this.reminders.recordOutcome(this.brandId, delivery.id,
-        { state: 'sent', address, countAttempt: true, nextAttemptMs: null, lastError: null }, nowMs);
-      return 'sent';
-    }
-    const attempts = delivery.attempts + 1;
-    if (result.permanent || attempts >= REMINDER_MAX_ATTEMPTS) {
-      this.reminders.recordOutcome(this.brandId, delivery.id,
-        { state: 'dead', address, countAttempt: true, nextAttemptMs: null, lastError: result.code }, nowMs);
-      return 'dead';
-    }
-    const delay = REMINDER_RETRY_LADDER_MS[attempts - 1] ?? REMINDER_RETRY_LADDER_MS[REMINDER_RETRY_LADDER_MS.length - 1] ?? 0;
-    this.reminders.recordOutcome(this.brandId, delivery.id,
-      { state: 'failed', address, countAttempt: true, nextAttemptMs: nowMs + delay, lastError: result.code }, nowMs);
-    return 'failed';
-  }
-
-  /**
-   * The WhatsApp chat a reminder goes to: the contact's own chat, or for a
-   * public booking (#461) the phone the visitor consented with. Null when
-   * no deliverable identity exists; the row then settles as no_address.
-   */
-  private reminderChatId(delivery: ReminderDelivery): string | null {
-    if (delivery.contactId.startsWith('pub:')) {
-      return this.publicBooking().publicReminderTarget(delivery.reservationId)?.chatId ?? null;
-    }
-    return DIRECT_CHAT.test(delivery.contactId) ? delivery.contactId : null;
-  }
-
-  /** An owner-revoked consent alias holds a public booker's WhatsApp reminder until consent binds again. */
-  private consentAliasRevoked(delivery: ReminderDelivery): boolean {
-    if (delivery.channel !== 'whatsapp' || !delivery.contactId.startsWith('pub:')) return false;
-    const chatId = this.reminderChatId(delivery);
-    return chatId !== null &&
-      (this.deps.consentAliases?.list().some(alias => alias.jid === chatId && alias.state === 'revoked') ?? false);
-  }
-
-  private publicReminderLocale(delivery: ReminderDelivery): ReminderLocale | null {
-    if (!delivery.contactId.startsWith('pub:')) return null;
-    const locale = this.publicBooking().publicReminderTarget(delivery.reservationId)?.locale;
-    return locale === 'ar' || locale === 'en' ? locale : null;
-  }
-
-  /**
-   * WhatsApp attempt (#461 unification): the SendLedger sends, this
-   * ledger schedules. Lookup precedes submit at every revision, so a
-   * crash between intent creation and link persistence replays the
-   * same intent instead of sending a second copy.
-   */
-  private async attemptWhatsAppReminder(
-    delivery: ReminderDelivery, reservation: AgendaReservation, nowMs: number,
-  ): Promise<ReminderDeliveryState> {
-    const settle = (state: ReminderDeliveryState, lastError: string | null, countAttempt = false) => {
-      this.reminders.reconcileOutcome(this.brandId, delivery.id,
-        { state, countAttempt, nextAttemptMs: null, lastError }, nowMs);
-      return state;
-    };
-    // Backfill: a reminder the pre-unification proactive path already
-    // sent (or still holds as an owner draft) is never sent again.
-    if (delivery.attempts === 0 && !delivery.sendIntentId) {
-      const legacy = this.deps.legacyWhatsAppReminder?.(delivery.reservationId, delivery.contactId);
-      if (legacy?.state === 'sent') {
-        if (legacy.intentId) {
-          this.reminders.linkSendIntent(this.brandId, delivery.id, legacy.intentId, 1, nowMs);
-        }
-        return settle('sent', 'legacy_proactive', true);
-      }
-      if (legacy?.state === 'draft_pending') return settle('held', 'legacy_draft_pending');
-    }
-    const port = this.deps.whatsappReminder;
-    if (!port) return settle('unconfigured', 'whatsapp_unconfigured');
-    if (this.consentAliasRevoked(delivery)) {
-      this.reminders.reconcileOutcome(this.brandId, delivery.id,
-        { state: 'held', countAttempt: false, nextAttemptMs: nowMs, lastError: IDENTITY_UNBOUND }, nowMs);
-      return 'held';
-    }
-    const chatId = this.reminderChatId(delivery);
-    if (!chatId) return settle('no_address', 'no_whatsapp_identity');
-    const revision = delivery.attempts + 1;
-    const existing = port.lookupBySource({ deliveryId: delivery.id, revision });
-    if (existing) {
-      if (existing.route) this.reminders.setSendRoute(this.brandId, delivery.id, existing.route, nowMs);
-      this.reminders.linkSendIntent(this.brandId, delivery.id, existing.intentId, revision, nowMs);
-      const linked = this.reminders.getDelivery(this.brandId, delivery.id) ?? delivery;
-      return this.reconcileWhatsAppDelivery(linked, nowMs);
-    }
-    const contact = this.reminders.getContact(this.brandId, delivery.contactId);
-    const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
-    const locale: ReminderLocale = contact?.locale ?? this.publicReminderLocale(delivery) ??
-      this.deps.contactLocale?.(delivery.contactId) ?? 'en';
-    const { text } = renderReminderText({
-      serviceId: reservation.serviceId, startMs: reservation.startMs,
-      timeZone: serviceSchedule?.timeZone ?? 'UTC',
-      meetingUrl: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
-      nowMs, locale,
-      balanceDue: this.bookingPayments.balanceDueFor(reservation),
-    });
-    // Route plan (#461 remainder): an existing intent at this revision
-    // already won above; a fresh attempt plans text vs template vs hold.
-    // A hold burns no attempt and re-plans on later ticks.
-    const plan = this.planWhatsAppRoute(delivery, reservation, nowMs);
-    if (plan.route === 'hold') {
-      this.reminders.reconcileOutcome(this.brandId, delivery.id, {
-        state: 'held', countAttempt: false,
-        nextAttemptMs: nowMs + TEMPLATE_HOLD_REPLAN_MS, lastError: plan.reason,
-      }, nowMs);
-      return 'held';
-    }
-    let snapshot: WhatsAppSendSnapshot;
-    try {
-      if (plan.route === 'template' && port.submitTemplate) {
-        const template = this.reminders.getTransports(this.brandId).whatsappTemplate;
-        if (!template) throw new Error('template vanished between plan and submit');
-        this.reminders.setSendRoute(this.brandId, delivery.id, 'template', nowMs);
-        snapshot = await port.submitTemplate({
-          deliveryId: delivery.id, chatId, text,
-          revision, expiresAtMs: reservation.startMs, nowMs,
-          template: {
-            name: template.name, languageCode: template.languageCode,
-            components: plan.parameters.length > 0
-              ? [{ type: 'body', parameters: plan.parameters.map(p => ({ type: 'text' as const, text: p })) }]
-              : undefined,
-          },
-        });
-      } else {
-        this.reminders.setSendRoute(this.brandId, delivery.id, 'text', nowMs);
-        snapshot = await port.submit({
-          deliveryId: delivery.id, chatId, text,
-          revision, expiresAtMs: reservation.startMs, nowMs,
-        });
-      }
-    } catch {
-      // A submit that throws may still have persisted the intent; the
-      // next tick's lookup recovers the link. Never claim an outcome.
-      const recovered = port.lookupBySource({ deliveryId: delivery.id, revision });
-      if (!recovered) {
-        const attempts = delivery.attempts + 1;
-        if (attempts >= REMINDER_MAX_ATTEMPTS) return settle('dead', 'send_submit_failed', true);
-        const delay = REMINDER_RETRY_LADDER_MS[attempts - 1] ??
-          REMINDER_RETRY_LADDER_MS[REMINDER_RETRY_LADDER_MS.length - 1] ?? 0;
-        this.reminders.reconcileOutcome(this.brandId, delivery.id,
-          { state: 'failed', countAttempt: true, nextAttemptMs: nowMs + delay, lastError: 'send_submit_failed' }, nowMs);
-        return 'failed';
-      }
-      snapshot = recovered;
-    }
-    this.reminders.linkSendIntent(this.brandId, delivery.id, snapshot.intentId, revision, nowMs);
-    const linked = this.reminders.getDelivery(this.brandId, delivery.id) ?? delivery;
-    // Count the attempt once, at submission; reconciliation only maps state.
-    this.reminders.reconcileOutcome(this.brandId, delivery.id,
-      { state: linked.state, countAttempt: true, nextAttemptMs: linked.nextAttemptMs, lastError: linked.lastError }, nowMs);
-    const counted = this.reminders.getDelivery(this.brandId, delivery.id) ?? linked;
-    return this.reconcileWhatsAppDelivery(counted, nowMs);
   }
 
   // --- reminder channel surfaces (REST/MCP/UI share these) -------------------
@@ -2089,7 +1684,7 @@ export class OwnerAgenda {
     if (!delivery) return undefined;
     const reservation = this.reservations.get(this.brandId, delivery.reservationId);
     if (!reservation) return undefined;
-    return { delivery, reservation, chatId: delivery.channel === 'whatsapp' ? this.reminderChatId(delivery) : null };
+    return { delivery, reservation, chatId: delivery.channel === 'whatsapp' ? this.reminderDispatch.reminderChatId(delivery) : null };
   }
 
   /**
@@ -2145,7 +1740,7 @@ export class OwnerAgenda {
     const nowMs = this.now();
     const row = this.reminders.ensureTestDelivery(this.brandId, { ownerChatId, nowMs });
     if (row.sendIntentId) {
-      const linked = this.reconcileWhatsAppDelivery(row, nowMs);
+      const linked = this.reminderDispatch.reconcileWhatsAppDelivery(row, nowMs);
       return { sent: linked === 'sent', code: linked === 'sent' ? 'sent' : linked, state: linked, deliveryId: row.id };
     }
     const verdict = this.testSendLimiter.allow(this.brandId, nowMs);
@@ -2173,7 +1768,7 @@ export class OwnerAgenda {
     this.reminders.reconcileOutcome(this.brandId, row.id,
       { state: row.state, countAttempt: true, nextAttemptMs: null, lastError: null }, nowMs);
     const linked = this.reminders.getDelivery(this.brandId, row.id) ?? row;
-    const state = this.reconcileWhatsAppDelivery(linked, nowMs);
+    const state = this.reminderDispatch.reconcileWhatsAppDelivery(linked, nowMs);
     return { sent: state === 'sent', code: state === 'sent' ? 'sent' : state, state, deliveryId: row.id };
   }
 
