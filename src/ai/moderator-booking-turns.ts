@@ -511,7 +511,13 @@ export class ModeratorBookingTurns {
         });
       }
       case 'release': {
-        await port.releaseHold({ offerId: parsed.offerId, chatId: message.chatId });
+        const released = await port.releaseHold({ offerId: parsed.offerId, chatId: message.chatId });
+        if (released.status === 'stale') {
+          return this.bookingResult(message, agentMode, action, dryRun, {
+            replyText: copy.releaseStale, booking: { kind: 'stale', offerId: parsed.offerId },
+            reasoning: 'Booking tap: release read stale; the hold had already ended',
+          });
+        }
         return this.bookingResult(message, agentMode, action, dryRun, {
           replyText: copy.released, booking: { kind: 'released', offerId: parsed.offerId },
           reasoning: 'Booking tap: the customer released the held slot',

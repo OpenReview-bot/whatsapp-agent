@@ -207,6 +207,23 @@ describe('moderator booking lane (#461)', () => {
     expect(reoffered.decision.booking).toMatchObject({ kind: 'offer', reoffered: true });
   });
 
+  it('a release tap says the slot was released only when the agenda released it', async () => {
+    const tap = {
+      status: 'matched' as const, tapKind: 'button_reply' as const, selectedId: bookingSelectionId.release(OFFER_ID),
+      selectedTitle: 'إلغاء', promptMessageId: 'wamid.P3', promptIntentId: 'intent-3',
+    };
+    const port = fakePort();
+    const released = await turn('إلغاء', { port, selection: tap });
+    expect(port.calls).toEqual(['release']);
+    expect(released.decision.booking).toMatchObject({ kind: 'released', offerId: OFFER_ID });
+    expect(released.decision.replyText).toContain('اتلغى');
+
+    const stalePort = fakePort({ releaseHold: async () => ({ status: 'stale' }) });
+    const stale = await turn('إلغاء', { port: stalePort, selection: tap });
+    expect(stale.decision.booking).toMatchObject({ kind: 'stale', offerId: OFFER_ID });
+    expect(stale.decision.replyText).toContain('مفيش حاجة تتلغى');
+  });
+
   it('a numbered text reply resolves against the live offer on the Baileys fallback', async () => {
     const port = fakePort({
       liveOffer: () => ({
