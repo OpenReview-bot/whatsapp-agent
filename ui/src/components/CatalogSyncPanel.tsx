@@ -17,19 +17,17 @@ import { useLocale } from '../locale-context';
 import {
   confirmedSwingIds,
   deriveSyncBadge,
+  feedFormat,
   groupPlanChanges,
   mappingRows,
   MAX_CATALOG_PHOTOS,
+  money,
   photoIssues,
   providerNeedsApiCredentials,
   safePhotoUrl,
   validatePhotoUrls,
 } from './catalog-sync-helpers';
 import { CatalogOrderTimeline } from './CatalogOrderTimeline';
-
-function money(cents: number, currency: string): string {
-  return `${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
-}
 
 interface SectionErrors {
   feed?: string;
@@ -47,10 +45,6 @@ interface SourceDraft {
   priceSwingThresholdPct: string;
   enabled: boolean;
   mapping: Record<string, string>;
-}
-
-function feedFormat(value: string): CatalogFeedSourceDto['format'] {
-  return value === 'json' || value === 'csv' || value === 'xml' ? value : 'auto';
 }
 
 interface PhotoRow {

@@ -159,3 +159,13 @@ export function lifecycleStep(status: string): number {
   const index = (ORDER_LIFECYCLE as readonly string[]).indexOf(status);
   return index;
 }
+
+/** An amount in minor units, shown with its currency code. */
+export function money(cents: number, currency: string): string {
+  return `${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
+}
+
+/** A feed format from a select's value; anything unknown means auto-detect. */
+export function feedFormat(value: string): CatalogFeedSourceDto['format'] {
+  return value === 'json' || value === 'csv' || value === 'xml' ? value : 'auto';
+}
