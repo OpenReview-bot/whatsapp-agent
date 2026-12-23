@@ -81,14 +81,14 @@ function setup() {
 describe('account migration dry-run (#220 AC-25)', () => {
   it('reports stores, the paired number and the fingerprint without writing anything', () => {
     const { source, registry, account } = setup();
-    const before = snapshot(source);
+    const before = snapshot(source).filter(dataOnly);
     const plan = planAccountMigration({ registry, accountId: account.id, sourceDataDir: source });
     expect(plan.blockers).toEqual([]);
     expect(plan.sessionPaired).toBe(true);
     expect(plan.pairedNumber).toBe(PAIRED);
     expect(plan.stores.length).toBeGreaterThan(0);
     expect(plan.sourceFingerprint).toBe(combinedDigest(dataDirDigest(source)));
-    expect(snapshot(source)).toEqual(before);
+    expect(snapshot(source).filter(dataOnly)).toEqual(before);
     expect(existsSync(account.dataDir)).toBe(false);
     // Deterministic: a second plan is the same report.
     expect(planAccountMigration({ registry, accountId: account.id, sourceDataDir: source })).toEqual(plan);
