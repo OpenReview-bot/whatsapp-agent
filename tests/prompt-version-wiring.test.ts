@@ -355,7 +355,8 @@ describe('#459 wiring: the version test runs the evaluation lab', () => {
         baseVersionId: s.pointedVersion(SCOPE, 'tenant')?.id,
       });
       const verdict = await runVersionTest(s, { versionId: draft.id });
-      expect(verdict.outcome).toBe('pass');
+      // The whole verdict, so a failure shows its detail (e.g. a lab that could not run).
+      expect(verdict).toEqual({ outcome: 'pass' });
     } finally {
       s.close();
     }
@@ -419,7 +420,8 @@ describe('#459 wiring: campaign and platform drafts get semantic replay', () => 
         baseVersionId: s.pointedVersion(SCOPE, 'campaign')?.id,
       });
       const verdict = await runVersionTest(s, { versionId: draft.id });
-      expect(verdict.outcome).toBe('pass');
+      // The whole verdict, so a failure shows its detail (e.g. a lab that could not run).
+      expect(verdict).toEqual({ outcome: 'pass' });
     } finally {
       s.close();
     }
@@ -514,7 +516,8 @@ describe('#459 wiring: campaign and platform drafts get semantic replay', () => 
         baseVersionId: s.pointedVersion(SCOPE, 'platform')?.id,
       });
       const verdict = await runVersionTest(s, { versionId: draft.id });
-      expect(verdict.outcome).toBe('pass');
+      // The whole verdict, so a failure shows its detail (e.g. a lab that could not run).
+      expect(verdict).toEqual({ outcome: 'pass' });
     } finally {
       s.close();
     }
