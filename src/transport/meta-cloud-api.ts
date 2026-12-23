@@ -1,7 +1,11 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
-import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
+import {
+  buildMetaInteractiveMessage,
+  parseMetaInteractiveTap,
+  validateInteractivePayload,
+} from '../domain/interactive-message';
 import {
   buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
@@ -10,12 +14,10 @@ import { parseMetaShareable } from '../domain/shareable-sources';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
-import type { CtwaAttribution } from '../crm/compliance-guard';
 import { metaClickEvidence } from '../attribution/capture';
 import {
   ambiguousAcceptanceExplanation,
   explainMetaError,
-  explainMetaHttpFailure,
   explainMetaStatusErrors,
   parsePhoneHealth,
   type MetaErrorExplanation,
@@ -28,249 +30,58 @@ export type {
 export { diffPhoneHealth, metaNextActionText, metaRetryDecision } from './meta-error';
 import type { MetaProviderTemplate } from '../domain/meta-template-lifecycle';
 import { ChatLaneScheduler } from './chat-lanes';
-
-/**
- * Official Meta Cloud API transport. It does not own the S01 send ledger:
- * callers must persist/claim a durable intent before invoking sendText/sendTemplate.
- */
-export interface MetaCloudApiConfig {
-  graphVersion: string;
-  phoneNumberId: string;
-  accessToken: string;
-  appSecret: string;
-  webhookVerifyToken: string;
-  businessAccountId?: string;
-}
-export interface MetaCloudSendAccepted { messageId: string }
-export interface MetaCloudMediaSource {
-  link?: string;
-  id?: string;
-  filename?: string;
-}
-export type MetaCloudTemplateParameter =
-  | { type: 'text'; text: string }
-  | { type: 'image'; image: MetaCloudMediaSource }
-  | { type: 'video'; video: MetaCloudMediaSource }
-  | { type: 'document'; document: MetaCloudMediaSource }
-  | { type: 'payload'; payload: string };
-export interface MetaCloudTemplateComponent {
-  type: 'header' | 'body' | 'button';
-  sub_type?: 'url' | 'quick_reply';
-  index?: number;
-  parameters: MetaCloudTemplateParameter[];
-}
-export interface MetaCloudTemplateRequest {
-  to: string;
-  template: { name: string; languageCode: string; components?: MetaCloudTemplateComponent[] };
-  eligibility: { optedInAtMs: number; approvedTemplate: boolean };
-}
-export interface MetaCloudTextRequest {
-  to: string;
-  text: string;
-  lastInboundAtMs: number;
-  /** #503: ask Meta to generate its server-side link preview for this text. */
-  previewUrl?: boolean;
-}
-export interface MetaCloudRichMediaRequest {
-  to: string;
-  kind: 'image' | 'video' | 'document' | 'audio';
-  mediaUrl: string;
-  caption?: string;
-  fileName?: string;
-  lastInboundAtMs: number;
-}
-/** #259: a synthesized voice reply, uploaded to Meta and sent by media ID. */
-export interface MetaCloudVoiceNoteRequest {
-  to: string;
-  audio: Buffer | Uint8Array;
-  /** Defaults to audio/ogg, the Opus container the voice synthesizer produces. */
-  mimeType?: string;
-  replyToMessageId?: string;
-  lastInboundAtMs: number;
-}
-/** #584: a file send by uploaded media ID (document/image/audio bytes, never a link). */
-export interface MetaCloudMediaUploadRequest {
-  to: string;
-  kind: 'document' | 'image' | 'audio' | 'video';
-  bytes: Buffer | Uint8Array;
-  mimeType: string;
-  fileName?: string;
-  caption?: string;
-  replyToMessageId?: string;
-  lastInboundAtMs: number;
-}
-/** #259: a reaction on a customer's message, sent as Meta's reaction message type. */
-export interface MetaCloudReactionRequest {
-  to: string;
-  messageId: string;
-  emoji: string;
-  lastInboundAtMs: number;
-}
-export type MetaCloudDeliverySource = 'live' | 'archive';
-
-export type MetaCloudWebhookEvent =
-  | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
-  | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string; metaError?: MetaErrorExplanation }
-  | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
-    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
-  // #259: inbound audio, image, video and document messages. The media bytes stay
-  // on Meta until the runtime downloads them with downloadMedia(mediaId).
-  | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
-    media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string;
-    attribution?: CtwaAttribution }
-  | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
-    quotedMessageId: string; tap: InteractiveTap }
-  // #504 final: a customer reaction (empty emoji = reaction removed).
-  | { kind: 'inbound_reaction'; chatId: string; nativeMessageId: string; timestampMs: number;
-    targetMessageId: string; emoji: string }
-  // #622: inbound location pins and contact cards, typed by the shared
-  // validators; an invalid payload stays a shareable event without one.
-  | { kind: 'inbound_shareable'; chatId: string; nativeMessageId: string; timestampMs: number;
-    location?: LocationPayload; contacts?: ContactCardPayload[]; droppedContactCards?: number;
-    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
-  // WA-024: structurally valid content the transport does not support is surfaced
-  // explicitly instead of being silently dropped.
-  | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
-  // #417: Meta reports template approval lifecycle changes out of band.
-  | { kind: 'template_status_update'; templateName: string; languageCode: string;
-      providerStatus: string; providerTemplateId?: string; reason?: string }
-  | { kind: 'template_quality_update'; templateName: string; languageCode: string;
-      providerTemplateId?: string; qualityScore: string; previousQualityScore?: string };
-
-/** One page of the provider template list; pagination follows cursors, never provider URLs. */
-export interface MetaCloudTemplateListPage {
-  templates: MetaProviderTemplate[];
-  nextCursor?: string;
-}
-
-/** A template list/sync failure. The message never carries provider bodies or tokens. */
-export class MetaCloudTemplateSyncError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'MetaCloudTemplateSyncError';
-  }
-}
-
-export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document' | 'sticker';
-export interface MetaCloudInboundMedia {
-  kind: MetaCloudInboundMediaKind;
-  mediaId: string;
-  mimeType?: string;
-  caption?: string;
-  fileName?: string;
-  /** SHA-256 (hex) of the media bytes when Meta declares it. */
-  sha256?: string;
-  /** True when Meta marks an audio message as a recorded voice note. */
-  voice?: boolean;
-}
-export interface MetaCloudDownloadedMedia { bytes: Buffer; mimeType?: string }
-
-/** A media download failed. The message never carries URLs, tokens or provider bodies. */
-export class MetaCloudMediaError extends Error {
-  /** #413: classified Meta explanation when a Graph call (the media lookup) failed. */
-  readonly metaError?: MetaErrorExplanation;
-  constructor(message: string, readonly reason: 'too_large' | 'unavailable' | 'invalid', metaError?: MetaErrorExplanation) {
-    super(message);
-    this.name = 'MetaCloudMediaError';
-    if (metaError) this.metaError = metaError;
-  }
-}
-
-/**
- * #259: the transport proved that no customer-visible message was sent (for example
- * the media upload failed before the message call). The S01 ledger may retry it.
- */
-export class MetaCloudNotSentError extends Error {
-  readonly code = 'WHATSAPP_NOT_SENT';
-  /** #413: classified Meta explanation when a Graph call failed before the message call. */
-  readonly metaError?: MetaErrorExplanation;
-  constructor(message: string, metaError?: MetaErrorExplanation) {
-    super(message);
-    this.name = 'MetaCloudNotSentError';
-    if (metaError) this.metaError = metaError;
-  }
-}
-
-export class MetaCloudTransportError extends Error {
-  readonly code = 'WHATSAPP_ACCEPTANCE_AMBIGUOUS';
-  /**
-   * #413: bounded, scrubbed Meta error explanation (code/subcode/fbtrace_id,
-   * classification, operator summary) when Meta returned an error envelope.
-   * The message stays free of raw provider bodies, tokens and user data.
-   */
-  readonly metaError?: MetaErrorExplanation;
-  constructor(message = 'Meta Cloud API acceptance could not be confirmed', metaError?: MetaErrorExplanation) {
-    super(message);
-    this.name = 'MetaCloudTransportError';
-    if (metaError) this.metaError = metaError;
-  }
-}
-
-/** #413: operator-facing suffix quoting Meta's identifiers for support, from scrubbed fields only. */
-function metaErrorSuffix(explanation: MetaErrorExplanation): string {
-  const code = explanation.code !== undefined
-    ? `Meta code ${explanation.code}${explanation.subcode !== undefined ? `/${explanation.subcode}` : ''}`
-    : '';
-  const trace = explanation.fbtraceId ? `trace ${explanation.fbtraceId}` : '';
-  const parts = [code, trace].filter(Boolean);
-  return parts.length ? ` (${parts.join(', ')})` : '';
-}
-
-const MAX_ERROR_BODY_BYTES = 65_536;
-
-/** Read at most `maxBytes` from a Response body without materializing oversized payloads. */
-async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string | undefined> {
-  const declaredLength = Number(response.headers.get('content-length') ?? '');
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // Ignore cancellation errors on oversized responses.
-    }
-    return undefined;
-  }
-  const stream = response.body;
-  if (!stream) {
-    const text = await response.text();
-    return text.length <= maxBytes ? text : undefined;
-  }
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return undefined;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(combined);
-}
-
-/** #413: explain a failed Graph response from its bounded body; unreadable or oversized bodies fall back to the HTTP status. */
-async function explainFailedResponse(response: Response): Promise<MetaErrorExplanation> {
-  let bodyText: string | undefined;
-  try {
-    bodyText = await readBoundedResponseText(response, MAX_ERROR_BODY_BYTES);
-  } catch {
-    bodyText = undefined;
-  }
-  return explainMetaHttpFailure(response.status, bodyText);
-}
+import type {
+  MetaCloudApiConfig,
+  MetaCloudDeliverySource,
+  MetaCloudDownloadedMedia,
+  MetaCloudInboundMedia,
+  MetaCloudInboundMediaKind,
+  MetaCloudMediaSource,
+  MetaCloudMediaUploadRequest,
+  MetaCloudReactionRequest,
+  MetaCloudRichMediaRequest,
+  MetaCloudSendAccepted,
+  MetaCloudTemplateComponent,
+  MetaCloudTemplateListPage,
+  MetaCloudTemplateParameter,
+  MetaCloudTemplateRequest,
+  MetaCloudTextRequest,
+  MetaCloudVoiceNoteRequest,
+  MetaCloudWebhookEvent,
+} from './meta-cloud-types';
+import {
+  MetaCloudMediaError,
+  MetaCloudNotSentError,
+  MetaCloudTemplateSyncError,
+  MetaCloudTransportError,
+  explainFailedResponse,
+  metaErrorSuffix,
+} from './meta-cloud-errors';
+export {
+  MetaCloudMediaError,
+  MetaCloudNotSentError,
+  MetaCloudTemplateSyncError,
+  MetaCloudTransportError,
+} from './meta-cloud-errors';
+export type {
+  MetaCloudApiConfig,
+  MetaCloudDeliverySource,
+  MetaCloudDownloadedMedia,
+  MetaCloudInboundMedia,
+  MetaCloudInboundMediaKind,
+  MetaCloudMediaSource,
+  MetaCloudMediaUploadRequest,
+  MetaCloudReactionRequest,
+  MetaCloudRichMediaRequest,
+  MetaCloudSendAccepted,
+  MetaCloudTemplateComponent,
+  MetaCloudTemplateListPage,
+  MetaCloudTemplateParameter,
+  MetaCloudTemplateRequest,
+  MetaCloudTextRequest,
+  MetaCloudVoiceNoteRequest,
+  MetaCloudWebhookEvent,
+} from './meta-cloud-types';
 
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_WEBHOOK_BYTES = 1_048_576;

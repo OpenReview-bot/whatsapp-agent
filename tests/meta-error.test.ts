@@ -332,7 +332,10 @@ describe('Meta phone health transitions + tier failure semantics (#413 max pass)
 
 describe('raw provider passthrough regression (#413 max pass)', () => {
   test('Graph error bodies are read only through the bounded explainer', () => {
-    const source = readFileSync(new URL('../src/transport/meta-cloud-api.ts', import.meta.url), 'utf8');
+    // The transport is split across these modules; the guard reads them as one source.
+    const source = ['meta-cloud-api', 'meta-cloud-errors', 'meta-cloud-types']
+      .map((name) => readFileSync(new URL(`../src/transport/${name}.ts`, import.meta.url), 'utf8'))
+      .join('\n');
     const textReads = source.match(/\.text\(\)/g) ?? [];
     expect(textReads.length).toBe(1);
     expect(source).toContain('explainFailedResponse');
