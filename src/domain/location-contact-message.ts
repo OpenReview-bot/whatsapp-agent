@@ -7,6 +7,7 @@
  * through the canonical phone machinery (#414) before they are stored.
  */
 import { canonicalizePhoneDigits } from '../crm/phone';
+import { Validator, hasControlCharacter, isRecord } from './payload-validator';
 
 export interface LocationPayload {
   latitude: number;
@@ -80,55 +81,6 @@ export const CONTACT_LIMITS = {
 } as const;
 
 const PHONE_TYPES: readonly ContactPhoneType[] = ['CELL', 'WORK', 'HOME', 'MAIN', 'OTHER'];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Meta counts characters, not UTF-16 units; Arabic text and emoji must not overcount. */
-const charCount = (value: string): number => Array.from(value).length;
-
-const hasControlCharacter = (value: string): boolean => {
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
-
-class Validator {
-  readonly errors: LocationContactValidationError[] = [];
-
-  fail(field: string, message: string): void {
-    this.errors.push({ field, message });
-  }
-
-  unknownKeys(record: Record<string, unknown>, allowed: readonly string[], prefix: string): void {
-    for (const key of Object.keys(record)) {
-      if (!allowed.includes(key)) this.fail(prefix ? `${prefix}.${key}` : key, 'unknown field');
-    }
-  }
-
-  text(value: unknown, field: string, max: number, required: boolean): string | undefined {
-    if (value === undefined) {
-      if (required) this.fail(field, 'is required');
-      return undefined;
-    }
-    if (typeof value !== 'string' || !value.trim()) {
-      this.fail(field, required ? 'must be a non-empty string' : 'must be a non-empty string when present');
-      return undefined;
-    }
-    const trimmed = value.trim();
-    if (charCount(trimmed) > max) {
-      this.fail(field, `must be at most ${max} characters`);
-      return undefined;
-    }
-    if (hasControlCharacter(trimmed)) {
-      this.fail(field, 'must not contain control characters');
-      return undefined;
-    }
-    return trimmed;
-  }
-}
 
 export function validateLocationPayload(input: unknown): LocationValidationResult {
   const v = new Validator();
