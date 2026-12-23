@@ -6,6 +6,7 @@ import {
 } from '../api/public-booking';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
+import { DAY_MS, dateKeyInZone, dayLabel, timeInZone } from './agenda-dates';
 
 /**
  * Public booking page (#461): visitors pick a verified slot, hold it for
@@ -14,27 +15,6 @@ import { useLocale } from '../locale-context';
  * never offers a slot the verified calendar path refused — a 503 reads as
  * "temporarily unavailable", never as an empty-but-bookable grid.
  */
-
-const DAY_MS = 86_400_000;
-
-function dateKeyInZone(ms: number, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date(ms));
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '01';
-  return `${get('year')}-${get('month')}-${get('day')}`;
-}
-
-function dayLabel(dateKey: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
-    .format(new Date(`${dateKey}T00:00:00Z`));
-}
-
-function timeInZone(ms: number, timeZone: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
-    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(new Date(ms));
-}
 
 function fullLabel(ms: number, timeZone: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, {
