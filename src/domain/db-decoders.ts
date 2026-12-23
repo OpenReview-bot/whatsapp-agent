@@ -4,7 +4,7 @@
  * provenance (#625), and the claim-gate and rule-trace decoders.
  */
 import { parseConversationStatus } from './conversation-lifecycle';
-import { isNativeChoiceReceipt } from './interactive-message';
+import { isNativeChoiceReceipt, validateInteractivePayload } from './interactive-message';
 import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
 import { validatePollPayload } from './poll-message';
 import { parseShareSelection } from './shareable-sources';
@@ -350,7 +350,12 @@ export function decodeDraft(value: unknown): AgentDraft {
       const validated = validatePollPayload(parseJson(optionalText(row, 'poll_json')));
       return validated.ok ? validated.value : undefined;
     })(),
-    shareSelection: parseShareSelection(parseJson(optionalText(row, 'share_selection')))
+    shareSelection: parseShareSelection(parseJson(optionalText(row, 'share_selection'))),
+    sendAsVoiceNote: optionalNumber(row, 'send_as_voice_note') === 1 ? true : undefined,
+    interactive: (() => {
+      const validated = validateInteractivePayload(parseJson(optionalText(row, 'interactive_json')));
+      return validated.ok ? validated.value : undefined;
+    })(),
   };
 }
 

@@ -59,7 +59,7 @@ describe('rule windows store (#321)', () => {
     store.close();
     const db = new Database(path, { readonly: true });
     try {
-      expect(readSchemaVersions(db)).toContainEqual({ store: 'memory.core', version: 24 });
+      expect(readSchemaVersions(db)).toContainEqual({ store: 'memory.core', version: 25 });
     } finally {
       db.close();
     }

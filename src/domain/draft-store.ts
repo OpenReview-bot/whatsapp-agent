@@ -34,8 +34,8 @@ export class DraftStore {
 
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json, poll_json, share_selection)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json, $poll_json, $share_selection)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, intent, gate_json, poll_json, share_selection, send_as_voice_note, interactive_json)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $intent, $gate_json, $poll_json, $share_selection, $send_as_voice_note, $interactive_json)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -48,7 +48,9 @@ export class DraftStore {
         intent = COALESCE(drafts.intent, excluded.intent),
         gate_json = COALESCE(drafts.gate_json, excluded.gate_json),
         poll_json = excluded.poll_json,
-        share_selection = excluded.share_selection;
+        share_selection = excluded.share_selection,
+        send_as_voice_note = excluded.send_as_voice_note,
+        interactive_json = excluded.interactive_json;
     `);
 
     stmt.run({
@@ -71,7 +73,9 @@ export class DraftStore {
       $intent: draft.intent ?? null,
       $gate_json: draft.gate ? JSON.stringify(draft.gate) : null,
       $poll_json: draft.poll ? JSON.stringify(draft.poll) : null,
-      $share_selection: draft.shareSelection ? JSON.stringify(draft.shareSelection) : null
+      $share_selection: draft.shareSelection ? JSON.stringify(draft.shareSelection) : null,
+      $send_as_voice_note: draft.sendAsVoiceNote === true ? 1 : null,
+      $interactive_json: draft.interactive ? JSON.stringify(draft.interactive) : null
     });
     this.recordDraftDecisionOutcome(draft);
   }
