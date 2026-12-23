@@ -7,7 +7,6 @@ import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-age
 import { registerPublicBookingRoutes } from '../agenda/public-booking';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
-import { CALL_STATUSES } from '../domain/call-log-store';
 import type { GroupAdminService } from '../agent/group-admin-service';
 import { registerGroupRoutes } from './group-routes';
 import { registerLearningRoutes } from './learning-routes';
@@ -26,6 +25,7 @@ import { registerChatAdminRoutes } from './chat-admin-routes';
 import { registerRichSendRoutes } from './rich-send-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
+import { registerCallLogRoutes } from './call-log-routes';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1333,45 +1333,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
   });
 
-  // #500: the inbound call log. Read-only; calls arrive from the transport,
-  // never from the API. Filters mirror the store's list contract.
-  app.get('/api/calls', (c) => {
-    const statusParam = c.req.query('status');
-    const status = statusParam === undefined ? undefined : CALL_STATUSES.find((candidate) => candidate === statusParam);
-    if (statusParam !== undefined && !status) {
-      return c.json({ error: `status must be one of ${CALL_STATUSES.join(', ')}` }, 400);
-    }
-    const chatIdParam = c.req.query('chatId');
-    if (chatIdParam !== undefined && (chatIdParam.length === 0 || chatIdParam.length > 128)) {
-      return c.json({ error: 'chatId must be 1-128 characters' }, 400);
-    }
-    const limitParam = c.req.query('limit');
-    const limit = limitParam === undefined ? 50 : Number(limitParam);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-      return c.json({ error: 'limit must be an integer between 1 and 200' }, 400);
-    }
-    const offsetParam = c.req.query('offset');
-    const offset = offsetParam === undefined ? 0 : Number(offsetParam);
-    if (!Number.isInteger(offset) || offset < 0) {
-      return c.json({ error: 'offset must be a non-negative integer' }, 400);
-    }
-    const { calls, total } = deps.memoryStore.getCallLogStore().list({
-      ...(chatIdParam ? { chatId: chatIdParam } : {}),
-      ...(status ? { status } : {}),
-      limit,
-      offset,
-    });
-    c.header('Cache-Control', 'no-store');
-    return c.json({ calls, total, limit, offset });
-  });
-
-  app.get('/api/calls/:callId', (c) => {
-    const callId = c.req.param('callId');
-    const call = callId.length <= 128 ? deps.memoryStore.getCallLogStore().get(callId) : undefined;
-    if (!call) return c.json({ error: 'Call not found' }, 404);
-    c.header('Cache-Control', 'no-store');
-    return c.json({ call });
-  });
+  registerCallLogRoutes(app, deps);
 
   // #501: group metadata, invites, participants and join requests (#270: own module).
   registerGroupRoutes(app, deps);
