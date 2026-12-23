@@ -1,8 +1,51 @@
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { addColumnIfMissing, runMigrations } from '../../persistence/sqlite/migrations';
-import { WEBHOOK_CLAIM_LEASE_MS, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_MAX_QUEUE_AGE_MS } from '../../crm/webhook-dispatcher';
-import { DEFAULT_CHATWOOT_SETTINGS, withChatwootDefaults, type ChatwootInboxRoute, type ChatwootSettings, type ChatwootSettingsInput } from './chatwoot-types';
+import {
+  WEBHOOK_CLAIM_LEASE_MS,
+  WEBHOOK_MAX_ATTEMPTS,
+  WEBHOOK_MAX_QUEUE_AGE_MS,
+} from '../../crm/webhook-dispatcher';
+import {
+  DEFAULT_CHATWOOT_SETTINGS,
+  withChatwootDefaults,
+  type ChatwootSettings,
+  type ChatwootSettingsInput,
+} from './chatwoot-types';
+import { migrateChatwootSchema } from './chatwoot-schema';
+import {
+  type ChatwootBridgeState,
+  type ChatwootDelivery,
+  type ChatwootHealth,
+  type ChatwootInboundRecord,
+  type ChatwootInboundState,
+  type ChatwootLiveSession,
+  type ChatwootMapping,
+  type ChatwootMessageMapping,
+  type ChatwootStagedMedia,
+  type ChatwootSyncAudit,
+  type ChatwootSyncCounts,
+  INBOUND_RETENTION_MS,
+  MEDIA_STAGE_TTL_MS,
+  isRecord,
+  parseInboxRoutes,
+  mappingFromRow,
+  toDelivery,
+  type ChatwootMappingRow,
+} from './chatwoot-records';
+export type {
+  ChatwootBridgeState,
+  ChatwootDelivery,
+  ChatwootDeliveryState,
+  ChatwootHealth,
+  ChatwootInboundRecord,
+  ChatwootInboundState,
+  ChatwootLiveSession,
+  ChatwootMapping,
+  ChatwootMessageMapping,
+  ChatwootStagedMedia,
+  ChatwootSyncAudit,
+  ChatwootSyncCounts,
+} from './chatwoot-records';
 
 /**
  * #504: durable bridge state on the shared SQLite connection — settings,
@@ -12,412 +55,12 @@ import { DEFAULT_CHATWOOT_SETTINGS, withChatwootDefaults, type ChatwootInboxRout
  * (#468: archive → verify → accept, delivery-id dedupe).
  */
 
-export interface ChatwootMapping {
-  chatId: string;
-  contactId?: number;
-  conversationId?: number;
-  /** #504 final: the inbox this conversation lives in (routed at creation). */
-  inboxId?: number;
-  /** #504 final: Chatwoot snooze expiry (epoch ms) while the chat is snoozed. */
-  snoozeUntil?: number;
-  lastStatus?: string;
-  /** #504 depth: last label set both sides agreed on (canonical), and who set it. */
-  labels?: string[];
-  labelsOrigin?: 'whatsapp' | 'chatwoot';
-  /** #504 depth: last synced local assignee (null = unassigned), and who set it. */
-  assigneeLocal?: string | null;
-  assigneeOrigin?: 'whatsapp' | 'chatwoot';
-  /** #504 depth: who produced lastStatus (loop prevention for inbound applies). */
-  statusOrigin?: 'whatsapp' | 'chatwoot';
-  createdAt: number;
-  updatedAt: number;
-}
-
-/** #504 depth: one auditable sync decision. Detail never carries message content. */
-export interface ChatwootSyncAudit {
-  id: string;
-  chatId: string;
-  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route' | 'location' | 'contact' | 'live-location';
-  origin: 'whatsapp' | 'chatwoot';
-  detail: string;
-  createdAt: number;
-}
-
-export interface ChatwootStagedMedia {
-  id: string;
-  chatId: string;
-  waMessageId: string;
-  kind: string;
-  mimeType: string;
-  fileName: string;
-  bytes: Uint8Array;
-  createdAt: number;
-  expiresAt: number;
-}
-
-export interface ChatwootSyncCounts {
-  labelsSynced: number;
-  assignmentsSynced: number;
-  statusSynced: number;
-  mediaMirrored: number;
-  mediaFailed: number;
-  unmappedAssignments: number;
-  /** #504 final counters. */
-  reactionsMirrored: number;
-  /** #504 remainder counters. */
-  reactionRemovalsMirrored: number;
-  locationsMirrored: number;
-  /** #504 inbound-pin counters: customer pins mirrored / held for invalid coordinates. */
-  inboundLocationsMirrored: number;
-  inboundLocationsBlocked: number;
-  /** #504 inbound-card counters: customer cards mirrored / held for invalid fields. */
-  inboundContactCardsMirrored: number;
-  inboundContactCardsBlocked: number;
-  /**
-   * #504 live-location counters: mirrored messages (starts, updates and
-   * settlements), settlements inside that count, updates coalesced by
-   * the rate bound, out-of-order updates dropped as stale, and shares
-   * held for invalid coordinates.
-   */
-  liveUpdatesMirrored: number;
-  liveLocationsEnded: number;
-  liveUpdatesCoalesced: number;
-  liveUpdatesStale: number;
-  inboundLiveBlocked: number;
-  templatesMirrored: number;
-  snoozesExpired: number;
-}
-
-/** #504: mirror-side live-share state (ordering, rate bound, settlement). */
-export interface ChatwootLiveSession {
-  chatId: string;
-  senderId: string;
-  /** 'incoming' customer shares; 'outgoing' owner shares (senderId 'owner'). */
-  direction: 'incoming' | 'outgoing';
-  /** Group attribution for settlement messages the sweep enqueues. */
-  senderName?: string;
-  anchorWaMessageId: string;
-  lastSequence: number;
-  /** Position of the last mirrored message: the moved-enough baseline. */
-  mirroredLatitude: number;
-  mirroredLongitude: number;
-  /** Latest accepted position, mirrored or coalesced. */
-  lastLatitude: number;
-  lastLongitude: number;
-  lastMirroredAt: number;
-  lastUpdateAt: number;
-  startedAt: number;
-  expiresAt?: number;
-  endedAt?: number;
-}
-
-export interface ChatwootMessageMapping {
-  waMessageId: string;
-  chatwootMessageId: number;
-  chatId: string;
-  origin: 'mirror' | 'chatwoot';
-  createdAt: number;
-}
-
-export type ChatwootDeliveryState = 'pending' | 'failed' | 'delivered' | 'dead';
-
-export interface ChatwootDelivery {
-  id: string;
-  idempotencyKey: string;
-  event: string;
-  chatId: string;
-  payload: Record<string, unknown>;
-  state: ChatwootDeliveryState;
-  attemptCount: number;
-  nextAttemptAt?: number;
-  claimToken?: string;
-  lastError?: string;
-  enqueuedAt: number;
-  deliveredAt?: number;
-  updatedAt: number;
-}
-
-export interface ChatwootHealth {
-  pending: number;
-  failed: number;
-  dead: number;
-  delivered: number;
-  mappings: number;
-  /** #504 depth: inbound media bytes staged for upload (count + total bytes). */
-  stagedMedia: number;
-  stagedMediaBytes: number;
-  /** #504 final: conversations currently snoozed in Chatwoot, and overdue ones. */
-  snoozed: number;
-  overdueSnoozes: number;
-  lastSyncAt?: number;
-  pausedReason?: string;
-  lastError?: string;
-}
-
-export interface ChatwootBridgeState {
-  pausedReason?: string;
-  pausedAt?: number;
-  lastError?: string;
-  lastSyncAt?: number;
-  botSenderId?: number;
-}
-
-export type ChatwootInboundState = 'received' | 'rejected' | 'processed' | 'ignored' | 'failed';
-
-export interface ChatwootInboundRecord {
-  id: string;
-  deliveryKey: string;
-  state: ChatwootInboundState;
-  detail?: string;
-  receivedAt: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function syncOrigin(value: string | null): 'whatsapp' | 'chatwoot' | undefined {
-  return value === 'whatsapp' || value === 'chatwoot' ? value : undefined;
-}
-
-/** Stored routes are re-validated on read; malformed rows drop, never guess. */
-function parseInboxRoutes(raw: string): ChatwootInboxRoute[] {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const routes: ChatwootInboxRoute[] = [];
-    for (const item of parsed.slice(0, 20)) {
-      if (!isRecord(item) || typeof item.inboxId !== 'number' || !Number.isInteger(item.inboxId) || item.inboxId < 1) continue;
-      if (!isRecord(item.match)) continue;
-      const match: ChatwootInboxRoute['match'] = {};
-      if (typeof item.match.tag === 'string' && item.match.tag) match.tag = item.match.tag;
-      if (typeof item.match.phonePrefix === 'string' && /^\d{1,15}$/.test(item.match.phonePrefix)) match.phonePrefix = item.match.phonePrefix;
-      if (item.match.chatKind === 'direct' || item.match.chatKind === 'lid' || item.match.chatKind === 'group') match.chatKind = item.match.chatKind;
-      if (match.tag === undefined && match.phonePrefix === undefined && match.chatKind === undefined) continue;
-      routes.push({ inboxId: item.inboxId, match });
-    }
-    return routes;
-  } catch {
-    return [];
-  }
-}
-
-function parsePayload(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== 'string') return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-const INBOUND_RETENTION_MS = 30 * 24 * 3_600_000;
-/** Staged inbound media outlives the mirror queue age (24h) by a small margin, then expires. */
-const MEDIA_STAGE_TTL_MS = 25 * 3_600_000;
-
 export class ChatwootStore {
   constructor(
     private readonly db: Database,
     private readonly brandId = 'default',
   ) {
-    runMigrations(this.db, 'chatwoot', [
-      {
-        version: 1,
-        name: 'chatwoot-bridge-baseline',
-        up: (database) => {
-          database.run(`
-            CREATE TABLE IF NOT EXISTS chatwoot_settings (
-              brand_id TEXT PRIMARY KEY,
-              enabled INTEGER NOT NULL DEFAULT 0,
-              base_url TEXT NOT NULL DEFAULT '',
-              account_id INTEGER NOT NULL DEFAULT 0,
-              inbox_id INTEGER NOT NULL DEFAULT 0,
-              updated_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS chatwoot_bridge_state (
-              brand_id TEXT PRIMARY KEY,
-              paused_reason TEXT,
-              paused_at INTEGER,
-              last_error TEXT,
-              last_sync_at INTEGER,
-              bot_sender_id INTEGER,
-              updated_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS chatwoot_mappings (
-              brand_id TEXT NOT NULL,
-              chat_id TEXT NOT NULL,
-              contact_id INTEGER,
-              conversation_id INTEGER,
-              last_status TEXT,
-              created_at INTEGER NOT NULL,
-              updated_at INTEGER NOT NULL,
-              PRIMARY KEY(brand_id, chat_id)
-            );
-            CREATE INDEX IF NOT EXISTS idx_chatwoot_mappings_conversation
-              ON chatwoot_mappings(brand_id, conversation_id);
-            CREATE TABLE IF NOT EXISTS chatwoot_message_map (
-              brand_id TEXT NOT NULL,
-              wa_message_id TEXT NOT NULL,
-              chatwoot_message_id INTEGER NOT NULL,
-              chat_id TEXT NOT NULL,
-              origin TEXT NOT NULL,
-              created_at INTEGER NOT NULL,
-              PRIMARY KEY(brand_id, wa_message_id)
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_chatwoot_message_map_cw
-              ON chatwoot_message_map(brand_id, chatwoot_message_id);
-            CREATE TABLE IF NOT EXISTS chatwoot_outbox (
-              id TEXT PRIMARY KEY,
-              brand_id TEXT NOT NULL,
-              idempotency_key TEXT NOT NULL,
-              event TEXT NOT NULL,
-              chat_id TEXT NOT NULL,
-              payload_json TEXT NOT NULL,
-              state TEXT NOT NULL DEFAULT 'pending',
-              attempt_count INTEGER NOT NULL DEFAULT 0,
-              next_attempt_at INTEGER,
-              claim_token TEXT,
-              claim_until INTEGER,
-              last_error TEXT,
-              enqueued_at INTEGER NOT NULL,
-              delivered_at INTEGER,
-              updated_at INTEGER NOT NULL
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_chatwoot_outbox_key
-              ON chatwoot_outbox(brand_id, idempotency_key);
-            CREATE INDEX IF NOT EXISTS idx_chatwoot_outbox_due
-              ON chatwoot_outbox(brand_id, state, next_attempt_at);
-            CREATE TABLE IF NOT EXISTS chatwoot_inbound (
-              id TEXT PRIMARY KEY,
-              brand_id TEXT NOT NULL,
-              delivery_key TEXT NOT NULL,
-              event TEXT,
-              conversation_id INTEGER,
-              chatwoot_message_id INTEGER,
-              state TEXT NOT NULL DEFAULT 'received',
-              detail TEXT,
-              body_json TEXT,
-              received_at INTEGER NOT NULL,
-              processed_at INTEGER
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_chatwoot_inbound_delivery
-              ON chatwoot_inbound(brand_id, delivery_key);
-          `);
-        },
-      },
-      {
-        // #504 depth: sync settings, per-mapping sync state (the loop
-        // prevention ledger for labels/assignment/status), inbound media
-        // staging (bytes live only until the mirror delivers or expires),
-        // and the sync audit trail.
-        version: 2,
-        name: 'chatwoot-depth-sync',
-        up: (database) => {
-          database.run(`
-            ALTER TABLE chatwoot_settings ADD COLUMN default_agent_id INTEGER NOT NULL DEFAULT 0;
-            ALTER TABLE chatwoot_settings ADD COLUMN agent_map_json TEXT NOT NULL DEFAULT '{}';
-            ALTER TABLE chatwoot_settings ADD COLUMN media_mirror INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE chatwoot_settings ADD COLUMN labels_sync INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE chatwoot_settings ADD COLUMN assignment_sync INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE chatwoot_settings ADD COLUMN status_sync INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE chatwoot_mappings ADD COLUMN labels_json TEXT;
-            ALTER TABLE chatwoot_mappings ADD COLUMN labels_origin TEXT;
-            ALTER TABLE chatwoot_mappings ADD COLUMN assignee_local TEXT;
-            ALTER TABLE chatwoot_mappings ADD COLUMN assignee_origin TEXT;
-            ALTER TABLE chatwoot_mappings ADD COLUMN status_origin TEXT;
-            CREATE TABLE IF NOT EXISTS chatwoot_media_stage (
-              id TEXT PRIMARY KEY,
-              brand_id TEXT NOT NULL,
-              chat_id TEXT NOT NULL,
-              wa_message_id TEXT NOT NULL,
-              kind TEXT NOT NULL,
-              mime_type TEXT NOT NULL,
-              file_name TEXT NOT NULL,
-              bytes BLOB NOT NULL,
-              byte_size INTEGER NOT NULL,
-              created_at INTEGER NOT NULL,
-              expires_at INTEGER NOT NULL
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_chatwoot_media_stage_message
-              ON chatwoot_media_stage(brand_id, wa_message_id);
-            CREATE INDEX IF NOT EXISTS idx_chatwoot_media_stage_chat
-              ON chatwoot_media_stage(brand_id, chat_id);
-            CREATE TABLE IF NOT EXISTS chatwoot_sync_audit (
-              id TEXT PRIMARY KEY,
-              brand_id TEXT NOT NULL,
-              chat_id TEXT NOT NULL,
-              kind TEXT NOT NULL,
-              origin TEXT NOT NULL,
-              detail TEXT NOT NULL,
-              created_at INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_chatwoot_sync_audit_recent
-              ON chatwoot_sync_audit(brand_id, created_at DESC);
-          `);
-        },
-      },
-      {
-        // #504 final: multi-inbox routing + group/LID/snooze toggles on
-        // settings; per-mapping inbox custody and snooze expiry.
-        version: 3,
-        name: 'chatwoot-final-remainders',
-        up: (database) => {
-          database.run(`
-            ALTER TABLE chatwoot_settings ADD COLUMN inbox_routes_json TEXT NOT NULL DEFAULT '[]';
-            ALTER TABLE chatwoot_settings ADD COLUMN group_mirror INTEGER NOT NULL DEFAULT 0;
-            ALTER TABLE chatwoot_settings ADD COLUMN lid_mirror INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE chatwoot_settings ADD COLUMN snooze_sync INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE chatwoot_mappings ADD COLUMN inbox_id INTEGER;
-            ALTER TABLE chatwoot_mappings ADD COLUMN snooze_until INTEGER;
-            CREATE INDEX IF NOT EXISTS idx_chatwoot_mappings_snooze
-              ON chatwoot_mappings(brand_id, snooze_until);
-          `);
-        },
-      },
-      {
-        // #504 remainder: live-location mirror sessions — sequence
-        // ordering, the bounded update rate, and end-of-live settlement
-        // survive restarts instead of resetting per process.
-        version: 4,
-        name: 'chatwoot-live-sessions',
-        up: (database) => {
-          database.run(`
-            CREATE TABLE IF NOT EXISTS chatwoot_live_sessions (
-              brand_id TEXT NOT NULL,
-              chat_id TEXT NOT NULL,
-              sender_id TEXT NOT NULL,
-              sender_name TEXT,
-              anchor_wa_message_id TEXT NOT NULL,
-              last_sequence INTEGER NOT NULL,
-              mirrored_latitude REAL NOT NULL,
-              mirrored_longitude REAL NOT NULL,
-              last_latitude REAL NOT NULL,
-              last_longitude REAL NOT NULL,
-              last_mirrored_at INTEGER NOT NULL,
-              last_update_at INTEGER NOT NULL,
-              started_at INTEGER NOT NULL,
-              expires_at INTEGER,
-              ended_at INTEGER,
-              updated_at INTEGER NOT NULL,
-              PRIMARY KEY(brand_id, chat_id, sender_id)
-            );
-            CREATE INDEX IF NOT EXISTS idx_chatwoot_live_sessions_due
-              ON chatwoot_live_sessions(brand_id, ended_at, expires_at);
-          `);
-        },
-      },
-      {
-        // #504 remainder: owner live shares mirror as outgoing sessions
-        // beside the incoming customer ones; direction survives restarts
-        // so the settlement sweep renders the right side.
-        version: 5,
-        name: 'chatwoot-live-session-direction',
-        up: (database) => {
-          addColumnIfMissing(database, 'chatwoot_live_sessions', 'direction', "direction TEXT NOT NULL DEFAULT 'incoming'");
-        },
-      },
-    ]);
+    migrateChatwootSchema(this.db);
   }
 
   // --- Settings + bridge state ---
@@ -521,36 +164,11 @@ export class ChatwootStore {
 
   getMapping(chatId: string): ChatwootMapping | undefined {
     const row = this.db
-      .query<{ chat_id: string; contact_id: number | null; conversation_id: number | null; inbox_id: number | null; snooze_until: number | null; last_status: string | null; labels_json: string | null; labels_origin: string | null; assignee_local: string | null; assignee_origin: string | null; status_origin: string | null; created_at: number; updated_at: number }, [string, string]>(
+      .query<ChatwootMappingRow, [string, string]>(
         'SELECT chat_id, contact_id, conversation_id, inbox_id, snooze_until, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at FROM chatwoot_mappings WHERE brand_id = ? AND chat_id = ? LIMIT 1',
       )
       .get(this.brandId, chatId);
-    if (!row) return undefined;
-    let labels: string[] | undefined;
-    if (row.labels_json) {
-      try {
-        const parsed: unknown = JSON.parse(row.labels_json);
-        if (Array.isArray(parsed)) labels = parsed.filter((item): item is string => typeof item === 'string');
-      } catch { labels = undefined; }
-    }
-    const origin = syncOrigin;
-    return {
-      chatId: row.chat_id,
-      contactId: row.contact_id ?? undefined,
-      conversationId: row.conversation_id ?? undefined,
-      inboxId: row.inbox_id ?? undefined,
-      snoozeUntil: row.snooze_until ?? undefined,
-      lastStatus: row.last_status ?? undefined,
-      labels,
-      labelsOrigin: origin(row.labels_origin),
-      // assignee_origin doubles as the "synced at least once" marker: before
-      // any sync, assigneeLocal stays undefined rather than claiming unassigned.
-      assigneeLocal: row.assignee_origin ? (row.assignee_local ?? null) : undefined,
-      assigneeOrigin: origin(row.assignee_origin),
-      statusOrigin: origin(row.status_origin),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
+    return row ? mappingFromRow(row) : undefined;
   }
 
   getMappingByConversation(conversationId: number): ChatwootMapping | undefined {
@@ -857,24 +475,6 @@ export class ChatwootStore {
     return res.changes > 0;
   }
 
-  private toDelivery(row: Record<string, unknown>): ChatwootDelivery {
-    return {
-      id: String(row.id),
-      idempotencyKey: String(row.idempotency_key),
-      event: String(row.event),
-      chatId: String(row.chat_id),
-      payload: parsePayload(row.payload_json),
-      state: row.state === 'failed' || row.state === 'delivered' || row.state === 'dead' ? row.state : 'pending',
-      attemptCount: Number(row.attempt_count ?? 0),
-      nextAttemptAt: row.next_attempt_at !== null && row.next_attempt_at !== undefined ? Number(row.next_attempt_at) : undefined,
-      claimToken: typeof row.claim_token === 'string' ? row.claim_token : undefined,
-      lastError: typeof row.last_error === 'string' ? row.last_error : undefined,
-      enqueuedAt: Number(row.enqueued_at ?? row.updated_at ?? 0),
-      deliveredAt: row.delivered_at !== null && row.delivered_at !== undefined ? Number(row.delivered_at) : undefined,
-      updatedAt: Number(row.updated_at ?? 0),
-    };
-  }
-
   /**
    * Claim the oldest due row under a lease; the attempt counts at claim
    * time (#453 discipline). Per-chat FIFO: a row is claimable only when
@@ -910,7 +510,7 @@ export class ChatwootStore {
         'SELECT * FROM chatwoot_outbox WHERE brand_id = ? AND claim_token = ? ORDER BY next_attempt_at ASC LIMIT 1',
       )
       .get(this.brandId, token);
-    return row ? this.toDelivery(row) : null;
+    return row ? toDelivery(row) : null;
   }
 
   settleDelivered(id: string, claimToken: string, now = Date.now()): boolean {
@@ -1001,14 +601,14 @@ export class ChatwootStore {
         'SELECT * FROM chatwoot_outbox WHERE brand_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?',
       )
       .all(this.brandId, Math.min(Math.max(1, limit), 200));
-    return rows.map((r) => this.toDelivery(r));
+    return rows.map((r) => toDelivery(r));
   }
 
   getDelivery(id: string): ChatwootDelivery | undefined {
     const row = this.db
       .query<Record<string, unknown>, [string, string]>('SELECT * FROM chatwoot_outbox WHERE brand_id = ? AND id = ? LIMIT 1')
       .get(this.brandId, id);
-    return row ? this.toDelivery(row) : undefined;
+    return row ? toDelivery(row) : undefined;
   }
 
   /** Fresh attempt chain under the same delivery id (idempotency key unchanged). */

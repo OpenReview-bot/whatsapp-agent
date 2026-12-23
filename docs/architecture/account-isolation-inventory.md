@@ -131,7 +131,7 @@ whose denial is exercised by a test.
 
 ### broadcast
 
-- Owner: `src/domain/broadcast-store.ts`, `src/domain/broadcast-types.ts`
+- Owner: `src/domain/broadcast-store.ts`, `src/domain/broadcast-types.ts`, `src/domain/broadcast-schema.ts`
 - Scope key today: Campaigns and recipients carry brand_id and chat_id; opt-outs are chat-keyed.
 - Migration risk: medium — Opt-outs and recipient eligibility are per sending number in WhatsApp policy; brand keying alone does not separate two numbers of one brand.
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -159,7 +159,7 @@ whose denial is exercised by a test.
 
 ### chatwoot-bridge
 
-- Owner: `src/integrations/chatwoot/chatwoot-store.ts`
+- Owner: `src/integrations/chatwoot/chatwoot-store.ts`, `src/integrations/chatwoot/chatwoot-schema.ts`
 - Scope key today: brand_id on settings, bridge state, chat/conversation mappings, message map, outbox, and inbound deliveries; Chatwoot account_id/inbox_id are stored per brand and every query is brand-filtered.
 - Migration risk: medium — Rows are brand-complete, but the bridge runtime serves one configured Chatwoot account/inbox per brand; reply-back sends and staged payloads must bind to the owning WhatsApp account before multiplexing.
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -313,7 +313,7 @@ whose denial is exercised by a test.
 
 ### group-store
 
-- Owner: `src/domain/group-store.ts`
+- Owner: `src/domain/group-store.ts`, `src/domain/group-schema.ts`
 - Scope key today: Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.
 - Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.
 - Proof: partial — no negative test yet; blocks multiplexing

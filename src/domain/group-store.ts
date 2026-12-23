@@ -1,9 +1,6 @@
 import type { Database } from 'bun:sqlite';
-import { runMigrations } from '../persistence/sqlite/migrations';
 import {
-  isRecord,
   readChoice,
-  readNullableSqliteNumber,
   readNullableSqliteText,
   readSqliteNumber,
   readSqliteRow,
@@ -19,9 +16,40 @@ import {
   type GroupMetadataField,
   type GroupMetadataSnapshot,
   type GroupParticipantInfo,
-  type GroupRole,
   type GroupSelfRole,
 } from '../transport/group-admin';
+import { migrateGroupSchema } from './group-schema';
+import {
+  ADMIN_ACTIONS,
+  AUDIT_KEEP,
+  DECISION_CLAIM_TTL_MS,
+  type GroupAdminAction,
+  type GroupAdminAudit,
+  type GroupJoinPolicyRecord,
+  type GroupJoinRequestRecord,
+  type GroupJoinRequestStatus,
+  JOIN_REQUEST_KEEP_RESOLVED,
+  JOIN_REQUEST_METHOD_VALUES,
+  decodeGroupRecord,
+  decodeJoinRequest,
+  decodePolicy,
+  decodeTargets,
+  recordToSnapshot,
+} from './group-records';
+export {
+  DECISION_CLAIM_TTL_MS,
+  MAX_AUTO_APPROVE_DELAY_MS,
+  MAX_AUTO_DECISIONS_PER_HOUR,
+  MAX_POLICY_LIST_ENTRIES,
+} from './group-records';
+export type {
+  GroupAdminAction,
+  GroupAdminAudit,
+  GroupJoinAutoApprove,
+  GroupJoinPolicyRecord,
+  GroupJoinRequestRecord,
+  GroupJoinRequestStatus,
+} from './group-records';
 
 /**
  * #501 slice 1: the durable group record. One row per group JID holding the
@@ -71,344 +99,9 @@ export interface GroupListFilter {
   offset?: number;
 }
 
-const SELF_ROLES: readonly GroupSelfRole[] = ['superadmin', 'admin', 'member', 'not_participant'];
-const ROLES: readonly GroupRole[] = ['superadmin', 'admin', 'member'];
-const AUDIT_KEEP = 500;
-
-const TABLE_SQL = `
-  CREATE TABLE IF NOT EXISTS group_metadata (
-    group_id TEXT PRIMARY KEY,
-    subject TEXT NOT NULL DEFAULT '',
-    description TEXT,
-    owner_jid TEXT,
-    announce INTEGER NOT NULL DEFAULT 0,
-    restrict INTEGER NOT NULL DEFAULT 0,
-    member_add_mode INTEGER NOT NULL DEFAULT 0,
-    join_approval_mode INTEGER NOT NULL DEFAULT 0,
-    ephemeral_duration INTEGER,
-    participant_count INTEGER NOT NULL DEFAULT 0,
-    participants_json TEXT NOT NULL DEFAULT '[]',
-    self_role TEXT NOT NULL DEFAULT 'not_participant',
-    invite_code TEXT,
-    invite_generation INTEGER NOT NULL DEFAULT 0,
-    invite_updated_at INTEGER,
-    fetched_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_group_metadata_updated ON group_metadata(updated_at DESC);
-  CREATE TABLE IF NOT EXISTS group_invite_audit (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    outcome TEXT NOT NULL,
-    target_chat_id TEXT,
-    intent_id TEXT,
-    created_at INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_group_invite_audit_group ON group_invite_audit(group_id, id DESC);
-`;
-
-function decodeParticipants(json: string): GroupParticipantInfo[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  const participants: GroupParticipantInfo[] = [];
-  for (const entry of parsed) {
-    if (!isRecord(entry)) continue;
-    const record = entry;
-    if (typeof record.jid !== 'string' || record.jid.length === 0) continue;
-    const role = ROLES.find((candidate) => candidate === record.role);
-    if (!role) continue;
-    participants.push({ jid: record.jid, role });
-  }
-  return participants;
-}
-
-function decodeGroupRecord(row: unknown): GroupRecord {
-  const record = readSqliteRow(row);
-  const description = readNullableSqliteText(record, 'description');
-  const ownerJid = readNullableSqliteText(record, 'owner_jid');
-  const ephemeralDuration = readNullableSqliteNumber(record, 'ephemeral_duration');
-  const inviteCode = readNullableSqliteText(record, 'invite_code');
-  const inviteUpdatedAt = readNullableSqliteNumber(record, 'invite_updated_at');
-  return {
-    groupId: readSqliteText(record, 'group_id'),
-    subject: readSqliteText(record, 'subject'),
-    ...(description !== null ? { description } : {}),
-    ...(ownerJid !== null ? { ownerJid } : {}),
-    announce: readSqliteNumber(record, 'announce') === 1,
-    restrict: readSqliteNumber(record, 'restrict') === 1,
-    memberAddMode: readSqliteNumber(record, 'member_add_mode') === 1,
-    joinApprovalMode: readSqliteNumber(record, 'join_approval_mode') === 1,
-    ...(ephemeralDuration !== null ? { ephemeralDuration } : {}),
-    participantCount: readSqliteNumber(record, 'participant_count'),
-    participants: decodeParticipants(readSqliteText(record, 'participants_json')),
-    selfRole: readChoice(record.self_role, SELF_ROLES, 'group self role'),
-    ...(inviteCode !== null ? { inviteCode } : {}),
-    inviteGeneration: readSqliteNumber(record, 'invite_generation'),
-    ...(inviteUpdatedAt !== null ? { inviteUpdatedAt } : {}),
-    fetchedAt: readSqliteNumber(record, 'fetched_at'),
-    updatedAt: readSqliteNumber(record, 'updated_at'),
-  };
-}
-
-function recordToSnapshot(record: GroupRecord): GroupMetadataSnapshot {
-  return {
-    groupId: record.groupId,
-    subject: record.subject,
-    ...(record.description !== undefined ? { description: record.description } : {}),
-    ...(record.ownerJid !== undefined ? { ownerJid: record.ownerJid } : {}),
-    announce: record.announce,
-    restrict: record.restrict,
-    memberAddMode: record.memberAddMode,
-    joinApprovalMode: record.joinApprovalMode,
-    ...(record.ephemeralDuration !== undefined ? { ephemeralDuration: record.ephemeralDuration } : {}),
-    participantCount: record.participantCount,
-    participants: record.participants,
-    selfRole: record.selfRole,
-    ...(record.inviteCode !== undefined ? { inviteCode: record.inviteCode } : {}),
-    fetchedAt: record.fetchedAt,
-  };
-}
-
-// #501 slice 2: every participant/settings mutation is audited, and
-// destructive actions wait on a short-lived owner confirmation. Approvals
-// store only the token hash plus the payload digest the token was minted
-// for, so a leaked database row cannot confirm anything.
-const TABLE_SQL_V2 = `
-  CREATE TABLE IF NOT EXISTS group_admin_audit (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    outcome TEXT NOT NULL,
-    targets_json TEXT NOT NULL DEFAULT '[]',
-    detail TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_group_admin_audit_group ON group_admin_audit(group_id, id DESC);
-  CREATE TABLE IF NOT EXISTS group_action_approvals (
-    token_hash TEXT PRIMARY KEY,
-    group_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    payload_digest TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL,
-    consumed_at INTEGER
-  );
-  CREATE INDEX IF NOT EXISTS idx_group_action_approvals_group ON group_action_approvals(group_id, expires_at);
-`;
-
-export type GroupAdminAction =
-  | 'create' | 'participants_add' | 'participants_remove' | 'participants_promote' | 'participants_demote'
-  | 'subject' | 'description' | 'picture' | 'settings' | 'leave'
-  | 'join_approve' | 'join_reject' | 'join_requests_refresh'
-  | 'join_policy_update' | 'join_auto_approve' | 'join_auto_reject' | 'join_policy_eval';
-
-export interface GroupAdminAudit {
-  id: number;
-  groupId: string;
-  action: GroupAdminAction;
-  outcome: string;
-  targets: string[];
-  detail: string;
-  createdAt: number;
-}
-
-const ADMIN_ACTIONS: readonly GroupAdminAction[] = [
-  'create', 'participants_add', 'participants_remove', 'participants_promote', 'participants_demote',
-  'subject', 'description', 'picture', 'settings', 'leave',
-  'join_approve', 'join_reject', 'join_requests_refresh',
-  'join_policy_update', 'join_auto_approve', 'join_auto_reject', 'join_policy_eval',
-];
-
-// #501 slice 3: the durable join-request queue. One row per (group,
-// requester). The generation fences decisions: it increments whenever a
-// resolved request reappears as pending, and a decision claim binds to the
-// generation it claimed, so a stale claim can never decide a newer request.
-// Claims are short-lived (DECISION_CLAIM_TTL_MS) — a crashed decider's claim
-// expires instead of wedging the row forever.
-const TABLE_SQL_V3 = `
-  CREATE TABLE IF NOT EXISTS group_join_requests (
-    group_id TEXT NOT NULL,
-    participant_jid TEXT NOT NULL,
-    participant_lid TEXT,
-    method TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
-    source TEXT NOT NULL DEFAULT 'poll',
-    generation INTEGER NOT NULL DEFAULT 1,
-    requested_at INTEGER NOT NULL,
-    first_seen_at INTEGER NOT NULL,
-    last_seen_at INTEGER NOT NULL,
-    decided_at INTEGER,
-    decision_action TEXT,
-    last_error TEXT,
-    claim_action TEXT,
-    claim_generation INTEGER,
-    claimed_at INTEGER,
-    PRIMARY KEY (group_id, participant_jid)
-  );
-  CREATE INDEX IF NOT EXISTS idx_group_join_requests_group ON group_join_requests(group_id, status, requested_at);
-`;
-
-export type GroupJoinRequestStatus =
-  | 'pending' | 'approved' | 'rejected' | 'revoked' | 'resolved_external';
-
-export interface GroupJoinRequestRecord {
-  groupId: string;
-  jid: string;
-  participantLid?: string;
-  method?: GroupJoinRequestMethod;
-  status: GroupJoinRequestStatus;
-  source: 'poll' | 'event';
-  generation: number;
-  requestedAt: number;
-  firstSeenAt: number;
-  lastSeenAt: number;
-  decidedAt?: number;
-  decisionAction?: GroupJoinRequestAction;
-  /** #501 slice 4: who decided — the owner manually, or an auto-policy. */
-  decidedBy?: 'owner' | 'policy';
-  lastError?: string;
-  claimAction?: GroupJoinRequestAction;
-  claimedAt?: number;
-}
-
-export const DECISION_CLAIM_TTL_MS = 2 * 60 * 1000;
-const JOIN_REQUEST_KEEP_RESOLVED = 500;
-
-const JOIN_REQUEST_STATUSES: readonly GroupJoinRequestStatus[] = [
-  'pending', 'approved', 'rejected', 'revoked', 'resolved_external',
-];
-const JOIN_REQUEST_METHOD_VALUES: readonly GroupJoinRequestMethod[] = [
-  'invite_link', 'linked_group_join', 'non_admin_add',
-];
-
-function joinRequestMethodValue(value: string | null): GroupJoinRequestMethod | undefined {
-  return JOIN_REQUEST_METHOD_VALUES.find((candidate) => candidate === value);
-}
-
-function decodeJoinRequest(row: unknown): GroupJoinRequestRecord {
-  const record = readSqliteRow(row);
-  const participantLid = readNullableSqliteText(record, 'participant_lid');
-  const method = joinRequestMethodValue(readNullableSqliteText(record, 'method'));
-  const decidedAt = readNullableSqliteNumber(record, 'decided_at');
-  const decisionAction = readNullableSqliteText(record, 'decision_action');
-  const decidedBy = readNullableSqliteText(record, 'decided_by');
-  const lastError = readNullableSqliteText(record, 'last_error');
-  const claimAction = readNullableSqliteText(record, 'claim_action');
-  const claimedAt = readNullableSqliteNumber(record, 'claimed_at');
-  return {
-    groupId: readSqliteText(record, 'group_id'),
-    jid: readSqliteText(record, 'participant_jid'),
-    ...(participantLid !== null ? { participantLid } : {}),
-    ...(method !== undefined ? { method } : {}),
-    status: readChoice(record.status, JOIN_REQUEST_STATUSES, 'group join request status'),
-    source: readChoice(record.source, ['poll', 'event'], 'group join request source'),
-    generation: readSqliteNumber(record, 'generation'),
-    requestedAt: readSqliteNumber(record, 'requested_at'),
-    firstSeenAt: readSqliteNumber(record, 'first_seen_at'),
-    lastSeenAt: readSqliteNumber(record, 'last_seen_at'),
-    ...(decidedAt !== null ? { decidedAt } : {}),
-    ...(decisionAction === 'approve' || decisionAction === 'reject' ? { decisionAction } : {}),
-    ...(decidedBy === 'owner' || decidedBy === 'policy' ? { decidedBy } : {}),
-    ...(lastError !== null ? { lastError } : {}),
-    ...(claimAction === 'approve' || claimAction === 'reject' ? { claimAction } : {}),
-    ...(claimedAt !== null ? { claimedAt } : {}),
-  };
-}
-
-// #501 slice 4: owner-configured join-request auto-policies. One row per
-// group; absence means the default policy (disabled). The revision bumps on
-// every save and rides the audit detail of every auto decision, so a
-// decision can always be traced to the exact policy that produced it.
-// group_join_requests gains decided_by so the hourly auto-decision budget
-// counts durable policy decisions, never audit rows that may prune.
-const TABLE_SQL_V4 = `
-  CREATE TABLE IF NOT EXISTS group_join_policies (
-    group_id TEXT PRIMARY KEY,
-    enabled INTEGER NOT NULL DEFAULT 0,
-    auto_approve TEXT NOT NULL DEFAULT 'none',
-    auto_reject_denylist INTEGER NOT NULL DEFAULT 0,
-    approve_allowlist_json TEXT NOT NULL DEFAULT '[]',
-    reject_denylist_json TEXT NOT NULL DEFAULT '[]',
-    approve_methods_json TEXT NOT NULL DEFAULT '[]',
-    max_auto_decisions_per_hour INTEGER NOT NULL DEFAULT 20,
-    auto_approve_delay_ms INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL DEFAULT 0,
-    updated_by TEXT
-  );
-  ALTER TABLE group_join_requests ADD COLUMN decided_by TEXT;
-`;
-
-export type GroupJoinAutoApprove = 'none' | 'allowlist' | 'all';
-
-export interface GroupJoinPolicyRecord {
-  groupId: string;
-  enabled: boolean;
-  autoApprove: GroupJoinAutoApprove;
-  autoRejectDenylist: boolean;
-  allowlist: string[];
-  denylist: string[];
-  approveMethods: GroupJoinRequestMethod[];
-  maxAutoDecisionsPerHour: number;
-  autoApproveDelayMs: number;
-  revision: number;
-  updatedAt: number;
-  updatedBy?: string;
-}
-
-export const MAX_POLICY_LIST_ENTRIES = 200;
-export const MAX_AUTO_DECISIONS_PER_HOUR = 120;
-export const MAX_AUTO_APPROVE_DELAY_MS = 24 * 60 * 60 * 1000;
-
-const AUTO_APPROVE_MODES: readonly GroupJoinAutoApprove[] = ['none', 'allowlist', 'all'];
-
-function decodePolicy(groupId: string, row: unknown): GroupJoinPolicyRecord {
-  const record = readSqliteRow(row);
-  const updatedBy = readNullableSqliteText(record, 'updated_by');
-  return {
-    groupId,
-    enabled: readSqliteNumber(record, 'enabled') === 1,
-    autoApprove: readChoice(record.auto_approve, AUTO_APPROVE_MODES, 'join auto-approve mode'),
-    autoRejectDenylist: readSqliteNumber(record, 'auto_reject_denylist') === 1,
-    allowlist: decodeTargets(readSqliteText(record, 'approve_allowlist_json')),
-    denylist: decodeTargets(readSqliteText(record, 'reject_denylist_json')),
-    approveMethods: decodeTargets(readSqliteText(record, 'approve_methods_json'))
-      .filter((entry): entry is GroupJoinRequestMethod =>
-        JOIN_REQUEST_METHOD_VALUES.some((candidate) => candidate === entry)),
-    maxAutoDecisionsPerHour: readSqliteNumber(record, 'max_auto_decisions_per_hour'),
-    autoApproveDelayMs: readSqliteNumber(record, 'auto_approve_delay_ms'),
-    revision: readSqliteNumber(record, 'revision'),
-    updatedAt: readSqliteNumber(record, 'updated_at'),
-    ...(updatedBy !== null ? { updatedBy } : {}),
-  };
-}
-
-function decodeTargets(json: string): string[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((entry): entry is string => typeof entry === 'string');
-}
-
 export class GroupStore {
   constructor(private readonly db: Database) {
-    runMigrations(db, 'groups.admin', [
-      { version: 1, name: 'baseline', up: () => { db.exec(TABLE_SQL); } },
-      { version: 2, name: 'admin-actions', up: () => { db.exec(TABLE_SQL_V2); } },
-      { version: 3, name: 'join-requests', up: () => { db.exec(TABLE_SQL_V3); } },
-      { version: 4, name: 'join-auto-policies', up: () => { db.exec(TABLE_SQL_V4); } },
-    ]);
+    migrateGroupSchema(db);
   }
 
   /** Slice 2: one audit row per mutation attempt, whatever its outcome. */
