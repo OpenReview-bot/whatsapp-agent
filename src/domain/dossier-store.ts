@@ -5,7 +5,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import { scrubCredentials } from './learning-memory';
-import { isRecord } from './sqlite-values';
+import { isRecord, parseJson } from './sqlite-values';
 import type { ContactDossier, ContactStage, DossierFactRecord } from './types';
 import {
   sqliteRow,
@@ -13,7 +13,6 @@ import {
   numberColumn,
   optionalText,
   enumColumn,
-  parseJson,
   stringArray,
   normalizeDossierFactText,
   decodeDossierRecords,

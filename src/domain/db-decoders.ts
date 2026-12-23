@@ -8,7 +8,7 @@ import { isNativeChoiceReceipt, validateInteractivePayload } from './interactive
 import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
 import { validatePollPayload } from './poll-message';
 import { parseShareSelection } from './shareable-sources';
-import { isRecord } from './sqlite-values';
+import { isRecord, parseJson } from './sqlite-values';
 import {
   EXECUTIVE_DRAFT_PURPOSES,
   GROUP_POLICIES,
@@ -68,15 +68,6 @@ export function optionalNumber(row: Record<string, unknown>, column: string): nu
 
 export function enumColumn<T extends string>(row: Record<string, unknown>, column: string, ...allowed: T[]): T {
   return allowed.find((value) => value === row[column]) ?? invalidColumn(column);
-}
-
-export function parseJson(raw: string | undefined): unknown {
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
 }
 
 export function stringArray(value: unknown): string[] | undefined {

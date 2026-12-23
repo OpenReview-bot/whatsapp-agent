@@ -4,7 +4,8 @@
  * change; SqliteStore keeps these methods as delegates. The tables are still created by db.ts.
  */
 import type { Database } from 'bun:sqlite';
-import { decodeClaimBackfillRun, decodeClaimGate, decodeRuleTrace, optionalText, parseJson, sqliteRow, textColumn } from './db-decoders';
+import { decodeClaimBackfillRun, decodeClaimGate, decodeRuleTrace, optionalText, sqliteRow, textColumn } from './db-decoders';
+import { parseJson } from './sqlite-values';
 import type { ClaimBackfillRunRecord, ClaimGateTrace, DecisionRuleTrace } from './types';
 
 export class DecisionTraceStore {
