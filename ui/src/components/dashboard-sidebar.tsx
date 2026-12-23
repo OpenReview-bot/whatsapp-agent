@@ -38,13 +38,27 @@ export interface DashboardSidebarInput {
 }
 
 /**
- * The dashboard sidebar: the workspace navigation and the footer health rows (webhook alerts,
+ * The dashboard sidebar: page titles, the workspace navigation and the footer health rows (webhook alerts,
  * egress proxy, Meta number health, linked device and settings).
  */
 export function useDashboardSidebar({
   tr, status, page, pendingDraftChatIds, guardNavigation, setIsPairingOpen, navigateToInbox,
   openSettings, openBrain, openBroadcast, openStatus, openTeam, openCrm, openAgenda, openIntegrations,
-}: DashboardSidebarInput): { sidebarGroups: SidebarGroup[]; sidebarFooterItems: SidebarItem[]; transportMute: boolean } {
+}: DashboardSidebarInput): {
+  pageTitles: Record<DashboardPage, string>; sidebarGroups: SidebarGroup[]; sidebarFooterItems: SidebarItem[]; transportMute: boolean;
+} {
+  const pageTitles: Record<DashboardPage, string> = {
+    chats: tr('الدردشات', 'Inbox'),
+    settings: tr('الإعدادات', 'Settings'),
+    brain: tr('التخصيص', 'Customization'),
+    broadcast: tr('البث الذكي', 'Broadcast'),
+    status: tr('حالة واتساب', 'WhatsApp Status'),
+    team: tr('الفريق', 'Team'),
+    crm: tr('CRM', 'CRM'),
+    agenda: tr('الأجندة', 'Agenda'),
+    integrations: tr('الـ Integrations', 'Integrations'),
+  };
+
   const sidebarGroups: SidebarGroup[] = [
     {
       id: 'workspace',
@@ -244,5 +258,5 @@ export function useDashboardSidebar({
     },
   ];
 
-  return { sidebarGroups, sidebarFooterItems, transportMute };
+  return { pageTitles, sidebarGroups, sidebarFooterItems, transportMute };
 }

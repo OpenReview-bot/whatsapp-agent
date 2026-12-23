@@ -1,9 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAccountSwitchGuard } from '../account-switch';
 import {
-  PanelRight,
-  Wifi,
-  WifiOff,
   X,
 } from 'lucide-react';
 import { AppShell } from './layout/AppShell';
@@ -26,13 +23,13 @@ import { ChatList } from './ChatList';
 import { ChatThread } from './ChatThread';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
-import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
 import { sendThenRefresh } from '../lib/owner-send';
 import { usePendingApprovalsTitle } from '../hooks/usePendingApprovalsTitle';
 import { useDashboardEventStream } from './dashboard-event-stream';
 import { useDashboardSidebar, type DashboardPage } from './dashboard-sidebar';
+import { DashboardTopbarActions } from './DashboardTopbarActions';
 
 const LazyTeamCoordinatorPage = lazy(() =>
   import('./team-coordinator/TeamCoordinatorPage').then(mod => ({ default: mod.TeamCoordinatorPage })),
@@ -81,7 +78,7 @@ const handleDisconnect = async () => {
 export function DashboardCockpit() {
   // #219: reload when the account behind this address changes, so nothing stale stays on screen.
   useAccountSwitchGuard();
-  const { language, setLanguage, direction, tr } = useLocale();
+  const { direction, tr } = useLocale();
   const ownerAccess = useOwnerAccess();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
@@ -577,48 +574,18 @@ export function DashboardCockpit() {
     });
   };
 
-  const pageTitles: Record<typeof page, string> = {
-    chats: tr('الدردشات', 'Inbox'),
-    settings: tr('الإعدادات', 'Settings'),
-    brain: tr('التخصيص', 'Customization'),
-    broadcast: tr('البث الذكي', 'Broadcast'),
-    status: tr('حالة واتساب', 'WhatsApp Status'),
-    team: tr('الفريق', 'Team'),
-    crm: tr('CRM', 'CRM'),
-    agenda: tr('الأجندة', 'Agenda'),
-    integrations: tr('الـ Integrations', 'Integrations'),
-  };
-
-  const { sidebarGroups, sidebarFooterItems, transportMute } = useDashboardSidebar({
+  const { pageTitles, sidebarGroups, sidebarFooterItems, transportMute } = useDashboardSidebar({
     tr, status, page, pendingDraftChatIds, guardNavigation, setIsPairingOpen, navigateToInbox,
     openSettings, openBrain, openBroadcast, openStatus, openTeam, openCrm, openAgenda, openIntegrations,
   });
 
   const topbarActions = (
-    <>
-      <fieldset className="wa-language-switch" style={{ minInlineSize: 0, margin: 0 }} aria-label={tr('لغة الواجهة', 'Interface language')}>
-        <button type="button" aria-pressed={language === 'ar'} className={language === 'ar' ? 'is-active' : ''} onClick={() => setLanguage('ar')}>عربي</button>
-        <button type="button" aria-pressed={language === 'en'} className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
-      </fieldset>
-      <button type="button" className={'wa-connection ' + (status?.state === 'connected' && !transportMute ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
-        {status?.state === 'connected' && !transportMute ? <Wifi size={16} /> : <WifiOff size={16} />}
-        <span>{status?.state === 'connected' && transportMute ? tr('متصل لكن صامت', 'Connected but silent') : status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
-      </button>
-      {ownerAccess.required && (
-        <>
-          <span className="wa-header-separator" aria-hidden="true" />
-          {signOutError && <span role="alert" className="wa-signout-error">{tr('تعذّر تسجيل الخروج', 'Could not sign out')}</span>}
-          <OwnerSignOutButton onSignOut={handleSignOut} pending={signingOut} />
-        </>
-      )}
-      {page === 'chats' && (
-        <button type="button" className="wa-header-agent-trigger" onClick={toggleInspector} aria-controls="wa-agent-panel" aria-expanded={inspectorVisible} aria-label={(inspectorVisible ? tr('طي المساعد', 'Hide assistant') : tr('عرض المساعد', 'Show assistant')) + (pendingDraftChatIds.length > 0 ? ' ' + pendingDraftChatIds.length : '')}>
-          <span aria-hidden="true" style={{ display: 'contents' }}><PanelRight size={17} /></span>
-          <span>{inspectorVisible ? tr('طي المساعد', 'Hide assistant') : tr('عرض المساعد', 'Show assistant')}</span>
-          {pendingDraftChatIds.length > 0 && <span className="saas-nav-badge wa-count">{pendingDraftChatIds.length}</span>}
-        </button>
-      )}
-    </>
+    <DashboardTopbarActions
+      status={status} transportMute={transportMute} page={page} ownerAccessRequired={ownerAccess.required}
+      signingOut={signingOut} signOutError={signOutError} pendingDraftCount={pendingDraftChatIds.length}
+      inspectorVisible={inspectorVisible} onOpenPairing={() => setIsPairingOpen(true)}
+      onSignOut={handleSignOut} onToggleInspector={toggleInspector}
+    />
   );
 
   return (
