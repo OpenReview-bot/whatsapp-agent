@@ -166,7 +166,7 @@ whose denial is exercised by a test.
 
 ### sales
 
-- Owner: `src/sales/catalog-store.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
+- Owner: `src/sales/catalog-store.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/pipeline-schema.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
 - Scope key today: brand_id throughout orders, catalog, pipeline, and proposals.
 - Migration risk: medium — Brand-complete; order confirmation sends must route through the owning account's transport (composes with send-ledger).
 - Proof: partial — no negative test yet; blocks multiplexing
