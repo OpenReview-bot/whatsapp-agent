@@ -56,7 +56,7 @@ export interface InboundMessageHandlerDeps {
   readonly memoryStore: MemoryStore;
   readonly emitCatalog: (emission: CatalogEmission, source: CatalogSource) => void;
   readonly recipientDirectory: ContactIdentityDirectory | undefined;
-  readonly moderatorAgent: ModeratorAgent;
+  readonly moderatorAgent: Pick<ModeratorAgent, 'isPersonaConfigured' | 'getPersona'>;
   readonly deferredServices: {
     readonly sendIntents?: SendIntentService;
     readonly broadcastOrchestrator?: BroadcastOrchestrator;
@@ -65,7 +65,7 @@ export interface InboundMessageHandlerDeps {
     readonly verification?: WhatsAppVerificationService;
   };
   readonly newContactChats: Set<string>;
-  readonly burstAccumulator: BurstAccumulator;
+  readonly burstAccumulator: Pick<BurstAccumulator, 'push'>;
   readonly shadowIngress: ShadowMetaIngress | undefined;
   readonly groupGate: GroupChimeInGate;
   readonly transportHealth: TransportHealthStore;
@@ -79,7 +79,21 @@ export interface InboundMessageHandlerDeps {
   readonly recordAttribution: (event: {
     chatId: string; timestampMs: number; attribution?: CtwaAttribution; text?: string;
   }) => void;
-  readonly chatwootBridge: ChatwootBridge;
+  readonly chatwootBridge: Pick<
+    ChatwootBridge, 'stageInboundMedia' | 'stageInboundLocation' | 'stageInboundContactCards' | 'stageLiveLocationUpdate'
+  >;
+}
+
+/**
+ * #504: the Chatwoot mirror is staged after the message and its job are committed. A failed
+ * staging write is logged and never skips the catalog emissions or the job that follow it.
+ */
+function stageMirror(kind: string, chatId: string, stage: () => void): void {
+  try {
+    stage();
+  } catch (error) {
+    logEvent('warn', 'chatwoot_inbound_stage_failed', { chat: hashChatId(chatId), kind, error: describeError(error) });
+  }
 }
 
 export function createInboundMessageHandler(deps: InboundMessageHandlerDeps) {
@@ -126,11 +140,11 @@ export function createInboundMessageHandler(deps: InboundMessageHandlerDeps) {
       if (folded.outcome !== 'start') {
         const live = liveUpdateOf(msg);
         if (live && !msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
-          deps.chatwootBridge.stageLiveLocationUpdate({
+          stageMirror('live_location_update', msg.chatId, () => deps.chatwootBridge.stageLiveLocationUpdate({
             chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
             live, updatedAt: msg.timestamp,
-          });
+          }));
         }
         if (folded.message && delivery?.historical !== true) {
           deps.sse.broadcast('message_updated', folded.message);
@@ -235,38 +249,40 @@ export function createInboundMessageHandler(deps: InboundMessageHandlerDeps) {
         // emission, same order as media bytes — coordinates never ride
         // the catalog, only the hasLocation fact does.
         if (msg.location) {
-          deps.chatwootBridge.stageInboundLocation({
-            chatId: msg.chatId, waMessageId: msg.id, location: msg.location,
+          const location = msg.location;
+          stageMirror('location', msg.chatId, () => deps.chatwootBridge.stageInboundLocation({
+            chatId: msg.chatId, waMessageId: msg.id, location,
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
-          });
+          }));
         }
         // #504 inbound cards + live starts: same staging order — the
         // validated payloads enqueue before the emission, whose
         // metadata-only facts dedupe against them.
         if (msg.contact || msg.sharedContacts) {
-          deps.chatwootBridge.stageInboundContactCards({
+          stageMirror('contact_cards', msg.chatId, () => deps.chatwootBridge.stageInboundContactCards({
             chatId: msg.chatId, waMessageId: msg.id,
             contacts: msg.sharedContacts ?? (msg.contact ? [msg.contact] : []),
             ...(msg.droppedContactCards ? { droppedCount: msg.droppedContactCards } : {}),
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
-          });
+          }));
         }
         const liveStart = liveUpdateOf(msg);
         if (liveStart) {
-          deps.chatwootBridge.stageLiveLocationUpdate({
+          stageMirror('live_location_start', msg.chatId, () => deps.chatwootBridge.stageLiveLocationUpdate({
             chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
             live: liveStart, updatedAt: msg.timestamp,
-          });
+          }));
         }
         const mediaKind = msg.mediaKind ?? (msg.type && msg.type !== 'text' ? msg.type : undefined);
         if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
-          deps.chatwootBridge.stageInboundMedia({
+          const bytes = msg.mediaBuffer;
+          stageMirror('media', msg.chatId, () => deps.chatwootBridge.stageInboundMedia({
             chatId: msg.chatId, waMessageId: msg.id, kind: mediaKind,
             mimeType: msg.mediaMimeType ?? 'application/octet-stream',
             fileName: msg.mediaFileName ?? mediaKind,
-            bytes: msg.mediaBuffer,
-          });
+            bytes,
+          }));
         }
         deps.emitCatalog({
           event: 'message.received',
