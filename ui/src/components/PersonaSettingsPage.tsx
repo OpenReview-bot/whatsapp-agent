@@ -16,7 +16,7 @@ import {
   Bot,
 } from 'lucide-react';
 import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
-import { SUPPORTED_MODELS_FALLBACK } from '../api/types';
+import { SUPPORTED_MODELS_FALLBACK } from '../api/model-options';
 import { api } from '../api/client';
 import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
