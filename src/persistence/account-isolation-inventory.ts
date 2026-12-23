@@ -302,7 +302,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'proactive-workers',
     category: 'worker',
-    ownerPaths: ['src/agent/proactive-coordinator.ts', 'src/agent/proactive-intelligence-store.ts', 'src/agent/follow-ups.ts', 'src/agent/conversation-initiator.ts', 'src/agent/inbound-planner.ts'],
+    ownerPaths: ['src/agent/proactive-coordinator.ts', 'src/agent/proactive-intelligence-store.ts', 'src/agent/proactive-intelligence-schema.ts', 'src/agent/follow-ups.ts', 'src/agent/conversation-initiator.ts', 'src/agent/inbound-planner.ts'],
     scopeKey: 'Follow-ups, initiations, and proactive detections keyed by brand/chat under the single transport.',
     migrationRisk: 'high',
     migrationNote: 'Autonomous sends are the highest-risk multiplexing surface: every scheduled action needs the owning account stamped and re-checked at dispatch.',

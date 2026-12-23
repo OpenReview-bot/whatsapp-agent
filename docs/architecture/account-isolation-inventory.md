@@ -243,7 +243,7 @@ whose denial is exercised by a test.
 
 ### proactive-workers
 
-- Owner: `src/agent/proactive-coordinator.ts`, `src/agent/proactive-intelligence-store.ts`, `src/agent/follow-ups.ts`, `src/agent/conversation-initiator.ts`, `src/agent/inbound-planner.ts`
+- Owner: `src/agent/proactive-coordinator.ts`, `src/agent/proactive-intelligence-store.ts`, `src/agent/proactive-intelligence-schema.ts`, `src/agent/follow-ups.ts`, `src/agent/conversation-initiator.ts`, `src/agent/inbound-planner.ts`
 - Scope key today: Follow-ups, initiations, and proactive detections keyed by brand/chat under the single transport.
 - Migration risk: high — Autonomous sends are the highest-risk multiplexing surface: every scheduled action needs the owning account stamped and re-checked at dispatch.
 - Proof: partial — no negative test yet; blocks multiplexing
