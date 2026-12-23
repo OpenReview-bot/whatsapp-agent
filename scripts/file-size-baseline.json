@@ -52,7 +52,7 @@
     "src/transport/egress-proxy.ts": 691,
     "src/transport/meta-cloud-api.ts": 1297,
     "src/transport/whatsapp-socket.ts": 2102,
-    "ui/src/api/client.ts": 1963,
+    "ui/src/api/client.ts": 1445,
     "ui/src/api/crm.ts": 621,
     "ui/src/api/response-contracts.ts": 1063,
     "ui/src/api/types.ts": 1234,
