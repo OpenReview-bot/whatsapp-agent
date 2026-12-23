@@ -38,7 +38,7 @@ function receiptTimestampMs(value: unknown): number | undefined {
     return value < 10_000_000_000 ? value * 1000 : value;
   }
   if (isRecord(value) && typeof value.low === 'number' && typeof value.high === 'number') {
-    const seconds = value.low + value.high * 4_294_967_296;
+    const seconds = (value.low >>> 0) + value.high * 4_294_967_296;
     return seconds > 0 ? seconds * 1000 : undefined;
   }
   return undefined;
