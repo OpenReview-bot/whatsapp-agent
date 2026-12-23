@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  auditTemporalAnswer,
   buildTemporalEnvelope,
   classifyFreshness,
   clockTruth,
   createEvidenceReceipt,
   mergeEvidenceReceipts
 } from '../src/ai/temporal-guard';
+import { auditTemporalAnswer } from '../src/ai/temporal-audit';
 import { McpClientManager } from '../src/mcp/client-manager';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';

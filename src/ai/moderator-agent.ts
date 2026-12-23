@@ -97,12 +97,12 @@ import {
   STRICT_PRECEDENCE_RULE
 } from './context-tiers';
 import {
-  auditTemporalAnswer,
   buildTemporalEnvelope,
   clockTruth,
   formatEnvelopeForAgent,
   formatRelativeAge
 } from './temporal-guard';
+import { auditTemporalAnswer } from './temporal-audit';
 import { ACKNOWLEDGEMENT_LOOKBACK, ModeratorBookingTurns } from './moderator-booking-turns';
 
 export const STRICT_PERSONA_LOCK_HIERARCHY = `=== CONTEXT TRUST TIERS: INSTRUCTION HIERARCHY & STRICT PERSONA LOCK (IMMUTABLE OPERATING FLOOR) ===
