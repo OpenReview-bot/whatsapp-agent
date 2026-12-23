@@ -1,8 +1,6 @@
 {
   "files": {
     "src/agenda/owner-agenda.ts": 1506,
-    "src/agenda/public-booking.ts": 1059,
-    "src/agent/broadcast-orchestrator.ts": 1036,
     "src/agent/group-admin-service.ts": 1293,
     "src/agent/team-coordinator/executive/ceo-settings.ts": 1826,
     "src/ai/moderator-agent.ts": 2272,
@@ -22,7 +20,6 @@
     "src/transport/meta-cloud-api.ts": 1297,
     "src/transport/whatsapp-socket.ts": 2102,
     "ui/src/api/client.ts": 1445,
-    "ui/src/api/response-contracts.ts": 1063,
     "ui/src/api/types.ts": 1234,
     "ui/src/components/AgendaPage.tsx": 1059,
     "ui/src/components/ChatThread.tsx": 927,
