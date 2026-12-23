@@ -596,6 +596,12 @@ export class SqliteStore {
       { version: 24, name: 'live_share_sessions', up: (db) => {
         createLiveShareSessionsTable(db);
       } },
+      // A draft keeps the voice-note choice and the interactive prompt the moderator gave it, so an
+      // approval after a reload sends what was drafted instead of plain text.
+      { version: 25, name: 'draft_voice_interactive', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'send_as_voice_note', 'send_as_voice_note INTEGER');
+        addColumnIfMissing(db, 'drafts', 'interactive_json', 'interactive_json TEXT');
+      } },
     ]);
     this.repairMessageSearchIndex();
   }
