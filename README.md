@@ -24,7 +24,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
 
 ## Quick start
 
-See [Onboarding guide](docs/ONBOARDING.md) for initial setup, phone pairing, and moderation mode selection.
+See [Onboarding guide](docs/ONBOARDING.md) for initial setup, phone pairing, and moderation mode selection. To find the right guide for a task, and the evidence behind it, see the [need-to-path table](docs/NEED_TO_PATH.md).
 
 ### Prerequisites
 
