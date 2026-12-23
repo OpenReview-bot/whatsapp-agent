@@ -41,6 +41,7 @@ import { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import { PollStore } from './poll-store';
 import { DossierStore } from './dossier-store';
 import { DraftStore } from './draft-store';
+import { HistoryCoverageStore } from './history-coverage-store';
 import { DecisionTraceStore } from './decision-trace-store';
 import { RuleWindowStore } from './rule-window-store';
 import { ContactMemoryStore } from './contact-memory-store';
@@ -194,6 +195,7 @@ export class SqliteStore {
   private pollStore: PollStore;
   private dossierStore: DossierStore;
   private draftStore: DraftStore;
+  private historyCoverageStore: HistoryCoverageStore;
   private decisionTraces: DecisionTraceStore;
   private ruleWindows: RuleWindowStore;
   private contactMemories: ContactMemoryStore;
@@ -251,6 +253,7 @@ export class SqliteStore {
       this.outboundBudgetStore = new OutboundBudgetStore(this.db);
       this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
       this.pollStore = new PollStore(this.db);
+      this.historyCoverageStore = new HistoryCoverageStore(this.db, (chatId) => this.getChat(chatId) !== undefined);
       this.draftStore = new DraftStore(this.db, this.brandId, this.draftOutcomeStore);
       this.dossierStore = new DossierStore(this.db, (chatId) => this.refreshChatSearchText(chatId));
       this.decisionTraces = new DecisionTraceStore(this.db);
@@ -1528,7 +1531,7 @@ export class SqliteStore {
         : existing?.lastMessage,
       lastTimestamp: isNewest ? msg.timestamp : existing?.lastTimestamp
     });
-    this.refreshHistoryCoverage(msg.chatId, provenance, Date.now());
+    this.historyCoverageStore.refreshHistoryCoverage(msg.chatId, provenance, Date.now());
 
     if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false, correction };
     // The live inbound wrapper commits the message, lifecycle audit, webhook and job together.
@@ -1700,134 +1703,16 @@ export class SqliteStore {
 
   // --- #580 history coverage ---
 
-  /**
-   * Recompute the watermark aggregates from the messages table (the truth)
-   * and upsert the coverage row in the same write. State only moves toward
-   * proven: live ingest never claims completeness, a history/fetch sync
-   * proves `partial`, and only an exhausted fetch proves `complete`.
-   */
-  private refreshHistoryCoverage(chatId: string, source: MessageIngestProvenance, now: number): HistoryCoverage {
-    const aggregate = this.db.query(`
-      SELECT COUNT(*) AS c, MIN(timestamp) AS oldest_at, MAX(timestamp) AS newest_at,
-        (SELECT id FROM messages WHERE chat_id = ? ORDER BY timestamp ASC, id ASC LIMIT 1) AS oldest_id
-      FROM messages WHERE chat_id = ?;
-    `).get(chatId, chatId);
-    const row = aggregate === null ? undefined : sqliteRow(aggregate);
-    const count = row ? numberColumn(row, 'c') : 0;
-    this.db.prepare(`
-      INSERT INTO history_coverage (chat_id, oldest_message_id, oldest_message_at, newest_message_at, message_count, state, last_sync_at, last_source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(chat_id) DO UPDATE SET
-        oldest_message_id = excluded.oldest_message_id,
-        oldest_message_at = excluded.oldest_message_at,
-        newest_message_at = excluded.newest_message_at,
-        message_count = excluded.message_count,
-        state = CASE
-          WHEN history_coverage.state = 'complete' THEN 'complete'
-          WHEN excluded.last_source IN ('history', 'fetch') THEN 'partial'
-          ELSE history_coverage.state
-        END,
-        last_sync_at = excluded.last_sync_at,
-        last_source = excluded.last_source;
-    `).run(
-      chatId,
-      row ? optionalText(row, 'oldest_id') ?? null : null,
-      row ? optionalNumber(row, 'oldest_at') ?? null : null,
-      row ? optionalNumber(row, 'newest_at') ?? null : null,
-      count,
-      source === 'live' ? 'unknown' : 'partial',
-      now,
-      source
-    );
-    const coverage = this.getHistoryCoverage(chatId);
-    if (!coverage) throw new Error('History coverage row missing after refresh');
-    return coverage;
-  }
-
-  private decodeHistoryCoverage(value: unknown): HistoryCoverage {
-    const row = sqliteRow(value);
-    const state = row.state;
-    const status = row.backfill_status;
-    const source = row.last_source;
-    return {
-      chatId: textColumn(row, 'chat_id'),
-      oldestMessageId: optionalText(row, 'oldest_message_id'),
-      oldestMessageAt: optionalNumber(row, 'oldest_message_at'),
-      newestMessageAt: optionalNumber(row, 'newest_message_at'),
-      messageCount: optionalNumber(row, 'message_count') ?? 0,
-      state: state === 'complete' || state === 'partial' || state === 'unknown' ? state : 'unknown',
-      lastSyncAt: optionalNumber(row, 'last_sync_at'),
-      lastSource: source === 'live' || source === 'history' || source === 'fetch' ? source : undefined,
-      backfill: {
-        status: status === 'running' || status === 'interrupted' || status === 'complete' || status === 'failed' || status === 'idle'
-          ? status : 'idle',
-        anchorMessageId: optionalText(row, 'backfill_anchor_id'),
-        anchorAt: optionalNumber(row, 'backfill_anchor_at'),
-        batchesCompleted: optionalNumber(row, 'backfill_batches') ?? 0,
-        messagesFetched: optionalNumber(row, 'backfill_fetched') ?? 0,
-        updatedAt: optionalNumber(row, 'backfill_updated_at'),
-        lastError: optionalText(row, 'backfill_error'),
-      },
-    };
-  }
-
-  /** Coverage for one chat; undefined only when the chat itself is unknown. */
   getHistoryCoverage(chatId: string): HistoryCoverage | undefined {
-    const row = this.db.query('SELECT * FROM history_coverage WHERE chat_id = ? LIMIT 1;').get(chatId);
-    if (row !== null) return this.decodeHistoryCoverage(row);
-    if (!this.getChat(chatId)) return undefined;
-    return {
-      chatId, messageCount: 0, state: 'unknown',
-      backfill: { status: 'idle', batchesCompleted: 0, messagesFetched: 0 },
-    };
+    return this.historyCoverageStore.getHistoryCoverage(chatId);
   }
 
   getHistoryCoverageRollup(limit = 100): HistoryCoverageRollup {
-    const safeLimit = Math.min(Math.max(1, Math.trunc(limit) || 100), 500);
-    const totals = sqliteRow(this.db.query(`
-      SELECT
-        (SELECT COUNT(*) FROM chats) AS total_chats,
-        (SELECT COUNT(*) FROM history_coverage WHERE message_count > 0) AS with_messages,
-        (SELECT COUNT(*) FROM history_coverage WHERE state = 'complete') AS complete,
-        (SELECT COUNT(*) FROM history_coverage WHERE state = 'partial') AS partial,
-        (SELECT COALESCE(SUM(message_count), 0) FROM history_coverage) AS total_messages,
-        (SELECT MIN(oldest_message_at) FROM history_coverage) AS oldest_at;
-    `).get());
-    const totalChats = numberColumn(totals, 'total_chats');
-    const complete = numberColumn(totals, 'complete');
-    const gapRows = this.db.query(`
-      SELECT c.id AS id FROM chats c
-      LEFT JOIN history_coverage h ON h.chat_id = c.id
-      WHERE COALESCE(h.state, 'unknown') != 'complete'
-      ORDER BY COALESCE(h.oldest_message_at, 0) ASC, c.id ASC
-      LIMIT ?;
-    `).all(safeLimit);
-    return {
-      totalChats,
-      chatsWithMessages: numberColumn(totals, 'with_messages'),
-      complete,
-      partial: numberColumn(totals, 'partial'),
-      unknown: totalChats - complete - numberColumn(totals, 'partial'),
-      totalMessages: numberColumn(totals, 'total_messages'),
-      oldestCoverageAt: optionalNumber(totals, 'oldest_at'),
-      gapChatIds: gapRows.map((gap) => textColumn(sqliteRow(gap), 'id')),
-      gapCount: totalChats - complete,
-    };
+    return this.historyCoverageStore.getHistoryCoverageRollup(limit);
   }
 
-  /** The oldest stored message: the anchor an older-history fetch starts from. */
   getOldestMessage(chatId: string): { id: string; timestamp: number; isFromMe: boolean; sender: string } | undefined {
-    const row = this.db.query(
-      'SELECT id, timestamp, is_from_me, sender FROM messages WHERE chat_id = ? ORDER BY timestamp ASC, id ASC LIMIT 1;'
-    ).get(chatId);
-    if (row === null) return undefined;
-    const decoded = sqliteRow(row);
-    return {
-      id: textColumn(decoded, 'id'),
-      timestamp: numberColumn(decoded, 'timestamp'),
-      isFromMe: Boolean(numberColumn(decoded, 'is_from_me')),
-      sender: textColumn(decoded, 'sender'),
-    };
+    return this.historyCoverageStore.getOldestMessage(chatId);
   }
 
   /**
@@ -1846,7 +1731,7 @@ export class SqliteStore {
     let result: { message?: ChatMessage; isNew: boolean; coverage: HistoryCoverage; coverageChanged: boolean } | undefined;
     this.db.transaction(() => {
       if ((!msg.text?.trim() && msg.type === 'text') || msg.text === '[رسالة]') {
-        const coverage = this.refreshHistoryCoverage(msg.chatId, source, now);
+        const coverage = this.historyCoverageStore.refreshHistoryCoverage(msg.chatId, source, now);
         result = { isNew: false, coverage, coverageChanged: false };
         return;
       }
@@ -1906,7 +1791,7 @@ export class SqliteStore {
           .run(preview, msg.timestamp, msg.chatId);
       }
 
-      const coverage = this.refreshHistoryCoverage(msg.chatId, source, now);
+      const coverage = this.historyCoverageStore.refreshHistoryCoverage(msg.chatId, source, now);
       const coverageChanged = !before
         || before.oldestMessageId !== coverage.oldestMessageId
         || before.messageCount !== coverage.messageCount
@@ -1917,61 +1802,19 @@ export class SqliteStore {
     return result;
   }
 
-  /** Mark a backfill batch as started; the persisted anchor is the resume point. */
   beginHistoryBackfill(chatId: string, now = Date.now()): HistoryCoverage {
-    const anchor = this.getOldestMessage(chatId);
-    this.refreshHistoryCoverage(chatId, 'fetch', now);
-    this.db.prepare(`
-      UPDATE history_coverage SET backfill_status = 'running', backfill_anchor_id = ?, backfill_anchor_at = ?,
-        backfill_updated_at = ?, backfill_error = NULL WHERE chat_id = ?;
-    `).run(anchor?.id ?? null, anchor?.timestamp ?? null, now, chatId);
-    const coverage = this.getHistoryCoverage(chatId);
-    if (!coverage) throw new Error('History coverage row missing after backfill begin');
-    return coverage;
+    return this.historyCoverageStore.beginHistoryBackfill(chatId, now);
   }
 
-  /**
-   * Record a settled batch. `exhausted` (the transport returned fewer
-   * messages than requested) is the only proof of `complete`; otherwise
-   * the chat stays `partial` with the new oldest message as resume anchor.
-   */
   recordHistoryBackfillBatch(
     chatId: string,
     batch: { received: number; exhausted: boolean; now?: number }
   ): HistoryCoverage {
-    const now = batch.now ?? Date.now();
-    this.refreshHistoryCoverage(chatId, 'fetch', now);
-    const anchor = this.getOldestMessage(chatId);
-    this.db.prepare(`
-      UPDATE history_coverage SET
-        state = CASE WHEN ? THEN 'complete' ELSE state END,
-        backfill_status = CASE WHEN ? THEN 'complete' ELSE 'idle' END,
-        backfill_anchor_id = ?, backfill_anchor_at = ?,
-        backfill_batches = backfill_batches + 1,
-        backfill_fetched = backfill_fetched + ?,
-        backfill_updated_at = ?, backfill_error = NULL
-      WHERE chat_id = ?;
-    `).run(
-      batch.exhausted ? 1 : 0, batch.exhausted ? 1 : 0,
-      anchor?.id ?? null, anchor?.timestamp ?? null,
-      Math.max(0, Math.trunc(batch.received) || 0), now, chatId
-    );
-    const coverage = this.getHistoryCoverage(chatId);
-    if (!coverage) throw new Error('History coverage row missing after backfill batch');
-    return coverage;
+    return this.historyCoverageStore.recordHistoryBackfillBatch(chatId, batch);
   }
 
-  /** A batch that stopped mid-flight keeps its anchor so the next fetch resumes. */
   interruptHistoryBackfill(chatId: string, reason: string, now = Date.now()): HistoryCoverage {
-    this.refreshHistoryCoverage(chatId, 'fetch', now);
-    const anchor = this.getOldestMessage(chatId);
-    this.db.prepare(`
-      UPDATE history_coverage SET backfill_status = 'interrupted', backfill_anchor_id = ?,
-        backfill_anchor_at = ?, backfill_updated_at = ?, backfill_error = ? WHERE chat_id = ?;
-    `).run(anchor?.id ?? null, anchor?.timestamp ?? null, now, reason.slice(0, 200), chatId);
-    const coverage = this.getHistoryCoverage(chatId);
-    if (!coverage) throw new Error('History coverage row missing after backfill interrupt');
-    return coverage;
+    return this.historyCoverageStore.interruptHistoryBackfill(chatId, reason, now);
   }
 
   updateMessageStatus(chatId: string, messageId: string, status: NonNullable<ChatMessage['status']>): ChatMessage['status'] | undefined {
@@ -2845,7 +2688,7 @@ export class SqliteStore {
       // to live without re-running the live side effects.
       if (existing && existing.ingestProvenance !== 'live') {
         this.db.run("UPDATE messages SET provenance = 'live' WHERE chat_id = ? AND id = ?;", [msg.chatId, msg.id]);
-        this.refreshHistoryCoverage(msg.chatId, 'live', now);
+        this.historyCoverageStore.refreshHistoryCoverage(msg.chatId, 'live', now);
       }
       const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true && msg.nativeChoice === undefined);
       const message = this.getMessage(msg.chatId, msg.id);
@@ -3014,7 +2857,7 @@ export class SqliteStore {
       // #580: coverage follows the messages; the source row goes and the
       // survivor's watermark is recomputed from the merged history.
       this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(fromId);
-      this.refreshHistoryCoverage(toId, 'history', Date.now());
+      this.historyCoverageStore.refreshHistoryCoverage(toId, 'history', Date.now());
       return true;
     });
     return merge();
