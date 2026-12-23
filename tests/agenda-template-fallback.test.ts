@@ -8,7 +8,8 @@ import {
 } from '../src/agenda/message-delivery';
 import { OwnerAgenda, type WhatsAppReminderPort, type WhatsAppSendSnapshot } from '../src/agenda/owner-agenda';
 import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
-import { PublicBooking, registerPublicBookingRoutes } from '../src/agenda/public-booking';
+import { PublicBooking } from '../src/agenda/public-booking';
+import { registerPublicBookingRoutes } from '../src/agenda/public-booking-routes';
 import type { MetaTemplateRecord, MetaTemplateSyncState } from '../src/domain/meta-template-lifecycle';
 import type { SendIntent } from '../src/domain/send-ledger';
 import { AGENDA_SCHEDULE } from './helpers/agenda-fakes';

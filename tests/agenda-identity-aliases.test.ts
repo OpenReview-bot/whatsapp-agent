@@ -3,7 +3,8 @@ import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
 import { OwnerAgenda, type WhatsAppSendSnapshot } from '../src/agenda/owner-agenda';
 import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
-import { PublicBooking, registerPublicBookingRoutes } from '../src/agenda/public-booking';
+import { PublicBooking } from '../src/agenda/public-booking';
+import { registerPublicBookingRoutes } from '../src/agenda/public-booking-routes';
 import {
   ContactIdentityDirectory, IdentityEvidenceError, RecipientBindingChangedError,
 } from '../src/identity/contact-directory';
