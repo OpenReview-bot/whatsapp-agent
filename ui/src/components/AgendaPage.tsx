@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Copy, KeyRound, RefreshCw,
+  CalendarClock, CalendarDays, ChevronLeft, ChevronRight, RefreshCw,
 } from 'lucide-react';
 import {
   agendaApi,
-  personFilterPersonsFromText,
   type AgendaAppointmentDto,
   type AgendaBindingDto,
   type AgendaBindingHealthDto,
@@ -24,7 +23,6 @@ import {
   type AgendaPublicWaitlistDto,
   type AgendaWaitlistEntryDto,
   type AgendaMessageSettingsDto,
-  type AgendaTemplateDto,
   type AgendaConsentAliasDto,
   type AgendaBookingOfferDto,
 } from '../api/agenda';
@@ -34,367 +32,32 @@ import { DAY_MS, dateKeyInZone, mondayOf, shiftDateKey } from './agenda-dates';
 import { AgendaWeekGrid } from './AgendaWeekGrid';
 import { BookingPaymentsPanel } from './BookingPaymentsPanel';
 import { ReminderChannelsPanel } from './ReminderChannelsPanel';
+import {
+  AgendaBookingOffersPanel,
+  AgendaConsentAliasesPanel,
+  AgendaMessageSettingsPanel,
+} from './AgendaMessagePanels';
+import {
+  AgendaDeliveryBadge,
+  OAuthTokenOncePanel,
+} from './AgendaIntegrationPanels';
+import { AgendaCalendarBindingPanel, type AgendaBindingForm } from './AgendaCalendarBindingPanel';
+import { AgendaPublicBookingPanel, type AgendaPageForm } from './AgendaPublicBookingPanel';
+export {
+  AgendaDeliveryBadge,
+  MicrosoftTenantPicker,
+  OAuthTokenOncePanel,
+  PersonFilterFields,
+} from './AgendaIntegrationPanels';
+export type { MicrosoftTenantChoice } from './AgendaIntegrationPanels';
+export {
+  AgendaBookingOffersPanel,
+  AgendaConsentAliasesPanel,
+  AgendaMessageSettingsPanel,
+} from './AgendaMessagePanels';
 export { AgendaWeekGrid, type AgendaWeekGridProps } from './AgendaWeekGrid';
 export { BookingPaymentsPanel } from './BookingPaymentsPanel';
 export { ReminderChannelsPanel } from './ReminderChannelsPanel';
-
-export type MicrosoftTenantChoice = 'common' | 'organizations' | 'consumers' | 'custom';
-
-function isMicrosoftTenantChoice(value: string): value is MicrosoftTenantChoice {
-  return value === 'common' || value === 'organizations' || value === 'consumers' || value === 'custom';
-}
-
-/** Microsoft tenant picker (#461 remainder): named tenants or a validated custom GUID. */
-export function MicrosoftTenantPicker(props: {
-  choice: MicrosoftTenantChoice;
-  customGuid: string;
-  onChoice: (choice: MicrosoftTenantChoice) => void;
-  onCustomGuid: (guid: string) => void;
-}) {
-  const { tr } = useLocale();
-  return (
-    <>
-      <label>
-        {tr('مستأجر Microsoft (Tenant)', 'Microsoft tenant')}
-        <select
-          value={props.choice}
-          onChange={event => {
-            if (isMicrosoftTenantChoice(event.target.value)) props.onChoice(event.target.value);
-          }}
-        >
-          <option value="common">{tr('عام (حسابات عمل وشخصية)', 'Common (work + personal)')}</option>
-          <option value="organizations">{tr('منظمات فقط', 'Organizations only')}</option>
-          <option value="consumers">{tr('حسابات شخصية فقط', 'Consumers only')}</option>
-          <option value="custom">{tr('مستأجر محدد (GUID)', 'Specific tenant (GUID)')}</option>
-        </select>
-      </label>
-      {props.choice === 'custom' && (
-        <label>
-          {tr('معرّف المستأجر (GUID)', 'Tenant id (GUID)')}
-          <input
-            value={props.customGuid}
-            dir="ltr"
-            placeholder="123e4567-e89b-12d3-a456-426614174000"
-            onChange={event => props.onCustomGuid(event.target.value)}
-          />
-        </label>
-      )}
-    </>
-  );
-}
-
-/**
- * Cross-provider person filter (#461 remainder): when on, external events
- * block this provider only when they verifiably involve a listed person.
- * Unverifiable events still block — the hint says so in both locales.
- */
-export function PersonFilterFields(props: {
-  enabled: boolean;
-  personsText: string;
-  onEnabled: (enabled: boolean) => void;
-  onPersonsText: (text: string) => void;
-}) {
-  const { tr } = useLocale();
-  return (
-    <>
-      <label className="wa-agenda-check">
-        <input type="checkbox" checked={props.enabled}
-          onChange={event => props.onEnabled(event.target.checked)} />
-        {tr('تصفية الأحداث حسب الشخص (تقويم مشترك)', 'Filter events by person (shared calendar)')}
-      </label>
-      {props.enabled && (
-        <>
-          <label>
-            {tr('الأشخاص (بريد إلكتروني أو رقم واتساب، واحد في كل سطر)', 'People (email or WhatsApp number, one per line)')}
-            <textarea
-              value={props.personsText}
-              dir="ltr"
-              rows={3}
-              placeholder={'dr@example.com\n201111222333@s.whatsapp.net'}
-              onChange={event => props.onPersonsText(event.target.value)}
-            />
-          </label>
-          <p className="wa-agent-hint">
-            {tr('الأحداث التي لا تخص أي شخص مدرج لن تحجب المواعيد. الأحداث التي لا يمكن التحقق من أطرافها تظل حاجبة دائمًا.',
-              'Events involving none of the listed people will not block slots. Events whose parties cannot be verified always still block.')}
-          </p>
-        </>
-      )}
-    </>
-  );
-}
-
-/**
- * Refresh token shown exactly once after OAuth acquisition (#461 remainder).
- * The server never stores it; the owner copies it into the named env var.
- */
-export function OAuthTokenOncePanel(props: { result: AgendaOAuthResultDto; onDismiss: () => void }) {
-  const { tr } = useLocale();
-  const { result } = props;
-  const assignment = `${result.refreshTokenEnv}=${result.refreshToken}`;
-  return (
-    <div className="wa-agenda-oauth-result" role="alert">
-      <p>
-        <KeyRound size={14} />{' '}
-        {tr('تم الحصول على رمز تجديد OAuth. يُعرض مرة واحدة فقط — انسخه الآن.',
-          'OAuth refresh token acquired. It is shown once only — copy it now.')}
-      </p>
-      <p>
-        {tr('ضعه في متغير البيئة التالي في إعدادات النشر (ملف .env بصلاحيات 0600)، ثم أعد تشغيل الخدمة. لا يُحفظ الرمز على الخادم أبدًا.',
-          'Set it in the env var below in your deployment config (.env with 0600 permissions), then restart the service. The token is never stored on the server.')}
-      </p>
-      <code dir="ltr" className="wa-agenda-oauth-token">{assignment}</code>
-      <p>
-        {result.health.state === 'ok'
-          ? tr('تم التحقق من صلاحية التفويض بنجاح.', 'The grant was verified healthy.')
-          : `${tr('التحقق من التفويض لم ينجح بعد', 'Grant verification did not pass yet')}: ${result.health.detail}`}
-      </p>
-      <span className="wa-agenda-form-actions">
-        <button
-          type="button"
-          className="wa-secondary-button"
-          onClick={() => { void navigator.clipboard?.writeText(assignment).catch(() => undefined); }}
-        >
-          <Copy size={14} /> {tr('نسخ', 'Copy')}
-        </button>
-        <button type="button" className="wa-primary-button" onClick={props.onDismiss}>
-          {tr('حفظته — إخفاء', 'Saved it — hide')}
-        </button>
-      </span>
-    </div>
-  );
-}
-
-/** Delivery badge for one waitlist offer (#461): held states name their reason. */
-export function AgendaDeliveryBadge(props: {
-  state: string | null; route: string | null; holdReason: string | null;
-}) {
-  const { tr } = useLocale();
-  if (!props.state) return null;
-  if (props.state === 'held') {
-    return (
-      <output className="wa-agenda-delivery is-held">
-        {tr('متوقف مؤقتًا', 'Held')}{props.holdReason ? `: ${props.holdReason}` : ''}
-      </output>
-    );
-  }
-  if (props.state === 'sent') {
-    return (
-      <span className="wa-agenda-delivery is-sent">
-        {props.route === 'template'
-          ? tr('أُرسل بقالب معتمد', 'Sent via approved template')
-          : tr('أُرسل', 'Sent')}
-      </span>
-    );
-  }
-  if (props.state === 'failed') {
-    return <span className="wa-agenda-delivery is-failed">{tr('فشل الإرسال', 'Delivery failed')}</span>;
-  }
-  return <span className="wa-agenda-delivery">{tr('قيد الإرسال', 'Sending…')}</span>;
-}
-
-const AGENDA_VARIABLE_OPTIONS = ['name', 'service', 'provider', 'start', 'link', 'minutes_left'] as const;
-
-function TemplateFields(props: {
-  label: string;
-  value: AgendaTemplateDto | null;
-  onChange: (value: AgendaTemplateDto | null) => void;
-}) {
-  const { tr } = useLocale();
-  const value = props.value;
-  const [rows, setRows] = useState<Array<{ rowId: string; variable: string }>>(
-    () => (value?.variables ?? []).map((variable, index) => ({ rowId: `row-${index}`, variable })));
-  const [nextRowId, setNextRowId] = useState(rows.length);
-  const setVariables = (next: Array<{ rowId: string; variable: string }>) => {
-    setRows(next);
-    if (!value) return;
-    props.onChange({ ...value, variables: next.map(row => row.variable) });
-  };
-  return (
-    <fieldset className="wa-agenda-template-fields">
-      <legend>{props.label}</legend>
-      <label className="wa-agenda-check">
-        <input
-          type="checkbox" checked={value !== null}
-          onChange={event => props.onChange(event.target.checked
-            ? { name: '', language: 'en_US', variables: [] }
-            : null)}
-        />
-        {tr('استخدام قالب معتمد خارج نافذة ٢٤ ساعة', 'Use an approved template outside the 24-hour window')}
-      </label>
-      {value && (
-        <>
-          <label>
-            {tr('اسم القالب', 'Template name')}
-            <input
-              dir="ltr" value={value.name}
-              onChange={event => props.onChange({ ...value, name: event.target.value })}
-              placeholder="agenda_offer"
-            />
-          </label>
-          <label>
-            {tr('لغة القالب', 'Template language')}
-            <input
-              dir="ltr" value={value.language}
-              onChange={event => props.onChange({ ...value, language: event.target.value })}
-              placeholder="en_US"
-            />
-          </label>
-          {rows.map((row, index) => (
-            <label key={row.rowId}>
-              {`{{${index + 1}}}`}
-              <select
-                value={row.variable}
-                onChange={event => setVariables(rows.map(r => (r.rowId === row.rowId ? { ...r, variable: event.target.value } : r)))}
-              >
-                {AGENDA_VARIABLE_OPTIONS.map(option => (
-                  <option key={option} value={option}>{option}</option>
-                ))}
-              </select>
-              <button
-                type="button" className="wa-agenda-mini"
-                onClick={() => setVariables(rows.filter(r => r.rowId !== row.rowId))}
-              >
-                {tr('حذف', 'Remove')}
-              </button>
-            </label>
-          ))}
-          <button
-            type="button" className="wa-agenda-mini"
-            onClick={() => {
-              setVariables([...rows, { rowId: `row-${nextRowId}`, variable: 'name' }]);
-              setNextRowId(nextRowId + 1);
-            }}
-          >
-            {tr('إضافة متغير', 'Add variable')}
-          </button>
-        </>
-      )}
-    </fieldset>
-  );
-}
-
-/**
- * Consent aliases (#461): public visitors whose form consent bound their
- * phone as a delivery identity. Revoking stops binding at once and
- * supersedes pending offers/reminders to that number.
- */
-export function AgendaConsentAliasesPanel(props: {
-  aliases: AgendaConsentAliasDto[];
-  onRevoke: (jid: string) => void;
-}) {
-  const { tr } = useLocale();
-  return (
-    <section className="wa-agenda-panel" aria-label={tr('هويات الموافقة', 'Consent identities')}>
-      <h3>{tr('هويات الزوار بموافقتهم', 'Visitor consent identities')}</h3>
-      <p className="wa-agent-hint">
-        {tr('زوار الصفحة العامة الذين وافقوا صراحةً على استلام رسائل واتساب؛ تُربط أرقامهم كهوية تسليم حتى لو لم يراسلوك من قبل. الإلغاء يوقف التسليم فورًا ويُلغي الرسائل المعلّقة.',
-          'Public visitors who explicitly consented to WhatsApp messages; their numbers bind as delivery identities even if they never messaged you. Revoking stops delivery at once and cancels pending messages.')}
-      </p>
-      {props.aliases.length === 0 && (
-        <p className="wa-agent-hint">{tr('لا توجد هويات موافقة بعد.', 'No consent identities yet.')}</p>
-      )}
-      {props.aliases.map(alias => (
-        <div key={alias.jid} className="wa-agenda-row">
-          <span dir="ltr">{alias.jid.replace('@s.whatsapp.net', '')}</span>
-          <span className="wa-agenda-delivery">
-            {alias.state === 'active'
-              ? tr('مفعّلة', 'Active')
-              : tr('ملغاة', 'Revoked')}
-          </span>
-          {alias.state === 'active' && (
-            <button type="button" className="wa-secondary-button" onClick={() => props.onRevoke(alias.jid)}>
-              {tr('إلغاء', 'Revoke')}
-            </button>
-          )}
-        </div>
-      ))}
-    </section>
-  );
-}
-
-/**
- * Booking offers (#461 moderator booking lane): the verified slot offers
- * the moderator sent in chat and how each settled — held, confirmed, or
- * lapsed. Read-only audit; offers are created by the lane or the owner API.
- */
-export function AgendaBookingOffersPanel(props: { offers: AgendaBookingOfferDto[] }) {
-  const { tr, language } = useLocale();
-  const stateLabel = (state: AgendaBookingOfferDto['state']): string => {
-    switch (state) {
-      case 'offered': return tr('بانتظار الاختيار', 'Awaiting pick');
-      case 'held': return tr('محجوز مؤقتًا', 'Held');
-      case 'confirmed': return tr('تم الحجز', 'Booked');
-      case 'lapsed': return tr('انتهى', 'Lapsed');
-      case 'superseded': return tr('استُبدل', 'Superseded');
-      case 'cancelled': return tr('أُلغي', 'Cancelled');
-      default: return state;
-    }
-  };
-  const startLabel = (offer: AgendaBookingOfferDto): string => {
-    const startMs = offer.claimedStartMs ?? offer.slots[0]?.startMs;
-    if (startMs === undefined) return '';
-    return new Intl.DateTimeFormat(language === 'ar' ? 'ar-EG' : 'en-GB', {
-      weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    }).format(new Date(startMs));
-  };
-  return (
-    <section className="wa-agenda-panel" aria-label={tr('عروض الحجز', 'Booking offers')}>
-      <h3>{tr('عروض الحجز داخل المحادثة', 'In-chat booking offers')}</h3>
-      <p className="wa-agent-hint">
-        {tr('عندما يطلب عميل حجزًا يعرض المساعد مواعيد متحققًا منها كاختيارات قابلة للضغط؛ الضغطة تحجز الموعد مؤقتًا ثم تؤكده. لا تُعرض أبدًا مواعيد غير متحقق منها.',
-          'When a customer asks to book, the assistant offers verified times as tappable choices; a tap holds the slot and a confirm tap books it. Unverified times are never offered.')}
-      </p>
-      {props.offers.length === 0 && (
-        <p className="wa-agent-hint">{tr('لا توجد عروض حجز بعد.', 'No booking offers yet.')}</p>
-      )}
-      {props.offers.slice(0, 20).map(offer => (
-        <div key={offer.id} className="wa-agenda-row">
-          <span dir="ltr">{offer.chatId.replace('@s.whatsapp.net', '')}</span>
-          <span>{offer.serviceId} · {startLabel(offer)}</span>
-          <span className="wa-agenda-delivery">{stateLabel(offer.state)}</span>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-/**
- * Message settings (#461): the approved Meta template for out-of-window
- * waitlist offers. Booking reminder templates live in the reminder
- * channel settings above. Saving is registry-validated
- * server-side; refusals surface verbatim so the owner can fix the template.
- */
-export function AgendaMessageSettingsPanel(props: {
-  settings: AgendaMessageSettingsDto;
-  onSave: (settings: AgendaMessageSettingsDto) => void;
-}) {
-  const { tr } = useLocale();
-  const [draft, setDraft] = useState<AgendaMessageSettingsDto>(props.settings);
-  return (
-    <section className="wa-agenda-panel" aria-label={tr('رسائل المواعيد', 'Appointment messages')}>
-      <h3>{tr('رسائل عروض قائمة الانتظار', 'Waitlist offer messages')}</h3>
-      <p className="wa-agent-hint">
-        {tr('خارج نافذة خدمة العملاء (٢٤ ساعة) لا يقبل واتساب الرسائل الحرة؛ تُرسل عروض قائمة الانتظار بقالب معتمد، وإن تعذّر ذلك يتوقف العرض مع إظهار السبب بدل أن يضيع بصمت.',
-          'Outside the 24-hour customer-service window WhatsApp refuses free-form messages; waitlist offers ride an approved template, and when that is impossible the offer holds with its reason shown instead of dropping silently.')}
-      </p>
-      <form
-        className="wa-agenda-form"
-        onSubmit={event => {
-          event.preventDefault();
-          props.onSave(draft);
-        }}
-      >
-        <TemplateFields
-          label={tr('قالب عروض قائمة الانتظار', 'Waitlist offer template')}
-          value={draft.offerTemplate}
-          onChange={offerTemplate => setDraft({ ...draft, offerTemplate })}
-        />
-        <button type="submit" className="wa-primary-button">{tr('حفظ إعدادات الرسائل', 'Save message settings')}</button>
-      </form>
-    </section>
-  );
-}
 
 export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => void; initialContactId?: string }) {
   const { tr, language } = useLocale();
@@ -410,10 +73,10 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [contactId, setContactId] = useState(initialContactId);
   const [consent, setConsent] = useState(false);
   const [urgency, setUrgency] = useState(0);
-  const [bindingForm, setBindingForm] = useState({
-    kind: 'google' as 'google' | 'microsoft', calendarId: '', tokenEnv: '', writeEnabled: true,
+  const [bindingForm, setBindingForm] = useState<AgendaBindingForm>({
+    kind: 'google', calendarId: '', tokenEnv: '', writeEnabled: true,
     meetingEnabled: false, refreshTokenEnv: '', clientIdEnv: '', clientSecretEnv: '',
-    tenantChoice: 'common' as MicrosoftTenantChoice, tenantGuid: '',
+    tenantChoice: 'common', tenantGuid: '',
     personFilterEnabled: false, personFilterPersons: '',
   });
   const [slotsPersonFilter, setSlotsPersonFilter] = useState<AgendaPersonFilterDto>({ enabled: false, persons: [] });
@@ -431,7 +94,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [messageSettings, setMessageSettings] = useState<AgendaMessageSettingsDto | null>(null);
   const [consentAliases, setConsentAliases] = useState<AgendaConsentAliasDto[]>([]);
   const [bookingOffers, setBookingOffers] = useState<AgendaBookingOfferDto[]>([]);
-  const [pageForm, setPageForm] = useState({ slug: '', title: '', description: '', enabled: false });
+  const [pageForm, setPageForm] = useState<AgendaPageForm>({ slug: '', title: '', description: '', enabled: false });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -772,146 +435,11 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
               </form>
             </section>
 
-            <section className="wa-agenda-panel" aria-label={tr('ربط التقويم الخارجي', 'External calendar binding')}>
-              <h3>{tr('التقويم الخارجي', 'External calendar')}</h3>
-              {binding ? (
-                <p className="wa-agent-hint">
-                  {binding.kind} · {binding.calendarId || tr('التقويم الافتراضي', 'default calendar')} ·{' '}
-                  {tr('متغير الرمز', 'token variable')} <code dir="ltr">{binding.tokenEnv}</code>
-                  {binding.meetingEnabled && ` · ${tr('روابط اجتماع مفعّلة', 'meeting links on')}`}
-                  {binding.refreshTokenEnv && ` · ${tr('تجديد OAuth مفعّل', 'OAuth refresh on')}`}
-                  {binding.kind === 'microsoft' && binding.microsoftTenant &&
-                    ` · ${tr('المستأجر', 'tenant')} ${binding.microsoftTenant}`}
-                  {binding.personFilter?.enabled &&
-                    ` · ${tr('تصفية حسب الشخص', 'person filter')} (${binding.personFilter.persons.join(', ')})`}
-                  {schedule.personFilter &&
-                    ` · ${tr('تجاوز الخدمة', 'service override')}: ${schedule.personFilter.enabled
-                      ? schedule.personFilter.persons.join(', ') : tr('مغلقة', 'off')}`}
-                  {status && status.counts.syncPending > 0 &&
-                    ` · ${status.counts.syncPending} ${tr('مزامنة معلّقة', 'sync writes pending')}`}
-                  {(() => {
-                    const health = bindingHealth.find(h => h.providerId === binding.providerId);
-                    if (!health) return null;
-                    return health.state === 'ok'
-                      ? ` · ${tr('بيانات الاعتماد سليمة', 'credentials healthy')}`
-                      : ` · ${tr('مشكلة في بيانات الاعتماد', 'credential problem')}: ${health.detail}`;
-                  })()}
-                </p>
-              ) : (
-                <p className="wa-agent-hint">
-                  {tr('غير مرتبط — الحجوزات محلية فقط ولا تتحقق من تقويم خارجي.',
-                    'Not bound — bookings are local-only and never check an external calendar.')}
-                </p>
-              )}
-              <form
-                className="wa-agenda-form"
-                onSubmit={event => {
-                  event.preventDefault();
-                  const oauth = bindingForm.refreshTokenEnv.trim() || bindingForm.clientIdEnv.trim() ||
-                    bindingForm.clientSecretEnv.trim()
-                    ? {
-                      refreshTokenEnv: bindingForm.refreshTokenEnv.trim() || null,
-                      clientIdEnv: bindingForm.clientIdEnv.trim() || null,
-                      clientSecretEnv: bindingForm.clientSecretEnv.trim() || null,
-                    }
-                    : { refreshTokenEnv: null, clientIdEnv: null, clientSecretEnv: null };
-                  void agendaApi.saveBinding({
-                    providerId: schedule.providerId,
-                    kind: bindingForm.kind, calendarId: bindingForm.calendarId,
-                    tokenEnv: bindingForm.tokenEnv, writeEnabled: bindingForm.writeEnabled,
-                    meetingEnabled: bindingForm.meetingEnabled, ...oauth,
-                    microsoftTenant: bindingForm.kind === 'microsoft'
-                      ? (bindingForm.tenantChoice === 'custom'
-                        ? bindingForm.tenantGuid.trim() : bindingForm.tenantChoice)
-                      : null,
-                    personFilter: {
-                      enabled: bindingForm.personFilterEnabled,
-                      persons: personFilterPersonsFromText(bindingForm.personFilterPersons),
-                    },
-                  }).then(() => refresh()).catch(err => setError(describeError(err)));
-                }}
-              >
-                <label>
-                  {tr('المزود', 'Provider')}
-                  <select value={bindingForm.kind} onChange={event =>
-                    setBindingForm({ ...bindingForm, kind: event.target.value === 'microsoft' ? 'microsoft' : 'google' })}>
-                    <option value="google">Google</option>
-                    <option value="microsoft">Microsoft</option>
-                  </select>
-                </label>
-                <label>
-                  {tr('معرّف التقويم (Google)', 'Calendar id (Google)')}
-                  <input value={bindingForm.calendarId} dir="ltr"
-                    onChange={event => setBindingForm({ ...bindingForm, calendarId: event.target.value })} />
-                </label>
-                {bindingForm.kind === 'microsoft' && (
-                  <MicrosoftTenantPicker
-                    choice={bindingForm.tenantChoice}
-                    customGuid={bindingForm.tenantGuid}
-                    onChoice={choice => setBindingForm({ ...bindingForm, tenantChoice: choice })}
-                    onCustomGuid={guid => setBindingForm({ ...bindingForm, tenantGuid: guid })}
-                  />
-                )}
-                <label>
-                  {tr('اسم متغير البيئة للرمز', 'Token env-var name')}
-                  <input value={bindingForm.tokenEnv} dir="ltr" placeholder="WA_CALENDAR_TOKEN"
-                    onChange={event => setBindingForm({ ...bindingForm, tokenEnv: event.target.value })} />
-                </label>
-                <label className="wa-agenda-check">
-                  <input type="checkbox" checked={bindingForm.writeEnabled}
-                    onChange={event => setBindingForm({ ...bindingForm, writeEnabled: event.target.checked })} />
-                  {tr('كتابة الحجوزات المؤكدة في التقويم', 'Write confirmed bookings to the calendar')}
-                </label>
-                <label className="wa-agenda-check">
-                  <input type="checkbox" checked={bindingForm.meetingEnabled}
-                    onChange={event => setBindingForm({ ...bindingForm, meetingEnabled: event.target.checked })} />
-                  {tr('إنشاء رابط Meet/Teams للحجوزات المؤكدة', 'Create a Meet/Teams link for confirmed bookings')}
-                </label>
-                <PersonFilterFields
-                  enabled={bindingForm.personFilterEnabled}
-                  personsText={bindingForm.personFilterPersons}
-                  onEnabled={enabled => setBindingForm({ ...bindingForm, personFilterEnabled: enabled })}
-                  onPersonsText={text => setBindingForm({ ...bindingForm, personFilterPersons: text })}
-                />
-                <label>
-                  {tr('اسم متغير رمز التجديد (OAuth، اختياري)', 'Refresh-token env-var name (OAuth, optional)')}
-                  <input value={bindingForm.refreshTokenEnv} dir="ltr" placeholder="WA_CALENDAR_REFRESH"
-                    onChange={event => setBindingForm({ ...bindingForm, refreshTokenEnv: event.target.value })} />
-                </label>
-                <label>
-                  {tr('اسم متغير معرّف العميل (OAuth)', 'Client-id env-var name (OAuth)')}
-                  <input value={bindingForm.clientIdEnv} dir="ltr" placeholder="WA_CALENDAR_CLIENT_ID"
-                    onChange={event => setBindingForm({ ...bindingForm, clientIdEnv: event.target.value })} />
-                </label>
-                <label>
-                  {tr('اسم متغير سر العميل (OAuth)', 'Client-secret env-var name (OAuth)')}
-                  <input value={bindingForm.clientSecretEnv} dir="ltr" placeholder="WA_CALENDAR_CLIENT_SECRET"
-                    onChange={event => setBindingForm({ ...bindingForm, clientSecretEnv: event.target.value })} />
-                </label>
-                <span className="wa-agenda-form-actions">
-                  <button type="submit" className="wa-primary-button">{tr('حفظ الربط', 'Save binding')}</button>
-                  {binding && (
-                    <button type="button" className="wa-secondary-button" onClick={() =>
-                      void agendaApi.removeBinding(schedule.providerId)
-                        .then(() => refresh()).catch(err => setError(describeError(err)))}>
-                      {tr('فصل التقويم', 'Unbind')}
-                    </button>
-                  )}
-                </span>
-                {binding?.refreshTokenEnv && (
-                  <span className="wa-agenda-form-actions">
-                    <button type="button" className="wa-secondary-button"
-                      onClick={() => void connectOAuth(schedule.providerId)}>
-                      <KeyRound size={14} />{' '}
-                      {tr('الاتصال عبر OAuth للحصول على رمز التجديد', 'Connect via OAuth to get a refresh token')}
-                    </button>
-                    <button type="button" className="wa-secondary-button" onClick={() => void recheckHealth()}>
-                      <RefreshCw size={14} /> {tr('إعادة فحص بيانات الاعتماد', 'Re-check credentials')}
-                    </button>
-                  </span>
-                )}
-              </form>
-            </section>
+            <AgendaCalendarBindingPanel
+              schedule={schedule} status={status} binding={binding} bindingForm={bindingForm} setBindingForm={setBindingForm}
+              bindingHealth={bindingHealth} setError={setError} describeError={describeError}
+              connectOAuth={connectOAuth} recheckHealth={recheckHealth} refresh={refresh}
+            />
 
             <AgendaBookingOffersPanel offers={bookingOffers} />
 
@@ -939,130 +467,11 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
               />
             )}
 
-            <section className="wa-agenda-panel" aria-label={tr('صفحة الحجز العامة', 'Public booking page')}>
-              <h3>{tr('صفحة الحجز العامة', 'Public booking page')}</h3>
-              <p className="wa-agent-hint">
-                {tr('رابط عام يحجز منه الزوار بأنفسهم من نفس المواعيد المتحقق منها. الصفحة متوقفة حتى تفعّلها.',
-                  'A public link where visitors book themselves from the same verified slots. The page stays off until you enable it.')}
-              </p>
-              {publicPages.length === 0 && <p className="wa-agent-hint">{tr('لا توجد صفحات عامة بعد.', 'No public pages yet.')}</p>}
-              {publicPages.map(page => (
-                <div key={page.slug} className="wa-agenda-row">
-                  <span>
-                    <a href={page.path} target="_blank" rel="noreferrer" dir="ltr">{page.path}</a>
-                    {' · '}{page.title} · {page.serviceId} · {page.providerId} ·{' '}
-                    {page.enabled ? tr('مفعّلة', 'Live') : tr('متوقفة', 'Off')}
-                  </span>
-                  <span className="wa-agenda-row-actions">
-                    <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.savePublicPage({
-                      slug: page.slug, serviceId: page.serviceId, providerId: page.providerId,
-                      title: page.title, description: page.description, enabled: !page.enabled,
-                    }).then(() => refresh()).catch(err => setError(describeError(err)))}>
-                      {page.enabled ? tr('إيقاف', 'Turn off') : tr('تفعيل', 'Turn on')}
-                    </button>
-                    <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.removePublicPage(page.slug)
-                      .then(() => refresh()).catch(err => setError(describeError(err)))}>
-                      {tr('حذف', 'Remove')}
-                    </button>
-                  </span>
-                </div>
-              ))}
-              <form
-                className="wa-agenda-form"
-                onSubmit={event => {
-                  event.preventDefault();
-                  void agendaApi.savePublicPage({
-                    slug: pageForm.slug.trim().toLowerCase(), serviceId: schedule.serviceId,
-                    providerId: schedule.providerId, title: pageForm.title.trim(),
-                    description: pageForm.description.trim(), enabled: pageForm.enabled,
-                  }).then(() => {
-                    setPageForm({ slug: '', title: '', description: '', enabled: false });
-                    return refresh();
-                  }).catch(err => setError(describeError(err)));
-                }}
-              >
-                <label>
-                  {tr('الرابط (slug)', 'Slug')}
-                  <input value={pageForm.slug} dir="ltr" placeholder="consult" required
-                    onChange={event => setPageForm({ ...pageForm, slug: event.target.value })} />
-                </label>
-                <label>
-                  {tr('عنوان الصفحة', 'Page title')}
-                  <input value={pageForm.title} required maxLength={120}
-                    onChange={event => setPageForm({ ...pageForm, title: event.target.value })} />
-                </label>
-                <label>
-                  {tr('وصف (اختياري)', 'Description (optional)')}
-                  <input value={pageForm.description} maxLength={500}
-                    onChange={event => setPageForm({ ...pageForm, description: event.target.value })} />
-                </label>
-                <label className="wa-agenda-check">
-                  <input type="checkbox" checked={pageForm.enabled}
-                    onChange={event => setPageForm({ ...pageForm, enabled: event.target.checked })} />
-                  {tr('تفعيل الصفحة فورًا للخدمة المحددة', 'Publish immediately for the selected service')}
-                </label>
-                <button type="submit" className="wa-primary-button">{tr('حفظ الصفحة', 'Save page')}</button>
-              </form>
-              <h3>{tr('حجوزات الزوار', 'Visitor bookings')}</h3>
-              {publicBookings.length === 0 && <p className="wa-agent-hint">{tr('لا حجوزات من الصفحة العامة بعد.', 'No public bookings yet.')}</p>}
-              <h3>{tr('قائمة انتظار الزوار', 'Visitor waitlist')}</h3>
-              <p className="wa-agent-hint">
-                {tr('زوار انضموا من الصفحة العامة عند عدم توفّر مواعيد؛ تصلهم العروض عبر واتساب برابط تأكيد موقّع.',
-                  'Visitors who joined from the public page when no slot was free; offers reach them over WhatsApp with a signed claim link.')}
-              </p>
-              {publicWaitlist.filter(entry => entry.status === 'waiting' || entry.status === 'offered').length === 0 &&
-                <p className="wa-agent-hint">{tr('لا زوار في الانتظار.', 'No visitors waiting.')}</p>}
-              {publicWaitlist.filter(entry => entry.status === 'waiting' || entry.status === 'offered').map(entry => (
-                <div key={entry.entryId} className="wa-agenda-row">
-                  <span>
-                    {entry.name} · <span dir="ltr">{entry.phone ?? entry.email ?? ''}</span> · {entry.status}
-                    {entry.offerStartMs !== null && <> · {new Date(entry.offerStartMs).toLocaleString()}</>}
-                    {entry.offersMissed > 0 && <> · {tr(`عروض فائتة: ${entry.offersMissed}`, `missed offers: ${entry.offersMissed}`)}</>}
-                    {' '}<AgendaDeliveryBadge state={entry.deliveryState} route={entry.deliveryRoute} holdReason={entry.holdReason} />
-                  </span>
-                  <label>
-                    {tr('الأولوية', 'Urgency')}
-                    <select value={entry.urgency} disabled={entry.status !== 'waiting'}
-                      onChange={event => void agendaApi.setPublicWaitlistUrgency(entry.entryId, Number(event.target.value))
-                        .then(() => refresh()).catch(err => setError(describeError(err)))}>
-                      {[0, 1, 2, 3].map(tier => <option key={tier} value={tier}>{tier}</option>)}
-                    </select>
-                  </label>
-                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.removePublicWaitlist(entry.entryId)
-                    .then(() => {
-                      setNotice(tr('أُزيل الزائر من قائمة الانتظار.', 'Visitor removed from the waitlist.'));
-                      return refresh();
-                    }).catch(err => setError(describeError(err)))}>
-                    {tr('إزالة', 'Remove')}
-                  </button>
-                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.revokePublicWaitlistToken(entry.entryId)
-                    .then(() => {
-                      setNotice(tr('أُلغي رابط قائمة الانتظار.', 'Waitlist link revoked.'));
-                      return refresh();
-                    }).catch(err => setError(describeError(err)))}>
-                    {tr('إلغاء الرابط', 'Revoke link')}
-                  </button>
-                </div>
-              ))}
-              {publicBookings.map(booking => (
-                <div key={booking.appointmentId} className="wa-agenda-row">
-                  <span>
-                    {booking.name} · <span dir="ltr">{booking.phone ?? booking.email ?? ''}</span> ·{' '}
-                    {new Date(booking.startMs).toLocaleString()} · {booking.status}
-                    {booking.meetingUrl && (
-                      <> · <a href={booking.meetingUrl} target="_blank" rel="noreferrer">{tr('رابط الاجتماع', 'Join link')}</a></>
-                    )}
-                  </span>
-                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.revokePublicToken(booking.appointmentId)
-                    .then(() => {
-                      setNotice(tr('أُلغي رابط إدارة الحجز.', 'Manage link revoked.'));
-                      return refresh();
-                    }).catch(err => setError(describeError(err)))}>
-                    {tr('إلغاء رابط الإدارة', 'Revoke manage link')}
-                  </button>
-                </div>
-              ))}
-            </section>
+            <AgendaPublicBookingPanel
+              schedule={schedule} publicPages={publicPages} publicBookings={publicBookings} publicWaitlist={publicWaitlist}
+              pageForm={pageForm} setPageForm={setPageForm} setError={setError} setNotice={setNotice}
+              describeError={describeError} refresh={refresh}
+            />
           </div>
 
           <ReminderChannelsPanel
