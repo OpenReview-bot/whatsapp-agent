@@ -29,6 +29,7 @@
     "changelog:site:test": "bun --cwd changelog-site test:site",
     "docs:verify": "bun run scripts/docs-verify.ts",
     "docs:status": "bun run scripts/docs-verify.ts --write-status",
+    "release:evidence": "bun run scripts/release-evidence.ts",
     "qlty": "qlty check --no-formatters --skip markdownlint:MD013,markdownlint:MD012",
     "qlty:fmt": "qlty fmt",
     "security:audit": "bun run scripts/security-audit.ts",

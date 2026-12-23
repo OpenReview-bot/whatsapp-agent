@@ -246,3 +246,6 @@ private/
 *.pcap
 *.pcapng
 *.trace
+
+# #229: generated release-evidence bundles; an evidence PR copies the one it signs off on
+release-evidence/
