@@ -56,6 +56,7 @@ import {
   type BookingPayment, type PaymentWebhookOutcome, type ServicePaymentTerms,
 } from './booking-payments';
 import { AgendaBookingPayments, type AppointmentPaymentView } from './agenda-booking-payments';
+import { DAY, DIRECT_CHAT, MIN, id, int, keys } from './agenda-guards';
 export type { AppointmentPaymentView } from './agenda-booking-payments';
 
 /** SendLedger intent states, mirrored so the agenda never imports the ledger. */
@@ -136,11 +137,8 @@ import type {
 } from '../domain/booking-lane';
 import type { InteractivePayload } from '../domain/interactive-message';
 
-const MIN = 60_000;
-const DAY = 24 * 60 * MIN;
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
-const DIRECT_CHAT = /^\d{5,20}@s\.whatsapp\.net$/;
 const EMPTY = { status: 'no_hours_published', slots: [] };
 /** Fresh provider reads for hold/confirm must complete inside this budget. */
 const CALENDAR_DEADLINE_MS = 3_000;
@@ -288,9 +286,6 @@ export interface AgendaTickSummary {
   messagesHeld: number;
 }
 
-function id(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-zA-Z0-9:_-]{1,80}$/.test(value);
-}
 
 /** Appointment start in the schedule zone, for message text and templates. */
 function formatAgendaStart(startMs: number, timeZone: string, locale: string): string {
@@ -300,13 +295,7 @@ function formatAgendaStart(startMs: number, timeZone: string, locale: string): s
   }).format(new Date(startMs));
 }
 
-function int(value: unknown, min: number, max: number): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
-}
 
-function keys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
-  return Object.keys(value).every(key => allowed.includes(key));
-}
 
 function window(value: unknown): value is DayWindow {
   return isRecord(value) && keys(value, ['start', 'end']) && typeof value.start === 'string' &&
