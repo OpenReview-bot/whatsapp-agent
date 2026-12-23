@@ -38,36 +38,7 @@ import {
 } from '../api/agenda';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
-
-const DAY_MS = 86_400_000;
-
-function dateKeyInZone(ms: number, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date(ms));
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '01';
-  return `${get('year')}-${get('month')}-${get('day')}`;
-}
-
-function shiftDateKey(dateKey: string, days: number): string {
-  return new Date(Date.parse(`${dateKey}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-}
-
-function mondayOf(dateKey: string): string {
-  const weekday = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
-  return shiftDateKey(dateKey, -((weekday + 6) % 7));
-}
-
-function timeInZone(ms: number, timeZone: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
-    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(new Date(ms));
-}
-
-function dayLabel(dateKey: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
-    .format(new Date(`${dateKey}T00:00:00Z`));
-}
+import { DAY_MS, dateKeyInZone, dayLabel, mondayOf, shiftDateKey, timeInZone } from './agenda-dates';
 
 export interface AgendaWeekGridProps {
   weekStartKey: string;
