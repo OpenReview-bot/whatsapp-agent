@@ -3,7 +3,8 @@ import { createFableWhatsAppAgent } from '../src/index';
 import { closeTestRuntime } from './helpers/close-test-runtime';
 import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
-import { OwnerAgenda, registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda';
+import { OwnerAgenda } from '../src/agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
 
 const now = Date.parse('2026-12-21T08:00:00Z');
 const mins = 60_000;

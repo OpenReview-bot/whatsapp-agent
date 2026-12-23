@@ -3,7 +3,8 @@ import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-ca
 import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
 import type { AttributionStore } from '../attribution/store';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
-import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
+import type { OwnerAgenda } from '../agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../agenda/owner-agenda-routes';
 import { registerPublicBookingRoutes } from '../agenda/public-booking';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
@@ -55,8 +56,7 @@ import { createWhatsAppVerificationService, type WhatsAppVerificationService } f
 import { registerVerificationRoutes } from './verification-routes';
 import type { LiveShareService } from '../domain/live-share-service';
 import { isRecord } from '../domain/sqlite-values';
-import type { ChatListFilter, ChatMessage } from '../domain/types';
-import { CONTACT_STAGES, CONVERSATION_STATUSES } from '../domain/types';
+import { CONTACT_STAGES, CONVERSATION_STATUSES, type ChatListFilter, type ChatMessage } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';

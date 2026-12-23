@@ -6,7 +6,8 @@ import {
   verifyAgendaTemplateAuthorization,
   type AgendaDeliveryOutcome, type AgendaOutboundMessage, type AgendaTemplateRegistry,
 } from '../src/agenda/message-delivery';
-import { OwnerAgenda, registerOwnerAgendaRoutes, type WhatsAppReminderPort, type WhatsAppSendSnapshot } from '../src/agenda/owner-agenda';
+import { OwnerAgenda, type WhatsAppReminderPort, type WhatsAppSendSnapshot } from '../src/agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
 import { PublicBooking, registerPublicBookingRoutes } from '../src/agenda/public-booking';
 import type { MetaTemplateRecord, MetaTemplateSyncState } from '../src/domain/meta-template-lifecycle';
 import type { SendIntent } from '../src/domain/send-ledger';
