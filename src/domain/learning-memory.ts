@@ -20,6 +20,7 @@ import {
   isCompactionProposal,
   isProtectedRule,
 } from './learning-memory-types';
+import { formatNotebook, formatWorkbook, parseNotebook, parseWorkbook } from './learning-memory-markdown';
 export { isProtectedRule } from './learning-memory-types';
 export type {
   CompactionProposal,
@@ -116,12 +117,12 @@ export class DualMemoryManager {
 
     try {
       const wbRaw = readFileSync(this.workbookPath, 'utf-8');
-      this.workbookCache = this.parseWorkbook(wbRaw);
+      this.workbookCache = parseWorkbook(wbRaw);
       this.localWorkbookTrusted = true;
     } catch (err: unknown) {
       const isNotFound = errorCode(err) === 'ENOENT';
       if (isNotFound) {
-        const defaultWb = this.formatWorkbook({
+        const defaultWb = formatWorkbook({
           bestPractices: [
             'Maintain natural Egyptian Arabic dialect with warm, concise conversational phrasing',
             'Acknowledge customer order requests immediately and confirm city before quoting delivery fees'
@@ -133,7 +134,7 @@ export class DualMemoryManager {
           ]
         });
         writeFileSync(this.workbookPath, defaultWb, 'utf-8');
-        this.workbookCache = this.parseWorkbook(defaultWb);
+        this.workbookCache = parseWorkbook(defaultWb);
       } else {
         throw err;
       }
@@ -141,18 +142,18 @@ export class DualMemoryManager {
 
     try {
       const nbRaw = readFileSync(this.notebookPath, 'utf-8');
-      this.notebookCache = this.parseNotebook(nbRaw);
+      this.notebookCache = parseNotebook(nbRaw);
       this.localNotebookTrusted = true;
     } catch (err: unknown) {
       const isNotFound = errorCode(err) === 'ENOENT';
       if (isNotFound) {
-        const defaultNb = this.formatNotebook({
+        const defaultNb = formatNotebook({
           threadSemantics: [],
           customerProfiles: {},
           businessInsights: []
         });
         writeFileSync(this.notebookPath, defaultNb, 'utf-8');
-        this.notebookCache = this.parseNotebook(defaultNb);
+        this.notebookCache = parseNotebook(defaultNb);
       } else {
         throw err;
       }
@@ -189,9 +190,9 @@ export class DualMemoryManager {
     const remoteWins = !localTrusted || !localMtime || remote.updatedAt >= localMtime;
     if (remoteWins) {
       if (stateType === 'workbook') {
-        this.workbookCache = this.parseWorkbook(remote.content);
+        this.workbookCache = parseWorkbook(remote.content);
       } else {
-        this.notebookCache = this.parseNotebook(remote.content);
+        this.notebookCache = parseNotebook(remote.content);
       }
       try {
         this.atomicMirrorWrite(path, remote.content);
@@ -203,8 +204,8 @@ export class DualMemoryManager {
     // Local is newer: keep it and re-push so the remote recovers the lost update.
     logEvent('warn', 'learning_memory_remote_stale', { stateType });
     this.schedulePersist(stateType, stateType === 'workbook'
-      ? this.formatWorkbook(this.workbookCache)
-      : this.formatNotebook(this.notebookCache));
+      ? formatWorkbook(this.workbookCache)
+      : formatNotebook(this.notebookCache));
   }
 
   // --- Workbook Methods ---
@@ -213,7 +214,7 @@ export class DualMemoryManager {
    * Resets workbook.md and notebook.md to default baseline states and purges SQLite learning tables
    */
   resetLearning(): void {
-    const defaultWb = this.formatWorkbook({
+    const defaultWb = formatWorkbook({
       bestPractices: [
         'Maintain natural Egyptian Arabic dialect with warm, concise conversational phrasing',
         'Acknowledge customer order requests immediately and confirm city before quoting delivery fees'
@@ -226,21 +227,21 @@ export class DualMemoryManager {
     });
     try {
       writeFileSync(this.workbookPath, defaultWb, 'utf-8');
-      this.workbookCache = this.parseWorkbook(defaultWb);
+      this.workbookCache = parseWorkbook(defaultWb);
     } catch (err: unknown) {
       if (errorCode(err) !== 'ENOENT') {
         logEvent('warn', 'learning_memory_reset_failed', { stateType: 'workbook', error: describeErrorDetail(err) });
       }
     }
 
-    const defaultNb = this.formatNotebook({
+    const defaultNb = formatNotebook({
       threadSemantics: [],
       customerProfiles: {},
       businessInsights: []
     });
     try {
       writeFileSync(this.notebookPath, defaultNb, 'utf-8');
-      this.notebookCache = this.parseNotebook(defaultNb);
+      this.notebookCache = parseNotebook(defaultNb);
     } catch (err: unknown) {
       if (errorCode(err) !== 'ENOENT') {
         logEvent('warn', 'learning_memory_reset_failed', { stateType: 'notebook', error: describeErrorDetail(err) });
@@ -597,187 +598,18 @@ export class DualMemoryManager {
 
   // --- Parsing & Serialization ---
 
-  private formatWorkbook(state: WorkbookState): string {
-    let md = `# WORKBOOK: PROCEDURAL RULES & EXECUTION GUARDRAILS\n\n`;
-
-    md += `## [Best Practices Developed]\n`;
-    if (state.bestPractices.length === 0) {
-      md += `_No best practices recorded yet._\n\n`;
-    } else {
-      md += state.bestPractices.map(p => `- ${p}`).join('\n') + `\n\n`;
-    }
-
-    md += `## [Failure Logs & Corrective Actions]\n`;
-    if (state.failureLogs.length === 0) {
-      md += `_No failure logs recorded yet._\n\n`;
-    } else {
-      md += state.failureLogs.map(l => {
-        return `- [${l.timestamp}] Incident: ${l.incident} | Root Cause: ${l.rootCause} | Action: ${l.correctiveAction}`;
-      }).join('\n') + `\n\n`;
-    }
-
-    md += `## [Enforced Execution Rules]\n`;
-    if (state.enforcedRules.length === 0) {
-      md += `_No enforced rules recorded yet._\n\n`;
-    } else {
-      md += state.enforcedRules.map((r, i) => `${i + 1}. ${r}`).join('\n') + `\n`;
-    }
-
-    return md;
-  }
-
-  private parseWorkbook(md: string): WorkbookState {
-    const bestPractices: string[] = [];
-    const failureLogs: FailureLogEntry[] = [];
-    const enforcedRules: string[] = [];
-
-    const bpMatch = md.match(/## \[Best Practices Developed\]([\s\S]*?)(?=## \[|$)/i);
-    if (bpMatch && bpMatch[1]) {
-      const lines = bpMatch[1].split('\n');
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('-') && !trimmed.includes('_No best practices')) {
-          bestPractices.push(trimmed.replace(/^-\s*/, '').trim());
-        }
-      }
-    }
-
-    const flMatch = md.match(/## \[Failure Logs & Corrective Actions\]([\s\S]*?)(?=## \[|$)/i);
-    if (flMatch && flMatch[1]) {
-      const lines = flMatch[1].split('\n');
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('- [') && !trimmed.includes('_No failure logs')) {
-          // Parse: - [timestamp] Incident: ... | Root Cause: ... | Action: ...
-          const parts = trimmed.split('|');
-          const timeIncident = parts[0]?.match(/-\s*\[(.*?)\]\s*Incident:\s*(.*)/i);
-          const timestamp = timeIncident?.[1] ?? new Date().toISOString();
-          const incident = (timeIncident?.[2] ?? parts[0] ?? '').trim();
-          const rootCause = (parts[1] || '').replace(/Root Cause:\s*/i, '').trim();
-          const correctiveAction = (parts[2] || '').replace(/Action:\s*/i, '').trim();
-
-          failureLogs.push({ timestamp, incident, rootCause, correctiveAction });
-        }
-      }
-    }
-
-    const erMatch = md.match(/## \[Enforced Execution Rules\]([\s\S]*?)(?=## \[|$)/i);
-    if (erMatch && erMatch[1]) {
-      const lines = erMatch[1].split('\n');
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (/^\d+\./.test(trimmed) || (trimmed.startsWith('-') && !trimmed.includes('_No enforced rules'))) {
-          const ruleText = trimmed.replace(/^(\d+\.|-)\s*/, '').trim();
-          if (ruleText) enforcedRules.push(ruleText);
-        }
-      }
-    }
-
-    return { bestPractices, failureLogs, enforcedRules };
-  }
-
-  private formatNotebook(state: NotebookState): string {
-    let md = `# NOTEBOOK: EPHEMERAL FACTS & USER CONTEXT PROFILES\n\n`;
-
-    md += `## [Active Thread Semantics & Context]\n`;
-    if (state.threadSemantics.length === 0) {
-      md += `_No active thread semantics recorded yet._\n\n`;
-    } else {
-      md += state.threadSemantics.map(s => `- ${s}`).join('\n') + `\n\n`;
-    }
-
-    md += `## [Customer Profiles & Ephemeral Facts]\n`;
-    const profileEntries = Object.entries(state.customerProfiles);
-    if (profileEntries.length === 0) {
-      md += `_No customer profiles recorded yet._\n\n`;
-    } else {
-      for (const [chatId, profile] of profileEntries) {
-        md += `### ${chatId}\n`;
-        md += `- Stage: ${profile.stage || 'lead'}\n`;
-        if (profile.traits && profile.traits.length > 0) {
-          md += `- Traits:\n`;
-          for (const trait of profile.traits) {
-            md += `  * ${trait}\n`;
-          }
-        }
-        md += `\n`;
-      }
-    }
-
-    md += `## [Business & Market Insights Discovered]\n`;
-    if (state.businessInsights.length === 0) {
-      md += `_No business insights recorded yet._\n\n`;
-    } else {
-      md += state.businessInsights.map(bi => `- ${bi}`).join('\n') + `\n`;
-    }
-
-    return md;
-  }
-
-  private parseNotebook(md: string): NotebookState {
-    const threadSemantics: string[] = [];
-    const customerProfiles: Record<string, CustomerProfile> = {};
-    const businessInsights: string[] = [];
-
-    const tsMatch = md.match(/## \[Active Thread Semantics & Context\]([\s\S]*?)(?=## \[|$)/i);
-    if (tsMatch && tsMatch[1]) {
-      const lines = tsMatch[1].split('\n');
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('-') && !trimmed.includes('_No active thread semantics')) {
-          threadSemantics.push(trimmed.replace(/^-\s*/, '').trim());
-        }
-      }
-    }
-
-    const cpMatch = md.match(/## \[Customer Profiles & Ephemeral Facts\]([\s\S]*?)(?=## \[|$)/i);
-    if (cpMatch && cpMatch[1]) {
-      const section = cpMatch[1];
-      const chatBlocks = section.split(/(?=###\s+)/);
-      for (const block of chatBlocks) {
-        const headerMatch = block.match(/###\s+(\S+)/);
-        if (headerMatch && headerMatch[1]) {
-          const chatId = headerMatch[1].trim();
-          const stageMatch = block.match(/- Stage:\s*([^\n]+)/i);
-          const stage = stageMatch?.[1]?.trim() || 'lead';
-          const traits: string[] = [];
-          const traitMatches = block.match(/\*\s+([^\n]+)/g);
-          if (traitMatches) {
-            for (const tm of traitMatches) {
-              traits.push(tm.replace(/^\*\s*/, '').trim());
-            }
-          }
-          customerProfiles[chatId] = { traits, stage, updatedAt: Date.now() };
-        }
-      }
-    }
-
-    const biMatch = md.match(/## \[Business & Market Insights Discovered\]([\s\S]*?)(?=## \[|$)/i);
-    if (biMatch && biMatch[1]) {
-      const lines = biMatch[1].split('\n');
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('-') && !trimmed.includes('_No business insights')) {
-          businessInsights.push(trimmed.replace(/^-\s*/, '').trim());
-        }
-      }
-    }
-
-    return { threadSemantics, customerProfiles, businessInsights };
-  }
-
   async syncFromPersistenceStore(): Promise<boolean> {
     if (!this.persistenceStore) return false;
     try {
       const remoteWb = await this.persistenceStore.getLearningState(this.brandId, 'workbook');
       if (remoteWb?.content) {
-        this.workbookCache = this.parseWorkbook(remoteWb.content);
+        this.workbookCache = parseWorkbook(remoteWb.content);
         this.atomicMirrorWrite(this.workbookPath, remoteWb.content);
       }
 
       const remoteNb = await this.persistenceStore.getLearningState(this.brandId, 'notebook');
       if (remoteNb?.content) {
-        this.notebookCache = this.parseNotebook(remoteNb.content);
+        this.notebookCache = parseNotebook(remoteNb.content);
         this.atomicMirrorWrite(this.notebookPath, remoteNb.content);
       }
       return true;
@@ -798,13 +630,13 @@ export class DualMemoryManager {
   }
 
   private persistWorkbook(): void {
-    const content = this.formatWorkbook(this.workbookCache);
+    const content = formatWorkbook(this.workbookCache);
     this.atomicMirrorWrite(this.workbookPath, content);
     this.schedulePersist('workbook', content);
   }
 
   private persistNotebook(): void {
-    const content = this.formatNotebook(this.notebookCache);
+    const content = formatNotebook(this.notebookCache);
     this.atomicMirrorWrite(this.notebookPath, content);
     this.schedulePersist('notebook', content);
   }
@@ -875,8 +707,8 @@ export class DualMemoryManager {
     for (const stateType of ['workbook', 'notebook'] as const) {
       if (this.persistedRevisions[stateType] < this.revisions[stateType]) {
         const content = stateType === 'workbook'
-          ? this.formatWorkbook(this.workbookCache)
-          : this.formatNotebook(this.notebookCache);
+          ? formatWorkbook(this.workbookCache)
+          : formatNotebook(this.notebookCache);
         retries.push(this.persistToStores(stateType, content, this.revisions[stateType]));
       }
     }
