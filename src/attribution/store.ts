@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { sqliteTransaction } from '../domain/sqlite-values';
@@ -7,8 +7,8 @@ import { migrateAttributionSchema } from './attribution-schema';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import type {
-  AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput,
-  ClickIdKind, PendingClickCounts, PendingClickInput,
+  AttributionOrigin, AttributionTouch, AttributionTouchInput,
+  PendingClickCounts, PendingClickInput,
 } from './types';
 import {
   decodeAttributionSettings, mergeAttributionSettings,
@@ -16,139 +16,39 @@ import {
 } from './settings';
 import type { PlannedConversion } from './conversions';
 import type { DueConversion } from './outbox';
-
-const RETENTION_MS = 30 * 86_400_000;
-
-/** Why a conversion was held back instead of sent. Stored on the ledger row as the audit. */
-export type ConversionSuppressionReason = 'opted_out' | 'click_expired' | 'click_age_unknown';
-
-export interface ConversionSuppressionCounts {
-  optedOut: number;
-  clickExpired: number;
-  clickAgeUnknown: number;
-}
-
-/** One ledger row as the owner panel lists it. Click ids never appear here. */
-export interface ListedConversion {
-  idempotencyKey: string;
-  eventName: string;
-  platform: 'meta' | 'google';
-  state: string;
-  attempts: number;
-  nextAttemptAt: number;
-  suppressionReason?: string;
-  lastError?: string;
-  clickIdKind?: ClickIdKind;
-}
-
-export interface PlatformConversionHealth {
-  pending: number;
-  sent: number;
-  dead: number;
-  suppressed: number;
-  lastError?: string;
-}
-
-export type ConversionHealth = Record<'meta' | 'google', PlatformConversionHealth>;
-
-/** A Lead Ads delivery's lifecycle: received → intaken | refused | fetch_failed (retryable). */
-export type LeadAdState = 'received' | 'intaken' | 'refused' | 'fetch_failed';
-
-const LEAD_AD_STATES = new Set<string>(['received', 'intaken', 'refused', 'fetch_failed']);
-const isLeadAdState = (value: unknown): value is LeadAdState =>
-  typeof value === 'string' && LEAD_AD_STATES.has(value);
-
-/** An origin as merge previews name it: platform and campaign, never the click id. */
-export interface CarryOriginSummary {
-  platform: AttributionPlatform;
-  campaign?: string;
-  capturedAt: number;
-}
-
-export interface AttributionCarryPreview {
-  originWinner: 'source' | 'survivor' | 'none';
-  sourceOrigin?: CarryOriginSummary;
-  survivorOrigin?: CarryOriginSummary;
-  sourceTouches: number;
-  survivorTouches: number;
-  pendingConversions: number;
-}
-
-export interface AttributionCarryResult {
-  originWinner: 'source' | 'survivor' | 'none';
-  touchesMoved: number;
-  touchesDeduped: number;
-  conversionsMoved: number;
-  conversionsDeduped: number;
-  pendingClicksMoved: number;
-  leadAdsMoved: number;
-}
-
-function carryOriginSummary(origin: AttributionOrigin): CarryOriginSummary {
-  return {
-    platform: origin.platform,
-    ...(origin.utmCampaign ? { campaign: origin.utmCampaign } : {}),
-    capturedAt: origin.capturedAt,
-  };
-}
-
-const PLATFORM_NAMES = new Set<string>(['meta', 'google', 'organic']);
-
-const isPlatform = (value: unknown): value is AttributionPlatform =>
-  typeof value === 'string' && PLATFORM_NAMES.has(value);
-
-/** Narrows a driver row to plain fields without asserting a shape the driver did not promise. */
-function asRecord(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('attribution row is not an object');
-  return Object.fromEntries(Object.entries(value));
-}
-
-/** A touch that carries the platform's click id is the only kind that can own an origin. */
-const claimsOrigin = (platform: AttributionPlatform): boolean => platform === 'meta' || platform === 'google';
-
-// utmTerm/utmContent join the proof only when present, so touches stored before they
-// existed keep verifying against the hash they were written with. The click-id kind
-// follows the same rule for the kinds legacy rows could carry implicitly (gclid,
-// ctwa_clid); a distinguishing kind (gbraid, wbraid, fbclid, leadgen) joins the proof.
-const proofFields = (input: AttributionTouchInput): string => JSON.stringify([
-  input.brandId, input.chatId, input.platform, input.clickId ?? '', input.sourceUrl ?? '',
-  input.sourceId ?? '', input.sourceType ?? '', input.utmSource ?? '', input.utmMedium ?? '',
-  input.utmCampaign ?? '', input.capturedAt,
-  ...(input.utmTerm || input.utmContent ? [input.utmTerm ?? '', input.utmContent ?? ''] : []),
-  ...(input.clickIdKind && input.clickIdKind !== 'gclid' && input.clickIdKind !== 'ctwa_clid'
-    ? [input.clickIdKind] : []),
-]);
-
-const CLICK_ID_KINDS = new Set<string>(['gclid', 'gbraid', 'wbraid', 'ctwa_clid', 'fbclid', 'leadgen']);
-const isClickIdKind = (value: unknown): value is ClickIdKind =>
-  typeof value === 'string' && CLICK_ID_KINDS.has(value);
-
-/** A pending funnel click binds within the same 30-day window touches are retained for. */
-export const PENDING_CLICK_TTL_MS = RETENTION_MS;
-
-// Crockford base32: no I/L/O/U, so a ref code survives being read aloud or retyped.
-const REF_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const FUNNEL_REF_TOKEN_LENGTH = 26;
-
-function newRefToken(): string {
-  // 17 bytes = 136 bits, enough for 26 base32 characters (130 bits).
-  const bytes = randomBytes(17);
-  let token = '';
-  let bits = 0;
-  let value = 0;
-  for (const byte of bytes) {
-    value = (value << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      bits -= 5;
-      token += REF_ALPHABET[(value >>> bits) & 31];
-    }
-  }
-  return token.slice(0, FUNNEL_REF_TOKEN_LENGTH);
-}
-
-// Only the digest is stored: a leaked database must not hand out live ref tokens.
-const hashRefToken = (token: string): string => createHash('sha256').update(token).digest('hex');
+import {
+  type AttributionCarryPreview,
+  type AttributionCarryResult,
+  type ConversionHealth,
+  type ConversionSuppressionCounts,
+  type ConversionSuppressionReason,
+  type LeadAdState,
+  type ListedConversion,
+  PENDING_CLICK_TTL_MS,
+  RETENTION_MS,
+  asRecord,
+  carryOriginSummary,
+  claimsOrigin,
+  hashRefToken,
+  isClickIdKind,
+  isLeadAdState,
+  isPlatform,
+  newRefToken,
+  proofFields,
+} from './attribution-records';
+export { FUNNEL_REF_TOKEN_LENGTH, PENDING_CLICK_TTL_MS } from './attribution-records';
+export type {
+  AttributionCarryPreview,
+  AttributionCarryResult,
+  CarryOriginSummary,
+  ConversionHealth,
+  ConversionSuppressionCounts,
+  ConversionSuppressionReason,
+  LeadAdState,
+  ListedConversion,
+  PlatformConversionHealth,
+} from './attribution-records';
+import { decodeConversion, decodeOrigin, decodeTouch } from './attribution-rows';
 
 /**
  * #463: first-touch attribution, captured at the moment the click arrives and never
@@ -199,7 +99,7 @@ export class AttributionStore {
       const existingClick = this.db.query(`
         SELECT * FROM attribution_touches WHERE brand_id=? AND chat_id=? AND platform=? AND click_id IS ? LIMIT 1
       `).get(input.brandId, input.chatId, input.platform, input.clickId ?? null);
-      if (existingClick) return { touch: this.decodeTouch(existingClick), claimedOrigin: false, created: false };
+      if (existingClick) return { touch: decodeTouch(existingClick), claimedOrigin: false, created: false };
       const existingOrigin = this.db
         .query('SELECT id FROM attribution_touches WHERE brand_id = ? AND chat_id = ? AND click_id IS NOT NULL LIMIT 1')
         .get(input.brandId, input.chatId);
@@ -235,7 +135,7 @@ export class AttributionStore {
         LIMIT 1`
     ).get(brandId, chatId);
     if (!row) return undefined;
-    return this.decodeOrigin(row);
+    return decodeOrigin(row);
   }
 
   /** Every brand with a recorded touch, so a periodic sync does not need a brand registry. */
@@ -257,7 +157,7 @@ export class AttributionStore {
     const rows = this.db.query(
       'SELECT * FROM attribution_touches WHERE brand_id = ? AND chat_id = ? ORDER BY captured_at, id'
     ).all(brandId, chatId);
-    return rows.map((row) => this.decodeTouch(row));
+    return rows.map((row) => decodeTouch(row));
   }
 
   pruneExpired(now = Date.now()): number {
@@ -451,7 +351,7 @@ export class AttributionStore {
     ).all(now, limit);
     return rows.map((row) => {
       const rec = asRecord(row);
-      return this.decodeConversion(rec, typeof rec.attempts === 'number' ? rec.attempts : 0);
+      return decodeConversion(rec, typeof rec.attempts === 'number' ? rec.attempts : 0);
     });
   }
 
@@ -811,84 +711,7 @@ export class AttributionStore {
     });
   }
 
-  private decodeConversion(rec: Record<string, unknown>, attempts: number): DueConversion {
-    const text = (key: string): string | undefined => {
-      const value = rec[key];
-      return typeof value === 'string' && value ? value : undefined;
-    };
-    const platform = text('platform');
-    if (platform !== 'meta' && platform !== 'google') throw new Error('conversion row has an unknown platform');
-    return {
-      brandId: text('brand_id') ?? '',
-      chatId: text('chat_id') ?? '',
-      platform,
-      eventName: text('event_name') ?? '',
-      clickId: text('click_id') ?? '',
-      ...(isClickIdKind(rec.click_id_kind) ? { clickIdKind: rec.click_id_kind } : {}),
-      // Rows written before migration v4 have no stored click time; the flush gate falls
-      // back to the origin's capture time for those instead of inventing one here.
-      clickCapturedAt: typeof rec.click_captured_at === 'number' ? rec.click_captured_at : undefined,
-      idempotencyKey: text('idempotency_key') ?? '',
-      attempts,
-      enqueuedAt: typeof rec.created_at === 'number' ? rec.created_at : 0,
-      ...(typeof rec.value_cents === 'number' ? { valueCents: rec.value_cents } : {}),
-      ...(text('currency') ? { currency: text('currency') } : {}),
-    };
-  }
-
   close(): void {
     this.db.close();
-  }
-
-  private decodeOrigin(row: unknown): AttributionOrigin {
-    const touch = this.decodeTouch(row);
-    return {
-      platform: touch.platform,
-      ...(touch.clickId ? { clickId: touch.clickId } : {}),
-      ...(touch.clickIdKind ? { clickIdKind: touch.clickIdKind } : {}),
-      ...(touch.sourceUrl ? { sourceUrl: touch.sourceUrl } : {}),
-      ...(touch.sourceId ? { sourceId: touch.sourceId } : {}),
-      ...(touch.sourceType ? { sourceType: touch.sourceType } : {}),
-      ...(touch.utmSource ? { utmSource: touch.utmSource } : {}),
-      ...(touch.utmMedium ? { utmMedium: touch.utmMedium } : {}),
-      ...(touch.utmCampaign ? { utmCampaign: touch.utmCampaign } : {}),
-      ...(touch.utmTerm ? { utmTerm: touch.utmTerm } : {}),
-      ...(touch.utmContent ? { utmContent: touch.utmContent } : {}),
-      capturedAt: touch.capturedAt,
-      proofHash: touch.proofHash,
-    };
-  }
-
-  private decodeTouch(row: unknown): AttributionTouch {
-    const rec = asRecord(row);
-    const text = (key: string): string | undefined => {
-      const value = rec[key];
-      return typeof value === 'string' && value ? value : undefined;
-    };
-    const platform = rec.platform;
-    if (!isPlatform(platform)) throw new Error('attribution row has an unknown platform');
-    if (typeof rec.id !== 'string' || typeof rec.brand_id !== 'string' || typeof rec.chat_id !== 'string' ||
-        typeof rec.captured_at !== 'number' || typeof rec.proof_hash !== 'string') {
-      throw new Error('attribution row is incomplete');
-    }
-    return {
-      id: rec.id,
-      brandId: rec.brand_id,
-      chatId: rec.chat_id,
-      platform,
-      ...(text('click_id') ? { clickId: text('click_id') } : {}),
-      ...(isClickIdKind(rec.click_id_kind) ? { clickIdKind: rec.click_id_kind } : {}),
-      ...(text('source_url') ? { sourceUrl: text('source_url') } : {}),
-      ...(text('source_id') ? { sourceId: text('source_id') } : {}),
-      ...(text('source_type') ? { sourceType: text('source_type') } : {}),
-      ...(text('utm_source') ? { utmSource: text('utm_source') } : {}),
-      ...(text('utm_medium') ? { utmMedium: text('utm_medium') } : {}),
-      ...(text('utm_campaign') ? { utmCampaign: text('utm_campaign') } : {}),
-      ...(text('utm_term') ? { utmTerm: text('utm_term') } : {}),
-      ...(text('utm_content') ? { utmContent: text('utm_content') } : {}),
-      capturedAt: rec.captured_at,
-      firstTouch: rec.first_touch === 1,
-      proofHash: rec.proof_hash,
-    };
   }
 }
