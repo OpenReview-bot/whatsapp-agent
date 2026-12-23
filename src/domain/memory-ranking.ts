@@ -3,19 +3,6 @@
  * behavior change: the semantic result cache, BM25+ scoring, lexical similarity (trigrams, token
  * overlap, negation) and cosine similarity.
  */
-/**
- * Enterprise Agentic Memory Engine
- *
- * Inspired by Dhakira (https://github.com/h9-tec/Dhakira).
- * Combines:
- *  - Dialect-aware Arabic normalization & token compression
- *  - AUDN consolidation cycle (Add / Update / Delete / Noop) with zero-LLM fast path
- *  - Temporal Entity-Relationship Knowledge Graph
- *  - Zero-LLM Hybrid Retrieval (BM25+ + Graph + optional Vector) with RRF Fusion
- *  - Bounded O(1) Semantic Extraction Cache
- *  - Fail-closed credential screening & brand/scope isolation
- */
-
 import { createHash } from 'node:crypto';
 import {
   type ArabicNormalizer,
