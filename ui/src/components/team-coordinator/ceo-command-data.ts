@@ -1,5 +1,7 @@
 import {
   parseContract,
+  type ContractAuditView,
+  type ContractForm,
   type ContractView,
 } from './contract-form';
 
@@ -165,4 +167,12 @@ export function isSettingsSnapshot(data: unknown): data is Record<string, unknow
     && typeof data.quietStartHour === 'number' && typeof data.quietEndHour === 'number'
     && Array.isArray(data.nudgeIntervalsMinutes) && Array.isArray(data.digestTimes)
     && Array.isArray(data.activeThreads) && Array.isArray(data.roster) && Array.isArray(data.conflicts);
+}
+
+export interface ContractEditorState {
+  threadKey: string; form: ContractForm; expectedRevision: number; stale: boolean;
+}
+
+export interface ContractHistoryState {
+  threadKey: string; entries: ContractAuditView[]; failed: boolean; loading: boolean;
 }
