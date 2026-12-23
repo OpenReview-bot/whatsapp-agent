@@ -18,7 +18,7 @@
     "src/doctor.ts": 696,
     "src/domain/broadcast-store.ts": 930,
     "src/domain/db-decoders.ts": 604,
-    "src/domain/db.ts": 2015,
+    "src/domain/db.ts": 1600,
     "src/domain/draft-outcomes.ts": 969,
     "src/domain/enterprise-memory.ts": 1494,
     "src/domain/event-catalog.ts": 1729,
