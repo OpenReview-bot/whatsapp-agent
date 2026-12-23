@@ -4,6 +4,7 @@ import { confirmDialog, confirmThen } from '../confirm';
 import { CeoRemindersPanel } from './CeoRemindersPanel';
 import { ThreadContract } from './ThreadContract';
 import { CeoTeamRoster } from './CeoTeamRoster';
+import { useCeoRosterEditor } from './ceo-roster-editor';
 import { CeoAutopilotForm, CeoMessagesForm, type ClaimAutoAccept } from './CeoSettingsForms';
 import type { ContractEditorState, ContractHistoryState } from './ceo-command-data';
 import {
@@ -51,12 +52,6 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [conflicts, setConflicts] = useState<TeamConflict[]>([]);
   const [radarAlerts, setRadarAlerts] = useState<RadarAlert[]>([]);
-  const [memberName, setMemberName] = useState('');
-  const [memberRole, setMemberRole] = useState('');
-  const [memberPhone, setMemberPhone] = useState('');
-  const [memberContext, setMemberContext] = useState('');
-  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
-  const memberNameRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -65,6 +60,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const lock = useRef(false);
+  const rosterEditor = useCeoRosterEditor({ tr, setRoster, loading, loadFailed, setSaving, setError, setNotice, lockRef: lock });
   const [pageCursor, setPageCursor] = useState<{ section: string; offset: number; revision: number }>({
     section,
     offset: 0,
@@ -257,81 +253,6 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     if (!schedule) return;
     if (autoFollowUp && !(await confirmDialog({ title: tr('حفظ جدولة المتابعات التلقائية؟','Save automatic follow-up schedule?'), description: tr('تفعيل المتابعات التلقائية قد يؤدي إلى إرسال رسائل.','Automatic follow-ups may send messages.'), confirmLabel: tr('حفظ الجدولة','Save schedule'), tone: 'danger' }))) return;
     void persistSettings({ autoFollowUpEnabled: autoFollowUp, ...schedule });
-  };
-
-  const handleAddRoster = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!memberName.trim() || !validExecutivePhone(memberPhone)) return;
-    if (lock.current || loading || loadFailed) return;
-    lock.current = true;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch(`${PREFIX}/roster`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(editingMemberId ? { id: editingMemberId } : {}),
-          name: memberName.trim(), role: memberRole.trim() || 'team', phone: memberPhone.trim(), context: memberContext.trim(),
-        }),
-      });
-      const data: unknown = await res.json().catch(() => undefined);
-      if (!res.ok) throw new Error(isRecord(data) && typeof data.error === 'string' ? data.error : `HTTP ${res.status}`);
-      if (!isRecord(data) || !Array.isArray(data.roster) || !isRecord(data.member)) throw new Error(tr('تعذر تأكيد إضافة العضو', 'Member save could not be confirmed'));
-      setRoster(parseRoster(data.roster));
-      setMemberName('');
-      setMemberRole('');
-      setMemberPhone('');
-      setMemberContext('');
-      setNotice(editingMemberId ? tr('تم تحديث بيانات العضو.', 'Team member updated.') : tr('تمت إضافة العضو لدليل الفريق.', 'Team member saved.'));
-      setEditingMemberId(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : tr('تعذر حفظ العضو.', 'Failed to save member.'));
-    } finally {
-      lock.current = false;
-      setSaving(false);
-    }
-  };
-
-  const startEditMember = (member: RosterMember) => {
-    setEditingMemberId(member.id);
-    setMemberName(member.name);
-    setMemberRole(member.role);
-    setMemberPhone(member.phone);
-    setMemberContext(member.context);
-    setNotice(null);
-    setError(null);
-    memberNameRef.current?.focus();
-  };
-  const cancelEditMember = () => {
-    setEditingMemberId(null);
-    setMemberName('');
-    setMemberRole('');
-    setMemberPhone('');
-    setMemberContext('');
-  };
-
-  const handleDeleteRoster = async (id: string) => {
-    if (lock.current || !(await confirmDialog({ title: tr('إزالة هذا العضو من الدليل؟','Remove this member from the roster?'), confirmLabel: tr('إزالة','Remove'), tone: 'danger' }))) return;
-    if (lock.current || loading || loadFailed) return;
-    lock.current = true;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch(`${PREFIX}/roster/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' });
-      const data: unknown = await res.json().catch(() => undefined);
-      if (!res.ok || !isRecord(data) || data.ok !== true || !Array.isArray(data.roster)) throw new Error(tr('تعذر تنفيذ الإجراء', 'Action failed'));
-      setRoster(parseRoster(data.roster));
-      setNotice(tr('تم حذف العضو.', 'Member removed.'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : tr('تعذر تنفيذ الإجراء', 'Action failed'));
-    } finally {
-      lock.current = false;
-      setSaving(false);
-    }
   };
 
   const handleThreadAction = async (targetId: string, action: 'snooze' | 'complete' | 'acknowledge') => {
@@ -583,13 +504,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       />
 
       </>}
-      {section === 'team' && <CeoTeamRoster
-        roster={roster} memberName={memberName} setMemberName={setMemberName}
-        memberRole={memberRole} setMemberRole={setMemberRole} memberPhone={memberPhone} setMemberPhone={setMemberPhone}
-        memberContext={memberContext} setMemberContext={setMemberContext} editingMemberId={editingMemberId}
-        memberNameRef={memberNameRef} saving={saving} handleAddRoster={handleAddRoster}
-        startEditMember={startEditMember} cancelEditMember={cancelEditMember} handleDeleteRoster={handleDeleteRoster}
-      />}
+      {section === 'team' && <CeoTeamRoster roster={roster} saving={saving} {...rosterEditor} />}
       {error && <p role="alert" className="tc-danger text-sm">{error}</p>}
       {notice && <output className="text-sm text-[var(--brand-primary)]">{notice}</output>}
 
