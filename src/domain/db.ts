@@ -42,6 +42,7 @@ import { PollStore } from './poll-store';
 import { DossierStore } from './dossier-store';
 import { DraftStore } from './draft-store';
 import { HistoryCoverageStore } from './history-coverage-store';
+import { ConversationLifecycleStore, withLifecycleTxn } from './conversation-lifecycle-store';
 import { DecisionTraceStore } from './decision-trace-store';
 import { RuleWindowStore } from './rule-window-store';
 import { ContactMemoryStore } from './contact-memory-store';
@@ -84,7 +85,6 @@ import type {
   ContactDossier,
   ContactStage,
   ConversationLifecycleEvent,
-  ConversationLifecycleEventKind,
   ConversationMetrics,
   ConversationStatus,
   GroupPolicy,
@@ -95,11 +95,7 @@ import type {
   MessageIngestProvenance
 , DecisionRuleTrace } from './types';
 import {
-  aggregateDurations,
-  canTransitionConversation,
-  isValidAssignee,
   mostAttentiveStatus,
-  parseConversationStatus
 } from './conversation-lifecycle';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
@@ -124,7 +120,6 @@ import {
   phoneFromChatId,
   decodeLegacyChat,
   decodeChat,
-  decodeLifecycleEvent,
   minDefined,
   maxDefined,
   DELETED_MESSAGE_PREVIEW,
@@ -196,6 +191,7 @@ export class SqliteStore {
   private dossierStore: DossierStore;
   private draftStore: DraftStore;
   private historyCoverageStore: HistoryCoverageStore;
+  private conversationLifecycleStore: ConversationLifecycleStore;
   private decisionTraces: DecisionTraceStore;
   private ruleWindows: RuleWindowStore;
   private contactMemories: ContactMemoryStore;
@@ -253,6 +249,7 @@ export class SqliteStore {
       this.outboundBudgetStore = new OutboundBudgetStore(this.db);
       this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
       this.pollStore = new PollStore(this.db);
+      this.conversationLifecycleStore = new ConversationLifecycleStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.historyCoverageStore = new HistoryCoverageStore(this.db, (chatId) => this.getChat(chatId) !== undefined);
       this.draftStore = new DraftStore(this.db, this.brandId, this.draftOutcomeStore);
       this.dossierStore = new DossierStore(this.db, (chatId) => this.refreshChatSearchText(chatId));
@@ -1134,232 +1131,45 @@ export class SqliteStore {
 
   /** Runs fn atomically, joining the caller's transaction when one is already open. */
   private withLifecycleTxn(fn: () => void): void {
-    if (this.db.inTransaction) {
-      fn();
-      return;
-    }
-    this.db.transaction(fn).immediate();
+    withLifecycleTxn(this.db, fn);
   }
 
-  private recordLifecycleEvent(event: {
-    chatId: string;
-    kind: ConversationLifecycleEventKind;
-    fromStatus?: ConversationStatus;
-    toStatus?: ConversationStatus;
-    assignee?: string;
-    actor: ConversationLifecycleEvent['actor'];
-    createdAt: number;
-  }): void {
-    this.db.run(
-      `INSERT INTO conversation_lifecycle_events (id, chat_id, kind, from_status, to_status, assignee, actor, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
-      [crypto.randomUUID(), event.chatId, event.kind, event.fromStatus ?? null, event.toStatus ?? null,
-        event.assignee ?? null, event.actor, event.createdAt],
-    );
-  }
-
-  /**
-   * Validated status transition. Same-status writes are idempotent no-ops (no event, no
-   * version bump). Resolving stamps resolved_at; reopening a resolved chat stamps
-   * reopened_at and counts the reopen. Mode is never touched.
-   */
   setConversationStatus(
     chatId: string,
     status: ConversationStatus,
     actor: ConversationLifecycleEvent['actor'] = 'owner',
     now = Date.now(),
   ): SetConversationStatusResult {
-    let result: SetConversationStatusResult | undefined;
-    this.withLifecycleTxn(() => {
-      const chat = this.getChat(chatId);
-      if (!chat) {
-        result = { ok: false, reason: 'not_found' };
-        return;
-      }
-      const from = chat.conversationStatus ?? 'open';
-      if (from === status) {
-        result = { ok: true, chat, changed: false, reopened: false };
-        return;
-      }
-      if (!canTransitionConversation(from, status)) {
-        result = { ok: false, reason: 'invalid_transition', from, to: status };
-        return;
-      }
-      const reopened = from === 'resolved' && status === 'open';
-      this.db.run(
-        `UPDATE chats SET conversation_status = ?, status_changed_at = ?, lifecycle_version = lifecycle_version + 1,
-           resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE resolved_at END,
-           reopened_at = CASE WHEN ? THEN ? ELSE reopened_at END,
-           reopen_count = reopen_count + CASE WHEN ? THEN 1 ELSE 0 END
-         WHERE id = ?;`,
-        [status, now, status, now, reopened ? 1 : 0, now, reopened ? 1 : 0, chatId],
-      );
-      this.recordLifecycleEvent({
-        chatId, kind: reopened ? 'reopened' : 'status_changed', fromStatus: from, toStatus: status, actor, createdAt: now,
-      });
-      this.crmStore.enqueueWebhookEvent('conversation.status_changed', { chatId, status });
-      if (reopened) this.crmStore.enqueueWebhookEvent('conversation.reopened', { chatId, status });
-      result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true, reopened };
-    });
-    if (result === undefined) throw new Error('Lifecycle status transaction did not run');
-    return result;
+    return this.conversationLifecycleStore.setConversationStatus(chatId, status, actor, now);
   }
 
-  /** Validated assignment: 'owner', a roster-shaped member id, or null to unassign. */
   assignConversation(
     chatId: string,
     assignee: string | null,
     actor: ConversationLifecycleEvent['actor'] = 'owner',
     now = Date.now(),
   ): AssignConversationResult {
-    if (assignee !== null && !isValidAssignee(assignee)) return { ok: false, reason: 'invalid_assignee' };
-    let result: AssignConversationResult | undefined;
-    this.withLifecycleTxn(() => {
-      const chat = this.getChat(chatId);
-      if (!chat) {
-        result = { ok: false, reason: 'not_found' };
-        return;
-      }
-      if ((chat.assignee ?? null) === assignee) {
-        result = { ok: true, chat, changed: false };
-        return;
-      }
-      this.db.run(
-        'UPDATE chats SET assignee = ?, lifecycle_version = lifecycle_version + 1 WHERE id = ?;',
-        [assignee, chatId],
-      );
-      this.recordLifecycleEvent({
-        chatId, kind: assignee === null ? 'unassigned' : 'assigned', assignee: assignee ?? undefined, actor, createdAt: now,
-      });
-      this.crmStore.enqueueWebhookEvent('conversation.assigned', { chatId, assignee });
-      result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true };
-    });
-    if (result === undefined) throw new Error('Lifecycle assignment transaction did not run');
-    return result;
+    return this.conversationLifecycleStore.assignConversation(chatId, assignee, actor, now);
   }
 
-  /**
-   * Guarded reopen for inbound traffic on a resolved chat. The UPDATE re-checks the
-   * resolved status and the lifecycle version observed by the caller, so a concurrent
-   * re-close (which bumps the version) deterministically wins over a stale reopen.
-   */
   reopenResolvedConversation(chatId: string, now: number, expectedVersion?: number, messageId?: string): boolean {
-    const chat = this.getChat(chatId);
-    if (!chat || chat.conversationStatus !== 'resolved') return false;
-    const guardVersion = expectedVersion ?? chat.lifecycleVersion ?? 0;
-    let reopened = false;
-    this.withLifecycleTxn(() => {
-      const res = this.db.run(
-        `UPDATE chats SET conversation_status = 'open', status_changed_at = ?, reopened_at = ?,
-           reopen_count = reopen_count + 1, lifecycle_version = lifecycle_version + 1
-         WHERE id = ? AND conversation_status = 'resolved' AND lifecycle_version = ?
-           AND (resolved_at IS NULL OR resolved_at <= ?);`,
-        [now, now, chatId, guardVersion, now],
-      );
-      reopened = res.changes > 0;
-      if (reopened) {
-        this.recordLifecycleEvent({
-          chatId, kind: 'reopened', fromStatus: 'resolved', toStatus: 'open', actor: 'inbound', createdAt: now,
-        });
-        this.crmStore.enqueueWebhookEvent('conversation.reopened', { chatId, messageId });
-      }
-    });
-    return reopened;
+    return this.conversationLifecycleStore.reopenResolvedConversation(chatId, now, expectedVersion, messageId);
   }
 
-  /**
-   * Atomically records the first observed live inbound. History and later arrivals
-   * do not rewrite the metric's baseline or its audit event.
-   */
   claimFirstInbound(chatId: string, timestamp: number): boolean {
-    let claimed = false;
-    this.withLifecycleTxn(() => {
-      const res = this.db.run(
-        'UPDATE chats SET first_inbound_at = ? WHERE id = ? AND first_inbound_at IS NULL;',
-        [timestamp, chatId],
-      );
-      claimed = res.changes > 0;
-      if (claimed) {
-        this.recordLifecycleEvent({ chatId, kind: 'first_inbound', actor: 'inbound', createdAt: timestamp });
-      }
-    });
-    return claimed;
+    return this.conversationLifecycleStore.claimFirstInbound(chatId, timestamp);
   }
 
-  /**
-   * Claims the first conversational response to the first inbound. A response counts when
-   * an outbound text/voice message is delivered through the send-intent funnel at or after
-   * first_inbound_at: 'human' for owner sends (manual UI send or approved draft), 'agent'
-   * for autopilot/automation sends. Broadcasts, templates and reactions never claim.
-   * The first human response is claimed separately so human response time stays measurable
-   * even when the agent answered first.
-   */
   recordFirstResponse(chatId: string, timestamp: number, kind: 'human' | 'agent'): { firstResponse: boolean; firstHumanResponse: boolean } {
-    let firstResponse = false;
-    let firstHumanResponse = false;
-    this.withLifecycleTxn(() => {
-      const res = this.db.run(
-        `UPDATE chats SET first_response_at = ?, first_response_kind = ?
-         WHERE id = ? AND first_response_at IS NULL AND first_inbound_at IS NOT NULL AND first_inbound_at <= ?;`,
-        [timestamp, kind, chatId, timestamp],
-      );
-      firstResponse = res.changes > 0;
-      if (firstResponse) {
-        this.recordLifecycleEvent({ chatId, kind: 'first_response', actor: kind === 'human' ? 'owner' : 'agent', createdAt: timestamp });
-      }
-      if (kind === 'human') {
-        const human = this.db.run(
-          `UPDATE chats SET first_human_response_at = ?
-           WHERE id = ? AND first_human_response_at IS NULL AND first_inbound_at IS NOT NULL AND first_inbound_at <= ?;`,
-          [timestamp, chatId, timestamp],
-        );
-        firstHumanResponse = human.changes > 0;
-        if (firstHumanResponse) {
-          this.recordLifecycleEvent({ chatId, kind: 'first_human_response', actor: 'owner', createdAt: timestamp });
-        }
-      }
-    });
-    return { firstResponse, firstHumanResponse };
+    return this.conversationLifecycleStore.recordFirstResponse(chatId, timestamp, kind);
   }
 
   listLifecycleEvents(chatId: string, limit = 50): ConversationLifecycleEvent[] {
-    const bounded = Math.max(1, Math.min(200, Math.floor(limit || 50)));
-    return this.db.query(
-      'SELECT * FROM conversation_lifecycle_events WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?;',
-    ).all(chatId, bounded).map(decodeLifecycleEvent);
+    return this.conversationLifecycleStore.listLifecycleEvents(chatId, limit);
   }
 
   getConversationMetrics(): ConversationMetrics {
-    const statusCounts: Record<ConversationStatus, number> = { open: 0, pending: 0, resolved: 0 };
-    const rows = this.db.query<{ conversation_status: string; c: number }, []>(
-      'SELECT conversation_status, COUNT(*) AS c FROM chats GROUP BY conversation_status;',
-    ).all();
-    for (const row of rows) {
-      const status = parseConversationStatus(row.conversation_status) ?? 'open';
-      statusCounts[status] += row.c;
-    }
-    const scalar = (sql: string): number => {
-      const row = this.db.query<{ c: number }, []>(sql).get();
-      return row?.c ?? 0;
-    };
-    const durations = (column: 'first_response_at' | 'first_human_response_at'): number[] =>
-      this.db.query<{ d: number }, []>(
-        `SELECT (${column} - first_inbound_at) AS d FROM chats
-         WHERE ${column} IS NOT NULL AND first_inbound_at IS NOT NULL AND ${column} >= first_inbound_at;`,
-      ).all().map((row) => row.d);
-    return {
-      totalChats: statusCounts.open + statusCounts.pending + statusCounts.resolved,
-      statusCounts,
-      needsAttention: statusCounts.open + statusCounts.pending,
-      unassignedNeedsAttention: scalar("SELECT COUNT(*) AS c FROM chats WHERE conversation_status IN ('open', 'pending') AND assignee IS NULL;"),
-      reopenedConversations: scalar('SELECT COUNT(*) AS c FROM chats WHERE reopen_count > 0;'),
-      totalReopens: scalar('SELECT COALESCE(SUM(reopen_count), 0) AS c FROM chats;'),
-      awaitingFirstResponse: scalar(
-        "SELECT COUNT(*) AS c FROM chats WHERE first_inbound_at IS NOT NULL AND first_response_at IS NULL AND conversation_status != 'resolved';",
-      ),
-      firstResponse: aggregateDurations(durations('first_response_at')),
-      firstHumanResponse: aggregateDurations(durations('first_human_response_at')),
-    };
+    return this.conversationLifecycleStore.getConversationMetrics();
   }
 
   setChatMode(id: string, mode: AgentMode) {
