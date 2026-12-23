@@ -145,7 +145,7 @@ whose denial is exercised by a test.
 
 ### identity-directory
 
-- Owner: `src/identity/contact-directory.ts`
+- Owner: `src/identity/contact-directory.ts`, `src/identity/contact-directory-schema.ts`
 - Scope key today: brand_id on every table; UNIQUE(brand_id, jid) on aliases; resolution joins on brand.
 - Migration risk: low — Brand keying is complete and enforced by constraints; account multiplexing maps account→brand or adds an account key beside brand_id.
 - Proof: proven — negative test: `tests/account-isolation-negative.test.ts :: identity directory: a JID observed under brand A does not resolve under brand B`
@@ -166,14 +166,14 @@ whose denial is exercised by a test.
 
 ### sales
 
-- Owner: `src/sales/catalog-store.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/pipeline-schema.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
+- Owner: `src/sales/catalog-store.ts`, `src/sales/catalog-schema.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/pipeline-schema.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
 - Scope key today: brand_id throughout orders, catalog, pipeline, and proposals.
 - Migration risk: medium — Brand-complete; order confirmation sends must route through the owning account's transport (composes with send-ledger).
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### attribution
 
-- Owner: `src/attribution/store.ts`, `src/attribution/meta-capi.ts`
+- Owner: `src/attribution/store.ts`, `src/attribution/attribution-schema.ts`, `src/attribution/meta-capi.ts`
 - Scope key today: brand_id on touches and conversions; attribution_secret stores the per-brand signing secret.
 - Migration risk: medium — Secrets are brand-keyed; conversion events must not be attributed across accounts sharing a brand.
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -236,14 +236,14 @@ whose denial is exercised by a test.
 
 ### flywheel
 
-- Owner: `src/flywheel/flywheel-store.ts`, `src/flywheel/worker.ts`, `src/flywheel/apply.ts`
+- Owner: `src/flywheel/flywheel-store.ts`, `src/flywheel/flywheel-schema.ts`, `src/flywheel/worker.ts`, `src/flywheel/apply.ts`
 - Scope key today: brand_id on flywheel verdicts, proposals, lessons, lesson audit, route records, turn events, grounding traces, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.
 - Migration risk: medium — Brand keying is complete in the store, but proposals, lessons, apply actions, and judge budgets must bind to the owning account before two accounts share a brand.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### proactive-workers
 
-- Owner: `src/agent/proactive-coordinator.ts`, `src/agent/proactive-intelligence-store.ts`, `src/agent/follow-ups.ts`, `src/agent/conversation-initiator.ts`, `src/agent/inbound-planner.ts`
+- Owner: `src/agent/proactive-coordinator.ts`, `src/agent/proactive-intelligence-store.ts`, `src/agent/proactive-intelligence-schema.ts`, `src/agent/follow-ups.ts`, `src/agent/conversation-initiator.ts`, `src/agent/inbound-planner.ts`
 - Scope key today: Follow-ups, initiations, and proactive detections keyed by brand/chat under the single transport.
 - Migration risk: high — Autonomous sends are the highest-risk multiplexing surface: every scheduled action needs the owning account stamped and re-checked at dispatch.
 - Proof: partial — no negative test yet; blocks multiplexing

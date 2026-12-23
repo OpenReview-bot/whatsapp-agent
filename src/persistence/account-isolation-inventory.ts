@@ -162,7 +162,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'identity-directory',
     category: 'store',
-    ownerPaths: ['src/identity/contact-directory.ts'],
+    ownerPaths: ['src/identity/contact-directory.ts', 'src/identity/contact-directory-schema.ts'],
     scopeKey: 'brand_id on every table; UNIQUE(brand_id, jid) on aliases; resolution joins on brand.',
     migrationRisk: 'low',
     migrationNote: 'Brand keying is complete and enforced by constraints; account multiplexing maps account→brand or adds an account key beside brand_id.',
@@ -192,7 +192,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'sales',
     category: 'store',
-    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/pipeline-schema.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts'],
+    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/catalog-schema.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/pipeline-schema.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts'],
     scopeKey: 'brand_id throughout orders, catalog, pipeline, and proposals.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete; order confirmation sends must route through the owning account\'s transport (composes with send-ledger).',
@@ -202,7 +202,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'attribution',
     category: 'store',
-    ownerPaths: ['src/attribution/store.ts', 'src/attribution/meta-capi.ts'],
+    ownerPaths: ['src/attribution/store.ts', 'src/attribution/attribution-schema.ts', 'src/attribution/meta-capi.ts'],
     scopeKey: 'brand_id on touches and conversions; attribution_secret stores the per-brand signing secret.',
     migrationRisk: 'medium',
     migrationNote: 'Secrets are brand-keyed; conversion events must not be attributed across accounts sharing a brand.',
@@ -292,7 +292,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'flywheel',
     category: 'store',
-    ownerPaths: ['src/flywheel/flywheel-store.ts', 'src/flywheel/worker.ts', 'src/flywheel/apply.ts'],
+    ownerPaths: ['src/flywheel/flywheel-store.ts', 'src/flywheel/flywheel-schema.ts', 'src/flywheel/worker.ts', 'src/flywheel/apply.ts'],
     scopeKey: 'brand_id on flywheel verdicts, proposals, lessons, lesson audit, route records, turn events, grounding traces, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.',
     migrationRisk: 'medium',
     migrationNote: 'Brand keying is complete in the store, but proposals, lessons, apply actions, and judge budgets must bind to the owning account before two accounts share a brand.',
@@ -302,7 +302,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'proactive-workers',
     category: 'worker',
-    ownerPaths: ['src/agent/proactive-coordinator.ts', 'src/agent/proactive-intelligence-store.ts', 'src/agent/follow-ups.ts', 'src/agent/conversation-initiator.ts', 'src/agent/inbound-planner.ts'],
+    ownerPaths: ['src/agent/proactive-coordinator.ts', 'src/agent/proactive-intelligence-store.ts', 'src/agent/proactive-intelligence-schema.ts', 'src/agent/follow-ups.ts', 'src/agent/conversation-initiator.ts', 'src/agent/inbound-planner.ts'],
     scopeKey: 'Follow-ups, initiations, and proactive detections keyed by brand/chat under the single transport.',
     migrationRisk: 'high',
     migrationNote: 'Autonomous sends are the highest-risk multiplexing surface: every scheduled action needs the owning account stamped and re-checked at dispatch.',
