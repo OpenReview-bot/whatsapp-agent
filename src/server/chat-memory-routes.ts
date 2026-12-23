@@ -14,6 +14,16 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * A whole-number query value clamped to [min, max]. A missing, empty or non-numeric value falls
+ * back to the default, so `limit=abc` never reaches the store as NaN (SQLite rejects a NaN LIMIT).
+ */
+export function boundedQueryInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const parsed = raw === undefined || raw.trim() === '' ? Number.NaN : Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(parsed)));
+}
+
 export function registerChatMemoryRoutes(app: Hono, deps: ChatMemoryRouteDeps): void {
   app.get('/api/chats/:chatId/folds', async (c) => {
     let chatId = c.req.param('chatId');
@@ -54,7 +64,7 @@ export function registerChatMemoryRoutes(app: Hono, deps: ChatMemoryRouteDeps): 
       chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     }
     const query = c.req.query('query') ?? c.req.query('q') ?? '';
-    const limit = Math.max(1, Math.min(50, Number(c.req.query('limit') ?? 25)));
+    const limit = boundedQueryInt(c.req.query('limit'), 25, 1, 50);
     c.header('Cache-Control', 'no-store');
     return c.json({ chatId, query, results: deps.memoryStore.searchMemory(chatId, query, limit) });
   });
@@ -65,7 +75,7 @@ export function registerChatMemoryRoutes(app: Hono, deps: ChatMemoryRouteDeps): 
       chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     }
     const query = (c.req.query('query') ?? c.req.query('q') ?? '').trim();
-    const limit = Math.max(1, Math.min(50, Number(c.req.query('limit') ?? 15)));
+    const limit = boundedQueryInt(c.req.query('limit'), 15, 1, 50);
     c.header('Cache-Control', 'no-store');
     if (query) {
       const results = await deps.memoryStore.searchEnterpriseMemory({ scope: 'contact', scopeId: chatId, query, limit });
@@ -101,7 +111,7 @@ export function registerChatMemoryRoutes(app: Hono, deps: ChatMemoryRouteDeps): 
       chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     }
     const query = (c.req.query('query') ?? c.req.query('q') ?? '').trim();
-    const depth = Math.max(1, Math.min(3, Number(c.req.query('depth') ?? 2)));
+    const depth = boundedQueryInt(c.req.query('depth'), 2, 1, 3);
     const rawAsOf = c.req.query('asOf');
     const asOf = rawAsOf === undefined ? undefined : Number(rawAsOf);
     if (rawAsOf !== undefined && (!rawAsOf.trim() || !Number.isFinite(asOf))) {
