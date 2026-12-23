@@ -34,6 +34,11 @@ export interface ModeratorBookingHost {
   readonly memoryStore: MemoryStore;
 }
 
+
+/** Taps that change a booking through the lane: holding, confirming, releasing, joining a waitlist, cancelling, moving. */
+const BOOKING_MUTATING_TAPS: ReadonlySet<string> = new Set([
+  'slot', 'confirm', 'release', 'waitlist', 'cancel_appointment', 'reschedule_appointment',
+]);
 export class ModeratorBookingTurns {
   constructor(private readonly host: ModeratorBookingHost) {}
 
@@ -409,6 +414,11 @@ export class ModeratorBookingTurns {
         action === 'ignore' ? 'ignore' : 'human');
     }
     if (dryRun) return this.bookingHeld('Booking tap previewed in a dry run; nothing was booked');
+    // An explicit draft policy for taps means the owner reviews them, so a tap that would change
+    // the booking is held before any lane call: rejecting a draft could not undo the change.
+    if (action === 'draft' && selection.status === 'matched' && BOOKING_MUTATING_TAPS.has(parsed.kind)) {
+      return this.bookingHeld(`Booking tap (${parsed.kind}) held for the owner: tap policy draft; nothing was booked`);
+    }
 
     if (selection.status !== 'matched') {
       if (selection.status === 'unknown_selection' || selection.status === 'no_prompt') {

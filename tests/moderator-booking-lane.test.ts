@@ -224,6 +224,26 @@ describe('moderator booking lane (#461)', () => {
     expect(stale.decision.replyText).toContain('مفيش حاجة تتلغى');
   });
 
+  it('a draft tap policy holds a booking-changing tap before any lane call', async () => {
+    const policy: PolicyConfig = {
+      version: 1, defaultAction: 'reply', minConfidence: 0,
+      rules: [{ id: 'taps', intent: 'interactive_selection', effect: 'require_approval', action: 'draft' }],
+    };
+    for (const selectedId of [bookingSelectionId.slot(OFFER_ID, SLOT), bookingSelectionId.confirm(OFFER_ID), bookingSelectionId.release(OFFER_ID)]) {
+      const port = fakePort();
+      const result = await turn('tap', {
+        port, policy,
+        selection: {
+          status: 'matched', tapKind: 'button_reply', selectedId,
+          selectedTitle: 'tap', promptMessageId: 'wamid.P4', promptIntentId: 'intent-4',
+        },
+      });
+      expect(port.calls).toEqual([]);
+      expect(result.decision.booking).toMatchObject({ kind: 'held' });
+      expect(result.shouldSendImmediately).toBe(false);
+    }
+  });
+
   it('a numbered text reply resolves against the live offer on the Baileys fallback', async () => {
     const port = fakePort({
       liveOffer: () => ({
