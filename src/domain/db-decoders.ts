@@ -4,7 +4,6 @@
  * provenance (#625), and the claim-gate and rule-trace decoders.
  */
 import { parseConversationStatus } from './conversation-lifecycle';
-import type { LiveShareSession } from './db';
 import { isNativeChoiceReceipt } from './interactive-message';
 import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
 import { validatePollPayload } from './poll-message';
@@ -251,43 +250,6 @@ export const DELETED_MESSAGE_PREVIEW = '🚫 [رسالة محذوفة]';
 export function supportsNativeChoice(message: Pick<ChatMessage, 'chatId' | 'sender' | 'isFromMe' | 'type' | 'replyToId'>): boolean {
   return !message.isFromMe && message.type === 'text' && Boolean(message.replyToId)
     && message.chatId === message.sender && /^\d{5,20}@s\.whatsapp\.net$/.test(message.chatId);
-}
-
-export function decodeLiveShareSession(value: unknown): LiveShareSession {
-  const row = sqliteRow(value);
-  const state = textColumn(row, 'state');
-  const endReason = optionalText(row, 'end_reason');
-  const sourceKind = textColumn(row, 'source_kind');
-  if (state !== 'active' && state !== 'ended') throw new Error('Invalid live share session state');
-  if (endReason !== undefined && endReason !== 'owner' && endReason !== 'expired' && endReason !== 'inactive' && endReason !== 'superseded') {
-    throw new Error('Invalid live share end reason');
-  }
-  if (sourceKind !== 'ui' && sourceKind !== 'mcp') throw new Error('Invalid live share source kind');
-  const endedAt = row.ended_at === null ? undefined : numberColumn(row, 'ended_at');
-  return {
-    id: textColumn(row, 'id'),
-    chatId: textColumn(row, 'chat_id'),
-    ...(optionalText(row, 'anchor_message_id') ? { anchorMessageId: optionalText(row, 'anchor_message_id') } : {}),
-    state,
-    ...(optionalText(row, 'caption') ? { caption: optionalText(row, 'caption') } : {}),
-    durationSeconds: numberColumn(row, 'duration_seconds'),
-    startedAt: numberColumn(row, 'started_at'),
-    expiresAt: numberColumn(row, 'expires_at'),
-    ...(endedAt !== undefined ? { endedAt } : {}),
-    ...(endReason ? { endReason } : {}),
-    lastSequence: numberColumn(row, 'last_sequence'),
-    lastClientSequence: numberColumn(row, 'last_client_sequence'),
-    lastLatitude: numberColumn(row, 'last_latitude'),
-    lastLongitude: numberColumn(row, 'last_longitude'),
-    lastSentLatitude: numberColumn(row, 'last_sent_latitude'),
-    lastSentLongitude: numberColumn(row, 'last_sent_longitude'),
-    lastSentAt: numberColumn(row, 'last_sent_at'),
-    lastUpdateAt: numberColumn(row, 'last_update_at'),
-    sourceKind,
-    sourceId: textColumn(row, 'source_id'),
-    createdAt: numberColumn(row, 'created_at'),
-    updatedAt: numberColumn(row, 'updated_at'),
-  };
 }
 
 export function decodeMessage(value: unknown): ChatMessage {

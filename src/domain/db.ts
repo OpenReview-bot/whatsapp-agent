@@ -39,6 +39,7 @@ import { MEDIA_CAPS, mediaAffordance, type MediaDescriptor } from './media-descr
 import { MediaDescriptorStore, createMediaDescriptorTable } from './media-descriptor-store';
 import { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import { PollStore } from './poll-store';
+import { createLiveShareSessionsTable, LiveShareSessionStore, type LiveShareSession } from './live-share-store';
 import { toPollSnapshot } from './poll-message';
 import { scrubCredentials } from './learning-memory';
 import {
@@ -125,7 +126,6 @@ import {
   maxDefined,
   DELETED_MESSAGE_PREVIEW,
   supportsNativeChoice,
-  decodeLiveShareSession,
   decodeMessage,
   decodeDraft,
   normalizeDossierFactText,
@@ -150,68 +150,8 @@ import {
   type DossierExtractInput,
 } from './db-decoders';
 export { DELETED_MESSAGE_PREVIEW, normalizeDossierFactText, decodeClaimGate, decodeClaimBackfillRun, decodeRuleTrace } from './db-decoders';
+export type { LiveShareSession } from './live-share-store';
 export type { SetConversationStatusResult, AssignConversationResult, MessageEditRecord, MessageCorrectionResult, DossierRecordKind, DossierCorrectionOutcome, DossierReextractionOutcome, DossierFactAuditEntry, DossierExtractInput } from './db-decoders';
-
-/** #504: owner live-share control state; the anchor message carries the pin. */
-export interface LiveShareSession {
-  id: string;
-  chatId: string;
-  anchorMessageId?: string;
-  state: 'active' | 'ended';
-  caption?: string;
-  durationSeconds: number;
-  startedAt: number;
-  expiresAt: number;
-  endedAt?: number;
-  endReason?: 'owner' | 'expired' | 'inactive' | 'superseded';
-  /** Last wire sequence sent (or consumed by an uncertain send). */
-  lastSequence: number;
-  /** Last accepted client sequence: replays at or below it drop as stale. */
-  lastClientSequence: number;
-  lastLatitude: number;
-  lastLongitude: number;
-  /** Position of the last wire send: the moved-enough baseline. */
-  lastSentLatitude: number;
-  lastSentLongitude: number;
-  lastSentAt: number;
-  /** Last client update time, sent or coalesced: the inactivity clock. */
-  lastUpdateAt: number;
-  sourceKind: 'ui' | 'mcp';
-  sourceId: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-function createLiveShareSessionsTable(db: Database): void {
-  db.run(`
-    CREATE TABLE IF NOT EXISTS live_share_sessions (
-      id TEXT PRIMARY KEY,
-      chat_id TEXT NOT NULL,
-      anchor_message_id TEXT,
-      state TEXT NOT NULL,
-      caption TEXT,
-      duration_seconds INTEGER NOT NULL,
-      started_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      ended_at INTEGER,
-      end_reason TEXT,
-      last_sequence INTEGER NOT NULL,
-      last_client_sequence INTEGER NOT NULL,
-      last_latitude REAL NOT NULL,
-      last_longitude REAL NOT NULL,
-      last_sent_latitude REAL NOT NULL,
-      last_sent_longitude REAL NOT NULL,
-      last_sent_at INTEGER NOT NULL,
-      last_update_at INTEGER NOT NULL,
-      source_kind TEXT NOT NULL,
-      source_id TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-  `);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_live_share_sessions_chat ON live_share_sessions(chat_id, state);`);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_live_share_sessions_due ON live_share_sessions(state, expires_at);`);
-}
 
 export interface SqliteStoreOptions {
   dbPath?: string;
@@ -261,6 +201,7 @@ export class SqliteStore {
   private outboundBudgetStore: OutboundBudgetStore;
   private whatsappVerificationStore: WhatsAppVerificationStore;
   private pollStore: PollStore;
+  private liveShareSessions: LiveShareSessionStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -313,6 +254,7 @@ export class SqliteStore {
       this.outboundBudgetStore = new OutboundBudgetStore(this.db);
       this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
       this.pollStore = new PollStore(this.db);
+      this.liveShareSessions = new LiveShareSessionStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -2473,60 +2415,26 @@ export class SqliteStore {
   }
 
   // --- Owner live-share sessions (#504 remainder) --------------------------
+  // Rows live in LiveShareSessionStore (#270); these delegates keep the store's public surface.
 
   createLiveShareSession(session: LiveShareSession): LiveShareSession {
-    this.db.run(
-      `INSERT INTO live_share_sessions(id, chat_id, anchor_message_id, state, caption, duration_seconds,
-         started_at, expires_at, ended_at, end_reason, last_sequence, last_client_sequence,
-         last_latitude, last_longitude, last_sent_latitude, last_sent_longitude, last_sent_at,
-         last_update_at, source_kind, source_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-      [
-        session.id, session.chatId, session.anchorMessageId ?? null, session.state,
-        session.caption ?? null, session.durationSeconds, session.startedAt, session.expiresAt,
-        session.endedAt ?? null, session.endReason ?? null, session.lastSequence,
-        session.lastClientSequence, session.lastLatitude, session.lastLongitude,
-        session.lastSentLatitude, session.lastSentLongitude, session.lastSentAt,
-        session.lastUpdateAt, session.sourceKind, session.sourceId, session.createdAt, session.updatedAt,
-      ],
-    );
-    return session;
+    return this.liveShareSessions.create(session);
   }
 
   updateLiveShareSession(session: LiveShareSession): LiveShareSession {
-    this.db.run(
-      `UPDATE live_share_sessions SET anchor_message_id = ?, state = ?, caption = ?, duration_seconds = ?,
-         started_at = ?, expires_at = ?, ended_at = ?, end_reason = ?, last_sequence = ?,
-         last_client_sequence = ?, last_latitude = ?, last_longitude = ?, last_sent_latitude = ?,
-         last_sent_longitude = ?, last_sent_at = ?, last_update_at = ?, updated_at = ?
-       WHERE id = ?;`,
-      [
-        session.anchorMessageId ?? null, session.state, session.caption ?? null, session.durationSeconds,
-        session.startedAt, session.expiresAt, session.endedAt ?? null, session.endReason ?? null,
-        session.lastSequence, session.lastClientSequence, session.lastLatitude, session.lastLongitude,
-        session.lastSentLatitude, session.lastSentLongitude, session.lastSentAt, session.lastUpdateAt,
-        session.updatedAt, session.id,
-      ],
-    );
-    return session;
+    return this.liveShareSessions.update(session);
   }
 
   getLiveShareSession(id: string): LiveShareSession | undefined {
-    const row = this.db.query('SELECT * FROM live_share_sessions WHERE id = ? LIMIT 1;').get(id);
-    return row === null ? undefined : decodeLiveShareSession(row);
+    return this.liveShareSessions.get(id);
   }
 
   getActiveLiveShareSession(chatId: string): LiveShareSession | undefined {
-    const row = this.db.query(
-      "SELECT * FROM live_share_sessions WHERE chat_id = ? AND state = 'active' ORDER BY created_at DESC LIMIT 1;",
-    ).get(chatId);
-    return row === null ? undefined : decodeLiveShareSession(row);
+    return this.liveShareSessions.getActive(chatId);
   }
 
   listActiveLiveShareSessions(limit = 100): LiveShareSession[] {
-    return this.db.query(
-      "SELECT * FROM live_share_sessions WHERE state = 'active' ORDER BY expires_at ASC LIMIT ?;",
-    ).all(limit).map(decodeLiveShareSession);
+    return this.liveShareSessions.listActive(limit);
   }
 
   addReaction(chatId: string, messageId: string, emoji: string) {
