@@ -172,7 +172,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'crm',
     category: 'store',
-    ownerPaths: ['src/crm/crm-store.ts'],
+    ownerPaths: ['src/crm/crm-store.ts', 'src/crm/crm-schema.ts'],
     scopeKey: 'brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.',
