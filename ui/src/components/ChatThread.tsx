@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, CalendarPlus, Check, CheckCheck, ChevronDown, Clock3, ContactRound, FileText, Image, Layers, MapPin, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, CalendarPlus, Check, CheckCheck, ChevronDown, Clock3, ContactRound, FileText, Image, Layers, MapPin, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
 import { MediaAttachment } from './MediaAttachment';
 import { RuleTraceNote } from './RuleTraceNote';
@@ -20,7 +20,7 @@ import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
 import { ContextCompressionModal } from './ContextCompressionModal';
-import { useModalDismiss } from '../hooks/useModalDismiss';
+import { ChatManageDialog } from './ChatManageDialog';
 
 /**
  * #504: live-share status with honest staleness — a share past its
@@ -134,7 +134,6 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [confirmRetryId, setConfirmRetryId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [showManageModal, setShowManageModal] = useState(false);
-  const [actionLoading, setActionLoading] = useState(false);
   const [contextStatus, setContextStatus] = useState<ContextBudgetStatus | null>(null);
   const [ruleWindows, setRuleWindows] = useState<RuleWindowView[]>([]);
   const [showContextModal, setShowContextModal] = useState(false);
@@ -156,7 +155,6 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
     field.style.height = Math.min(field.scrollHeight, 144) + 'px';
   }, [inputText, chat?.id]);
 
-  const manageDialogRef = useModalDismiss(showManageModal, () => setShowManageModal(false));
 
   useEffect(() => {
     if (!chat?.id) {
@@ -874,102 +872,10 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
         <LiveShareControl key={`live-${chat.id}`} chatId={chat.id} />
       )}
       {showManageModal && (
-        <div
-          className="wa-modal-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowManageModal(false);
-          }}
-        >
-          <dialog
-            className="wa-modal"
-            ref={manageDialogRef}
-            open
-            tabIndex={-1}
-            aria-modal="true"
-            aria-labelledby="chat-manage-title"
-            style={{ position: 'relative', margin: 0, maxHeight: 'min(90dvh, 720px)', overflowY: 'auto' }}
-          >
-            <div className="wa-modal-header">
-              <div className="wa-modal-heading">
-                <span className="wa-modal-icon" style={{ background: 'var(--fy-rose-bg)', color: 'var(--fy-danger-text)' }}>
-                  <Trash2 size={20} />
-                </span>
-                <div>
-                  <h2 id="chat-manage-title">{tr('إدارة بيانات المحادثة', 'Manage conversation data')}</h2>
-                  <p dir="auto">{chat.name}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="wa-icon-button"
-                onClick={() => setShowManageModal(false)}
-                aria-label={tr('إلغاء', 'Close')}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="wa-modal-content">
-              <p style={{ fontSize: '12px', color: 'var(--wa-muted)', margin: '0 0 16px', lineHeight: '1.6' }}>
-                {tr(
-                  'يمكنك مسح سجل الرسائل فقط للبدء من جديد مع بقاء جهة الاتصال والذاكرة، أو حذف المحادثة بالكامل من قاعدة البيانات.',
-                  'You can clear messages to start fresh while preserving the contact, or delete the conversation thread completely.'
-                )}
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <button
-                  type="button"
-                  className="wa-ps-button wa-ps-button-quiet"
-                  style={{ justifyContent: 'flex-start', padding: '12px 14px' }}
-                  disabled={actionLoading}
-                  onClick={async () => {
-                    setActionLoading(true);
-                    try {
-                      if (onClearMessages) {
-                        await onClearMessages(chat.id);
-                      } else {
-                        await api.clearChatMessages(chat.id);
-                      }
-                      setShowManageModal(false);
-                    } catch {
-                      setError(tr('فشل مسح الرسائل', 'Failed to clear messages'));
-                    } finally {
-                      setActionLoading(false);
-                    }
-                  }}
-                >
-                  <Trash2 size={16} />
-                  <span>{tr('مسح الرسائل فقط', 'Clear messages only')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="wa-ps-button wa-ps-button-danger"
-                  style={{ justifyContent: 'flex-start', padding: '12px 14px' }}
-                  disabled={actionLoading}
-                  onClick={async () => {
-                    setActionLoading(true);
-                    try {
-                      if (onDeleteChat) {
-                        await onDeleteChat(chat.id);
-                      } else {
-                        await api.deleteChat(chat.id);
-                      }
-                      setShowManageModal(false);
-                      onBack();
-                    } catch {
-                      setError(tr('فشل حذف المحادثة', 'Failed to delete chat'));
-                    } finally {
-                      setActionLoading(false);
-                    }
-                  }}
-                >
-                  <Trash2 size={16} />
-                  <span>{tr('حذف المحادثة بالكامل', 'Delete conversation completely')}</span>
-                </button>
-              </div>
-            </div>
-          </dialog>
-        </div>
+        <ChatManageDialog
+          chat={chat} onClose={() => setShowManageModal(false)} onBack={onBack} onError={setError}
+          onDeleteChat={onDeleteChat} onClearMessages={onClearMessages}
+        />
       )}
 
       {showContextModal && contextStatus && <ContextCompressionModal chatId={chat.id} status={contextStatus} onStatusChange={setContextStatus} onClose={() => setShowContextModal(false)} onRefresh={async () => {
