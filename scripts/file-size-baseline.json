@@ -9,7 +9,6 @@
     "src/crm/crm-store.ts": 1502,
     "src/domain/db.ts": 1600,
     "src/domain/enterprise-memory.ts": 1494,
-    "src/domain/memory-store.ts": 731,
     "src/domain/send-intent-service.ts": 1873,
     "src/domain/send-ledger.ts": 1602,
     "src/index.ts": 2657,
