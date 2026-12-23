@@ -2,17 +2,16 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'bun:test';
 import {
-  auditTemporalAnswer,
   buildTemporalEnvelope,
   classifyFreshness,
   clockTruth,
   createEvidenceReceipt,
-  createGeminiTemporalGuard,
   formatEnvelopeForAgent,
   formatRelativeAge,
   isEvidenceExpired,
   mergeEvidenceReceipts
 } from '../src/ai/temporal-guard';
+import { auditTemporalAnswer, createGeminiTemporalGuard } from '../src/ai/temporal-audit';
 import { routeTurnModel } from '../src/ai/model-router';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';

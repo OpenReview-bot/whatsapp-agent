@@ -152,7 +152,7 @@ stateDiagram-v2
    - Executes either `executeGeminiToolLoop()` (when `agentMode !== 'human'` and `McpClientManager` has tools) or `executeWithModelFallback()` (`GeminiClient.generateContent()` with `responseMimeType: 'application/json'`).
    - Atomically persists `extractedFacts`, `extractedCommitments`, and `contactStage` via `MemoryStore.updateDossierExtracts()` + `consolidateMemory()`.
 4. **Temporal Audit & Policy**:
-   - `auditTemporalAnswer()` (`src/ai/temporal-guard.ts`) validates time-sensitive claims against `TemporalEnvelope` (`STATIC|VERSIONED|VOLATILE|LIVE`) and evidence markers (1 bounded retry; persistent `block` downgrades `reply` → `draft`).
+   - `auditTemporalAnswer()` (`src/ai/temporal-audit.ts`) validates time-sensitive claims against `TemporalEnvelope` (`STATIC|VERSIONED|VOLATILE|LIVE`) and evidence markers (1 bounded retry; persistent `block` downgrades `reply` → `draft`).
    - `evaluatePermission()` (`src/domain/permission-engine.ts`) enforces `minConfidence` (`0.75`), policy rules, and `applyModelCeiling()`.
    - Optional `JepaWorldModel` (`src/ai/jepa-world-model.ts`) attaches 4D `[engagement, rapport, risk, progress]` outcome predictions (`worldPrediction`).
 5. **Mode Dispatch**: `human` suppresses output; `copilot` or `draft` saves `AgentDraft` (emitting `new_draft` SSE); `autopilot` + `reply` dispatches immediately via `SendIntentService`. Triggers `contextFoldEngine.triggerFoldCheck(chatId)` asynchronously.

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BarChart3, BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Cpu, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
-import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, DossierFactRecord, ModeratorPersona, PollResults } from '../api/types';
+import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona, PollResults } from '../api/types';
 import { api } from '../api/client';
 import { pollPercent } from '../lib/poll-composer';
 import { RuleTraceNote } from './RuleTraceNote';
 import { ClaimGateNote } from './ClaimGateNote';
 import { useLocale } from '../locale-context';
 import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
+import { MINUTE, confidenceLabel, contactLabel, waitedLabel, type ModeratorDrawerContacts } from './moderator-drawer-labels';
+import { DossierRecordRow, ReplyBubbles } from './ModeratorDrawerParts';
+
+export { DossierRecordRow } from './ModeratorDrawerParts';
 
 export interface ModeratorThought {
   chatId: string;
@@ -28,77 +32,7 @@ interface ModeratorDrawerProps {
   onApproveDraft: (draftId: string, editedText?: string, asVoice?: boolean) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
   /** Names and phone numbers for the queue, keyed by chat id, so a card says who is waiting. */
-  contacts?: Record<string, { name?: string; phone?: string }>;
-}
-
-const MINUTE = 60_000;
-
-/** How long the customer behind a draft has been waiting, in the owner's language. */
-function waitedLabel(createdAt: number, now: number, tr: (arabic: string, english: string) => string): string {
-  const minutes = Math.max(0, Math.floor((now - createdAt) / MINUTE));
-  if (minutes < 1) return tr('وصلت دلوقتي', 'Just arrived');
-  if (minutes < 60) return tr(`مستني من ${minutes} دقيقة`, `Waiting ${minutes} min`);
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return tr(`مستني من ${hours} ساعة`, `Waiting ${hours} h`);
-  return tr(`مستني من ${Math.floor(hours / 24)} يوم`, `Waiting ${Math.floor(hours / 24)} d`);
-}
-
-/** The contact behind a chat id: its saved name and number, or the number in a phone-based id. */
-function contactLabel(chatId: string, contacts: ModeratorDrawerProps['contacts']): { name: string; phone?: string } | undefined {
-  const [user, server] = chatId.split('@');
-  // A @lid id is WhatsApp's internal number, not the customer's phone. The chat store
-  // also saves it as the chat's phone and, with no sender name, as its name.
-  const lid = server === 'lid';
-  const known = contacts?.[chatId];
-  const isLidNumber = (value?: string) => lid && Boolean(value) && value?.replace(/\D/g, '') === user;
-  const storedPhone = known?.phone?.trim() || undefined;
-  const phone = isLidNumber(storedPhone) ? undefined : storedPhone;
-  const savedName = known?.name?.trim();
-  const name = isLidNumber(savedName) ? undefined : savedName;
-  if (name) return { name, phone: phone && phone.replace(/\D/g, '') !== name.replace(/\D/g, '') ? phone : undefined };
-  if (phone) return { name: phone };
-  return lid || !user ? undefined : { name: user };
-}
-
-function confidenceLabel(value: number): string {
-  return Math.round(Math.max(0, Math.min(1, value)) * 100).toString() + '%';
-}
-
-/** #625: provenance label for one dossier record (source messages, operator, or legacy unknown). */
-function provenanceLabel(record: DossierFactRecord, tr: (arabic: string, english: string) => string): string {
-  if (record.provenance === 'operator') return tr('أضافها المشغّل', 'Added by operator');
-  if (record.provenance === 'unknown') return tr('مصدر غير موثّق (سجل قديم)', 'Unverified source (legacy)');
-  const count = record.sourceMessageIds.length;
-  return count === 1
-    ? tr('من رسالة واحدة', 'From 1 message')
-    : tr(`من ${count} رسائل`, `From ${count} messages`);
-}
-
-/** #625: one dossier record row — active/stale show text; retracted tombstones never do. */
-export function DossierRecordRow({ record, tr }: { record: DossierFactRecord; tr: (arabic: string, english: string) => string }) {
-  if (record.status === 'retracted' || record.status === 'superseded') {
-    const reason = record.status === 'superseded'
-      ? tr('استُبدلت بعد إعادة الاستخراج', 'Superseded after re-extraction')
-      : record.retractReason === 'source_deleted'
-        ? tr('سُحبت: حُذفت رسالة المصدر', 'Retracted: source message deleted')
-        : record.retractReason === 'support_vanished'
-          ? tr('سُحبت: لم يعد النص المصحح يدعمها', 'Retracted: corrected text no longer supports it')
-          : tr('سُحبت', 'Retracted');
-    return (
-      <p className="wa-memory-item wa-memory-retracted" key={record.id}>
-        <span aria-hidden="true">🚫</span> {reason}
-      </p>
-    );
-  }
-  return (
-    <p className="wa-memory-item" dir="auto" key={record.id}>
-      {record.text}
-      <span className="wa-memory-provenance"> · {provenanceLabel(record, tr)}</span>
-      {record.status === 'stale' && (
-        <span className="wa-memory-stale"> · {tr('قيد إعادة التحقق بعد تعديل/حذف رسالة المصدر', 'Re-verifying after source edit/delete')}</span>
-      )}
-    </p>
-  );
+  contacts?: ModeratorDrawerContacts;
 }
 
 export function ModeratorDrawer({
@@ -674,19 +608,5 @@ export function ModeratorDrawer({
         )}
       </div>
     </div>
-  );
-}
-
-/** Shows a suggested reply the way WhatsApp will: one bubble per "|||"-separated part. */
-function ReplyBubbles({ text }: { text: string }) {
-  const { tr } = useLocale();
-  const parts = text.split('|||').map((part) => part.trim()).filter(Boolean);
-  if (parts.length < 2) return <p className="wa-proposed-reply" dir="auto">{text}</p>;
-  // A bubble's position plus its text is unique within one reply, even if two bubbles repeat.
-  const keyed = parts.map((part, position) => ({ part, key: `${position + 1}:${part}` }));
-  return (
-    <ol className="wa-proposed-bubbles" aria-label={tr(`${parts.length} رسائل متتالية`, `${parts.length} consecutive messages`)}>
-      {keyed.map(({ part, key }) => <li key={key} className="wa-proposed-reply" dir="auto">{part}</li>)}
-    </ol>
   );
 }

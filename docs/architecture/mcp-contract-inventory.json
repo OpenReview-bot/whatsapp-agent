@@ -2687,7 +2687,7 @@
     {
       "name": "whatsapp_configure_public_booking_page",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -4399,7 +4399,7 @@
     {
       "name": "whatsapp_get_agenda_message_settings",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -4472,7 +4472,7 @@
     {
       "name": "whatsapp_get_booking_payments",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -5869,7 +5869,7 @@
     {
       "name": "whatsapp_get_reminder_channels",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -7344,7 +7344,7 @@
     {
       "name": "whatsapp_list_agenda_consent_aliases",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8127,7 +8127,7 @@
     {
       "name": "whatsapp_list_public_booking_pages",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8161,7 +8161,7 @@
     {
       "name": "whatsapp_list_public_waitlist",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8260,7 +8260,7 @@
     {
       "name": "whatsapp_list_reminder_deliveries",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8299,7 +8299,7 @@
     {
       "name": "whatsapp_list_reminder_optouts",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8787,7 +8787,7 @@
     {
       "name": "whatsapp_manage_booking_payment",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8952,7 +8952,7 @@
     {
       "name": "whatsapp_manage_reminder_suppression",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -9803,7 +9803,7 @@
     {
       "name": "whatsapp_remove_public_booking_page",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -9844,7 +9844,7 @@
     {
       "name": "whatsapp_remove_public_waitlist_entry",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -10452,7 +10452,7 @@
     {
       "name": "whatsapp_revoke_agenda_consent_alias",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -11639,7 +11639,7 @@
     {
       "name": "whatsapp_set_agenda_message_settings",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -11702,7 +11702,7 @@
     {
       "name": "whatsapp_set_booking_payments",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -11964,7 +11964,7 @@
     {
       "name": "whatsapp_set_public_waitlist_urgency",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -12010,7 +12010,7 @@
     {
       "name": "whatsapp_set_reminder_channels",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -12772,7 +12772,7 @@
     {
       "name": "whatsapp_test_reminder_channel",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
