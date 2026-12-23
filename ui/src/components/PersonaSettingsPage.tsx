@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, Cpu, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2, Bot } from 'lucide-react';
-import type { CallRecord, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, VerificationDecisionView, VerificationStats, WorkspaceStats } from '../api/types';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  Cpu,
+  LockKeyhole,
+  RotateCcw,
+  Save,
+  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  Bot,
+} from 'lucide-react';
+import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
 import { SUPPORTED_MODELS_FALLBACK } from '../api/types';
 import { api } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -14,10 +29,17 @@ import { PromptVersionsPanel } from './PromptVersionsPanel';
 import { CalibrationPanel } from './CalibrationPanel';
 import { OutboundHealthPanel } from './OutboundHealthPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
+import { PersonaCallLog, PersonaVerificationLog } from './PersonaActivityLogs';
+import { PersonaDataPanel } from './PersonaDataPanel';
+import {
+  usePersonaWorkspaceActivity,
+  type PersonaConfirmation,
+} from './persona-workspace-activity';
+import { GeneralSettingsPage, SettingsNavigation } from './PersonaSettingsSections';
 
-type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
+export type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
-interface PersonaSettingsPageProps {
+export interface PersonaSettingsPageProps {
   onClose: () => void;
   onOpenKnowledge?: () => void;
   onOpenConnection?: () => void;
@@ -53,15 +75,6 @@ const sectionFromPath = (): SettingsSection => {
 /** First letter found in the persona name for the identity badge, or a neutral mark when unnamed. */
 function personaInitial(name: string | undefined): string {
   return name?.match(/\p{L}/u)?.[0]?.toLocaleUpperCase() ?? 'AI';
-}
-
-function formatBytes(bytes?: number): string {
-  if (bytes === undefined) return '...';
-  if (bytes <= 0) return '0 KB';
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function PersonaSettingsPage(props: PersonaSettingsPageProps) {
@@ -124,96 +137,6 @@ export function PersonaSettingsPage(props: PersonaSettingsPageProps) {
   </>;
 }
 
-interface SettingsNavigationProps {
-  active: SettingsSection;
-  navigate: (section: SettingsSection) => void;
-  onClose: () => void;
-  onOpenKnowledge?: () => void;
-}
-
-function SettingsNavigation({ active, navigate, onOpenKnowledge }: SettingsNavigationProps) {
-  const { tr } = useLocale();
-  const sections = [
-    { id: 'general', label: tr('عام', 'General') },
-    { id: 'assistant', label: tr('المساعد الذكي', 'AI assistant') },
-    { id: 'models', label: tr('النماذج ومزودو الخدمة', 'Models & providers') },
-    { id: 'patches', label: tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch') },
-    { id: 'data', label: tr('البيانات والخصوصية', 'Data & privacy') },
-  ] as const;
-  return (
-    <nav className="wa-ps-section-nav" aria-label={tr('أقسام الإعدادات', 'Settings sections')}>
-      <div className="wa-ps-section-nav-inner">
-        {sections.map(section => <button key={section.id} type="button"
-          className="wa-ps-section-link"
-          onClick={() => navigate(section.id)}
-          aria-current={active === section.id ? 'page' : undefined}>{section.label}</button>)}
-        <button type="button" className="wa-ps-section-link wa-ps-knowledge-link" onClick={onOpenKnowledge} disabled={!onOpenKnowledge}>
-          {tr('المعرفة', 'Knowledge')}<ArrowRight className="wa-ps-external-arrow" size={14} aria-hidden="true" />
-        </button>
-      </div>
-    </nav>
-  );
-}
-
-function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation }: Omit<SettingsNavigationProps, 'active'> & Pick<PersonaSettingsPageProps, 'connectionState' | 'onOpenConnection'>) {
-  const { language, direction, tr, setLanguage } = useLocale();
-  const statusText = {
-    connected: tr('متصل', 'Connected'),
-    disconnected: tr('غير متصل', 'Not connected'),
-    connecting: tr('جارٍ الاتصال', 'Connecting'),
-    qr_ready: tr('بانتظار تأكيد الهاتف', 'Waiting for phone confirmation'),
-    pairing_code_ready: tr('بانتظار تأكيد الهاتف', 'Waiting for phone confirmation'),
-    failed: tr('فشل الاتصال', 'Connection failed'),
-    disabled: tr('الربط غير متاح', 'Pairing unavailable'),
-  };
-  return <main className="wa-premium-settings wa-ps-general" dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
-
-    <SettingsNavigation {...navigation} active="general" />
-    <section className="wa-ps-main" aria-labelledby="wa-ps-title">
-      <header className="wa-ps-page-header">
-        <div className="wa-ps-header-copy">
-          <button type="button" className="wa-ps-mobile-back" onClick={navigation.onClose}>{language === 'ar' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}{tr('المحادثات', 'Back to chats')}</button>
-          <h1 id="wa-ps-title">{tr('عام', 'General')}</h1>
-          <p>{tr('تفضيلات الواجهة واتصال حساب واتساب', 'Interface preferences and WhatsApp account connection')}</p>
-        </div>
-      </header>
-      <div className="wa-ps-scroll-area">
-        <div className="wa-ps-general-content">
-          <section className="wa-ps-general-section" aria-labelledby="wa-general-preferences">
-            <div className="wa-ps-section-intro">
-              <h2 id="wa-general-preferences">{tr('تفضيلات التطبيق', 'App preferences')}</h2>
-              <p>{tr('خصص تجربة استخدام التطبيق.', 'Personalize your workspace experience.')}</p>
-            </div>
-            <div className="wa-ps-general-row">
-              <div className="wa-ps-general-copy">
-                <label htmlFor="wa-general-language">{tr('لغة الواجهة', 'Interface language')}</label>
-                <p id="wa-general-language-help">{tr('تتغير لغة الواجهة فورًا دون تغيير لغة ردود المساعد.', 'Changes the interface immediately without changing the language of assistant replies.')}</p>
-              </div>
-              <select id="wa-general-language" aria-describedby="wa-general-language-help" value={language} onChange={event => setLanguage(event.target.value === 'en' ? 'en' : 'ar')}>
-                <option value="ar" lang="ar">العربية</option>
-                <option value="en" lang="en">English</option>
-              </select>
-            </div>
-          </section>
-          <section className="wa-ps-general-section" aria-labelledby="wa-general-connection">
-            <div className="wa-ps-section-intro">
-              <h2 id="wa-general-connection">{tr('حساب واتساب', 'WhatsApp account')}</h2>
-              <p>{tr('تابع حالة ربط حسابك وأدر الاتصال.', 'Check and manage your linked account.')}</p>
-            </div>
-            <div className="wa-ps-general-row">
-              <div className="wa-ps-general-copy">
-                <strong>{tr('حالة الاتصال', 'Connection status')}</strong>
-                <output className="wa-ps-general-status"><span aria-hidden="true" className={`wa-ps-status-dot ${connectionState === 'connected' ? 'is-online' : ''}`} />{connectionState ? statusText[connectionState] : tr('الحالة غير متاحة', 'Status unavailable')}</output>
-              </div>
-              <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={onOpenConnection} disabled={!onOpenConnection}>{tr('إدارة الاتصال', 'Manage connection')}</button>
-            </div>
-          </section>
-        </div>
-      </div>
-    </section>
-  </main>;
-}
-
 function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave, onPatchApplied, active, onNavigate }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona; active: SettingsSection; onNavigate: (section: SettingsSection) => void }) {
   const { language, tr, direction } = useLocale();
   const [savedPersona, setSavedPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
@@ -226,7 +149,6 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
-  const [stats, setStats] = useState<WorkspaceStats | null>(null);
   // #258: the model picker follows the active provider's catalog from /api/status.
   const [llmProviderInfo, setLlmProviderInfo] = useState<SystemStatus['llmProvider']>(undefined);
   useEffect(() => {
@@ -244,25 +166,20 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   const modelOptions = llmProviderInfo?.supportedModels?.length ? llmProviderInfo.supportedModels : SUPPORTED_MODELS_FALLBACK;
   const llmProviderId = llmProviderInfo?.id ?? 'gemini';
   const llmProviderLabel = llmProviderId === 'gemini' ? 'Google Gemini' : llmProviderId === 'openai-compatible' ? 'OpenAI-compatible' : llmProviderId === 'claude' ? 'Anthropic Claude' : llmProviderId;
-  const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
-  const [verificationStats, setVerificationStats] = useState<VerificationStats | null>(null);
-  const [recheckPhone, setRecheckPhone] = useState('');
-  const [recheckBusy, setRecheckBusy] = useState(false);
-  const [recheckResult, setRecheckResult] = useState<VerificationDecisionView | null>(null);
-  const [statsLoading, setStatsLoading] = useState(active === 'data');
-  const [actionInProgress, setActionInProgress] = useState<string | null>(null);
-  const [feedbackNotice, setFeedbackNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const statsPending = statsLoading || (stats === null && feedbackNotice?.type !== 'error');
-  const [confirmation, setConfirmation] = useState<{ title: string; description: string; confirmLabel: string; run: () => void } | null>(null);
-  const [showFactoryConfirm, setShowFactoryConfirm] = useState(false);
+  const [confirmation, setConfirmation] = useState<PersonaConfirmation | null>(null);
+  const workspace = usePersonaWorkspaceActivity(active, tr, setConfirmation);
+  const {
+    setStatsLoading,
+    actionInProgress,
+    feedbackNotice,
+    setFeedbackNotice,
+    showFactoryConfirm,
+    setShowFactoryConfirm,
+    factoryConfirmText,
+    setFactoryConfirmText,
+    handleFactoryReset,
+  } = workspace;
   const factoryDialogRef = useRef<HTMLDialogElement>(null);
-  const [factoryConfirmText, setFactoryConfirmText] = useState('');
-  const dirty = JSON.stringify(persona) !== JSON.stringify(savedPersona);
-  // WA-AUDIT-09: a fresh install can confirm the defaults as they are, which turns autopilot on.
-  const savable = dirty || !personaConfigured;
-  const connected = connectionState === 'connected';
-  const valid = [persona.name,persona.language,persona.tone,persona.systemPrompt].every(value=>value.trim().length>0) && persona.rules.every(rule=>rule.trim().length>0) && (!persona.voiceProfiles?.length || (persona.voiceProfiles.some(profile=>profile.enabled) && persona.voiceProfiles.every(profile=>profile.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(profile.voice))));
-
   useEffect(() => {
     const dialog = factoryDialogRef.current;
     if (!showFactoryConfirm || !dialog) return undefined;
@@ -274,185 +191,11 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
       document.body.style.overflow = previousOverflow;
     };
   }, [showFactoryConfirm]);
-
-  const fetchCalls = async () => {
-    try {
-      const data = await api.listCalls(10);
-      setRecentCalls(data.calls);
-    } catch {
-      setFeedbackNotice({type:'error',message:tr('تعذر تحميل سجل المكالمات','Could not load the call log')});
-    }
-  };
-
-  const fetchVerification = async () => {
-    try {
-      setVerificationStats(await api.getVerificationStats());
-    } catch {
-      setFeedbackNotice({type:'error',message:tr('تعذر تحميل حالة التحقق من الأرقام','Could not load number verification status')});
-    }
-  };
-
-  const runRecheck = async () => {
-    const phone = recheckPhone.trim();
-    if (!phone || recheckBusy) return;
-    setRecheckBusy(true);
-    try {
-      const data = await api.recheckVerification(phone);
-      setRecheckResult(data.decision);
-      await fetchVerification();
-    } catch {
-      setFeedbackNotice({type:'error',message:tr('تعذر إعادة فحص الرقم','Could not recheck the number')});
-    } finally {
-      setRecheckBusy(false);
-    }
-  };
-
-  const verificationStatusLabel = (status: string): string => {
-    if (status === 'on_whatsapp') return tr('على واتساب', 'On WhatsApp');
-    if (status === 'not_on_whatsapp') return tr('مش على واتساب', 'Not on WhatsApp');
-    return tr('غير معروف', 'Unknown');
-  };
-
-  const callStatusLabel = (call: CallRecord): string => {
-    if (call.status === 'rejected') return call.rejectOutcome === 'rejected_by_agent' ? tr('مرفوضة تلقائياً', 'Auto-rejected') : tr('مرفوضة', 'Rejected');
-    if (call.status === 'timeout') return tr('فائتة', 'Missed');
-    if (call.status === 'accepted') return tr('جارية', 'In progress');
-    if (call.status === 'terminated') return call.acceptedAt !== undefined ? tr('تم الرد عليها', 'Answered') : tr('فائتة', 'Missed');
-    return tr('واردة', 'Incoming');
-  };
-
-  useEffect(() => {
-    if (active !== 'models') return undefined;
-    let mounted = true;
-    const loadCalls = async () => {
-      try {
-        const data = await api.listCalls(10);
-        if (mounted) setRecentCalls(data.calls);
-      } catch {
-        // The refresh button surfaces load failures; initial load stays quiet.
-      }
-      try {
-        const verification = await api.getVerificationStats();
-        if (mounted) setVerificationStats(verification);
-      } catch {
-        // The refresh button surfaces load failures; initial load stays quiet.
-      }
-    };
-    void loadCalls();
-    return () => { mounted = false; };
-  }, [active]);
-
-  const fetchStats = async () => {
-    setStatsLoading(true);
-    try {
-      const data = await api.getWorkspaceStats();
-      setStats(data);
-    } catch {
-      setFeedbackNotice({type:'error',message:tr('تعذر تحميل إحصائيات التخزين','Could not load storage statistics')});
-    } finally {
-      setStatsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (active !== 'data') return undefined;
-    let mounted = true;
-    const loadInitialStats = async () => {
-      try {
-        const data = await api.getWorkspaceStats();
-        if (mounted) setStats(data);
-      } finally {
-        if (mounted) setStatsLoading(false);
-      }
-    };
-    void loadInitialStats().catch(() => { if(mounted) setFeedbackNotice({type:"error",message:tr("تعذر تحميل إحصائيات التخزين","Could not load storage statistics")}); });
-    return () => {
-      mounted = false;
-    };
-  }, [active,tr]);
-
-  const handleCleanWorkspace = async () => {
-    setActionInProgress('clean');
-    setFeedbackNotice(null);
-    try {
-      const res = await api.cleanWorkspace();
-      const freedKb = (res.freedBytes / 1024).toFixed(1);
-      setFeedbackNotice({
-        type: 'success',
-        message: tr(
-          `تم تحرير ${freedKb} كيلوبايت وتنظيف ${res.cleanedItems.length} عنصر وتقليص مساحة التخزين بنجاح`,
-          `Freed ${freedKb} KB, cleaned ${res.cleanedItems.length} items, and optimized database storage`
-        )
-      });
-      void fetchStats();
-    } catch (err) {
-      setFeedbackNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : tr('فشل تنظيف مساحة العمل', 'Failed to clean workspace')
-      });
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleResetTarget = (target: 'chats' | 'drafts' | 'memories' | 'learning' | 'session', label: string) => {
-    setConfirmation({
-      title: tr('تأكيد الحذف', 'Confirm deletion'),
-      description: tr(
-      `هل أنت متأكد من رغبتك في حذف ${label}؟ هذا الإجراء لا يمكن التراجع عنه.`,
-      `Are you sure you want to clear ${label}? This cannot be undone.`
-      ),
-      confirmLabel: tr('حذف', 'Delete'),
-      run: () => void performResetTarget(target, label)
-    });
-  };
-
-  const performResetTarget = async (target: 'chats' | 'drafts' | 'memories' | 'learning' | 'session', label: string) => {
-
-    setActionInProgress(target);
-    setFeedbackNotice(null);
-    try {
-      await api.resetWorkspace(target);
-      setFeedbackNotice({
-        type: 'success',
-        message: tr(`تم حذف وإعادة ضبط ${label} بنجاح`, `Successfully reset ${label}`)
-      });
-      void fetchStats();
-    } catch (err) {
-      setFeedbackNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : tr('حدث خطأ أثناء إعادة الضبط', 'Failed to reset')
-      });
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleFactoryReset = async () => {
-    if (factoryConfirmText.trim().toUpperCase() !== 'RESET') return;
-    setActionInProgress('all');
-    setFeedbackNotice(null);
-    try {
-      await api.resetWorkspace('all');
-      setShowFactoryConfirm(false);
-      setFactoryConfirmText('');
-      setFeedbackNotice({
-        type: 'success',
-        message: tr(
-          'تمت إعادة ضبط المصنع الكاملة بنجاح وحذف كل البيانات والجلسة والذاكرة',
-          'Complete factory reset performed. All data, session keys, and memories purged.'
-        )
-      });
-      void fetchStats();
-    } catch (err) {
-      setFeedbackNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : tr('فشلت إعادة ضبط المصنع', 'Factory reset failed')
-      });
-    } finally {
-      setActionInProgress(null);
-    }
-  };
+  const dirty = JSON.stringify(persona) !== JSON.stringify(savedPersona);
+  // WA-AUDIT-09: a fresh install can confirm the defaults as they are, which turns autopilot on.
+  const savable = dirty || !personaConfigured;
+  const connected = connectionState === 'connected';
+  const valid = [persona.name,persona.language,persona.tone,persona.systemPrompt].every(value=>value.trim().length>0) && persona.rules.every(rule=>rule.trim().length>0) && (!persona.voiceProfiles?.length || (persona.voiceProfiles.some(profile=>profile.enabled) && persona.voiceProfiles.every(profile=>profile.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(profile.voice))));
 
   const setField = <K extends keyof ModeratorPersona>(key: K, value: ModeratorPersona[K]) => {
     setPersona((previous) => ({ ...previous, [key]: value }));
@@ -679,21 +422,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-call-reject" aria-labelledby="wa-ps-call-reject-label"><span><strong id="wa-ps-call-reject-label">{tr('رفض المكالمات تلقائياً', 'Auto-reject calls')}</strong><small>{tr('المكالمة تترفض فور وصولها بدل ما ترن بدون رد', 'Calls are rejected as they arrive instead of ringing unanswered')}</small></span><input id="wa-ps-call-reject" type="checkbox" role="switch" aria-checked={persona.callAutoReject === true} checked={persona.callAutoReject === true} onChange={(event) => setField('callAutoReject', event.target.checked)} /></label>
                     <label className="wa-ps-field"><span>{tr('نص الرد بعد المكالمة', 'Fallback text after a call')}</span><textarea dir="auto" maxLength={500} rows={3} value={persona.callFallbackText ?? ''} onChange={(event) => setField('callFallbackText', event.target.value)} placeholder={tr('سيبه فاضي لو مش عايز رد تلقائي بعد المكالمات', 'Leave empty for no automatic text after calls')} /><small>{tr('بيتبعت مرة واحدة بعد ما المكالمة تخلص بدون رد، في المحادثات الفردية اللي المساعد بيرد فيها. فاضي = مفيش رد.', 'Sent once after a call ends unanswered, in direct chats the agent answers. Empty means no text.')} {(persona.callFallbackText ?? '').length}/500</small></label>
                     <label className="wa-ps-field"><span>{tr('الحد الأدنى بين ردود المكالمات (دقائق)', 'Minimum minutes between call fallback texts')}</span><input dir="ltr" type="number" min={0} max={1440} step={1} value={persona.callFallbackCooldownMinutes ?? 60} onChange={(event) => setField('callFallbackCooldownMinutes', Math.max(0, Math.min(1440, Math.trunc(Number(event.target.value) || 0))))} /><small>{tr('بيمنع تكرار نفس الرد لنفس العميل لو اتصل كذا مرة ورا بعض. صفر = بدون حد.', 'Stops the same text repeating when a customer calls several times in a row. Zero disables the limit.')}</small></label>
-                    <div className="wa-ps-call-log">
-                      <div className="wa-ps-detail-row"><span>{tr('أحدث المكالمات', 'Recent calls')}</span><button type="button" className="wa-ps-text-action" onClick={() => void fetchCalls()}>{tr('تحديث', 'Refresh')}</button></div>
-                      {recentCalls.length === 0 ? (
-                        <p className="wa-ps-call-empty">{tr('لسه مفيش مكالمات متسجلة', 'No calls logged yet')}</p>
-                      ) : (
-                        <ul className="wa-ps-call-list">
-                          {recentCalls.map((call) => (
-                            <li key={call.callId} className="wa-ps-call-row">
-                              <span dir="auto">{call.isVideo ? tr('مكالمة فيديو', 'Video call') : tr('مكالمة صوتية', 'Voice call')} · {callStatusLabel(call)}</span>
-                              <time dir="auto">{new Date(call.offeredAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}</time>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
+                    <PersonaCallLog workspace={workspace} />
                     </div>
                   </section>
                   <OutboundHealthPanel persona={persona} setField={setField} />
@@ -703,40 +432,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-verification-enabled" aria-labelledby="wa-ps-verification-enabled-label"><span><strong id="wa-ps-verification-enabled-label">{tr('التحقق قبل الإرسال', 'Verify before sending')}</strong><small>{tr('الرقم المؤكد إنه مش على واتساب بيتمنع من أول رسالة وبيتخطى في الحملات مع سبب ظاهر', 'A number proven not on WhatsApp is blocked at first send and skipped in broadcasts with the reason shown')}</small></span><input id="wa-ps-verification-enabled" type="checkbox" role="switch" aria-checked={persona.whatsappVerificationEnabled !== false} checked={persona.whatsappVerificationEnabled !== false} onChange={(event) => setField('whatsappVerificationEnabled', event.target.checked)} /></label>
                     <label className="wa-ps-field"><span>{tr('صلاحية نتيجة «على واتساب» (أيام)', '“On WhatsApp” verdict lifetime (days)')}</span><input dir="ltr" type="number" min={1} max={365} step={1} value={persona.whatsappVerificationPositiveTtlDays ?? 30} onChange={(event) => setField('whatsappVerificationPositiveTtlDays', Math.max(1, Math.min(365, Math.trunc(Number(event.target.value) || 30))))} /><small>{tr('بعد المدة دي الرقم بيتفحص تاني عند الحاجة. الافتراضي ٣٠ يوم.', 'After this the number is rechecked when needed. Default 30 days.')}</small></label>
                     <label className="wa-ps-field"><span>{tr('صلاحية نتيجة «مش على واتساب» (أيام)', '“Not on WhatsApp” verdict lifetime (days)')}</span><input dir="ltr" type="number" min={1} max={90} step={1} value={persona.whatsappVerificationNegativeTtlDays ?? 7} onChange={(event) => setField('whatsappVerificationNegativeTtlDays', Math.max(1, Math.min(90, Math.trunc(Number(event.target.value) || 7))))} /><small>{tr('أقصر من الإيجابية لأن الرقم ممكن يتسجل بعدين. الافتراضي ٧ أيام.', 'Shorter than the positive lifetime because a number may register later. Default 7 days.')}</small></label>
-                    <div className="wa-ps-call-log">
-                      <div className="wa-ps-detail-row"><span>{tr('حالة ذاكرة التحقق', 'Verification cache')}</span><button type="button" className="wa-ps-text-action" onClick={() => void fetchVerification()}>{tr('تحديث', 'Refresh')}</button></div>
-                      {verificationStats === null ? (
-                        <p className="wa-ps-call-empty">{tr('جارٍ التحميل…', 'Loading…')}</p>
-                      ) : !verificationStats.supported ? (
-                        <p className="wa-ps-call-empty">{tr('التحقق مش متاح على قناة Meta Cloud: المنصة بتتحقق من الأرقام بنفسها وقت الإرسال ومفيش فحص مسبق.', 'Verification is unavailable on Meta Cloud: the platform validates numbers itself at send time and offers no pre-send check.')}</p>
-                      ) : (
-                        <>
-                          <ul className="wa-ps-call-list">
-                            <li className="wa-ps-call-row"><span>{tr('أرقام على واتساب', 'On WhatsApp')}</span><strong dir="ltr">{verificationStats.store.onWhatsapp}</strong></li>
-                            <li className="wa-ps-call-row"><span>{tr('أرقام مش على واتساب', 'Not on WhatsApp')}</span><strong dir="ltr">{verificationStats.store.notOnWhatsapp}</strong></li>
-                            <li className="wa-ps-call-row"><span>{tr('نتائج سارية / منتهية', 'Fresh / stale verdicts')}</span><strong dir="ltr">{verificationStats.store.fresh} / {verificationStats.store.stale}</strong></li>
-                            <li className="wa-ps-call-row"><span>{tr('فحوصات حية / من الذاكرة', 'Live checks / cache hits')}</span><strong dir="ltr">{verificationStats.liveChecks} / {verificationStats.cacheHits}</strong></li>
-                          </ul>
-                          {verificationStats.recent.length === 0 ? (
-                            <p className="wa-ps-call-empty">{tr('لسه مفيش أرقام اتفحصت', 'No numbers checked yet')}</p>
-                          ) : (
-                            <ul className="wa-ps-call-list">
-                              {verificationStats.recent.map((record) => (
-                                <li key={record.phoneDigits} className="wa-ps-call-row">
-                                  <span dir="auto"><span dir="ltr">+{record.phoneDigits}</span> · {verificationStatusLabel(record.status)}</span>
-                                  <time dir="auto">{new Date(record.checkedAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}</time>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    <label className="wa-ps-field"><span>{tr('إعادة فحص رقم', 'Recheck a number')}</span><input dir="ltr" type="tel" value={recheckPhone} onChange={(event) => setRecheckPhone(event.target.value)} placeholder="+201000000000" /><small>{tr('فحص فوري يتجاوز الذاكرة، مفيد لو الرقم لسه مسجل نفسه على واتساب.', 'A live check that bypasses the cache, useful when a number just registered.')}</small></label>
-                    <div className="wa-ps-detail-row">
-                      <span>{recheckResult ? `${verificationStatusLabel(recheckResult.status)}${recheckResult.phoneDigits ? ` · +${recheckResult.phoneDigits}` : ''}` : tr('مفيش نتيجة بعد', 'No result yet')}</span>
-                      <button type="button" className="wa-ps-text-action" disabled={recheckBusy || recheckPhone.trim().length === 0} onClick={() => void runRecheck()}>{tr('افحص دلوقتي', 'Check now')}</button>
-                    </div>
+                    <PersonaVerificationLog workspace={workspace} />
                     </div>
                   </section>                </>
               ) : active === 'patches' ? (
@@ -750,197 +446,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   }}
                 />
               ) : (
-                <>
-                  <section className="wa-ps-card">
-                    <div className="wa-ps-card-head">
-                      <div>
-                        <h2 className="flex items-center gap-2">
-                          <HardDrive size={18} />
-                          {tr('إحصائيات واستخدام التخزين', 'Storage & data overview')}
-                        </h2>
-                        <p>{tr('حجم قاعدة البيانات المحلية وعدد العناصر المخزنة', 'Local SQLite database size and stored entity metrics')}</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="wa-ps-text-action"
-                        onClick={() => void fetchStats()}
-                        disabled={statsPending}
-                        title={tr('تحديث الإحصائيات', 'Refresh stats')}
-                      >
-                        <RefreshCw size={14} className={statsPending ? 'animate-spin' : ''} />
-                        {tr('تحديث', 'Refresh')}
-                      </button>
-                    </div>
-                    <div className="wa-ps-section-body">
-
-                    <div className="wa-ps-stats-grid">
-                      <div className="wa-ps-stat-box">
-                        <span className="wa-ps-stat-box-value">{formatBytes(stats?.dbSizeBytes)}</span>
-                        <span className="wa-ps-stat-box-label">{tr('حجم قاعدة البيانات', 'Database size')}</span>
-                      </div>
-                      <div className="wa-ps-stat-box">
-                        <span className="wa-ps-stat-box-value">{stats?.chatsCount?.toLocaleString() ?? '—'}</span>
-                        <span className="wa-ps-stat-box-label">{tr('المحادثات', 'Chats')}</span>
-                      </div>
-                      <div className="wa-ps-stat-box">
-                        <span className="wa-ps-stat-box-value">{stats?.messagesCount?.toLocaleString() ?? '—'}</span>
-                        <span className="wa-ps-stat-box-label">{tr('الرسائل', 'Messages')}</span>
-                      </div>
-                      <div className="wa-ps-stat-box">
-                        <span className="wa-ps-stat-box-value">{stats?.draftsCount?.toLocaleString() ?? '—'}</span>
-                        <span className="wa-ps-stat-box-label">{tr('المسودات المعلقة', 'Pending drafts')}</span>
-                      </div>
-                      <div className="wa-ps-stat-box">
-                        <span className="wa-ps-stat-box-value">{stats?.memoriesCount?.toLocaleString() ?? '—'}</span>
-                        <span className="wa-ps-stat-box-label">{tr('عناصر الذاكرة', 'Memory items')}</span>
-                      </div>
-                      <div className="wa-ps-stat-box">
-                        <span className="wa-ps-stat-box-value">{stats?.foldsCount?.toLocaleString() ?? '—'}</span>
-                        <span className="wa-ps-stat-box-label">{tr('سجلات التلخيص والطي', 'Summarized folds')}</span>
-                      </div>
-                    </div>
-                    </div>
-                  </section>
-
-                  <section className="wa-ps-card">
-                    <div className="wa-ps-card-head">
-                      <div>
-                        <h2 className="flex items-center gap-2">
-                          <Brush size={18} />
-                          {tr('تنظيف الكاش والملفات المؤقتة', 'Cache & temporary files cleaner')}
-                        </h2>
-                        <p>{tr('حذف المجلدات المؤقتة، إفراغ سجلات WAL، واستعادة المساحة التالفة عبر VACUUM', 'Remove temporary test folders, truncate SQLite WAL logs, and reclaim unused disk space with VACUUM')}</p>
-                      </div>
-                    </div>
-                    <div className="wa-ps-section-body">
-                    <button
-                      type="button"
-                      className="wa-ps-button wa-ps-button-primary"
-                      onClick={() => void handleCleanWorkspace()}
-                      disabled={actionInProgress !== null}
-                    >
-                      <Brush size={16} />
-                      {actionInProgress === 'clean' ? tr('جارٍ التنظيف...', 'Cleaning...') : tr('تنظيف مساحة العمل والكاش الآن', 'Clean workspace & cache now')}
-                    </button>
-                    </div>
-                  </section>
-
-                  <section className="wa-ps-card">
-                    <div className="wa-ps-card-head">
-                      <div>
-                        <h2>{tr('حذف مخصص للبيانات', 'Granular data deletion')}</h2>
-                        <p>{tr('حذف فئات معينة من البيانات دون التأثير على بقية إعدادات النظام', 'Delete specific categories of records without affecting other settings')}</p>
-                      </div>
-                    </div>
-                    <div className="wa-ps-section-body">
-
-                    <div className="wa-ps-action-list">
-                      <div className="wa-ps-action-item">
-                        <div className="wa-ps-action-item-info">
-                          <strong>{tr('كل المحادثات والرسائل', 'All conversations & messages')}</strong>
-                          <small>{tr('حذف جميع سجلات المحادثات والرسائل الواردة والصادرة بالكامل', 'Purge all conversation threads and messages')}</small>
-                        </div>
-                        <button
-                          type="button"
-                          className="wa-ps-button wa-ps-button-danger"
-                          onClick={() => handleResetTarget('chats', tr('كل المحادثات والرسائل', 'All chats and messages'))}
-                          disabled={actionInProgress !== null}
-                        >
-                          <Trash2 size={15} />
-                          {actionInProgress === 'chats' ? tr('جارٍ الحذف...', 'Deleting...') : tr('حذف المحادثات', 'Clear chats')}
-                        </button>
-                      </div>
-
-                      <div className="wa-ps-action-item">
-                        <div className="wa-ps-action-item-info">
-                          <strong>{tr('المسودات المقترحة المعلقة', 'Pending AI drafts')}</strong>
-                          <small>{tr('مسح كل مسودات الردود التلقائية التي تنتظر الموافقة', 'Clear all pending AI draft responses awaiting review')}</small>
-                        </div>
-                        <button
-                          type="button"
-                          className="wa-ps-button wa-ps-button-danger"
-                          onClick={() => handleResetTarget('drafts', tr('المسودات المقترحة', 'Drafts'))}
-                          disabled={actionInProgress !== null}
-                        >
-                          <Trash2 size={15} />
-                          {actionInProgress === 'drafts' ? tr('جارٍ الحذف...', 'Deleting...') : tr('حذف المسودات', 'Clear drafts')}
-                        </button>
-                      </div>
-
-                      <div className="wa-ps-action-item">
-                        <div className="wa-ps-action-item-info">
-                          <strong>{tr('ذاكرة العملاء وملفاتهم', 'Contact memories & dossiers')}</strong>
-                          <small>{tr('مسح الحقائق والالتزامات وسجلات الذاكرة الخاصة بجهات الاتصال', 'Wipe custom facts, commitments, and contact dossiers')}</small>
-                        </div>
-                        <button
-                          type="button"
-                          className="wa-ps-button wa-ps-button-danger"
-                          onClick={() => handleResetTarget('memories', tr('ذاكرة العملاء', 'Contact memories'))}
-                          disabled={actionInProgress !== null}
-                        >
-                          <Trash2 size={15} />
-                          {actionInProgress === 'memories' ? tr('جارٍ الحذف...', 'Deleting...') : tr('تفريغ الذاكرة', 'Clear memory')}
-                        </button>
-                      </div>
-
-                      <div className="wa-ps-action-item">
-                        <div className="wa-ps-action-item-info">
-                          <strong>{tr('قواعد التعلم والتصحيح الذاتي', 'Self-correction & learning rules')}</strong>
-                          <small>{tr('إعادة ضبط دليل القواعد وسجل الانعكاسات على الإعدادات الافتراضية', 'Reset procedural workbook rules and reflection history to defaults')}</small>
-                        </div>
-                        <button
-                          type="button"
-                          className="wa-ps-button wa-ps-button-danger"
-                          onClick={() => handleResetTarget('learning', tr('قواعد التعلم', 'Learning rules'))}
-                          disabled={actionInProgress !== null}
-                        >
-                          <Trash2 size={15} />
-                          {actionInProgress === 'learning' ? tr('جارٍ الحذف...', 'Deleting...') : tr('إعادة ضبط التعلم', 'Reset learning')}
-                        </button>
-                      </div>
-
-                      <div className="wa-ps-action-item">
-                        <div className="wa-ps-action-item-info">
-                          <strong>{tr('جلسة واتساب ومفاتيح الربط', 'WhatsApp session & auth keys')}</strong>
-                          <small>{tr('تسجيل الخروج وفصل الحساب وحذف مفاتيح التشفير من القرص بالكامل', 'Log out of WhatsApp, disconnect account, and purge encryption keys from disk')}</small>
-                        </div>
-                        <button
-                          type="button"
-                          className="wa-ps-button wa-ps-button-danger"
-                          onClick={() => handleResetTarget('session', tr('جلسة واتساب', 'WhatsApp session'))}
-                          disabled={actionInProgress !== null}
-                        >
-                          <LogOut size={15} />
-                          {actionInProgress === 'session' ? tr('جارٍ الفصل...', 'Disconnecting...') : tr('فصل الحساب وحذف الجلسة', 'Disconnect & purge')}
-                        </button>
-                      </div>
-                    </div>
-                    </div>
-                  </section>
-
-                  <section className="wa-ps-card wa-ps-card-danger">
-                    <div className="wa-ps-card-head">
-                      <div>
-                        <h2 className="flex items-center gap-2">
-                          <AlertTriangle size={18} />
-                          {tr('منطقة الخطر: إعادة ضبط المصنع الكاملة', 'Danger zone: Factory reset everything')}
-                        </h2>
-                        <p>{tr('حذف شامل وغير قابل للاسترجاع لكل المحادثات، الذكريات، المسودات، القواعد، والجلسة', 'Irrevocably erase all conversations, memories, drafts, learning rules, session keys, and cache')}</p>
-                      </div>
-                    </div>
-                    <div className="wa-ps-section-body">
-                    <button
-                      type="button"
-                      className="wa-ps-button wa-ps-button-danger"
-                      onClick={() => setShowFactoryConfirm(true)}
-                      disabled={actionInProgress !== null}
-                    >
-                      <AlertTriangle size={16} />
-                      {tr('إعادة ضبط المصنع وحذف كل شيء', 'Factory reset everything')}
-                    </button>
-                    </div>
-                  </section>
-                </>
+                <PersonaDataPanel workspace={workspace} />
               )}
             </fieldset>
             <details className="wa-ps-context-disclosure">
