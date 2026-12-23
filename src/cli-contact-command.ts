@@ -108,7 +108,9 @@ export function contactDedupe(options: string[]): boolean {
         idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
         actor: 'cli',
       });
-      const attributionCarries = attribution && !result.alreadyMerged
+      // A repeat merge carries again: the carry selects rows by source chat id,
+      // so finished brands are no-ops and a carry that failed last time completes.
+      const attributionCarries = attribution
         ? attribution.listBrandIds().map((brandId) => Object.assign(
           { brandId }, attribution.carryAttributionOnMerge(brandId, sourceChatId, survivorChatId)
         ))
