@@ -1,13 +1,70 @@
 import type { Database } from 'bun:sqlite';
 import {
-  isRecord,
   readChoice,
   readNullableSqliteNumber,
   readNullableSqliteText,
   readSqliteNumber,
-  readSqliteRow,
   readSqliteText,
 } from './sqlite-values';
+import {
+  DRAFT_CALIBRATION_MIN_SAMPLE,
+  type JoinedRow,
+  SHADOW_DEFAULT_TARGET_ERROR_RATE,
+  addBucketCounts,
+  clampConfidence,
+  evaluateShadowScope,
+  shadowScopeRows,
+  wilsonLowerBound,
+} from './draft-shadow-math';
+import {
+  type DraftCalibrationBucket,
+  type DraftCalibrationIntent,
+  type DraftCalibrationReport,
+  type DraftCustomerOutcome,
+  type DraftDecisionRecord,
+  type DraftOutcomeEvent,
+  type DraftOutcomeSummary,
+  type DraftOwnerOutcomeRecord,
+  type ShadowCalibrationReport,
+} from './draft-outcome-types';
+import {
+  BUCKET_EDGES,
+  type SqlRow,
+  allRows,
+  bucketIndex,
+  emptyBuckets,
+  finishBuckets,
+  getRow,
+  evaluateBucketCounts,
+  parseFeatures,
+} from './draft-outcome-rows';
+export type {
+  DraftCalibrationBucket,
+  DraftCalibrationIntent,
+  DraftCalibrationReport,
+  DraftCustomerOutcome,
+  DraftDecisionFeatures,
+  DraftDecisionRecord,
+  DraftOutcomeEvent,
+  DraftOutcomeKind,
+  DraftOutcomeSummary,
+  DraftOwnerOutcome,
+  DraftOwnerOutcomeRecord,
+  ShadowCalibrationReport,
+  ShadowCalibrationScope,
+  ShadowCalibrationStatus,
+  ShadowCandidateEvaluation,
+  ShadowThresholdProjection,
+} from './draft-outcome-types';
+export {
+  DRAFT_CALIBRATION_MIN_SAMPLE,
+  SHADOW_CANDIDATE_THRESHOLDS,
+  SHADOW_DEFAULT_TARGET_ERROR_RATE,
+  computeEditRatio,
+  evaluateShadowScope,
+  wilsonLowerBound,
+  wilsonUpperBound,
+} from './draft-shadow-math';
 
 /**
  * #297 slice 1: durable recording of autopilot draft decisions and their outcomes.
@@ -30,249 +87,11 @@ import {
  * pins that separation).
  */
 
-export type DraftOwnerOutcome = 'accepted_as_is' | 'accepted_edited' | 'rejected' | 'expired' | 'auto_sent';
-export type DraftCustomerOutcome =
-  | 'customer_replied'
-  | 'conversation_resolved'
-  | 'read_no_reply'
-  | 'delivered_no_reply'
-  | 'not_delivered'
-  | 'no_observable_outcome';
-export type DraftOutcomeKind = 'decision' | 'owner_outcome' | 'customer_outcome';
-
-/** Cheap, text-free features captured beside a decision for later calibration. */
-export interface DraftDecisionFeatures {
-  model?: string;
-  claimGateHeld?: boolean;
-  claimGateUnverified?: number;
-  checksHeld?: boolean;
-  groupIntervention?: string;
-  customerStatePresent?: boolean;
-  worldGateDowngraded?: boolean;
-  toolDraft?: boolean;
-  deterministic?: boolean;
-  interactive?: boolean;
-  replyChars?: number;
-}
-
-export interface DraftDecisionRecord {
-  decisionKey: string;
-  draftId?: string;
-  brandId: string;
-  chatId: string;
-  inboundMessageId: string;
-  intent: string;
-  modelConfidence: number;
-  gateAction: string;
-  gateReason: string;
-  matchedRuleId?: string | null;
-  minConfidence?: number;
-  agentMode?: string;
-  features?: DraftDecisionFeatures;
-  decidedAt: number;
-}
-
-export interface DraftOwnerOutcomeRecord {
-  decisionKey: string;
-  outcome: DraftOwnerOutcome;
-  editRatio?: number | null;
-  sendIntentId?: string;
-  nativeMessageId?: string;
-  source: string;
-  decidedAt: number;
-}
-
-export interface DraftOutcomeEvent {
-  id: string;
-  decisionKey: string;
-  draftId?: string;
-  brandId: string;
-  chatId: string;
-  inboundMessageId?: string;
-  kind: DraftOutcomeKind;
-  intent?: string;
-  modelConfidence?: number;
-  gateAction?: string;
-  gateReason?: string;
-  matchedRuleId?: string;
-  minConfidence?: number;
-  agentMode?: string;
-  features?: DraftDecisionFeatures;
-  outcome?: string;
-  editRatio?: number;
-  sendIntentId?: string;
-  nativeMessageId?: string;
-  replyLatencyMs?: number;
-  source?: string;
-  decidedAt: number;
-  createdAt: number;
-}
-
-export interface DraftCalibrationBucket {
-  min: number;
-  max: number;
-  decided: number;
-  acceptedAsIs: number;
-  acceptedEdited: number;
-  rejected: number;
-  acceptanceRate: number | null;
-  wilsonLowerBound: number;
-}
-
-export interface DraftCalibrationIntent {
-  intent: string;
-  decisions: number;
-  drafted: number;
-  autoSent: number;
-  coverage: number | null;
-  decided: number;
-  acceptedAsIs: number;
-  acceptedEdited: number;
-  rejected: number;
-  expired: number;
-  pending: number;
-  acceptanceRate: number | null;
-  wilsonLowerBound: number;
-  estimatedErrorAtThreshold: { decided: number; errors: number; rate: number | null };
-  calibrationReady: boolean;
-  customerReplyRate: number | null;
-  buckets: DraftCalibrationBucket[];
-}
-
-export interface DraftCalibrationReport {
-  generatedAt: number;
-  brandId: string;
-  since: number;
-  until: number;
-  threshold: number;
-  minSample: number;
-  totals: {
-    decisions: number;
-    drafted: number;
-    autoSent: number;
-    decided: number;
-    pending: number;
-    superseded: number;
-    acceptedAsIs: number;
-    acceptedEdited: number;
-    rejected: number;
-    expired: number;
-    toolDrafts: number;
-    deterministic: number;
-    customerOutcomesRecorded: number;
-    customerReplied: number;
-  };
-  coverage: number | null;
-  acceptanceRate: number | null;
-  estimatedErrorAtThreshold: { decided: number; errors: number; rate: number | null };
-  buckets: DraftCalibrationBucket[];
-  intents: DraftCalibrationIntent[];
-}
-
-export interface DraftOutcomeSummary {
-  decisions: number;
-  drafted: number;
-  autoSent: number;
-  decided: number;
-  pending: number;
-  acceptanceRate: number | null;
-  coverage: number | null;
-  calibrationReadyIntents: number;
-  lastDecidedAt: number | null;
-  /** #297 slice 1c: intents whose shadow evaluation found a candidate threshold. */
-  shadowCandidateIntents: number;
-  /** #297 slice 1c: pooled shadow candidate threshold, null when none qualifies. */
-  shadowGlobalCandidate: number | null;
-  /** #297 slice 1c: error-rate target the shadow summary was evaluated at. */
-  shadowTargetErrorRate: number;
-}
-
-/**
- * #297 slice 1c: shadow calibration. The evaluator below computes the
- * threshold a calibrator *would* pick from recorded outcomes — lowest
- * candidate whose Wilson upper bound on the error rate (edited-or-rejected
- * share) meets the target, with the slice-1 sample minimum guarding every
- * candidate — and projects what that threshold would have done on the
- * recorded data. It is evidence for the decision brief's picks, nothing
- * more: `applied` is literally false and no settings are written. The
- * calibrated gate (src/domain/calibrated-gate.ts) is the one consumer: it
- * applies a candidate raise-only, for owner-enabled intents, after 50
- * labelled outcomes.
- */
-export type ShadowCalibrationStatus = 'candidate_found' | 'insufficient_data' | 'no_qualifying_threshold';
-
-export interface ShadowCandidateEvaluation {
-  threshold: number;
-  sample: number;
-  errors: number;
-  errorRate: number | null;
-  errorUpperBound: number;
-  meetsSample: boolean;
-  meetsTarget: boolean;
-  qualifies: boolean;
-}
-
-export interface ShadowThresholdProjection {
-  threshold: number;
-  decidedAtOrAbove: number;
-  errorsAtOrAbove: number;
-  errorRate: number | null;
-  errorUpperBound: number;
-  /** Share of decided drafts at or above the threshold — would-be auto-send coverage on recorded data. */
-  coverage: number | null;
-}
-
-export interface ShadowCalibrationScope {
-  /** Null for the pooled all-intents scope. */
-  intent: string | null;
-  status: ShadowCalibrationStatus;
-  decided: number;
-  acceptedAsIs: number;
-  errors: number;
-  minSample: number;
-  candidateThreshold: number | null;
-  direction: 'raise' | 'lower' | 'same' | null;
-  /** True when the candidate sits below the current threshold, where the brief's raise-only floor would clamp it. */
-  clampedByRaiseOnlyFloor: boolean;
-  current: ShadowThresholdProjection;
-  candidate: ShadowThresholdProjection | null;
-  deltas: {
-    coverageDelta: number | null;
-    errorRateDelta: number | null;
-    errorUpperBoundDelta: number;
-  } | null;
-  frontier: ShadowCandidateEvaluation[];
-}
-
-export interface ShadowCalibrationReport {
-  generatedAt: number;
-  brandId: string;
-  since: number;
-  until: number;
-  mode: 'shadow';
-  applied: false;
-  targetErrorRate: number;
-  currentThreshold: number;
-  minSample: number;
-  global: ShadowCalibrationScope;
-  intents: ShadowCalibrationScope[];
-  candidateIntents: number;
-}
-
-/** Candidate thresholds the shadow evaluator scores; they mirror the calibration bucket edges. */
-export const SHADOW_CANDIDATE_THRESHOLDS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95] as const;
-/** Readout default for the shadow target: the issue's "at most 5% edited or rejected" example. */
-export const SHADOW_DEFAULT_TARGET_ERROR_RATE = 0.05;
-
-/** #297: outcomes per intent before a calibrated threshold may apply (brief pick A). */
-export const DRAFT_CALIBRATION_MIN_SAMPLE = 50;
 /** How long a sent reply is watched for an observable customer outcome. */
 export const DRAFT_CUSTOMER_OUTCOME_WINDOW_MS = 72 * 60 * 60 * 1000;
 
-const BUCKET_EDGES = [0, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1] as const;
 const MAX_CALIBRATION_ROWS = 50_000;
 const MAX_SWEEP_BATCH = 200;
-const EDIT_RATIO_EXACT_LIMIT = 3000;
 
 export function ensureDraftOutcomesSchema(db: Database): void {
   db.run(`
@@ -307,287 +126,6 @@ export function ensureDraftOutcomesSchema(db: Database): void {
   db.run('CREATE INDEX IF NOT EXISTS idx_draft_outcomes_intent ON draft_outcomes(brand_id, intent, decided_at DESC);');
   db.run('CREATE INDEX IF NOT EXISTS idx_draft_outcomes_chat ON draft_outcomes(chat_id, decided_at DESC);');
   db.run('CREATE INDEX IF NOT EXISTS idx_draft_outcomes_kind ON draft_outcomes(kind, outcome, decided_at DESC);');
-}
-
-function tokenCounts(text: string): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const token of text.split(/\s+/)) counts.set(token, (counts.get(token) ?? 0) + 1);
-  return counts;
-}
-
-function editDistanceCell(row: number[], index: number): number {
-  const value = row[index];
-  if (value === undefined) throw new Error('edit distance index out of range');
-  return value;
-}
-
-function clampConfidence(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
-}
-
-/** Normalized edit distance in [0, 1]: 0 identical, 1 nothing in common. */
-export function computeEditRatio(proposed: string, final: string): number {
-  const a = proposed.trim();
-  const b = final.trim();
-  if (a === b) return 0;
-  if (a.length === 0 || b.length === 0) return 1;
-  if (Math.max(a.length, b.length) > EDIT_RATIO_EXACT_LIMIT) {
-    // Bounded token-multiset distance for very long texts: the exact DP is
-    // quadratic, and a ratio this coarse only needs to separate a touch-up
-    // from a rewrite.
-    const left = tokenCounts(a);
-    const right = tokenCounts(b);
-    let shared = 0;
-    let total = 0;
-    for (const [token, count] of left) {
-      shared += Math.min(count, right.get(token) ?? 0);
-      total += count;
-    }
-    for (const count of right.values()) total += count;
-    return total === 0 ? 0 : 1 - (2 * shared) / total;
-  }
-  let previous = Array.from({ length: b.length + 1 }, () => 0);
-  let current = Array.from({ length: b.length + 1 }, () => 0);
-  for (let j = 0; j <= b.length; j++) previous[j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    current[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const substitution = editDistanceCell(previous, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1);
-      current[j] = Math.min(editDistanceCell(previous, j) + 1, editDistanceCell(current, j - 1) + 1, substitution);
-    }
-    [previous, current] = [current, previous];
-  }
-  return editDistanceCell(previous, b.length) / Math.max(a.length, b.length);
-}
-
-/** Wilson score lower bound for a binomial proportion (z = 1.96, ~95%). */
-export function wilsonLowerBound(successes: number, total: number, z = 1.96): number {
-  if (total <= 0) return 0;
-  const p = successes / total;
-  const z2 = z * z;
-  const denominator = 1 + z2 / total;
-  const centre = p + z2 / (2 * total);
-  const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total);
-  return Math.max(0, (centre - margin) / denominator);
-}
-
-/** Wilson score upper bound for a binomial proportion (z = 1.96, ~95%). */
-export function wilsonUpperBound(errors: number, total: number, z = 1.96): number {
-  if (total <= 0) return 1;
-  const p = errors / total;
-  const z2 = z * z;
-  const denominator = 1 + z2 / total;
-  const centre = p + z2 / (2 * total);
-  const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total);
-  return Math.min(1, (centre + margin) / denominator);
-}
-
-interface ShadowCounts {
-  sample: number;
-  errors: number;
-}
-
-function shadowScopeRows(rows: JoinedRow[]): Array<{ confidence: number; acceptedAsIs: boolean }> {
-  return rows.map((r) => ({ confidence: r.confidence, acceptedAsIs: r.ownerOutcome === 'accepted_as_is' }));
-}
-
-function addBucketCounts(map: Map<number, { decided: number; asIs: number }>, bucket: number, decided: number, asIs: number): void {
-  const existing = map.get(bucket) ?? { decided: 0, asIs: 0 };
-  existing.decided += decided;
-  existing.asIs += asIs;
-  map.set(bucket, existing);
-}
-
-function shadowProjection(threshold: number, decided: number, counts: ShadowCounts): ShadowThresholdProjection {
-  return {
-    threshold,
-    decidedAtOrAbove: counts.sample,
-    errorsAtOrAbove: counts.errors,
-    errorRate: counts.sample > 0 ? counts.errors / counts.sample : null,
-    errorUpperBound: wilsonUpperBound(counts.errors, counts.sample),
-    coverage: decided > 0 ? counts.sample / decided : null,
-  };
-}
-
-/**
- * Scores every candidate threshold for one scope and picks the lowest whose
- * Wilson error upper bound meets the target with at least `minSample`
- * decided drafts at or above it. Pure: counts come from the caller, nothing
- * is read from or written to any store, and the result can only describe —
- * never move — a threshold.
- */
-function buildShadowScope(
-  intent: string | null,
-  decided: number,
-  acceptedAsIs: number,
-  countAt: (threshold: number) => ShadowCounts,
-  options: { targetErrorRate: number; currentThreshold: number; minSample: number },
-): ShadowCalibrationScope {
-  const { targetErrorRate, currentThreshold, minSample } = options;
-  const frontier: ShadowCandidateEvaluation[] = SHADOW_CANDIDATE_THRESHOLDS.map((threshold) => {
-    const counts = countAt(threshold);
-    const errorUpperBound = wilsonUpperBound(counts.errors, counts.sample);
-    const meetsSample = counts.sample >= minSample;
-    const meetsTarget = counts.sample > 0 && errorUpperBound <= targetErrorRate;
-    return {
-      threshold,
-      sample: counts.sample,
-      errors: counts.errors,
-      errorRate: counts.sample > 0 ? counts.errors / counts.sample : null,
-      errorUpperBound,
-      meetsSample,
-      meetsTarget,
-      qualifies: meetsSample && meetsTarget,
-    };
-  });
-  const winner = frontier.find((entry) => entry.qualifies);
-  const candidateThreshold = decided >= minSample && winner ? winner.threshold : null;
-  const status: ShadowCalibrationStatus = decided < minSample
-    ? 'insufficient_data'
-    : candidateThreshold !== null
-      ? 'candidate_found'
-      : 'no_qualifying_threshold';
-  const current = shadowProjection(currentThreshold, decided, countAt(currentThreshold));
-  const candidate = candidateThreshold !== null
-    ? shadowProjection(candidateThreshold, decided, countAt(candidateThreshold))
-    : null;
-  const epsilon = 1e-9;
-  return {
-    intent,
-    status,
-    decided,
-    acceptedAsIs,
-    errors: decided - acceptedAsIs,
-    minSample,
-    candidateThreshold,
-    direction: candidateThreshold === null
-      ? null
-      : candidateThreshold > currentThreshold + epsilon
-        ? 'raise'
-        : candidateThreshold < currentThreshold - epsilon
-          ? 'lower'
-          : 'same',
-    clampedByRaiseOnlyFloor: candidateThreshold !== null && candidateThreshold < currentThreshold - epsilon,
-    current,
-    candidate,
-    deltas: candidate
-      ? {
-          coverageDelta: candidate.coverage !== null && current.coverage !== null ? candidate.coverage - current.coverage : null,
-          errorRateDelta: candidate.errorRate !== null && current.errorRate !== null ? candidate.errorRate - current.errorRate : null,
-          errorUpperBoundDelta: candidate.errorUpperBound - current.errorUpperBound,
-        }
-      : null,
-    frontier,
-  };
-}
-
-/** Shadow-evaluates one scope from decided rows (confidence + accepted-as-is label). */
-export function evaluateShadowScope(
-  rows: ReadonlyArray<{ confidence: number; acceptedAsIs: boolean }>,
-  options: { intent?: string | null; targetErrorRate?: number; currentThreshold?: number; minSample?: number } = {},
-): ShadowCalibrationScope {
-  const countAt = (threshold: number): ShadowCounts => {
-    let sample = 0;
-    let errors = 0;
-    for (const row of rows) {
-      if (clampConfidence(row.confidence) >= threshold) {
-        sample += 1;
-        if (!row.acceptedAsIs) errors += 1;
-      }
-    }
-    return { sample, errors };
-  };
-  return buildShadowScope(
-    options.intent ?? null,
-    rows.length,
-    rows.filter((row) => row.acceptedAsIs).length,
-    countAt,
-    {
-      targetErrorRate: options.targetErrorRate ?? SHADOW_DEFAULT_TARGET_ERROR_RATE,
-      currentThreshold: options.currentThreshold ?? 0.75,
-      minSample: options.minSample ?? DRAFT_CALIBRATION_MIN_SAMPLE,
-    },
-  );
-}
-
-interface JoinedRow {
-  decisionKey: string;
-  draftId: string | null;
-  chatId: string;
-  inboundMessageId: string | null;
-  intent: string;
-  confidence: number;
-  features: DraftDecisionFeatures;
-  decidedAt: number;
-  ownerOutcome: string | null;
-  customerOutcome: string | null;
-}
-
-function parseFeatures(value: unknown): DraftDecisionFeatures {
-  if (typeof value !== 'string' || value.length === 0) return {};
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!isRecord(parsed)) return {};
-    const bool = (key: string): boolean | undefined => (typeof parsed[key] === 'boolean' ? parsed[key] : undefined);
-    const num = (key: string): number | undefined => (typeof parsed[key] === 'number' ? parsed[key] : undefined);
-    const str = (key: string): string | undefined => (typeof parsed[key] === 'string' ? parsed[key] : undefined);
-    return {
-      model: str('model'),
-      claimGateHeld: bool('claimGateHeld'),
-      claimGateUnverified: num('claimGateUnverified'),
-      checksHeld: bool('checksHeld'),
-      groupIntervention: str('groupIntervention'),
-      customerStatePresent: bool('customerStatePresent'),
-      worldGateDowngraded: bool('worldGateDowngraded'),
-      toolDraft: bool('toolDraft'),
-      deterministic: bool('deterministic'),
-      interactive: bool('interactive'),
-      replyChars: num('replyChars'),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function bucketIndex(confidence: number): number {
-  const clamped = clampConfidence(confidence);
-  let index = 0;
-  BUCKET_EDGES.forEach((edge, i) => {
-    if (i < BUCKET_EDGES.length - 1 && clamped >= edge) index = i;
-  });
-  return index;
-}
-
-function emptyBuckets(): DraftCalibrationBucket[] {
-  const buckets: DraftCalibrationBucket[] = [];
-  for (let i = 0; i < BUCKET_EDGES.length - 1; i++) {
-    const min = BUCKET_EDGES[i];
-    const max = BUCKET_EDGES[i + 1];
-    if (min === undefined || max === undefined) throw new Error('bucket edge out of range');
-    buckets.push({ min, max, decided: 0, acceptedAsIs: 0, acceptedEdited: 0, rejected: 0, acceptanceRate: null, wilsonLowerBound: 0 });
-  }
-  return buckets;
-}
-
-type SqlRow = Record<string, unknown>;
-
-function getRow(db: Database, sql: string, params: Array<string | number | null>): SqlRow | null {
-  const row: unknown = db.query(sql).get(...params);
-  return row === null ? null : readSqliteRow(row);
-}
-
-function allRows(db: Database, sql: string, params: Array<string | number | null>): SqlRow[] {
-  const rows: unknown[] = db.query(sql).all(...params);
-  return rows.map(readSqliteRow);
-}
-
-function finishBuckets(buckets: DraftCalibrationBucket[]): DraftCalibrationBucket[] {
-  for (const bucket of buckets) {
-    bucket.acceptanceRate = bucket.decided > 0 ? bucket.acceptedAsIs / bucket.decided : null;
-    bucket.wilsonLowerBound = wilsonLowerBound(bucket.acceptedAsIs, bucket.decided);
-  }
-  return buckets;
 }
 
 export class DraftOutcomeStore {
@@ -1021,31 +559,6 @@ export class DraftOutcomeStore {
         AND COALESCE(json_extract(d.features_json, '$.deterministic'), 0) = 0
       GROUP BY d.intent, bucket
     `, [brandId]);
-    const evaluateBuckets = (buckets: Map<number, { decided: number; asIs: number }>): ShadowCalibrationScope => {
-      let decided = 0;
-      let asIs = 0;
-      for (const counts of buckets.values()) {
-        decided += counts.decided;
-        asIs += counts.asIs;
-      }
-      const countAt = (threshold: number): ShadowCounts => {
-        let sample = 0;
-        let errors = 0;
-        buckets.forEach((counts, index) => {
-          const min = BUCKET_EDGES[index];
-          if (min !== undefined && min >= threshold) {
-            sample += counts.decided;
-            errors += counts.decided - counts.asIs;
-          }
-        });
-        return { sample, errors };
-      };
-      return buildShadowScope(null, decided, asIs, countAt, {
-        targetErrorRate: SHADOW_DEFAULT_TARGET_ERROR_RATE,
-        currentThreshold: 0.75,
-        minSample: DRAFT_CALIBRATION_MIN_SAMPLE,
-      });
-    };
     const byIntent = new Map<string, Map<number, { decided: number; asIs: number }>>();
     const globalBuckets = new Map<number, { decided: number; asIs: number }>();
     for (const row of rows) {
@@ -1062,8 +575,8 @@ export class DraftOutcomeStore {
       addBucketCounts(globalBuckets, bucket, decided, asIs);
     }
     return {
-      shadowCandidateIntents: [...byIntent.values()].filter((buckets) => evaluateBuckets(buckets).status === 'candidate_found').length,
-      shadowGlobalCandidate: evaluateBuckets(globalBuckets).candidateThreshold,
+      shadowCandidateIntents: [...byIntent.values()].filter((buckets) => evaluateBucketCounts(buckets).status === 'candidate_found').length,
+      shadowGlobalCandidate: evaluateBucketCounts(globalBuckets).candidateThreshold,
     };
   }
 
