@@ -42,6 +42,7 @@ import { PollStore } from './poll-store';
 import { DecisionTraceStore } from './decision-trace-store';
 import { RuleWindowStore } from './rule-window-store';
 import { ContactMemoryStore } from './contact-memory-store';
+import { LearningStateStore } from './learning-state-store';
 import { createLiveShareSessionsTable, LiveShareSessionStore, type LiveShareSession } from './live-share-store';
 import { toPollSnapshot } from './poll-message';
 import { scrubCredentials } from './learning-memory';
@@ -137,7 +138,6 @@ import {
   newDossierRecord,
   reconcileDossierRecords,
   LEGACY_EXECUTIVE_DRAFT_IDS,
-  decodeReflection,
   type SetConversationStatusResult,
   type AssignConversationResult,
   type MessageEditRecord,
@@ -204,6 +204,7 @@ export class SqliteStore {
   private decisionTraces: DecisionTraceStore;
   private ruleWindows: RuleWindowStore;
   private contactMemories: ContactMemoryStore;
+  private learningStates: LearningStateStore;
   private liveShareSessions: LiveShareSessionStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
@@ -260,6 +261,7 @@ export class SqliteStore {
       this.decisionTraces = new DecisionTraceStore(this.db);
       this.ruleWindows = new RuleWindowStore(this.db);
       this.contactMemories = new ContactMemoryStore(this.db);
+      this.learningStates = new LearningStateStore(this.db);
       this.liveShareSessions = new LiveShareSessionStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
@@ -3115,38 +3117,11 @@ export class SqliteStore {
   // --- Learning States & Reflections ---
 
   saveLearningState(brandId: string, stateType: 'workbook' | 'notebook', content: string): void {
-    const id = `${brandId}:${stateType}`;
-    const now = Date.now();
-    const existing = this.db.query('SELECT version FROM learning_states WHERE id = ? LIMIT 1').get(id);
-    const version = existing === null ? 1 : (optionalNumber(sqliteRow(existing), 'version') ?? 0) + 1;
-
-    this.db.prepare(`
-      INSERT INTO learning_states (id, brand_id, state_type, content, version, updated_at)
-      VALUES ($id, $brand_id, $state_type, $content, $version, $updated_at)
-      ON CONFLICT(id) DO UPDATE SET
-        content = excluded.content,
-        version = excluded.version,
-        updated_at = excluded.updated_at;
-    `).run({
-      $id: id,
-      $brand_id: brandId,
-      $state_type: stateType,
-      $content: content,
-      $version: version,
-      $updated_at: now
-    });
+    return this.learningStates.saveLearningState(brandId, stateType, content);
   }
 
   getLearningState(brandId: string, stateType: 'workbook' | 'notebook'): { content: string; version: number; updatedAt: number } | undefined {
-    const id = `${brandId}:${stateType}`;
-    const result = this.db.query('SELECT content, version, updated_at FROM learning_states WHERE id = ? LIMIT 1').get(id);
-    if (result === null) return undefined;
-    const row = sqliteRow(result);
-    return {
-      content: textColumn(row, 'content'),
-      version: optionalNumber(row, 'version') ?? 1,
-      updatedAt: numberColumn(row, 'updated_at')
-    };
+    return this.learningStates.getLearningState(brandId, stateType);
   }
 
   saveReflectionRun(record: {
@@ -3160,46 +3135,11 @@ export class SqliteStore {
     factsAdded?: number;
     summary?: string;
   }): void {
-    const id = record.id || `refl_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    this.db.prepare(`
-      INSERT INTO learning_reflections (
-        id, brand_id, chat_id, trigger_reason, input_message_count,
-        self_corrections_count, rules_added, facts_added, summary, created_at
-      ) VALUES (
-        $id, $brand_id, $chat_id, $trigger_reason, $input_message_count,
-        $self_corrections_count, $rules_added, $facts_added, $summary, $created_at
-      )
-    `).run({
-      $id: id,
-      $brand_id: record.brandId || 'default',
-      $chat_id: record.chatId,
-      $trigger_reason: record.triggerReason,
-      $input_message_count: record.inputMessageCount,
-      $self_corrections_count: record.selfCorrectionsCount || 0,
-      $rules_added: record.rulesAdded || 0,
-      $facts_added: record.factsAdded || 0,
-      $summary: record.summary || null,
-      $created_at: Date.now()
-    });
+    return this.learningStates.saveReflectionRun(record);
   }
 
-  getReflectionRuns(chatId?: string, limit = 20): Array<{
-    id: string;
-    brand_id: string;
-    chat_id: string;
-    trigger_reason: string;
-    input_message_count: number;
-    self_corrections_count: number;
-    rules_added: number;
-    facts_added: number;
-    summary: string | null;
-    created_at: number;
-  }> {
-    const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit || 20)));
-    const rows = chatId
-      ? this.db.query('SELECT * FROM learning_reflections WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?;').all(chatId, boundedLimit)
-      : this.db.query('SELECT * FROM learning_reflections ORDER BY created_at DESC LIMIT ?;').all(boundedLimit);
-    return rows.map(decodeReflection);
+  getReflectionRuns(chatId?: string, limit = 20): ReturnType<LearningStateStore['getReflectionRuns']> {
+    return this.learningStates.getReflectionRuns(chatId, limit);
   }
 
   getFoldRepository(): FoldRepository {
