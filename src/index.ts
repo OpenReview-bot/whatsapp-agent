@@ -51,8 +51,9 @@ import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
 import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { createBurstReplyHandler } from './agent/burst-reply-handler';
+import { createInboundMessageHandler } from './agent/inbound-message-handler';
 import { BurstAccumulator } from './domain/burst-accumulator';
-import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
+import { InboundJobLedger } from './domain/inbound-job-ledger';
 import type { OwnerAgenda } from './agenda/owner-agenda';
 import {
   AGENDA_TEMPLATE_WORKFLOW_ID, verifyAgendaTemplateAuthorization as verifyAgendaOfferTemplateAuthorization,
@@ -140,7 +141,7 @@ import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
+import { GroupChimeInGate } from './agent/group-chime-in-gate';
 import { describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { renderInteractiveFallbackText, toNativeChoiceReceipt, type InteractiveSelection } from './domain/interactive-message';
 import { isBookingSelectionId } from './domain/booking-lane';
@@ -152,21 +153,6 @@ import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
 import { releasePairingLease } from './accounts/pairing-gate';
-
-/** #504: the bridge-facing update shape of a live message's payload. */
-function liveUpdateOf(msg: ChatMessage): LiveLocationUpdate | undefined {
-  const live = msg.liveLocation;
-  if (!live) return undefined;
-  return {
-    latitude: live.latitude, longitude: live.longitude, sequenceNumber: live.sequenceNumber,
-    ...(live.caption ? { caption: live.caption } : {}),
-    ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
-    ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
-    ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
-    ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
-    ...(live.endedAt !== undefined ? { final: true } : {}),
-  };
-}
 
 // #461: optional public origin for absolutizing waitlist claim links in
 // WhatsApp offer messages; linear validation, https only, no path/query.
@@ -924,278 +910,28 @@ export async function createFableWhatsAppAgent(options: {
     }
   };
 
-  const handleInboundMessage = async (
-    msg: ChatMessage, delivery?: {
-      historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext;
-      /** #580: set for history-sync / older-fetch deliveries; routes to the side-effect-free ingest. */
-      historySource?: 'history' | 'fetch'; nameHint?: string;
-    }
-  ): Promise<void> => {
-    if (transportMode === 'baileys' && delivery?.historical !== true && delivery?.replayed !== true) {
-      transportHealth.recordInbound(Date.now());
-    }
-    if (!msg.text?.trim() && msg.type === 'text') return;
-    if (msg.text === '[رسالة]') return;
-
-    // A contact first seen under a WhatsApp LID, now known by number: fold the old LID chat
-    // into this one so the dashboard shows a single conversation with its full history.
-    const lidChatId = whatsappClient?.lidFor?.(msg.chatId);
-    if (lidChatId && memoryStore.getChat(lidChatId)) {
-      try {
-        if (memoryStore.mergeChat(lidChatId, msg.chatId)) {
-          logEvent('info', 'lid_chat_merged', { chat: hashChatId(msg.chatId) });
-          sse.broadcast('chat_updated', { chatId: msg.chatId, mergedFrom: lidChatId });
-        }
-      } catch (err) {
-        logEvent('warn', 'lid_chat_merge_failed', { error: describeErrorDetail(err) });
-      }
-    }
-
-    if (delivery?.historical === false && delivery.provenance) {
-      const prior = memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(msg.chatId, msg.id));
-      if (prior?.provenance?.shadow || shadowIngress?.accept(
-        msg, delivery.provenance, delivery.replyContext ?? 'unknown', inboundOwner, Date.now()
-      )) return;
-    }
-
-    // #504 live location: updates fold into the sender's anchor pin.
-    // Only a share start is a conversational message (persist, job,
-    // catalog below); an update moves the pin, stages the bounded
-    // mirror update, and never spawns a moderator turn per GPS tick.
-    if (msg.type === 'live-location' && msg.liveLocation) {
-      const folded = memoryStore.applyLiveLocationUpdate(msg);
-      if (folded.outcome !== 'start') {
-        const live = liveUpdateOf(msg);
-        if (live && !msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
-          chatwootBridge.stageLiveLocationUpdate({
-            chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
-            ...(msg.senderName ? { senderName: msg.senderName } : {}),
-            live, updatedAt: msg.timestamp,
-          });
-        }
-        if (folded.message && delivery?.historical !== true) {
-          sse.broadcast('message_updated', folded.message);
-          sse.broadcast('chat_updated', { chatId: msg.chatId });
-        }
-        return;
-      }
-    }
-
-    // WhatsApp's own service account (welcome and security notices) is stored so the owner
-    // sees it, but it is not a customer: no reply job, broadcast tracking or follow-up.
-    const fromWhatsAppService = isWhatsAppServiceChat(msg.chatId);
-
-    if (!msg.isFromMe && !delivery?.historical && !fromWhatsAppService) {
-      deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
-      // #493: a live inbound message proves the number is registered.
-      deferredServices.verification?.recordInbound(msg.chatId);
-    }
-
-    if (!msg.isFromMe && !fromWhatsAppService && recipientDirectory && brandId) {
-      const identity = recipientDirectory.observeAlias({ brandId, jid: msg.chatId });
-      proactiveScheduler?.onCustomerMessage({
-        brandId, contactId: identity.contactId, text: msg.text, historical: delivery?.historical === true,
-        // The message's own time, so a redelivered "call me tomorrow" lands on the same day.
-        now: Number.isFinite(msg.timestamp) && msg.timestamp > 0 ? msg.timestamp : undefined
-      });
-    }
-
-    // WA-005: decide eligibility BEFORE the atomic persist so the message and
-    // its response job commit together; historical and self traffic is stored
-    // without a job, exactly as before.
-    let eligible = !msg.isFromMe && !delivery?.historical && !fromWhatsAppService;
-    // #497: an inbound poll is a deterministic surface, not a conversational
-    // turn — it is stored and rendered, and its votes (not the creation)
-    // drive automations. No moderator job is created for it.
-    if (msg.type === 'poll') eligible = false;
-    if (eligible && transportMode === 'baileys') {
-      const ownPhone = whatsappClient?.getState().connectedUser?.phone;
-      if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
-    }
-    const trackLifecycle = eligible && delivery?.replayed !== true && !msg.chatId.endsWith('@g.us');
-    // #292: in a group, decide whether the assistant may speak before any job or model call.
-    const storedChat = memoryStore.getChat(msg.chatId);
-    if (msg.chatId.endsWith('@g.us')) {
-      const policy = effectiveGroupPolicy(storedChat);
-      // Only `assist` reads recent activity. The first look in this process, as after a restart,
-      // starts from the stored messages; under any other policy the gate keeps nothing.
-      if (policy !== 'assist') groupGate.forget(msg.chatId);
-      else if (!groupGate.knows(msg.chatId)) {
-        for (const stored of memoryStore.getMessages(msg.chatId, 20)) groupGate.observe(stored);
-      }
-      if (eligible) {
-        const decision = groupGate.decide(msg, {
-          policy,
-          assistantName: moderatorAgent.isPersonaConfigured() ? moderatorAgent.getPersona().name : '',
-          now: msg.timestamp,
-        });
-        logEvent('info', 'group_chime_in', { chat: hashChatId(msg.chatId), decision: decision.action, reason: decision.reason });
-        if (decision.action === 'wait') eligible = false;
-      }
-      // WhatsApp echoes the assistant's own replies back as history; those start the cooldown too.
-      if (policy === 'assist' && (!delivery?.historical || msg.isFromMe)) groupGate.observe(msg);
-    }
-
-    // S01/WA-005: only a FIRST live delivery creates work. A replay of an
-    // already-stored message (history re-sync, duplicate webhook) never
-    // spawns a job; recovery of an interrupted job is the sweep's role.
-    const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
-    const wasNewContact = eligible && !alreadyKnown && !storedChat && !memoryStore.getDossier(msg.chatId);
-    const persisted = memoryStore.saveInboundMessageWithJob(msg, {
-      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance,
-      // #580: history-sync and older-fetch deliveries persist side-effect-free.
-      ...(delivery?.historySource ? { historical: delivery.historySource, nameHint: delivery.nameHint } : {})
-    });
-    if (!persisted.message) return;
-    // #580: backfilled messages refresh the cockpit list and the coverage
-    // catalog, but never fire live-message effects (new_message toasts,
-    // message.received, held-draft expiry, jobs).
-    if (delivery?.historySource) {
-      if (persisted.isNew) sse.broadcast('chat_updated', { chatId: msg.chatId });
-      if (persisted.coverageChanged && persisted.coverage) {
-        emitCatalog(mapHistoryCoverageUpdated(persisted.coverage, delivery.historySource), 'baileys');
-      }
-      return;
-    }
-    if (wasNewContact && persisted.isNew) {
-      newContactChats.add(msg.chatId);
-    }
-    if (persisted.isNew) {
-      sse.broadcast('new_message', persisted.message);
-      sse.broadcast('chat_updated', { chatId: msg.chatId });
-      // #492: live inbound traffic reaches catalog subscribers; history
-      // syncs and replays never re-fire integrator events.
-      if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
-        // #257: live inbound replies feed the low-reply-rate auto-pause rule.
-        deferredServices.outboundGate?.recordInboundReply(msg.chatId, msg.timestamp);
-        const catalogSource: CatalogSource = transportMode === 'meta-cloud' ? 'meta-cloud' : 'baileys';
-        // #504: stage captured media bytes for the Chatwoot mirror before
-        // the catalog emission enqueues its instruction (bytes never ride
-        // the catalog itself — only the descriptor does).
-        // #504 inbound pins: stage the validated payload before the
-        // emission, same order as media bytes — coordinates never ride
-        // the catalog, only the hasLocation fact does.
-        if (msg.location) {
-          chatwootBridge.stageInboundLocation({
-            chatId: msg.chatId, waMessageId: msg.id, location: msg.location,
-            ...(msg.senderName ? { senderName: msg.senderName } : {}),
-          });
-        }
-        // #504 inbound cards + live starts: same staging order — the
-        // validated payloads enqueue before the emission, whose
-        // metadata-only facts dedupe against them.
-        if (msg.contact || msg.sharedContacts) {
-          chatwootBridge.stageInboundContactCards({
-            chatId: msg.chatId, waMessageId: msg.id,
-            contacts: msg.sharedContacts ?? (msg.contact ? [msg.contact] : []),
-            ...(msg.droppedContactCards ? { droppedCount: msg.droppedContactCards } : {}),
-            ...(msg.senderName ? { senderName: msg.senderName } : {}),
-          });
-        }
-        const liveStart = liveUpdateOf(msg);
-        if (liveStart) {
-          chatwootBridge.stageLiveLocationUpdate({
-            chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
-            ...(msg.senderName ? { senderName: msg.senderName } : {}),
-            live: liveStart, updatedAt: msg.timestamp,
-          });
-        }
-        const mediaKind = msg.mediaKind ?? (msg.type && msg.type !== 'text' ? msg.type : undefined);
-        if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
-          chatwootBridge.stageInboundMedia({
-            chatId: msg.chatId, waMessageId: msg.id, kind: mediaKind,
-            mimeType: msg.mediaMimeType ?? 'application/octet-stream',
-            fileName: msg.mediaFileName ?? mediaKind,
-            bytes: msg.mediaBuffer,
-          });
-        }
-        emitCatalog({
-          event: 'message.received',
-          data: {
-            chatId: msg.chatId, messageId: msg.id,
-            ...(msg.text ? { text: msg.text } : {}),
-            messageType: msg.type ?? 'text', timestamp: msg.timestamp,
-            ...(mediaKind ? { mediaKind, mediaMimeType: msg.mediaMimeType, mediaFileName: msg.mediaFileName } : {}),
-            // #504 final: group mirrors attribute messages to their sender.
-            ...(msg.sender && msg.sender !== msg.chatId ? { senderId: msg.sender } : {}),
-            ...(msg.senderName ? { senderName: msg.senderName } : {}),
-            ...(msg.location ? { hasLocation: true } : {}),
-            ...(msg.contact || msg.sharedContacts
-              ? { hasContactCard: true, contactCardCount: (msg.sharedContacts ?? [msg.contact]).length }
-              : {}),
-            ...(msg.liveLocation ? { hasLiveLocation: true } : {}),
-          },
-        }, catalogSource);
-        if (wasNewContact) {
-          emitCatalog({ event: 'contact.created', data: { chatId: msg.chatId } }, catalogSource);
-        }
-        // #501: live group traffic keeps the durable group snapshot fresh;
-        // the service TTL-gates the fetch, so this is one store read while
-        // the snapshot is current and a drift check once it ages out.
-        if (msg.chatId.endsWith('@g.us')) {
-          void deferredServices.groupAdmin?.getMetadata(msg.chatId).catch((error: unknown) => {
-            logEvent('warn', 'group_metadata_inbound_refresh_failed', {
-              chat: hashChatId(msg.chatId),
-              error: describeError(error),
-            });
-          });
-        }
-        // #461: a Baileys legacy tap with no booking id never resolves to a
-        // deterministic selection; record its rejection at ingress. Booking
-        // taps emit after the moderator resolves them against live offers.
-        if (catalogSource === 'baileys' && msg.interactiveSelection &&
-            !isBookingSelectionId(msg.interactiveSelection.selectedId)) {
-          emitCatalog(mapInteractiveSelection(msg.chatId, msg.id, msg.interactiveSelection), 'baileys');
-        }
-      }
-      // #463 slice b: Baileys inbound carries no ctwa referral, so the funnel ref
-      // token in the message text is the click evidence. Meta Cloud events record
-      // attribution in handleMetaEvent before reaching here; history and replays
-      // never bind (a re-synced first message must not spend a token late).
-      if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true &&
-          transportMode !== 'meta-cloud') {
-        recordAttribution({ chatId: msg.chatId, timestampMs: msg.timestamp, text: msg.text });
-      }
-      // #415: a genuinely new owner-sent message (e.g. from the phone) answers the
-      // chat, so held stand-down drafts for it are stale. Ledger sends are already
-      // stored, so their echoes never reach this branch.
-      if (msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
-        const expired = memoryStore.expireHeldDraftsForChat(msg.chatId, undefined, msg.timestamp);
-        if (expired.length > 0) {
-          logEvent('info', 'held_drafts_superseded', { chat: hashChatId(msg.chatId), count: expired.length, by: 'owner_message' });
-          for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
-        }
-        // #508: the owner answered by hand, so a reply still waiting out its
-        // sampled delay (or queued behind one) must never double-send.
-        const cancelled = deferredServices.sendIntents?.cancelPendingAutopilot(msg.chatId, 'owner_manual_send');
-        if (cancelled && cancelled.length > 0) {
-          logEvent('info', 'pending_replies_cancelled', { chat: hashChatId(msg.chatId), count: cancelled.length, by: 'owner_message' });
-        }
-      }
-    }
-    // #495: an edit/delete that arrived before this original applied on
-    // save; emit its events now. The fresh job's turn refreshes the focal
-    // text from the store, so no separate replan is needed here.
-    if (persisted.correction) {
-      correctionSideEffects({
-        kind: persisted.correction.kind, chatId: msg.chatId, messageId: msg.id,
-        message: persisted.correction.message,
-        historical: delivery?.historical === true || delivery?.replayed === true,
-      });
-    }
-    // The reopen and webhook are committed; notify the live cockpit.
-    if (persisted.reopened) {
-      sse.broadcast('chat_updated', { chatId: msg.chatId, conversationStatus: 'open', reopened: true });
-    }
-
-    if (!eligible || !persisted.created || !persisted.job) return;
-    // Claim before pushing: if the process dies while the message sits in the
-    // RAM burst buffer, the lease expires and the recovery sweep re-drives it.
-    const claimed = memoryStore.getInboundJobLedger().claim(persisted.job.id, inboundOwner);
-    if (claimed) burstAccumulator.push(msg);
-    // A rejected push (intake stopped) is safe: the durable job's lease
-    // expires and recovery re-drives the work on this or the next process.
-  };
+  const handleInboundMessage = createInboundMessageHandler({
+    transportMode,
+    brandId,
+    sse,
+    memoryStore,
+    emitCatalog,
+    recipientDirectory,
+    moderatorAgent,
+    deferredServices,
+    newContactChats,
+    burstAccumulator,
+    shadowIngress,
+    groupGate,
+    transportHealth,
+    correctionSideEffects,
+    // Assigned or declared later in composition; the handler reads them per message.
+    get proactiveScheduler() { return proactiveScheduler; },
+    get whatsappClient() { return whatsappClient; },
+    get inboundOwner() { return inboundOwner; },
+    get recordAttribution() { return recordAttribution; },
+    get chatwootBridge() { return chatwootBridge; },
+  });
 
   // WA-005: re-drive durable inbound jobs whose owner died mid-flight.
   const inboundOwner = 'inbound-' + process.pid + '-' + Date.now();
