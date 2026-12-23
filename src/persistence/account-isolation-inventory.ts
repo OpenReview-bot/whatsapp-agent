@@ -102,7 +102,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'send-ledger',
     category: 'queue',
-    ownerPaths: ['src/domain/send-ledger.ts', 'src/domain/send-intent-service.ts'],
+    ownerPaths: ['src/domain/send-ledger.ts', 'src/domain/send-ledger-schema.ts', 'src/domain/send-intent-service.ts'],
     scopeKey: 'Send intents stamp transportAccountId at creation; dispatch denies when the live transport account differs.',
     migrationRisk: 'medium',
     migrationNote: 'Dispatch must select the transport by the stamped account instead of comparing against the single live one.',
@@ -172,7 +172,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'crm',
     category: 'store',
-    ownerPaths: ['src/crm/crm-store.ts'],
+    ownerPaths: ['src/crm/crm-store.ts', 'src/crm/crm-schema.ts'],
     scopeKey: 'brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.',
@@ -192,7 +192,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'sales',
     category: 'store',
-    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts'],
+    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/pipeline-schema.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts'],
     scopeKey: 'brand_id throughout orders, catalog, pipeline, and proposals.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete; order confirmation sends must route through the owning account\'s transport (composes with send-ledger).',

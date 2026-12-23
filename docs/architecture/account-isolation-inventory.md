@@ -103,7 +103,7 @@ whose denial is exercised by a test.
 
 ### send-ledger
 
-- Owner: `src/domain/send-ledger.ts`, `src/domain/send-intent-service.ts`
+- Owner: `src/domain/send-ledger.ts`, `src/domain/send-ledger-schema.ts`, `src/domain/send-intent-service.ts`
 - Scope key today: Send intents stamp transportAccountId at creation; dispatch denies when the live transport account differs.
 - Migration risk: medium — Dispatch must select the transport by the stamped account instead of comparing against the single live one.
 - Proof: proven — negative test: `tests/meta-runtime-composition.test.ts :: owner sends one native prompt and sees only the verified canonical selection (wrong transportAccountId rejected with 400)`
@@ -152,7 +152,7 @@ whose denial is exercised by a test.
 
 ### crm
 
-- Owner: `src/crm/crm-store.ts`
+- Owner: `src/crm/crm-store.ts`, `src/crm/crm-schema.ts`
 - Scope key today: brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.
 - Migration risk: medium — Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -166,7 +166,7 @@ whose denial is exercised by a test.
 
 ### sales
 
-- Owner: `src/sales/catalog-store.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
+- Owner: `src/sales/catalog-store.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/pipeline-schema.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
 - Scope key today: brand_id throughout orders, catalog, pipeline, and proposals.
 - Migration risk: medium — Brand-complete; order confirmation sends must route through the owning account's transport (composes with send-ledger).
 - Proof: partial — no negative test yet; blocks multiplexing
