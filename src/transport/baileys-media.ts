@@ -23,7 +23,7 @@ function longToNumber(value: unknown): number | undefined {
   if (typeof value === 'object' && value !== null && 'low' in value && 'high' in value) {
     const low = (value as { low: unknown }).low;
     const high = (value as { high: unknown }).high;
-    if (typeof low === 'number' && typeof high === 'number') return low + high * 4_294_967_296;
+    if (typeof low === 'number' && typeof high === 'number') return (low >>> 0) + high * 4_294_967_296;
   }
   return undefined;
 }
@@ -136,7 +136,7 @@ export function sanitizeBaileysRawMessage(raw: unknown): unknown {
   const record = raw;
   if (typeof record.low === 'number' && typeof record.high === 'number' &&
       Object.keys(record).every(key => ['low', 'high', 'unsigned'].includes(key))) {
-    return record.low + record.high * 4_294_967_296;
+    return (record.low >>> 0) + record.high * 4_294_967_296;
   }
   const clean: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
