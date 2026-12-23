@@ -1,6 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { Readable } from 'node:stream';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -12,167 +10,39 @@ import { describeError, logEvent, redactSensitiveText } from '../observability/s
 import {
   checkOutboundUrl,
   checkOutboundUrlDeliverable,
-  discardBody,
-  pinnedSender,
   reportSsrfBlock,
   type DnsLookup,
-  type GuardedSender,
   type SsrfBlockReason
 } from '../security/ssrf-guard';
 import { buildSpawnEnv } from '../spawn-env';
-import { isRecord, isStringRecord } from './records';
-
-const MCP_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const NULL_BODY_STATUSES = new Set([204, 205, 304]);
-
-function headersToRecord(headers: HeadersInit | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!headers) return out;
-  for (const [name, value] of new Headers(headers).entries()) out[name] = value;
-  return out;
-}
-
-async function bodyToString(body: BodyInit | null | undefined): Promise<string | undefined> {
-  if (body === undefined || body === null) return undefined;
-  if (typeof body === 'string') return body;
-  if (body instanceof URLSearchParams) return body.toString();
-  if (body instanceof Uint8Array) return new TextDecoder().decode(body);
-  if (body instanceof ArrayBuffer) return new TextDecoder().decode(new Uint8Array(body));
-  // MCP JSON-RPC bodies are JSON text; anything else is refused rather
-  // than silently mangled on the pinned transport.
-  throw new TypeError('MCP guarded fetch supports text request bodies only');
-}
-
-function toReadableStream(body: AsyncIterable<Uint8Array> | null): ReadableStream<Uint8Array> | null {
-  if (!body) return null;
-  const iterator = body[Symbol.asyncIterator]();
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const { done, value } = await iterator.next();
-      if (done) {
-        controller.close();
-      } else {
-        controller.enqueue(value);
-      }
-    },
-    async cancel() {
-      await iterator.return?.().catch(() => undefined);
-    }
-  });
-}
-
-/**
- * The pinned sender hands back the raw wire bytes, so a compressed body must be decoded here
- * before the SDK parses JSON or SSE from it (fetch used to do this). Only the single codings
- * fetch itself decodes are accepted; anything else fails closed instead of reaching the parser
- * as opaque bytes. Cancelling the decoded stream also tears down the source body.
- */
-function decodeContentEncoding(
-  body: AsyncIterable<Uint8Array> | null,
-  contentEncoding: string | null | undefined,
-): AsyncIterable<Uint8Array> | null {
-  const coding = (contentEncoding ?? '').trim().toLowerCase();
-  if (!body || coding === '' || coding === 'identity') return body;
-  const factory = coding === 'gzip' || coding === 'x-gzip' ? createGunzip
-    : coding === 'deflate' ? createInflate
-    : coding === 'br' ? createBrotliDecompress
-    : null;
-  if (!factory) throw new TypeError(`MCP endpoint used an unsupported Content-Encoding: ${coding.slice(0, 40)}`);
-  const source = Readable.from(body, { objectMode: false });
-  const decoder = factory();
-  source.on('error', (err) => decoder.destroy(err));
-  decoder.on('close', () => source.destroy());
-  source.pipe(decoder);
-  return decoder;
-}
-
-const DECODED_HEADERS_DROPPED = new Set(['content-encoding', 'content-length']);
-
-function hostOfUrl(rawUrl: string): string {
-  try {
-    return new URL(rawUrl).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  } catch {
-    return '';
-  }
-}
-
-export interface McpGuardedFetchOptions {
-  dnsLookupImpl?: DnsLookup;
-  senderImpl?: GuardedSender;
-  logSink?: (line: string) => void;
-}
-
-/**
- * Fetch for MCP HTTP/SSE transports under the SSRF guard (#222). MCP
- * server URLs are operator configuration and local servers are
- * legitimate, so the guard runs in metadata-only mode: private and
- * loopback destinations stay allowed, cloud-metadata and link-local
- * destinations never are. Every request — including the message
- * endpoint an SSE server hands back — is re-validated (literal + DNS
- * deliverability) and connected only to guard-validated addresses
- * (pinning parity with guardedFetch surfaces). Redirects are refused
- * so JSON-RPC traffic and its auth headers cannot bounce.
- */
-export function createMcpGuardedFetch(options: McpGuardedFetchOptions = {}): typeof fetch {
-  const sender = options.senderImpl ?? pinnedSender;
-  const guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-    const headers = headersToRecord(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    const body = await bodyToString(init?.body ?? (input instanceof Request ? await input.clone().text() : undefined));
-    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined) ?? new AbortController().signal;
-
-    const deliverable = await checkOutboundUrlDeliverable(url, {
-      blockMode: 'metadata-only',
-      allowHttp: true,
-      lookupImpl: options.dnsLookupImpl
-    });
-    if (!deliverable.ok) {
-      reportSsrfBlock('mcp-client', deliverable.reason, hostOfUrl(url), options.logSink);
-      throw new Error(`MCP endpoint blocked by SSRF guard: ${deliverable.message}`);
-    }
-
-    const response = await sender({
-      url: deliverable.url,
-      addresses: deliverable.addresses,
-      host: deliverable.host,
-      isIpLiteral: deliverable.isIpLiteral,
-      method,
-      headers,
-      body,
-      signal
-    });
-
-    if (MCP_REDIRECT_STATUSES.has(response.status) && response.headers.get('location')) {
-      await discardBody(response.body);
-      throw new TypeError('MCP endpoint attempted a redirect, which is not allowed');
-    }
-
-    const nullBody = NULL_BODY_STATUSES.has(response.status);
-    if (nullBody) await discardBody(response.body);
-    const contentEncoding = response.headers.get('content-encoding');
-    let decoded: AsyncIterable<Uint8Array> | null = null;
-    if (!nullBody) {
-      try {
-        decoded = decodeContentEncoding(response.body, contentEncoding);
-      } catch (err) {
-        await discardBody(response.body);
-        throw err;
-      }
-    }
-    const encoded = !nullBody && decoded !== response.body;
-    return new Response(nullBody ? null : toReadableStream(decoded), {
-      status: response.status,
-      statusText: response.statusText ?? '',
-      headers: response.headerEntries
-        ? response.headerEntries
-          .filter(([name]) => !encoded || !DECODED_HEADERS_DROPPED.has(name.toLowerCase()))
-          .map(([name, value]): [string, string] => [name, value])
-        : undefined
-    });
-  };
-  return guarded;
-}
+import { isRecord } from './records';
+import { createMcpGuardedFetch, hostOfUrl } from './mcp-guarded-fetch';
+import {
+  type DiscoveredMcpTool,
+  type McpClientLike,
+  type McpClientManagerOptions,
+  type McpClientsConfig,
+  type McpServerConfig,
+  type McpServerHealth,
+  type McpToolCallResult,
+  type McpToolPolicyOverride,
+  type McpToolRisk,
+  isServerConfig,
+} from './mcp-client-types';
+export type {
+  DiscoveredMcpTool,
+  McpClientLike,
+  McpClientManagerOptions,
+  McpClientsConfig,
+  McpServerConfig,
+  McpServerHealth,
+  McpToolCallResult,
+  McpToolPolicyOverride,
+  McpToolRisk,
+  McpTransportType,
+} from './mcp-client-types';
+export { createMcpGuardedFetch } from './mcp-guarded-fetch';
+export type { McpGuardedFetchOptions } from './mcp-guarded-fetch';
 
 const MCP_URL_REASON_MESSAGES: Partial<Record<SsrfBlockReason, string>> = {
   invalid_url: 'is not a valid URL',
@@ -180,128 +50,6 @@ const MCP_URL_REASON_MESSAGES: Partial<Record<SsrfBlockReason, string>> = {
   credentials_not_allowed: 'must not contain credentials',
   metadata_literal: 'must not target cloud metadata or link-local addresses'
 };
-
-export type McpTransportType = 'stdio' | 'sse' | 'streamable-http' | 'http';
-export type McpToolRisk = 'readOnly' | 'mutating';
-
-export interface McpToolPolicyOverride {
-  risk?: McpToolRisk;
-  requiresHumanApproval?: boolean;
-  /** #439: owner-declared customer-lane scoping for this external read tool. */
-  customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded';
-}
-
-export interface McpServerConfig {
-  name: string;
-  enabled?: boolean;
-  transport: McpTransportType;
-  /** Optional tenant/brand isolation. When set, only exposed to matching AGENT_AUTOPILOT_BRAND_ID. */
-  brandId?: string;
-  timeoutMs?: number;
-  connectTimeoutMs?: number;
-  /** Fail-closed default: unknown tools default to 'mutating'. */
-  defaultRisk?: McpToolRisk;
-  /** stdio transport fields */
-  command?: string;
-  args?: string[];
-  /** The only vars this server receives beyond the safe spawn baseline (#441); `${VAR}` placeholders resolve from the agent env. */
-  env?: Record<string, string>;
-  cwd?: string;
-  /** sse / streamable-http transport fields */
-  url?: string;
-  headers?: Record<string, string>;
-  /** Per-tool risk / approval overrides keyed by raw tool name. */
-  tools?: Record<string, McpToolPolicyOverride>;
-}
-
-export interface McpClientsConfig {
-  servers: McpServerConfig[];
-}
-
-function isToolPolicy(value: unknown): value is McpToolPolicyOverride {
-  return isRecord(value)
-    && (value.risk === undefined || value.risk === 'readOnly' || value.risk === 'mutating')
-    && (value.requiresHumanApproval === undefined || typeof value.requiresHumanApproval === 'boolean')
-    && (value.customerLaneScope === undefined || value.customerLaneScope === 'chat_scoped' || value.customerLaneScope === 'public_catalog' || value.customerLaneScope === 'approval' || value.customerLaneScope === 'excluded');
-}
-
-function isServerConfig(value: unknown): value is McpServerConfig {
-  if (!isRecord(value)) return false;
-  const { name, transport, enabled, brandId, timeoutMs, connectTimeoutMs, defaultRisk, command, args, env, cwd, url, headers, tools } = value;
-  return typeof name === 'string' && name.trim().length > 0
-    && (transport === 'stdio' || transport === 'sse' || transport === 'streamable-http' || transport === 'http')
-    && (enabled === undefined || typeof enabled === 'boolean')
-    && [brandId, command, cwd, url].every((field) => field === undefined || typeof field === 'string')
-    && [timeoutMs, connectTimeoutMs].every((field) => field === undefined || typeof field === 'number')
-    && (defaultRisk === undefined || defaultRisk === 'readOnly' || defaultRisk === 'mutating')
-    && (args === undefined || (Array.isArray(args) && args.every((arg: unknown) => typeof arg === 'string')))
-    && (env === undefined || isStringRecord(env))
-    && (headers === undefined || isStringRecord(headers))
-    && (tools === undefined || (isRecord(tools) && Object.values(tools).every(isToolPolicy)));
-}
-
-export interface DiscoveredMcpTool {
-  namespacedName: string;
-  serverName: string;
-  rawToolName: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  risk: McpToolRisk;
-  requiresHumanApproval: boolean;
-  trust?: 'official' | 'untrusted';
-  tier?: 2 | 5;
-  /** #439: proven customer-lane scoping; external MCP tools leave this unset (unproven). */
-  customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded' | 'unknown';
-}
-
-export interface McpToolCallResult {
-  ok: boolean;
-  content: unknown;
-  isError?: boolean;
-  rawResult?: unknown;
-  error?: string;
-  durationMs: number;
-  /** #222: true when the tool output exceeded the cap and was truncated. */
-  truncated?: boolean;
-  /** Serialized byte size of the tool output before capping. */
-  outputBytes?: number;
-  /** Cap applied to the serialized tool output, in bytes. */
-  outputCapBytes?: number;
-}
-
-export interface McpServerHealth {
-  name: string;
-  transport: McpTransportType;
-  status: 'connected' | 'disconnected' | 'error' | 'disabled';
-  toolCount: number;
-  circuitState: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
-  lastError?: string;
-}
-
-export interface McpClientLike {
-  connect(transport: Transport): Promise<void>;
-  listTools(): Promise<{ tools: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }> }>;
-  callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<{ content?: unknown; isError?: boolean }>;
-  close(): Promise<void>;
-}
-
-export interface McpClientManagerOptions {
-  configPath?: string;
-  config?: McpClientsConfig;
-  brandId?: string;
-  defaultTimeoutMs?: number;
-  defaultConnectTimeoutMs?: number;
-  env?: Readonly<Record<string, string | undefined>>;
-  clientFactory?: (server: McpServerConfig) => McpClientLike;
-  transportFactory?: (server: McpServerConfig) => Transport;
-  /** #222: DNS seam for the SSRF deliverability check on HTTP/SSE endpoints. */
-  dnsLookupImpl?: DnsLookup;
-  /** #222: pinned-sender seam for the guarded MCP fetch. */
-  senderImpl?: GuardedSender;
-  /** #222: serialized tool-output cap in bytes (env MCP_TOOL_OUTPUT_MAX_BYTES). */
-  toolOutputMaxBytes?: number;
-  log?: (level: 'info' | 'warn' | 'error', message: string) => void;
-}
 
 const DEFAULT_CONFIG_PATH = './config/mcp-clients.json';
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;

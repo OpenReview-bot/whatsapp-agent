@@ -1,169 +1,56 @@
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { migrateProactiveIntelligenceSchema } from './proactive-intelligence-schema';
-
-export type CommitmentParty = 'agent' | 'customer';
-const COMMITMENT_STATUSES = ['open', 'reminded', 'fulfilled', 'cancelled', 'expired'] as const;
-export type CommitmentStatus = (typeof COMMITMENT_STATUSES)[number];
-const isCommitmentStatus = (value: unknown): value is CommitmentStatus =>
-  typeof value === 'string' && COMMITMENT_STATUSES.some((s) => s === value);
-
-export interface CommitmentRecord {
-  id: string;
-  brandId: string;
-  chatId: string;
-  contactId: string;
-  party: CommitmentParty;
-  description: string;
-  dueAt: number;
-  dueInferred: boolean;
-  status: CommitmentStatus;
-  sourceMessageId?: string;
-  createdAt: number;
-  updatedAt: number;
-  fulfilledAt?: number;
-}
-
-export interface CommitmentMetrics {
-  total: number;
-  open: number;
-  overdue: number;
-  fulfilled: number;
-  promiseKeptRate: number;
-}
-
-export const OPPORTUNITY_KINDS = [
-  'proposal_unanswered',
-  'stalled_stage',
-  'ghosting_risk',
-  'reservation_upcoming',
-  'reservation_no_show',
-  'post_purchase',
-  'commitment_due',
-] as const;
-
-export type OpportunityKind = (typeof OPPORTUNITY_KINDS)[number];
-const OPPORTUNITY_STATES = [
-  'detected',
-  'drafted',
-  'sent',
-  'replied',
-  'converted',
-  'dismissed',
-  'expired',
-  'opted_out',
-] as const;
-export type OpportunityState = (typeof OPPORTUNITY_STATES)[number];
-const isOpportunityState = (value: unknown): value is OpportunityState =>
-  typeof value === 'string' && OPPORTUNITY_STATES.some((s) => s === value);
-export type PlaybookMode = 'shadow' | 'copilot' | 'autopilot';
-
-export interface ProactiveOpportunity {
-  id: string;
-  brandId: string;
-  kind: OpportunityKind;
-  chatId: string;
-  contactId: string;
-  sourceRef: string;
-  title: string;
-  reason: string;
-  suggestedMessage: string;
-  estimatedValue: number;
-  priorityScore: number;
-  dueAt: number;
-  expiresAt: number;
-  state: OpportunityState;
-  playbookMode: PlaybookMode;
-  draftId?: string;
-  variantId?: string;
-  outcomeReason?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface PlaybookConfig {
-  brandId: string;
-  kind: OpportunityKind;
-  mode: PlaybookMode;
-  weeklyCap: number;
-  updatedAt: number;
-}
-
-export interface KnowledgeGapRecord {
-  id: string;
-  brandId: string;
-  topic: string;
-  sampleQuestion: string;
-  occurrenceCount: number;
-  status: 'open' | 'approved' | 'dismissed';
-  proposedAnswer?: string;
-  lastSeenAt: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface BanditArmStats {
-  brandId: string;
-  kind: OpportunityKind;
-  variantId: string;
-  impressions: number;
-  replies: number;
-  conversions: number;
-  optOuts: number;
-  ownerRejections: number;
-  alpha: number;
-  beta: number;
-  updatedAt: number;
-}
-
-export interface ProactiveOutcomeMetrics {
-  totalOpportunities: number;
-  sentCount: number;
-  repliedCount: number;
-  convertedCount: number;
-  optOutCount: number;
-  dismissedCount: number;
-  replyRate: number;
-  conversionRate: number;
-  optOutRate: number;
-}
-
-const DEFAULT_WEEKLY_CAP = 2;
-
-function sha256(parts: unknown[]): string {
-  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
-}
-
-export function isOpportunityKind(value: unknown): value is OpportunityKind {
-  return typeof value === 'string' && OPPORTUNITY_KINDS.some((k) => k === value);
-}
-
-export function isPlaybookMode(value: unknown): value is PlaybookMode {
-  return value === 'shadow' || value === 'copilot' || value === 'autopilot';
-}
-
-export function deterministicCommitmentId(brandId: string, chatId: string, description: string): string {
-  const normalized = description.trim().toLowerCase().replace(/\s+/g, ' ');
-  return `cmt:${sha256([brandId, chatId, normalized])}`;
-}
-
-export function deterministicOpportunityId(
-  kind: OpportunityKind,
-  brandId: string,
-  contactId: string,
-  sourceRef: string
-): string {
-  return `opp:${kind}:${sha256([brandId, contactId, sourceRef])}`;
-}
-
-export function deterministicKnowledgeGapId(brandId: string, topic: string): string {
-  const normalized = topic.trim().toLowerCase().replace(/\s+/g, ' ');
-  return `gap:${sha256([brandId, normalized])}`;
-}
+import {
+  type BanditArmStats,
+  type CommitmentMetrics,
+  type CommitmentRecord,
+  type CommitmentStatus,
+  DEFAULT_WEEKLY_CAP,
+  type KnowledgeGapRecord,
+  OPPORTUNITY_KINDS,
+  type OpportunityKind,
+  type OpportunityState,
+  type PlaybookConfig,
+  type PlaybookMode,
+  type ProactiveOpportunity,
+  type ProactiveOutcomeMetrics,
+  deterministicCommitmentId,
+  deterministicKnowledgeGapId,
+  deterministicOpportunityId,
+  isPlaybookMode,
+} from './proactive-intelligence-types';
+import {
+  mapBanditArm,
+  mapCommitment,
+  mapKnowledgeGap,
+  mapOpportunity,
+} from './proactive-intelligence-rows';
+export {
+  OPPORTUNITY_KINDS,
+  deterministicCommitmentId,
+  deterministicKnowledgeGapId,
+  deterministicOpportunityId,
+  isOpportunityKind,
+  isPlaybookMode,
+} from './proactive-intelligence-types';
+export type {
+  BanditArmStats,
+  CommitmentMetrics,
+  CommitmentParty,
+  CommitmentRecord,
+  CommitmentStatus,
+  KnowledgeGapRecord,
+  OpportunityKind,
+  OpportunityState,
+  PlaybookConfig,
+  PlaybookMode,
+  ProactiveOpportunity,
+  ProactiveOutcomeMetrics,
+} from './proactive-intelligence-types';
 
 export class ProactiveIntelligenceStore {
   private readonly db: Database;
@@ -660,139 +547,4 @@ export class ProactiveIntelligenceStore {
           .all(brandId);
     return rows.map(mapBanditArm).filter((r): r is BanditArmStats => r !== null);
   }
-}
-
-function mapCommitment(row: Record<string, unknown>): CommitmentRecord | null {
-  if (
-    typeof row.id !== 'string' ||
-    typeof row.brand_id !== 'string' ||
-    typeof row.chat_id !== 'string' ||
-    typeof row.contact_id !== 'string' ||
-    (row.party !== 'agent' && row.party !== 'customer') ||
-    typeof row.description !== 'string' ||
-    typeof row.due_at !== 'number' ||
-    !isCommitmentStatus(row.status) ||
-    typeof row.created_at !== 'number' ||
-    typeof row.updated_at !== 'number'
-  ) {
-    return null;
-  }
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    chatId: row.chat_id,
-    contactId: row.contact_id,
-    party: row.party,
-    description: row.description,
-    dueAt: row.due_at,
-    dueInferred: row.due_inferred === 1,
-    status: row.status,
-    sourceMessageId: typeof row.source_message_id === 'string' ? row.source_message_id : undefined,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    fulfilledAt: typeof row.fulfilled_at === 'number' ? row.fulfilled_at : undefined,
-  };
-}
-
-function mapOpportunity(row: Record<string, unknown>): ProactiveOpportunity | null {
-  if (
-    typeof row.id !== 'string' ||
-    typeof row.brand_id !== 'string' ||
-    !isOpportunityKind(row.kind) ||
-    typeof row.chat_id !== 'string' ||
-    typeof row.contact_id !== 'string' ||
-    typeof row.source_ref !== 'string' ||
-    typeof row.title !== 'string' ||
-    typeof row.reason !== 'string' ||
-    typeof row.suggested_message !== 'string' ||
-    typeof row.due_at !== 'number' ||
-    typeof row.expires_at !== 'number' ||
-    !isOpportunityState(row.state) ||
-    !isPlaybookMode(row.playbook_mode) ||
-    typeof row.created_at !== 'number' ||
-    typeof row.updated_at !== 'number'
-  ) {
-    return null;
-  }
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    kind: row.kind,
-    chatId: row.chat_id,
-    contactId: row.contact_id,
-    sourceRef: row.source_ref,
-    title: row.title,
-    reason: row.reason,
-    suggestedMessage: row.suggested_message,
-    estimatedValue: typeof row.estimated_value === 'number' ? row.estimated_value : 0,
-    priorityScore: typeof row.priority_score === 'number' ? row.priority_score : 0,
-    dueAt: row.due_at,
-    expiresAt: row.expires_at,
-    state: row.state,
-    playbookMode: row.playbook_mode,
-    draftId: typeof row.draft_id === 'string' ? row.draft_id : undefined,
-    variantId: typeof row.variant_id === 'string' ? row.variant_id : undefined,
-    outcomeReason: typeof row.outcome_reason === 'string' ? row.outcome_reason : undefined,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function mapKnowledgeGap(row: Record<string, unknown>): KnowledgeGapRecord | null {
-  if (
-    typeof row.id !== 'string' ||
-    typeof row.brand_id !== 'string' ||
-    typeof row.topic !== 'string' ||
-    typeof row.sample_question !== 'string' ||
-    typeof row.occurrence_count !== 'number' ||
-    (row.status !== 'open' && row.status !== 'approved' && row.status !== 'dismissed') ||
-    typeof row.last_seen_at !== 'number' ||
-    typeof row.created_at !== 'number' ||
-    typeof row.updated_at !== 'number'
-  ) {
-    return null;
-  }
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    topic: row.topic,
-    sampleQuestion: row.sample_question,
-    occurrenceCount: row.occurrence_count,
-    status: row.status,
-    proposedAnswer: typeof row.proposed_answer === 'string' ? row.proposed_answer : undefined,
-    lastSeenAt: row.last_seen_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function mapBanditArm(row: Record<string, unknown>): BanditArmStats | null {
-  if (
-    typeof row.brand_id !== 'string' ||
-    !isOpportunityKind(row.kind) ||
-    typeof row.variant_id !== 'string' ||
-    typeof row.impressions !== 'number' ||
-    typeof row.replies !== 'number' ||
-    typeof row.conversions !== 'number' ||
-    typeof row.opt_outs !== 'number' ||
-    typeof row.owner_rejections !== 'number' ||
-    typeof row.alpha !== 'number' ||
-    typeof row.beta !== 'number' ||
-    typeof row.updated_at !== 'number'
-  ) {
-    return null;
-  }
-  return {
-    brandId: row.brand_id,
-    kind: row.kind,
-    variantId: row.variant_id,
-    impressions: row.impressions,
-    replies: row.replies,
-    conversions: row.conversions,
-    optOuts: row.opt_outs,
-    ownerRejections: row.owner_rejections,
-    alpha: row.alpha,
-    beta: row.beta,
-    updatedAt: row.updated_at,
-  };
 }
