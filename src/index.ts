@@ -17,7 +17,7 @@ import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
 import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
 import { DraftAssigneeAssignments } from './agent/team-coordinator/draft-assignee-assignments';
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
-import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
+import { ShadowMetaIngress, validateShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
@@ -27,7 +27,7 @@ import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { createExecutiveTeamRoute, ExecutiveTeamBridge, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
 import type { TeamCoordinatorApprovalRoutes } from './server/team-coordinator-approval-routes';
-import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
+import { ProactiveEngagementScheduler, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { ProactiveIntelligenceStore, deterministicOpportunityId } from './agent/proactive-intelligence-store';
 import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
 import { ProactiveCoordinator } from './agent/proactive-coordinator';
@@ -37,9 +37,7 @@ import { registerBroadcastTools } from './agent/broadcast-tools';
 import { registerStatusTools } from './agent/status-tools';
 import { registerOperationalHarnessTools, registerShareableSourceTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
-import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
-import type { LlmProvider } from './ai/providers/llm-provider';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
@@ -86,7 +84,7 @@ import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sou
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
-import { createApiServer, type ApiDependencies } from './server/api';
+import { createApiServer } from './server/api';
 import { FlywheelApplyService } from './flywheel/apply';
 import { FlywheelStore } from './flywheel/flywheel-store';
 import { createLabLessonGate } from './flywheel/lesson-gate';
@@ -115,7 +113,7 @@ import { LabelSyncService } from './crm/label-sync-service';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi, MetaCloudMediaError, type MetaCloudApiConfig } from './transport/meta-cloud-api';
+import { MetaCloudApi, MetaCloudMediaError } from './transport/meta-cloud-api';
 import { fetchGuardedImage, fetchGuardedStatusVideo } from './agent/media-bounds';
 import { createTransportSendAdapters } from './agent/transport-send-adapters';
 import { createLinkPreviewResolver } from './agent/link-preview';
@@ -148,11 +146,12 @@ import { renderInteractiveFallbackText } from './domain/interactive-message';
 import { AttributionStore, agentVisibleOrigin, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createConversionSenderRouter, createGraphLeadFetcher, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, processLeadAdsWebhook, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
-import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
+import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
 import { releasePairingLease } from './accounts/pairing-gate';
+import type { FableWhatsAppAgentOptions } from './startup/agent-options';
 
 // #461: optional public origin for absolutizing waitlist claim links in
 // WhatsApp offer messages; linear validation, https only, no path/query.
@@ -171,44 +170,7 @@ function publicBookingBaseUrl(): string | null {
   return `https://${originHost}`;
 }
 
-export async function createFableWhatsAppAgent(options: {
-  port?: number;
-  dataDir?: string;
-  autoConnect?: boolean;
-  registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
-  baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
-  capabilityToken?: string;
-  dashboardToken?: string;
-  metaAttributionBrandId?: string;
-  funnelAttributionBrandId?: string;
-  ownerAgendaEnabled?: boolean;
-  /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
-  bindHost?: string;
-  capabilityAutopilotBrandId?: string;
-  /**
-   * #416: how many autopilot replies one conversation may get before a human takes over.
-   * 0 (the default) turns the cap off. Global config, not a per-brand column.
-   */
-  maxAutopilotRepliesPerConversation?: number;
-  /** #294: apply the customer-state trajectory floor in the sales turn path. Off by default. */
-  salesCustomerStateFloor?: boolean;
-  capabilityModel?: LlmProvider;
-  transport?: 'baileys' | 'meta-cloud';
-  /** #217: the shared account registry directory; unset keeps today's single-account runtime. */
-  accountRegistryDir?: string;
-  /** #217: the registered account this process runs as; needs accountRegistryDir. */
-  accountId?: string;
-  /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
-  runtimeProfile?: string;
-  metaCloud?: { config: MetaCloudApiConfig; fetch?: typeof fetch; now?: () => number };
-  plannerEnv?: Readonly<Record<string, string | undefined>>;
-  /** Programmatic fixture only. No environment-controlled or production activation. */
-  teamCoordinatorShadow?: ShadowMetaSetup;
-  /** Explicit trusted host composition. No default project, owner, grant or effect authority is manufactured. */
-  teamCoordinatorHost?: Pick<ApiDependencies,'teamCoordinatorDigest'|'teamCoordinatorContext'|'teamCoordinatorMetadata'|'teamCoordinatorRoster'|'teamCoordinatorProjects'|'teamCoordinatorApproval'|'teamCoordinatorApprovalPreview'|'teamCoordinatorMutation'|'teamCoordinatorEnrollment'|'teamCoordinatorGrants'|'teamCoordinatorDraft'|'teamCoordinatorLibraries'>;
-  /** Trusted owner/business data source. No proactive sends when absent. */
-  proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
-} = {}) {
+export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
   resolveRuntimeDatastore();
   const port = options.port ?? Number(process.env.PORT || 3000);
