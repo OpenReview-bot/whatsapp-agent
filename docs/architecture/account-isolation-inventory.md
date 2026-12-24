@@ -103,7 +103,7 @@ whose denial is exercised by a test.
 
 ### send-ledger
 
-- Owner: `src/domain/send-ledger.ts`, `src/domain/send-ledger-schema.ts`, `src/domain/send-intent-service.ts`
+- Owner: `src/domain/send-ledger.ts`, `src/domain/send-ledger-types.ts`, `src/domain/send-ledger-schema.ts`, `src/domain/send-intent-service.ts`
 - Scope key today: Send intents stamp transportAccountId at creation; dispatch denies when the live transport account differs.
 - Migration risk: medium — Dispatch must select the transport by the stamped account instead of comparing against the single live one.
 - Proof: proven — negative test: `tests/meta-runtime-composition.test.ts :: owner sends one native prompt and sees only the verified canonical selection (wrong transportAccountId rejected with 400)`
