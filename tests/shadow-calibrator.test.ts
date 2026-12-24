@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
@@ -264,7 +264,12 @@ describe('#297 shadow calibrator never applies', () => {
     // The moderator reads shadow output in exactly one place: the
     // CalibratedGate constructor, which applies it raise-only and only for
     // owner-enabled intents (tests/calibrated-gate.test.ts).
-    const moderator = readFileSync(join(root, 'src/ai/moderator-agent.ts'), 'utf8');
+    // #270: the moderator spans moderator-agent.ts and its layer modules.
+    const moderator = readdirSync(join(root, 'src/ai'))
+      .filter((name) => /^moderator-agent(-[a-z]+)?\.ts$/.test(name))
+      .toSorted()
+      .map((name) => readFileSync(join(root, 'src/ai', name), 'utf8'))
+      .join('\n');
     expect(moderator.split('getDraftShadowCalibration').length - 1).toBe(1);
     const rest = moderator.replace('getDraftShadowCalibration', '');
     for (const symbol of symbols) expect(rest.includes(symbol)).toBe(false);
