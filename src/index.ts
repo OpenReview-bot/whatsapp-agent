@@ -32,7 +32,6 @@ import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { createBurstReplyHandler } from './agent/burst-reply-handler';
 import { createInboundMessageHandler } from './agent/inbound-message-handler';
-import { createMetaEventHandler } from './agent/meta-event-handler';
 import { BurstAccumulator } from './domain/burst-accumulator';
 import { InboundJobLedger } from './domain/inbound-job-ledger';
 import { PresenceTracker } from './domain/presence-tracker';
@@ -44,7 +43,7 @@ import type { BudgetAgentId } from './ai/budget-policy-store';
 import type { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { BAILEYS_ACCOUNT_KEY, type OutboundGate } from './domain/outbound-budget';
 import { type WhatsAppVerificationService } from './domain/whatsapp-verification';
-import { WebhookReplayService } from './domain/webhook-archive';
+import type { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import { mapPollVoteHashes } from './domain/poll-vote-crypto';
 import { DiagnosticsCore } from './observability/diagnostics-core';
@@ -74,8 +73,6 @@ import { BaileysLabelRegistry } from './transport/label-events';
 import { LabelSyncService } from './crm/label-sync-service';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
-import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi } from './transport/meta-cloud-api';
 import { createLinkPreviewResolver } from './agent/link-preview';
 import type { StatusService } from './agent/status-service';
 import { ContactIdentityDirectory } from './identity/contact-directory';
@@ -95,8 +92,7 @@ import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { GroupChimeInGate } from './agent/group-chime-in-gate';
 import { describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { AttributionStore, agentVisibleOrigin, bindFunnelRef, captureMetaReferral, captureOrganic, createConversionSenderRouter, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
-import type { CtwaAttribution } from './crm/compliance-guard';
+import { AttributionStore, agentVisibleOrigin, createConversionSenderRouter, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
@@ -114,6 +110,7 @@ import { wireChannelServices } from './startup/channel-services';
 import { wireStatusAndChatwoot } from './startup/status-chatwoot';
 import { wireSendIntents } from './startup/send-intents';
 import { wireTemplateAuthorization } from './startup/template-authorization';
+import { wireMetaTransport } from './startup/meta-transport';
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
@@ -1332,115 +1329,15 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   });
   if (options.autoConnect) muteWatchdog.start();
 
-  /**
-   * #463: stamp where the conversation came from, at the moment the inbound arrives.
-   * Evidence order: a Meta ctwa referral is platform-attested and records first; a
-   * funnel ref token in the message text binds its pending click next (kept as a
-   * later touch when the referral already claimed the origin); organic is the
-   * default only when neither produced a touch. A capture failure never drops a
-   * customer message, but it is logged, not swallowed.
-   */
-  const recordAttribution = (event: {
-    chatId: string; timestampMs: number; attribution?: CtwaAttribution; text?: string;
-  }): void => {
-    if ((!captureAttribution && !funnelCaptureBrandId) || !attributionStore || !brandId ||
-        isWhatsAppServiceChat(event.chatId)) return;
-    const now = Date.now();
-    if (event.timestampMs > now || now - event.timestampMs > 24 * 60 * 60_000) return;
-    try {
-      const context = { brandId, chatId: event.chatId, capturedAt: event.timestampMs };
-      let captured = false;
-      if (event.attribution && captureAttribution) {
-        captured = captureMetaReferral(attributionStore, context, event.attribution).captured;
-      }
-      if (funnelCaptureBrandId && event.text) {
-        const bound = bindFunnelRef(attributionStore, {
-          brandId, chatId: event.chatId, text: event.text, now,
-        });
-        captured = captured || bound.bound;
-      }
-      if (!captured) captureOrganic(attributionStore, context);
-    } catch {
-      logEvent('warn', 'attribution_capture_failed');
-    }
-  };
-
-  const handleMetaEvent = createMetaEventHandler({
-    brandId,
-    metaConfig,
-    sse,
-    memoryStore,
-    emitCatalog,
-    recipientDirectory,
-    audioTranscriber,
-    deferredServices,
-    TEAM_PROVIDER_COMMAND,
-    burstAccumulator,
-    transportHealth,
-    handleInboundMessage,
-    inboundOwner,
-    recordAttribution,
-    // Assigned or declared later in composition; the handler reads them per event.
+  const { metaClient, webhookReplay, recordAttribution } = wireMetaTransport({
+    captureAttribution, funnelCaptureBrandId, attributionStore, brandId, metaConfig, sse, memoryStore,
+    emitCatalog, recipientDirectory, audioTranscriber, deferredServices, TEAM_PROVIDER_COMMAND,
+    burstAccumulator, transportHealth, handleInboundMessage, inboundOwner,
     get participantAuthorization() { return participantAuthorization; },
-    get metaReceivingAccount() { return metaReceivingAccount; },
-    get metaClient() { return metaClient; },
-    get sendIntents() { return sendIntents; },
-    get broadcastOrchestrator() { return broadcastOrchestrator; },
+    get metaReceivingAccount() { return metaReceivingAccount; }, get sendIntents() { return sendIntents; },
+    get broadcastOrchestrator() { return broadcastOrchestrator; }, transportMode, options, whatsappClient,
+    diagnostics, webhookReplayRef
   });
-
-  const metaClient = transportMode === 'meta-cloud'
-    ? new MetaCloudApi({
-      config: metaConfig,
-      fetch: options.metaCloud?.fetch,
-      now: options.metaCloud?.now,
-      onEvent: handleMetaEvent,
-      archive: memoryStore.getWebhookArchive()
-    })
-    : undefined;
-
-  // Replay sweep: re-drives unfinished accepted archive rows through the
-  // same parse+dispatch as live traffic; InboundJobLedger job ids and
-  // message-id dedupe keep redelivery idempotent across restarts.
-  const webhookReplay = new WebhookReplayService({
-    store: memoryStore.getWebhookArchive(),
-    extraDeadCount: () => memoryStore.getInboundJobLedger().failedCount(),
-    processors: {
-      'meta-cloud': async (row) => metaClient ? metaClient.replayArchived(row.id) : 'skipped',
-      baileys: async (row) => {
-        if (!whatsappClient) return 'skipped';
-        const archive = memoryStore.getWebhookArchive();
-        const now = Date.now();
-        archive.noteReplay(row.id, now);
-        const outcome = await whatsappClient.replayArchivedMessage(row.rawBody);
-        if (outcome.message && !outcome.dropReason) {
-          await handleInboundMessage(outcome.message, { historical: row.historical, replayed: true });
-          archive.markProcessed(row.id, now);
-          return 'processed';
-        }
-        const reason = outcome.dropReason ?? 'unknown_drop';
-        const updated = archive.markAttemptFailed(
-          row.id, reason, classifyFailure({ code: reason }), now, reason
-        );
-        return updated?.status === 'dead' ? 'dead' : 'error';
-      }
-    },
-    onAlert: (kind, summary) => {
-      sse.broadcast('inbound_archive_alert', {
-        kind, summary, failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
-      });
-      if (kind === 'raised') {
-        logEvent('warn', 'inbound_dead_letter_alert', {
-          deadArchiveRows: summary.dead,
-          failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
-        });
-        try {
-          const traceId = diagnostics.startTrace();
-          diagnostics.recordStage({ traceId, stage: 'received', outcome: 'failed' });
-        } catch { /* diagnostics must never break intake */ }
-      }
-    }
-  });
-  webhookReplayRef.current = webhookReplay;
 
   const {
     verifyAgendaTemplateAuthorization, agendaRef, verifyProactiveTemplateAuthorization, sendChatReaction,
