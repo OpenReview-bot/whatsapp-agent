@@ -152,7 +152,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'enterprise-memory',
     category: 'store',
-    ownerPaths: ['src/domain/enterprise-memory.ts', 'src/domain/memory-store.ts', 'src/domain/aspect-memory.ts', 'src/domain/entity-graph.ts', 'src/domain/fold-repository.ts', 'src/domain/learning-memory.ts', 'src/agent/brand-knowledge.ts', 'src/agent/customer-context.ts'],
+    ownerPaths: ['src/domain/enterprise-memory.ts', 'src/domain/enterprise-memory-schema.ts', 'src/domain/memory-store.ts', 'src/domain/aspect-memory.ts', 'src/domain/entity-graph.ts', 'src/domain/fold-repository.ts', 'src/domain/learning-memory.ts', 'src/agent/brand-knowledge.ts', 'src/agent/customer-context.ts'],
     scopeKey: 'brand_id + scope + scope_id on every memory row and index; credential screening fails closed before writes.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-scoped today; account multiplexing needs the account folded into scope_id or a new key column, plus cache re-keying (see caches).',
