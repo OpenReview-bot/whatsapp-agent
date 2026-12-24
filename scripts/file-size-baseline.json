@@ -1,7 +1,6 @@
 {
   "files": {
     "src/agenda/owner-agenda.ts": 1506,
-    "src/agent/group-admin-service.ts": 1293,
     "src/agent/team-coordinator/executive/ceo-settings.ts": 1826,
     "src/ai/moderator-agent.ts": 2272,
     "src/crm/crm-routes.ts": 1265,
