@@ -6,15 +6,9 @@ import { classifySendState } from './agent/automation-standdown';
 import type { AutomationReplyDispatch } from './domain/types';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
-import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
-import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import type { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { assertAttachAllowed } from './runtime-mode';
-import { createProductionTeamDeliveryVerifier } from './agent/team-coordinator/live-delivery';
-import { createTeamRuntimeFactsPort } from './agent/team-coordinator/runtime-facts';
 import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
-import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
-import { DraftAssigneeAssignments } from './agent/team-coordinator/draft-assignee-assignments';
-import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
@@ -23,8 +17,7 @@ import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-a
 import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
-import { createExecutiveTeamRoute, ExecutiveTeamBridge, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
-import type { TeamCoordinatorApprovalRoutes } from './server/team-coordinator-approval-routes';
+import { type createExecutiveTeamRoute, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
 import { ProactiveEngagementScheduler, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
 import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
@@ -132,7 +125,7 @@ import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
-import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
 import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
@@ -140,6 +133,7 @@ import { startBackgroundWork } from './startup/background-work';
 import { createAgentApiApp } from './startup/api-app';
 import { startMediaServices } from './startup/media-services';
 import { wireOwnerAgenda } from './startup/owner-agenda';
+import { wireProductionHost } from './startup/production-host';
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
@@ -2080,159 +2074,17 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     memoryStore,
   });
 
-  // Explicit dashboard-owner provisioning; no participant or execution authority is implied.
-  const dashboardToken = options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '';
-  let productionHost: ProductionHostState | undefined;
-  if (!options.teamCoordinatorHost && !options.teamCoordinatorShadow && dataDir !== ':memory:') {
-    if (dashboardToken.trim().length < 24) productionHost = { state: 'authentication_required' };
-    else {
-      try {
-        const configuredHost = new ProductionTeamCoordinatorHost(dataFilePath('main', dataDir));
-        productionHost = { state: 'configured', host: configuredHost };
-        if(configuredHost.dashboardOwner&&whatsappClient&&transportMode==='baileys'){
-          try{
-            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,DATA_FILES.contactIdentity.file),()=>whatsappClient?.getVerifiedReceivingAccount());
-            productionHost.authorization=participantAuthorization;
-          }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
-        }
-        // #260 slice 3: the same participant authority on Meta Cloud (enrollment, consent, grants),
-        // with consent messages from the signed webhook and bindings in the send service's brand.
-        if(configuredHost.dashboardOwner&&metaClient&&transportMode==='meta-cloud'&&brandId){
-          try{
-            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,DATA_FILES.contactIdentity.file),()=>metaReceivingAccount,{brandId});
-            productionHost.authorization=participantAuthorization;
-            // A supplied fetch (a test seam) makes the lookup safe without connecting anything else.
-            if(options.autoConnect!==false||options.metaCloud?.fetch){
-              void metaClient.fetchPhoneHealth().then((health)=>{
-                const digits=health.displayPhoneNumber?.replace(/\D/g,'');
-                if(digits&&/^\d{8,15}$/.test(digits))metaReceivingAccount=`${digits}@s.whatsapp.net`;
-                return metaReceivingAccount;
-              }).catch((error:unknown)=>logEvent('warn','team_meta_receiving_account_unavailable',{error:describeError(error)}));
-            }
-          }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
-        }
-      } catch (error) {
-        productionHost = { state: 'unavailable' };
-        logEvent('warn', 'team_production_host_unavailable', { error: describeError(error) });
-      }
-    }
-  }
-  const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
-  let executiveTeamApproval: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'> | undefined;
-  // #260 slice 2: live team follow-up facts. Every owner control starts closed (shadow mode,
-  // sensitive risk, no release approval, no escalation, no opt-in), so this changes nothing
-  // until the owner turns each piece on.
-  // #260 slice 3: the fence uses the participant authority's identity (its bound transport account
-  // and brand), so enrollments, grants and approvals it records are the ones the fence reads. Until
-  // the owner binds the Meta number, linked chats keep refusing executive sends.
-  const metaTeamAuthority = transportMode === 'meta-cloud' ? participantAuthorization?.policy()?.authority : undefined;
-  if (host?.dashboardOwner && host.coordinatorId && transportMode === 'meta-cloud' && recipientDirectory && brandId && !metaTeamAuthority) {
-    logEvent('info', 'team_meta_fence_waiting_for_binding', {});
-  }
-  if (host?.dashboardOwner && host.coordinatorId && metaTeamAuthority && recipientDirectory && brandId) {
-    try {
-      const authority = metaTeamAuthority;
-      const facts = createTeamRuntimeFactsPort({
-        authority, directory: recipientDirectory, database: host.database, transport: 'meta-cloud',
-        chatMode: (chatId) => memoryStore.getChat(chatId)?.agentMode,
-        lastInboundAt: (chatId, now) => {
-          const ledger = memoryStore.getInboundJobLedger();
-          const recent = memoryStore.getMessages(chatId, 100).find(message => {
-            if (message.isFromMe || message.timestamp > now) return false;
-            const source = ledger.getJob(InboundJobLedger.jobIdFor(chatId, message.id))?.provenance;
-            return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
-              source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
-          });
-          return recent?.timestamp ?? null;
-        },
-      });
-      teamDeliveryVerifier = createProductionTeamDeliveryVerifier({ authority, directory: recipientDirectory, facts, database: host.database });
-      // #260 slice 3: executive follow-ups the owner linked to a project task send through the
-      // fence, each message held for the owner's approval of its exact text.
-      const bridge = new ExecutiveTeamBridge({
-        authority, directory: recipientDirectory, database: host.database, facts,
-        ledger: () => memoryStore.getSendLedger(),
-        dispatch: (intentId) => {
-          const service = deferredServices.sendIntents;
-          if (!service) throw new Error('Send service not initialized');
-          return service.dispatch(intentId);
-        },
-      });
-      executiveTeamRoute = createExecutiveTeamRoute({
-        bridge, linkedThreads: (chatId) => ceoSettings.listActiveLinkedThreads(chatId), ledger: () => memoryStore.getSendLedger(),
-      });
-      executiveTeamApproval = {
-        directory: recipientDirectory, authority, canDecideProject: host.canReadProject,
-        resolveApproval: (scope, _db, now) => {
-          const resolved = bridge.resolve(scope.approvalId, now);
-          return resolved?.input.team.projectId === scope.projectId ? resolved : undefined;
-        },
-        onDecided: (approvalId, state, now) => {
-          if (state === 'rejected') {
-            try { bridge.markRejected(approvalId, now); } catch (error) {
-              logEvent('warn', 'executive_team_reject_record_failed', { error: describeError(error) });
-            }
-            return;
-          }
-          // The next autopilot retry releases it too if this attempt fails.
-          void bridge.release(approvalId, now).catch((error: unknown) => {
-            logEvent('warn', 'executive_team_release_failed', { error: describeError(error) });
-          });
-        },
-      };
-    } catch (error) {
-      logEvent('warn', 'team_delivery_facts_unavailable', { error: describeError(error) });
-    }
-  }
-  // #258 slice 5: the production host mounts the draft slot, so objective
-  // drafting runs through the pinned slot in production instead of staying
-  // an unmounted host-supplied adapter. An unavailable slot refuses new
-  // draft requests with its reason; stored reviews still replay.
-  // #258 slice 11: the participant authorization is the consented-roster
-  // authority for draft assignees; without it drafts stay honestly unresolved.
-  const productionDraftMount = host
-    ? createProductionDraftMount({
-      host,
-      draft: draftSlot,
-      resolveZone: () => resolveDraftZone(ceoSettings.getSettings().timeZone),
-      roster: participantAuthorization,
-    })
-    : undefined;
-  if (productionDraftMount) {
-    logEvent('info', 'team_draft_mounted', {
-      draft: productionDraftMount.draft.provider,
-      draftAvailable: productionDraftMount.draft.available,
-      draftModel: productionDraftMount.draft.modelId ?? 'none',
-      consentedRoster: productionDraftMount.consentedRoster,
-    });
-  }
-  const productionDraftAssignments = host?.dashboardOwner && participantAuthorization
-    ? new DraftAssigneeAssignments(host.database, host.dashboardOwner, host.canReadProject)
-    : undefined;
-  const productionReadScope = host?.dashboardOwner && {
-    teamCoordinatorDigest: { database: host.database, dashboardOwner: host.dashboardOwner, canReadProject: host.canReadProject },
-    teamCoordinatorContext: true,
-    teamCoordinatorContextReady: () => host.status() === 'ready',
-    teamCoordinatorMetadata: true,
-    teamCoordinatorRoster: true,
-    teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
-    teamCoordinatorRuntimeControls: { canManageProject: host.canReadProject },
-    ...(executiveTeamApproval ? { teamCoordinatorApproval: executiveTeamApproval } : {}),
-    teamCoordinatorExecutiveLink: { canManageProject: host.canReadProject },
-    teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
-    ...(productionDraftMount ? {
-      teamCoordinatorDraft: {
-        workflow: productionDraftMount.workflow,
-        resolveCurrentProject: productionDraftMount.resolveCurrentProject,
-      },
-    } : {}),
-    ...(productionDraftAssignments && participantAuthorization ? {
-      teamCoordinatorDraftAssignments: {
-        roster: participantAuthorization,
-        assignments: productionDraftAssignments,
-      },
-    } : {}),
-  };
+  const { dashboardToken, host, productionHost, productionReadScope } = wireProductionHost({
+    options, dataDir, get whatsappClient() { return whatsappClient; }, transportMode,
+    get participantAuthorization() { return participantAuthorization; }, set participantAuthorization(value) { participantAuthorization = value; },
+    metaClient, brandId,
+    get metaReceivingAccount() { return metaReceivingAccount; }, set metaReceivingAccount(value) { metaReceivingAccount = value; },
+    recipientDirectory, memoryStore, metaConfig,
+    get teamDeliveryVerifier() { return teamDeliveryVerifier; }, set teamDeliveryVerifier(value) { teamDeliveryVerifier = value; },
+    deferredServices,
+    get executiveTeamRoute() { return executiveTeamRoute; }, set executiveTeamRoute(value) { executiveTeamRoute = value; },
+    ceoSettings, draftSlot
+  });
 
   const { proactiveCoordinator, ownerAgenda, agendaTickTimer } = wireOwnerAgenda({
     options, dashboardToken, brandId, memoryStore, ceoSettings, transportMode, recipientDirectory,
