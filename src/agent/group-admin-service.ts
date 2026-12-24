@@ -1,15 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   DECISION_CLAIM_TTL_MS,
   MAX_AUTO_APPROVE_DELAY_MS,
   MAX_AUTO_DECISIONS_PER_HOUR,
   MAX_POLICY_LIST_ENTRIES,
   type GroupAdminAction,
-  type GroupJoinAutoApprove,
   type GroupJoinPolicyRecord,
-  type GroupJoinRequestRecord,
   type GroupRecord,
-  type GroupStore,
 } from '../domain/group-store';
 import {
   mapGroupCreated,
@@ -23,7 +20,6 @@ import {
   mapGroupSettingsChanged,
   type CatalogEmission,
 } from '../domain/event-catalog';
-import type { SendIntentInput } from '../domain/send-ledger';
 import type { SendResult } from '../domain/send-intent-service';
 import {
   BULK_REMOVE_THRESHOLD,
@@ -44,11 +40,60 @@ import {
   type GroupJoinRequestEventInfo,
   type GroupJoinRequestInfo,
   type GroupJoinRequestMethod,
-  type GroupMetadataField,
   type GroupMetadataSnapshot,
   type GroupParticipantAction,
 } from '../transport/group-admin';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
+import {
+  DEFAULT_APPROVAL_TTL_MS,
+  DEFAULT_METADATA_TTL_MS,
+  DEFAULT_MUTATION_LIMIT,
+  DEFAULT_MUTATION_WINDOW_MS,
+  GroupAdminError,
+  INVITE_TEXT,
+  MAX_INVITE_MESSAGE_CHARS,
+  PARTICIPANT_AUDIT_ACTIONS,
+  POLICY_METHODS,
+  chunkJids,
+  invalidPolicy,
+  isDirectChatId,
+  sha256Hex,
+} from './group-admin-helpers';
+import {
+  type GroupAdminServiceDeps,
+  type GroupConfirmationRequired,
+  type GroupCreateResult,
+  type GroupInviteResult,
+  type GroupInviteSendResult,
+  type GroupJoinDecisionResult,
+  type GroupJoinPolicyPatch,
+  type GroupJoinPolicyResult,
+  type GroupJoinRequestsResult,
+  type GroupMetadataResult,
+  type GroupParticipantOutcome,
+  type GroupParticipantsResult,
+  type GroupSettingsPatch,
+  type GroupSettingsResult,
+} from './group-admin-types';
+export type {
+  GroupAdminErrorCode,
+  GroupAdminServiceDeps,
+  GroupConfirmationRequired,
+  GroupCreateResult,
+  GroupInviteResult,
+  GroupInviteSendResult,
+  GroupJoinDecisionResult,
+  GroupJoinPolicyPatch,
+  GroupJoinPolicyResult,
+  GroupJoinRequestsResult,
+  GroupMetadataResult,
+  GroupParticipantOutcome,
+  GroupParticipantsResult,
+  GroupSettingsPatch,
+  GroupSettingsResult,
+  GroupTransportPort,
+} from './group-admin-types';
+export { GroupAdminError } from './group-admin-helpers';
 
 /**
  * #501 slice 1: group metadata + invite lifecycle orchestration. Every
@@ -64,227 +109,6 @@ import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe
  * - Catalog events announce drift and rotations by field name and generation
  *   only — the invite code itself never leaves through an event or a log.
  */
-
-export interface GroupTransportPort {
-  getGroupMetadata(groupId: string): Promise<GroupMetadataSnapshot>;
-  getGroupInviteCode(groupId: string): Promise<string | undefined>;
-  revokeGroupInvite(groupId: string): Promise<string | undefined>;
-  /** #501 slice 2: this number's own JIDs, for self-protection guards. */
-  selfJids(): string[];
-  createGroup(subject: string, participants: string[]): Promise<GroupMetadataSnapshot>;
-  updateGroupParticipants(
-    groupId: string,
-    participants: string[],
-    action: GroupParticipantAction,
-  ): Promise<Array<{ jid: string; status: string }>>;
-  updateGroupSubject(groupId: string, subject: string): Promise<void>;
-  updateGroupDescription(groupId: string, description?: string): Promise<void>;
-  updateGroupPicture(groupId: string, image: Uint8Array): Promise<void>;
-  setGroupAnnouncement(groupId: string, announce: boolean): Promise<void>;
-  setGroupLocked(groupId: string, locked: boolean): Promise<void>;
-  setGroupMemberAddMode(groupId: string, allMembers: boolean): Promise<void>;
-  setGroupJoinApprovalMode(groupId: string, on: boolean): Promise<void>;
-  setGroupEphemeral(groupId: string, seconds: number): Promise<void>;
-  leaveGroup(groupId: string): Promise<void>;
-  /** #501 slice 3: pending join requests, normalized from the Baileys poll. */
-  listGroupJoinRequests(groupId: string): Promise<GroupJoinRequestInfo[]>;
-  updateGroupJoinRequests(
-    groupId: string,
-    participants: string[],
-    action: GroupJoinRequestAction,
-  ): Promise<Array<{ jid: string; status: string }>>;
-}
-
-export type GroupAdminErrorCode =
-  | 'invalid_group'
-  | 'invalid_recipient'
-  | 'invalid_participant'
-  | 'invalid_subject'
-  | 'invalid_description'
-  | 'invalid_picture'
-  | 'invalid_settings'
-  | 'invalid_policy'
-  | 'not_participant'
-  | 'not_admin'
-  | 'metadata_unavailable'
-  | 'invite_unavailable'
-  | 'recipient_opted_out'
-  | 'send_failed'
-  | 'confirmation_invalid'
-  | 'rate_limited'
-  | 'transport_failed';
-
-export class GroupAdminError extends Error {
-  readonly code: GroupAdminErrorCode;
-
-  constructor(code: GroupAdminErrorCode, message: string) {
-    super(message);
-    this.name = 'GroupAdminError';
-    this.code = code;
-  }
-}
-
-export interface GroupAdminServiceDeps {
-  transport: GroupTransportPort;
-  store: GroupStore;
-  sendInviteText: (input: SendIntentInput) => Promise<SendResult>;
-  isOptedOut: (chatId: string) => boolean;
-  policyRevision: () => number;
-  emitCatalog?: (emission: CatalogEmission) => void;
-  now?: () => number;
-  metadataTtlMs?: number;
-  /** Slice 2: mutations allowed per group inside the window. */
-  mutationLimit?: number;
-  mutationWindowMs?: number;
-  /** Slice 2: how long a destructive-action confirmation stays valid. */
-  approvalTtlMs?: number;
-}
-
-export interface GroupParticipantOutcome {
-  jid: string;
-  outcome: 'ok' | 'failed' | 'refused';
-  reason?: string;
-  status?: string;
-}
-
-export interface GroupConfirmationRequired {
-  confirmationRequired: true;
-  confirmationToken: string;
-  expiresAt: number;
-  summary: {
-    action: string;
-    groupId: string;
-    targets: string[];
-    destructiveReasons: string[];
-  };
-}
-
-export interface GroupParticipantsResult {
-  results: GroupParticipantOutcome[];
-  record: GroupRecord;
-  refreshed: boolean;
-}
-
-export interface GroupCreateResult {
-  group: GroupRecord;
-  added: string[];
-  refused: Array<{ jid: string; reason: string }>;
-}
-
-export interface GroupSettingsPatch {
-  announce?: boolean;
-  restrict?: boolean;
-  memberAddMode?: boolean;
-  joinApprovalMode?: boolean;
-  ephemeralDuration?: number;
-}
-
-export interface GroupSettingsResult {
-  record: GroupRecord;
-  refreshed: boolean;
-  changedFields: string[];
-}
-
-export interface GroupMetadataResult {
-  record: GroupRecord;
-  refreshed: boolean;
-  changedFields: GroupMetadataField[];
-}
-
-export interface GroupJoinRequestsResult {
-  requests: GroupJoinRequestRecord[];
-  pendingCount: number;
-  refreshed: boolean;
-  newCount: number;
-  resolvedCount: number;
-  /** #501 slice 4: requests the auto-policy decided during this refresh. */
-  autoApproved: number;
-  autoRejected: number;
-}
-
-/** #501 slice 4: an owner patch over the stored auto-policy; absent fields keep their values. */
-export interface GroupJoinPolicyPatch {
-  enabled?: boolean;
-  autoApprove?: GroupJoinAutoApprove;
-  autoRejectDenylist?: boolean;
-  allowlist?: readonly string[];
-  denylist?: readonly string[];
-  approveMethods?: readonly string[];
-  maxAutoDecisionsPerHour?: number;
-  autoApproveDelayMs?: number;
-}
-
-export interface GroupJoinPolicyResult {
-  policy: GroupJoinPolicyRecord;
-  changedFields: string[];
-  autoApproved: number;
-  autoRejected: number;
-  pendingCount: number;
-}
-
-export interface GroupJoinDecisionResult {
-  results: GroupParticipantOutcome[];
-  requests: GroupJoinRequestRecord[];
-  pendingCount: number;
-}
-
-export interface GroupInviteResult {
-  groupId: string;
-  inviteCode: string;
-  inviteLink: string;
-  generation: number;
-}
-
-export interface GroupInviteSendResult extends GroupInviteResult {
-  chatId: string;
-  intentId: string;
-  state: string;
-}
-
-const DEFAULT_METADATA_TTL_MS = 5 * 60 * 1000;
-const MAX_INVITE_MESSAGE_CHARS = 1000;
-const DEFAULT_MUTATION_LIMIT = 30;
-const DEFAULT_MUTATION_WINDOW_MS = 60 * 60 * 1000;
-const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000;
-/** #501 slice 4: request methods an auto-approve policy may allow. */
-const POLICY_METHODS: readonly GroupJoinRequestMethod[] = [
-  'invite_link', 'linked_group_join', 'non_admin_add',
-];
-
-function invalidPolicy(message: string): GroupAdminError {
-  return new GroupAdminError('invalid_policy', message);
-}
-
-/** Splits a policy batch into transport-sized chunks (MAX_PARTICIPANTS_PER_CALL each). */
-function chunkJids(jids: readonly string[]): string[][] {
-  const chunks: string[][] = [];
-  for (let index = 0; index < jids.length; index += MAX_PARTICIPANTS_PER_CALL) {
-    chunks.push(jids.slice(index, index + MAX_PARTICIPANTS_PER_CALL));
-  }
-  return chunks;
-}
-
-const PARTICIPANT_AUDIT_ACTIONS: Record<GroupParticipantAction, GroupAdminAction> = {
-  add: 'participants_add',
-  remove: 'participants_remove',
-  promote: 'participants_promote',
-  demote: 'participants_demote',
-};
-
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-/** Deterministic invite copy localizes like generated replies (FL-089). */
-const INVITE_TEXT: Record<'ar' | 'en', (subject: string, link: string) => string> = {
-  ar: (subject, link) => `أنت مدعو للانضمام إلى مجموعة واتساب «${subject}»: ${link}`,
-  en: (subject, link) => `You're invited to join the WhatsApp group "${subject}": ${link}`,
-};
-
-function isDirectChatId(value: string): boolean {
-  return value.endsWith('@s.whatsapp.net') || value.endsWith('@lid');
-}
-
 export class GroupAdminService {
   private readonly now: () => number;
   private readonly metadataTtlMs: number;
