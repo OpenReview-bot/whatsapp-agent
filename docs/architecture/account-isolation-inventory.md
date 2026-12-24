@@ -180,7 +180,7 @@ whose denial is exercised by a test.
 
 ### agenda
 
-- Owner: `src/agenda/reservations.ts`, `src/agenda/owner-agenda.ts`, `src/agenda/waitlist.ts`, `src/agenda/calendar-binding.ts`, `src/agenda/public-booking.ts`, `src/agenda/public-booking-schema.ts`, `src/agenda/message-delivery.ts`
+- Owner: `src/agenda/reservations.ts`, `src/agenda/owner-agenda.ts`, `src/agenda/owner-agenda-core.ts`, `src/agenda/waitlist.ts`, `src/agenda/calendar-binding.ts`, `src/agenda/public-booking.ts`, `src/agenda/public-booking-schema.ts`, `src/agenda/message-delivery.ts`
 - Scope key today: brand_id on reservations, waitlist entries, calendar bindings, public pages/bookings/secrets, and message settings/outbound; owner schedules are single-owner rows.
 - Migration risk: medium — Owner schedules assume one operator; multiplexing needs per-account owner rows or an account key.
 - Proof: partial — no negative test yet; blocks multiplexing
