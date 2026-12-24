@@ -3,7 +3,6 @@
     "src/ai/moderator-agent.ts": 2272,
     "src/domain/send-intent-service.ts": 1873,
     "src/index.ts": 2657,
-    "src/mcp/server.ts": 1404,
     "src/transport/whatsapp-socket.ts": 2102
   }
 }
