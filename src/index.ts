@@ -21,12 +21,7 @@ import { type createExecutiveTeamRoute, ExecutiveTeamSendError } from './agent/t
 import { ProactiveEngagementScheduler, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
 import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
-import { BroadcastComposer } from './agent/broadcast-composer';
-import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
-import { registerBroadcastTools } from './agent/broadcast-tools';
-import { registerStatusTools } from './agent/status-tools';
-import { registerOperationalHarnessTools, registerShareableSourceTools } from './agent/harness-tools';
-import { registerContextHarnessTools } from './agent/context-harness-tools';
+import type { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
@@ -65,8 +60,7 @@ import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { mapPollVoteHashes } from './domain/poll-vote-crypto';
-import { renderContactSummary, renderLocationSummary } from './domain/location-contact-message';
-import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sources';
+import { resolveSharePayload } from './domain/shareable-sources';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -103,7 +97,6 @@ import { createLinkPreviewResolver } from './agent/link-preview';
 import { StatusService } from './agent/status-service';
 import { supportsFeature, transportCapabilities } from './transport/capabilities';
 import { ContactIdentityDirectory } from './identity/contact-directory';
-import { createDefaultFunnelEngine } from './funnel/default-engine';
 import { DualMemoryManager } from './domain/learning-memory';
 import { ReflectionEngine } from './ai/reflection-engine';
 import { RsiLedger } from './domain/rsi-ledger';
@@ -134,6 +127,7 @@ import { createAgentApiApp } from './startup/api-app';
 import { startMediaServices } from './startup/media-services';
 import { wireOwnerAgenda } from './startup/owner-agenda';
 import { wireProductionHost } from './startup/production-host';
+import { wireBroadcastAndFunnel } from './startup/broadcast-funnel';
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
@@ -1984,94 +1978,11 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     });
   }
 
-  // Initialize Smart Broadcast Orchestrator
-  const broadcastStore = memoryStore.getBroadcastStore();
-  const broadcastOrchestrator = new BroadcastOrchestrator({
-    store: broadcastStore,
-    memoryStore,
-    composer: new BroadcastComposer({
-      provider: meteredProvider('broadcast'),
-      brandName: moderatorAgent.getPersona().name,
-      brandContext: async (goal) => {
-        const result = await capabilities.knowledge.retrieve({brandId: brandId || 'default', question: goal, limit: 5});
-        return result.evidence.filter(item => item.authority === 'official').map(item => item.text);
-      },
-    }),
-    whatsappClient,
-    metaClient,
-    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
-    verification,
-    templateStore: memoryStore.getMetaTemplateStore(),
-    voiceSynthesizer,
-    voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
-    defaultTransport: transportMode,
-    outboundGate,
-    publish: (event, data) => sse.broadcast(event, data),
-  });
-  deferredServices.broadcastOrchestrator = broadcastOrchestrator;
-  registerBroadcastTools(capabilities.registry, brandId || 'default', {
-    store: broadcastStore,
-    orchestrator: broadcastOrchestrator,
-  });
-  registerStatusTools(capabilities.registry, brandId || 'default', { service: statusService });
-  const broadcastFollowUpTimer = setInterval(() => {
-    void broadcastOrchestrator?.tickFollowUps().catch((err) => logEvent('warn', 'broadcast_followup_tick_failed', { error: describeError(err) }));
-  }, 60_000);
-  broadcastFollowUpTimer.unref();
-
-  // Initialize Scatter-Gather Funnel Engine (WA-023: only when the profile enables it)
-  const funnelEngine = runtimeProfile.funnelEnabled ? createDefaultFunnelEngine({ port }) : undefined;
-  registerOperationalHarnessTools(capabilities.registry, brandId || 'default', {
-    funnelEngine,
-    sendSticker: transportMode === 'baileys' && whatsappClient
-      ? (chatId, bytes) => whatsappClient.sendSticker(chatId, bytes)
-      : undefined,
-    // #498: harness location/contact sends go through the send ledger (FL-064).
-    sendLocation: async (chatId, payload) => {
-      const result = await sendIntents.sendLocation({
-        sourceKind: 'mcp', sourceId: `harness-location:${crypto.randomUUID()}`, sourceRevision: 1,
-        actionKind: 'location', chatId, text: renderLocationSummary(payload), location: payload, policyRevision: 1,
-      });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Location send did not complete: ${result.intent.state}`);
-      }
-      return result;
-    },
-    sendContact: async (chatId, payload) => {
-      const result = await sendIntents.sendContact({
-        sourceKind: 'mcp', sourceId: `harness-contact:${crypto.randomUUID()}`, sourceRevision: 1,
-        actionKind: 'contact', chatId, text: renderContactSummary(payload), contact: payload, policyRevision: 1,
-      });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Contact send did not complete: ${result.intent.state}`);
-      }
-      return result;
-    },
-  });
-  // #622: moderator share tools select configured sources by id only.
-  registerShareableSourceTools(capabilities.registry, brandId || 'default', {
-    listSources: () => shareSourceMetadata(moderatorAgent.getPersona()),
-    sendShare: async (chatId, selection) => {
-      const payload = resolveSharePayload(moderatorAgent.getPersona(), selection);
-      if (!payload) throw new Error(`Configured share source ${selection.sourceId} is unavailable`);
-      const sourceId = `${chatId}:harness:share:${selection.sourceId}:${crypto.randomUUID()}`;
-      const result = 'location' in payload
-        ? await sendIntents.sendLocation({
-          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'location', chatId,
-          text: renderLocationSummary(payload.location), location: payload.location, policyRevision: 1,
-        })
-        : await sendIntents.sendContact({
-          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'contact', chatId,
-          text: renderContactSummary(payload.contact), contact: payload.contact, policyRevision: 1,
-        });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Share send did not complete: ${result.intent.state}`);
-      }
-      return result;
-    },
-  });
-  registerContextHarnessTools(capabilities.registry, brandId || 'default', {
-    memoryStore,
+  const { broadcastStore, funnelEngine, broadcastOrchestrator, broadcastFollowUpTimer } = wireBroadcastAndFunnel({
+    memoryStore, meteredProvider, moderatorAgent, capabilities, brandId,
+    get whatsappClient() { return whatsappClient; }, metaClient, linkPreviewResolver, verification,
+    voiceSynthesizer, transportMode, outboundGate, sse, deferredServices, statusService, runtimeProfile, port,
+    sendIntents
   });
 
   const { dashboardToken, host, productionHost, productionReadScope } = wireProductionHost({
