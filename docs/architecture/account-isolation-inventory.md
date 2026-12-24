@@ -152,7 +152,7 @@ whose denial is exercised by a test.
 
 ### crm
 
-- Owner: `src/crm/crm-store.ts`, `src/crm/crm-store-rows.ts`, `src/crm/crm-schema.ts`
+- Owner: `src/crm/crm-store.ts`, `src/crm/crm-store-core.ts`, `src/crm/crm-store-webhooks.ts`, `src/crm/crm-store-rows.ts`, `src/crm/crm-schema.ts`
 - Scope key today: brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.
 - Migration risk: medium — Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.
 - Proof: partial — no negative test yet; blocks multiplexing
