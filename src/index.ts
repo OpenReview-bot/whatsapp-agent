@@ -1,6 +1,4 @@
-import { serveStatic } from 'hono/bun';
-import { compress } from 'hono/compress';
-import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
+import { createCapabilities } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runPollAutomations } from './crm/inbound-automations';
 import { isRecord } from './domain/sqlite-values';
@@ -39,8 +37,7 @@ import { registerOperationalHarnessTools, registerShareableSourceTools } from '.
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
-import { createWebSearchProvider } from './ai/providers/web-search';
-import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
+import { ModeratorAgent } from './ai/moderator-agent';
 import { DossierReextractionService } from './domain/dossier-reextract';
 import { applyReplyCorrection } from './domain/reply-correction';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
@@ -84,7 +81,6 @@ import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sou
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
-import { createApiServer } from './server/api';
 import { FlywheelApplyService } from './flywheel/apply';
 import { FlywheelStore } from './flywheel/flywheel-store';
 import { createLabLessonGate } from './flywheel/lesson-gate';
@@ -93,8 +89,6 @@ import { resolveActiveRouterPreferences } from './flywheel/router-preferences';
 import { PromptVersionStore } from './prompts/prompt-versions';
 import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
 import { resolveFlywheelSettings } from './flywheel/types';
-import { planVoiceDesign } from './ai/voice-design-planner';
-import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
   mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapMessageDeleted, mapMessageEdited, mapReplyCorrectionFlagged,
@@ -122,7 +116,6 @@ import { MediaRetrievalError } from './domain/media-descriptor';
 import { Readable } from 'node:stream';
 import { StatusService } from './agent/status-service';
 import { supportsFeature, transportCapabilities } from './transport/capabilities';
-import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
 import { DualMemoryManager } from './domain/learning-memory';
@@ -143,7 +136,7 @@ import { tmpdir } from 'node:os';
 import { GroupChimeInGate } from './agent/group-chime-in-gate';
 import { describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { renderInteractiveFallbackText } from './domain/interactive-message';
-import { AttributionStore, agentVisibleOrigin, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createConversionSenderRouter, createGraphLeadFetcher, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, processLeadAdsWebhook, syncConversions } from './attribution';
+import { AttributionStore, agentVisibleOrigin, bindFunnelRef, captureMetaReferral, captureOrganic, createConversionSenderRouter, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
@@ -153,6 +146,7 @@ import { resolveAccountBinding } from './accounts/account-binding';
 import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
 import { startBackgroundWork } from './startup/background-work';
+import { createAgentApiApp } from './startup/api-app';
 
 // #461: optional public origin for absolutizing waitlist claim links in
 // WhatsApp offer messages; linear validation, https only, no path/query.
@@ -2593,233 +2587,22 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   liveShareSweepTimer.unref();
 
   // Create API App
-  const app = createApiServer({
-    proactiveCoordinator,
-    proactiveIntelligenceStore,
-    ownerAgenda,
-    ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
-    contactDirectory: recipientDirectory,
-    brandId,
-    ownerAttributionReport: (captureAttribution || funnelCaptureBrandId) && brandId && attributionStore ? {
-      brandId,
-      ledger: () => attributionStore.listConversions(brandId, 100),
-      suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
-      captureCounts: () => attributionStore.pendingClickCounts(brandId),
-      health: () => attributionStore.conversionHealth(brandId),
-      settings: {
-        read: () => attributionStore.getAttributionSettings(brandId),
-        save: (settings) => attributionStore.saveAttributionSettings(brandId, settings),
-        configured: () => ({ meta: Boolean(metaConversionSender), google: Boolean(googleConversionSender) }),
-        pendingByPlatform: () => {
-          const health = attributionStore.conversionHealth(brandId);
-          return { meta: health.meta.pending, google: health.google.pending };
-        },
-      },
-      retryConversion: (idempotencyKey) => attributionStore.retryConversion(idempotencyKey),
-      origins: (chatIds) => Object.fromEntries(chatIds.map((chatId) => {
-        const origin = attributionStore.getOrigin(brandId, chatId);
-        return [chatId, origin ? agentVisibleOrigin(origin) : undefined];
-      })),
-      readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
-      read: () => {
-        const cutoff = Date.now() - 30 * 86_400_000;
-        return campaignRevenue(capabilities.salesPipeline.listPipeline(brandId, 500), (chatId) => {
-          const origin = attributionStore.getOrigin(brandId, chatId);
-          return origin && origin.capturedAt > cutoff ? origin : undefined;
-        });
-      }
-    } : undefined,
-    funnelCapture: funnelCaptureBrandId && attributionStore ? {
-      capture: ({ surface, params, capturedAt }) =>
-        captureFunnelClick(attributionStore, { brandId: funnelCaptureBrandId, surface, params, capturedAt }),
-    } : undefined,
-    // #463: Lead Ads intake runs only when the owner configured the page
-    // webhook (verify token + page token + the Meta app secret the Cloud
-    // webhook already uses) for a brand that captures attribution.
-    leadAds: attributionStore && brandId && (captureAttribution || funnelCaptureBrandId)
-      && process.env.WA_META_LEAD_ADS_VERIFY_TOKEN?.trim()
-      && process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim()
-      && process.env.META_CLOUD_APP_SECRET?.trim() ? {
-        verifyToken: process.env.WA_META_LEAD_ADS_VERIFY_TOKEN.trim(),
-        appSecret: process.env.META_CLOUD_APP_SECRET.trim(),
-        process: (body) => processLeadAdsWebhook({
-          store: attributionStore,
-          brandId,
-          fetchLead: createGraphLeadFetcher({
-            pageAccessToken: process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim() ?? '',
-          }),
-          // FL-066: roster numbers never become CRM leads.
-          isStaffChatId: (chatId) => ceoSettings.getRosterMemberByChatId(chatId)?.active === true,
-          intakeLead: (lead) => {
-            const existing = memoryStore.getDossier(lead.chatId);
-            const consentFact = `Meta Lead Ads form submitted (consent evidence ${lead.consent.evidence})`;
-            memoryStore.saveDossier(existing
-              ? {
-                ...existing,
-                facts: existing.facts.includes(consentFact) ? existing.facts : [...existing.facts, consentFact].slice(-50),
-                updatedAt: Date.now(),
-              }
-              : {
-                chatId: lead.chatId,
-                name: lead.name ?? lead.chatId.split('@')[0] ?? lead.chatId,
-                phone: lead.phone,
-                stage: 'lead',
-                facts: [consentFact],
-                commitments: [],
-                updatedAt: Date.now(),
-              });
-            memoryStore.getCrmStore().addTagToContact(lead.chatId, 'lead-ads');
-            logEvent('info', 'attribution_lead_ads_intaken', { chatIdHash: hashChatId(lead.chatId) });
-          },
-        }, body),
-      } : undefined,
-    crmAttribution: attributionStore && brandId ? { brandId, store: attributionStore } : undefined,
-    registerRuntimeReadMcp: options.registerRuntimeReadMcp,
-    onPollClosed: (results) => {
-      void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
-    },
-    memoryStore,
-    whatsappClient,
-    historyBackfill,
-    labelSync,
-    moderatorAgent,
-    dossierReextraction,
-    sendIntents,
-    groupAdmin,
-    verification,
-    liveShares,
-    chatwootBridge,
-    diagnostics,
-    mediaRetrieval,
-    retention: retentionScheduler,
-    sse,
-    audioTranscriber,
-    voiceSynthesizer,
-    voiceSampleStore,
-    voiceDesignPlanner: brief => planVoiceDesign(llmProvider,brief),
-    fablePatchPlanner: (brief, current) => planFablePatch(llmProvider, brief, current),
-    llmProvider: {
-      id: llmProvider.id,
-      capabilities: { ...llmProvider.capabilities },
-      supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
-      webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
-      transcription: { available: transcriptionSlot.available, provider: transcriptionSlot.id },
-      // #258 slice 6: draft status carries the live mount health (implementation,
-      // token source, token-cache state) recomputed per read; never the token.
-      get draft() {
-        const health = draftSlot.health?.();
-        return {
-          available: draftSlot.available,
-          provider: draftSlot.id,
-          ...(draftSlot.modelId ? { model: draftSlot.modelId } : {}),
-          ...(health ? {
-            implementation: health.implementation,
-            ...(health.tokenSource ? { tokenSource: health.tokenSource } : {}),
-            ...(health.location ? { location: health.location } : {}),
-            ...(health.tokenCached !== undefined ? { tokenCached: health.tokenCached } : {}),
-          } : {}),
-          // #258 slice 11: whether draft assignees can resolve from the
-          // consented roster, and how many members currently consent.
-          // #258 slice 12: counted inside the dashboard owner's partition.
-          consentedRoster: host?.dashboardOwner
-            ? participantAuthorization?.summary({ workspaceId: host.dashboardOwner.workspaceId, ownerId: host.dashboardOwner.actorId })
-              ?? { available: false, consentedMembers: 0, ownerId: host.dashboardOwner.actorId }
-            : { available: false, consentedMembers: 0, ownerId: '' },
-        };
-      },
-      // #258 slice 9: stored-voice support and the designed voices the
-      // persona actually owns (consented records), so Settings can tell
-      // "provider cannot serve them" apart from "none created yet".
-      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, voiceCloning: voiceSynthesizer?.voiceCloning ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length, clonedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed?.clone).length, designedVoiceLifecycle: (() => { const states = { active: 0, consentRevoked: 0, deleted: 0, providerDeleteFailed: 0 }; for (const profile of moderatorAgent.getPersona().voiceProfiles ?? []) { if (!profile.designed) continue; const state = profile.designed.lifecycle?.state ?? 'active'; if (state === 'active') states.active++; else if (state === 'consent_revoked') states.consentRevoked++; else if (state === 'deleted') states.deleted++; else states.providerDeleteFailed++; } return states; })(), sampleRetention: (() => { const status = voiceSampleStore.status(moderatorAgent.getSettingsScope()); return { available: status.available, retained: status.retained, ...(status.nearestExpiry ? { nearestExpiry: status.nearestExpiry } : {}) }; })() },
-    },
-    funnelEngine,
-    usageLedger: promptUsageLedger,
-    budgetPolicies,
-    budgetWorkspaceId,
-    // #459: operator surface for prompt versions, sharing the one store.
-    ownerPromptReport: {
-      store: capabilities.promptVersions,
-      platformText: STRICT_PERSONA_LOCK_HIERARCHY,
-      gateContext: () => ({
-        providerConfigured: llmProvider.isConfigured?.() ?? true,
-        channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
-      }),
-      onPointerMoved: (_scopeId, layer) => {
-        if (layer === 'tenant') moderatorAgent.refreshPromptText();
-      },
-    },
-    dashboardToken,
-    bindHost: options.bindHost ?? process.env.HOST,
-    teamCoordinatorProductionHost: productionHost,
-    ...productionReadScope,
-    dualMemoryManager,
-    reflectionWorker,
-    reflectionEngine,
-    flywheel: flywheelStore && flywheelWorker ? {
-      store: flywheelStore,
-      brandId: learningBrandId,
-      settings: () => resolveFlywheelSettings(moderatorAgent.getPersona()),
-      worker: flywheelWorker,
-      buildTurns: () => buildJudgeTurns({ memoryStore, customers: capabilities.customers, brandId: learningBrandId, flywheelStore }),
-      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-      apply: flywheelApply,
-    } : undefined,
-    rsiLedger,
-    rsiOrchestrator,
-    jepaWorldModel,
-    transportMode,
-    webhookReplay,
-    // #413: phone quality + messaging tier on the status surface, with
-    // transitions pushed to the operator cockpit as they happen.
-    metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
-    // #719: Meta sends are recorded under this number's account key; health mirrors its tier.
-    metaPhoneNumberId: transportMode === 'meta-cloud' ? metaConfig.phoneNumberId : undefined,
-    accountRegistry: accountBinding.registry,
-    accountId: accountBinding.account?.id,
-    onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
-      sse.broadcast('meta_phone_health_transition', {
-        atMs,
-        kinds: transitions.map((t) => t.kind),
-        severity: transitions.some((t) => t.severity === 'critical') ? 'critical'
-          : transitions.some((t) => t.severity === 'warn') ? 'warn' : 'info',
-        summary: transitions.map((t) => t.summary).join(' '),
-        qualityRating: health === 'unavailable' ? 'unavailable' : health.qualityRating
-      });
-    } : undefined,
-    runtimeProfile: runtimeProfile.name,
-    capabilityMatrix: capabilityMatrix(runtimeProfile, transportMode),
-    funnelDisabled: !runtimeProfile.funnelEnabled,
-    mcpClientManager,
-    broadcastOrchestrator,
-    statusService,
-    ceoSettings,
-    capabilities,
-    ...options.teamCoordinatorHost
-  });
-
-  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '', brandId);
-  if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
-
-  // Enable HTTP response compression (gzip/deflate)
-  app.use('*', compress());
-
-  // Cache-Control headers for immutable hashed assets (only when actually served as non-HTML asset)
-  app.use('/assets/*', async (c, next) => {
-    await next();
-    const contentType = c.res.headers.get('content-type') ?? '';
-    if (c.res.status === 200 && !contentType.includes('text/html')) {
-      c.header('Cache-Control', 'public, max-age=31536000, immutable');
-    }
-  });
-
-  // Never let unknown /api/* routes fall through to the SPA HTML fallback.
-  app.all('/api/*', (c) => c.json({ error: 'API endpoint not found' }, 404));
-
-  // Serve static UI assets if built
-  app.use('/*', serveStatic({ root: './ui/dist' }));
-  app.get('*', async (c, next) => {
-    c.header('Cache-Control', 'no-cache');
-    return serveStatic({ path: './ui/dist/index.html' })(c, next);
+  const { app } = createAgentApiApp({
+    proactiveCoordinator, proactiveIntelligenceStore, ownerAgenda, brandId, recipientDirectory,
+    captureAttribution, funnelCaptureBrandId, attributionStore, metaConversionSender, googleConversionSender,
+    capabilities, ceoSettings, memoryStore, options, runPollAutomationActions,
+    get whatsappClient() { return whatsappClient; }, historyBackfill, get labelSync() { return labelSync; },
+    moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
+    diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,
+    voiceSampleStore, llmProvider, transcriptionSlot, draftSlot, host,
+    get participantAuthorization() { return participantAuthorization; }, funnelEngine, promptUsageLedger,
+    budgetPolicies, budgetWorkspaceId, metaClient, dashboardToken,
+    get productionHost() { return productionHost; }, productionReadScope, dualMemoryManager,
+    get reflectionWorker() { return reflectionWorker; }, get reflectionEngine() { return reflectionEngine; },
+    get flywheelStore() { return flywheelStore; }, get flywheelWorker() { return flywheelWorker; },
+    learningBrandId, emitCatalog, get flywheelApply() { return flywheelApply; }, rsiLedger, rsiOrchestrator,
+    jepaWorldModel, transportMode, webhookReplay, metaConfig, accountBinding, runtimeProfile,
+    mcpClientManager, broadcastOrchestrator, statusService
   });
 
   const { stopWebhookDrain, stopChatwootDrain, deliveryRetryTimer, proactiveAbort } = startBackgroundWork({
