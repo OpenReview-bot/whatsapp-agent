@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetPolicyStore, budgetWindowStart } from '../src/ai/budget-policy-store';
+import { Database } from 'bun:sqlite';
 import { AiUsageLedger } from '../src/ai/usage-ledger';
 import { MemoryStore } from '../src/domain/memory-store';
 
@@ -167,5 +168,35 @@ describe('durable budget ledger (#215)', () => {
     expect(() => budgets.resolveIncident(incidentId, 'note', NOW + 1)).toThrow('disk full');
     expect(budgets.listIncidents('shop').find((entry) => entry.id === incidentId)?.status).toBe('open');
     Reflect.set(budgets, 'db', raw);
+  });
+});
+
+describe('incidents older than the cached window (#890)', () => {
+  it('a repeat breach updates the old open incident, and resolve still finds it', () => {
+    const path = dbPath();
+    const first = openStore(path);
+    const budgets = first.getBudgetPolicyStore();
+    budgets.upsertPolicy({ workspaceId: 'shop', scopeType: 'workspace', scopeId: 'shop', windowKind: 'daily', limitMicroUsd: 1_000 }, NOW);
+    const breach = { workspaceId: 'shop', scopeType: 'workspace' as const, scopeId: 'shop', windowKind: 'daily' as const, estimatedCostMicroUsd: 0, isModelPriced: true };
+    const oldId = budgets.reserve({ ...breach, observedSpendMicroUsd: 1_500 }, NOW).incident?.id ?? '';
+    expect(oldId).not.toBe('');
+    first.close();
+    open.pop();
+
+    // 1,000 newer incidents fill the window that a restart loads into memory.
+    const raw = new Database(path);
+    const insert = raw.query(`INSERT INTO budget_incidents (id, workspace_id, policy_id, threshold_type, limit_micro_usd, observed_micro_usd, status, created_at)
+      VALUES (?, 'other', ?, 'warn', 1, 1, 'resolved', ?)`);
+    raw.transaction(() => {
+      for (let i = 0; i < 1_000; i++) insert.run(`binc_filler_${i}`, `bpol_filler_${i}`, NOW + 1 + i);
+    })();
+    raw.close();
+
+    const reopened = openStore(path).getBudgetPolicyStore();
+    const repeat = reopened.reserve({ ...breach, observedSpendMicroUsd: 1_800 }, NOW + 5_000);
+    expect(repeat.incident).toMatchObject({ id: oldId, observedMicroUsd: 1_800, status: 'open' });
+    expect(reopened.listIncidents('shop', 'open').map((incident) => incident.id)).toEqual([oldId]);
+    expect(reopened.resolveIncident(oldId, 'raised the limit', NOW + 6_000)).toMatchObject({ id: oldId, status: 'resolved' });
+    expect(reopened.listIncidents('shop', 'open')).toEqual([]);
   });
 });
