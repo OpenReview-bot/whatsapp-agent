@@ -46,3 +46,16 @@ export interface FableWhatsAppAgentOptions {
   /** Trusted owner/business data source. No proactive sends when absent. */
   proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
 }
+
+/**
+ * #416: the owner's reply cap. An explicit option wins; the env var is the deployment knob, and a
+ * missing or invalid value means off, which is the shipped default.
+ */
+export function resolveAutopilotReplyCap(
+  options: { maxAutopilotRepliesPerConversation?: number },
+  env: Readonly<Record<string, string | undefined>> = process.env
+): number {
+  const raw = options.maxAutopilotRepliesPerConversation ?? Number(env.AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(100, Math.floor(raw));
+}

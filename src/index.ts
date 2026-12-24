@@ -1,18 +1,11 @@
 import { createCapabilities } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
-import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import type { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { assertAttachAllowed } from './runtime-mode';
 import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
 import { validateShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
-import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
-import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
-import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
-import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
-import { RadarAlertEngine } from './sales/radar-alerts';
-import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { type createExecutiveTeamRoute, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
 import type { ProactiveEngagementScheduler } from './agent/proactive-scheduler';
 import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
@@ -75,6 +68,7 @@ import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
+export { resolveAutopilotReplyCap } from './startup/agent-options';
 import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
 import { startBackgroundWork } from './startup/background-work';
@@ -91,6 +85,7 @@ import { wireMetaTransport } from './startup/meta-transport';
 import { wireBaileysTransport } from './startup/baileys-transport';
 import { wirePollAutomation } from './startup/poll-automation';
 import { wireInboundPipeline } from './startup/inbound-pipeline';
+import { wireExecutiveTeam } from './startup/executive-team';
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
@@ -531,93 +526,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
       return false;
     }
     : undefined;
-  const executiveSenders = createExecutiveSenders({
-    getService: () => deferredServices.sendIntents,
-    getLedger: () => memoryStore.getSendLedger(),
-    policyRevision: () => moderatorAgent.getPolicy().version,
-    teamRoute: () => executiveTeamRoute,
-  });
-  const sendExecutiveText = executiveSenders.sendText;
-  const conflictMediator = new ConflictMediator({
-    store: ceoSettings,
-    memoryStore,
-    provider: meteredProvider('team'),
-    sendDirectMessage: sendExecutiveText,
-    publishSse: (event, data) => sse.broadcast(event, data),
-  });
-  // #465 remainder: radar hits route to the CEO through the autopilot tick.
-  // Activity reads timestamps only; delivery rides the executive sender's
-  // logical-id ledger; catalog emission fans out to webhooks and SSE.
-  const radarAlerts = new RadarAlertEngine({
-    pipeline: capabilities.salesPipeline,
-    recentChatActivity: (chatId) => {
-      const messages = memoryStore.getMessages(chatId, 20);
-      return {
-        customerAt: messages.filter((m) => !m.isFromMe).map((m) => m.timestamp),
-        ownerAt: messages.filter((m) => m.isFromMe).map((m) => m.timestamp)
-      };
-    },
-    deliverCeoAlert: sendExecutiveText,
-    emitCatalog: (emission) => emitCatalog(emission, 'crm')
-  });
-  // #296: consensus escalations reach the CEO through the executive sender; without a CEO
-  // phone the notice stays pending in the proposal row instead of dropping silently.
-  const consensusEngine = new TeamConsensusEngine({
-    dbPath: dataFilePath('teamConsensus', dataDir),
-    notifyCeo: async (notice) => {
-      const { ceoPhone } = ceoSettings.getSettings();
-      if (!ceoPhone) throw new Error('CEO phone is not configured');
-      await sendExecutiveText(`${ceoPhone}@s.whatsapp.net`, notice.text, notice.logicalId);
-    },
-    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-  });
-  const followUpAutopilot = new FollowUpAutopilot({
-    store: ceoSettings,
-    memoryStore,
-    teamGovernedChat,
-    consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
-    sendDirectMessage: sendExecutiveText,
-    publishSse: (event, data) => sse.broadcast(event, data),
-    // #304 remainder: task escalations fan out through the catalog outbox.
-    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-    resumeMediations: () => conflictMediator.resumeDueWaits(),
-    radarAlerts: {
-      evaluate: (nowMs, ctx) => radarAlerts.evaluate(nowMs, ctx),
-      digestData: (windowStart, nowMs) => radarAlerts.digestData(windowStart, nowMs)
-    },
-  });
-  if (options.autoConnect !== false) {
-    followUpAutopilot.start();
-  }
-  const ceoCommand = new CeoCommandHandler({
-    store: ceoSettings,
-    memoryStore,
-    provider: meteredProvider('team'),
-    sendDirectMessage: sendExecutiveText,
-    sendDirectVoiceMessage: executiveSenders.sendVoice,
-    publishSse: (event, data) => sse.broadcast(event, data),
-    conflictMediator,
-    assistantName: () => moderatorAgent.getPersona().name,
-    teamGovernedChat,
-  });
-  try {
-    const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
-    if (retiredLeadDossiers > 0) logEvent('info', 'executive_lead_dossiers_retired', { count: retiredLeadDossiers });
-  } catch (err: unknown) {
-    // A best-effort cleanup never stops the agent from starting.
-    logEvent('warn', 'executive_lead_dossier_cleanup_failed', { error: describeError(err) });
-  }
-
-  const coordinator = new AgentTurnCoordinator({
-    moderator: moderatorAgent,
-    memory: memoryStore,
-    operator: capabilities.operator,
-    planner: inboundPlanner,
-    salesAgent: capabilities.salesAgent,
-    ceoCommand,
-    brandId,
-    enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId),
-    autopilotReplyCap: resolveAutopilotReplyCap(options)
+  const { coordinator, sendExecutiveText, followUpAutopilot } = wireExecutiveTeam({
+    deferredServices, memoryStore, moderatorAgent, get executiveTeamRoute() { return executiveTeamRoute; },
+    ceoSettings, meteredProvider, sse, capabilities, emitCatalog, dataDir, teamGovernedChat, options,
+    inboundPlanner, brandId
   });
 
   let participantAuthorization: ProductionParticipantAuthorization | undefined;
@@ -825,17 +737,4 @@ if (import.meta.main) {
     await defaultLifecycle.shutdown('STARTUP_FAILURE');
     throw error;
   }
-}
-
-/**
- * #416: the owner's reply cap. An explicit option wins; the env var is the deployment knob, and a
- * missing or invalid value means off, which is the shipped default.
- */
-export function resolveAutopilotReplyCap(
-  options: { maxAutopilotRepliesPerConversation?: number },
-  env: Readonly<Record<string, string | undefined>> = process.env
-): number {
-  const raw = options.maxAutopilotRepliesPerConversation ?? Number(env.AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT ?? 0);
-  if (!Number.isFinite(raw) || raw <= 0) return 0;
-  return Math.min(100, Math.floor(raw));
 }
