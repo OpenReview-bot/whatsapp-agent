@@ -78,7 +78,7 @@ flowchart TD
 ### 3. `src/crm/` — Customer Relationship Management
 - **Responsibility**: Manages customer lifecycle pipelines, contact tags, deals, API keys, and triggers inbound keyword/lifecycle automations.
 - **Public Entry Points**:
-  - `src/crm/crm-store.ts:93` (`CrmStore`)
+  - `src/crm/crm-store.ts:44` (`CrmStore`)
   - `src/crm/inbound-automations.ts:22` (`runInboundAutomations`)
   - `src/crm/automation-engine.ts:10` (`CrmAutomationEngine`)
   - `src/crm/crm-routes.ts:40` (`registerCrmRoutes`)

@@ -49,7 +49,7 @@
       "id": "src_crm",
       "name": "src/crm",
       "kind": "crm_subsystem",
-      "path": "src/crm/crm-store.ts:93",
+      "path": "src/crm/crm-store.ts:44",
       "description": "Contact pipelines, deal tracking, tags, and inbound keyword automations"
     },
     {
