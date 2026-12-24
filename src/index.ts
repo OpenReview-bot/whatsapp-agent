@@ -152,6 +152,7 @@ import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite
 import { resolveAccountBinding } from './accounts/account-binding';
 import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
+import { startBackgroundWork } from './startup/background-work';
 
 // #461: optional public origin for absolutizing waitlist claim links in
 // WhatsApp offer messages; linear validation, https only, no path/query.
@@ -2821,79 +2822,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     return serveStatic({ path: './ui/dist/index.html' })(c, next);
   });
 
-  const proactiveAbort = options.autoConnect && proactiveScheduler ? new AbortController() : undefined;
-  if (proactiveAbort && proactiveScheduler) {
-    void proactiveScheduler.start({
-      signal: proactiveAbort.signal,
-      onError: (error) => logEvent('warn', 'proactive_scheduler_tick_failed', { error: describeError(error) })
-    });
-  }
-  // #453: durable CRM webhook delivery. Enqueue happens at the event
-  // site; this sweep claims due ledger rows under a lease, retries on
-  // the ladder, and dead-letters with an operator alert. It runs
-  // regardless of WhatsApp connectivity — receivers are independent.
-  const crmWebhookStore = memoryStore.getCrmStore();
-  // #453: log sink here; registerCrmRoutes composes the live SSE broadcast
-  // onto these sinks (mirroring transport_alert) when it owns the stream.
-  crmWebhookStore.onWebhookAlert = (alert) =>
-    logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
-  crmWebhookStore.onWebhookAlertResolved = (alert) =>
-    logEvent('info', 'crm_webhook_alert_resolved', { endpointId: alert.endpointId, kind: alert.kind });
-  crmWebhookStore.onWebhookAlertAcknowledged = (alert) =>
-    logEvent('info', 'crm_webhook_alert_acknowledged', { endpointId: alert.endpointId, kind: alert.kind });
-  let webhookDrain: Promise<void> | undefined;
-  let webhookDrainStopping = false;
-  const drainWebhooks = () => {
-    if (webhookDrain || webhookDrainStopping) return;
-    webhookDrain = crmWebhookStore
-      .drainDueWebhookDeliveries({ shouldContinue: () => !webhookDrainStopping })
-      .then(() => undefined)
-      .catch((error) => logEvent('warn', 'crm_webhook_drain_failed', { error: describeError(error) }))
-      .finally(() => { webhookDrain = undefined; });
-  };
-  drainWebhooks();
-  const webhookDrainTimer = setInterval(drainWebhooks, 30_000);
-  webhookDrainTimer.unref();
-  const stopWebhookDrain = () => {
-    webhookDrainStopping = true;
-    clearInterval(webhookDrainTimer);
-    return webhookDrain;
-  };
-
-  // #504: Chatwoot mirror drain on the same cadence as webhook deliveries;
-  // a Chatwoot outage retries on the ladder without touching WhatsApp turns.
-  let chatwootDrain: Promise<void> | undefined;
-  let chatwootDrainStopping = false;
-  const drainChatwoot = () => {
-    if (chatwootDrain || chatwootDrainStopping) return;
-    chatwootDrain = chatwootBridge
-      .drain({ shouldContinue: () => !chatwootDrainStopping })
-      .then(() => undefined)
-      .catch((error) => logEvent('warn', 'chatwoot_mirror_drain_failed', { error: describeError(error) }))
-      .finally(() => { chatwootDrain = undefined; });
-  };
-  drainChatwoot();
-  const chatwootDrainTimer = setInterval(drainChatwoot, 30_000);
-  chatwootDrainTimer.unref();
-  const stopChatwootDrain = () => {
-    chatwootDrainStopping = true;
-    clearInterval(chatwootDrainTimer);
-    return chatwootDrain;
-  };
-
-  let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
-  if (options.autoConnect) {
-    // Crash-between-ack recovery: rows accepted before a restart replay now.
-    void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_boot_replay_failed', { error: describeError(error) }));
-    deliveryRetryTimer = setInterval(() => {
-      if (metaClient || whatsappClient?.getState().state === 'connected') {
-        void sendIntents.dispatchDue().catch((error) => logEvent('warn', 'delivery_retry_scan_failed', { error: describeError(error) }));
-      }
-      void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_replay_sweep_failed', { error: describeError(error) }));
-    }, 5000);
-    deliveryRetryTimer.unref();
-    if (whatsappClient) void whatsappClient.start();
-  }
+  const { stopWebhookDrain, stopChatwootDrain, deliveryRetryTimer, proactiveAbort } = startBackgroundWork({
+    options, get proactiveScheduler() { return proactiveScheduler; }, memoryStore, chatwootBridge,
+    webhookReplay, metaClient, get whatsappClient() { return whatsappClient; }, sendIntents
+  });
 
   const { shutdown, unregSchedulers, unregBurst, unregTransport, unregDatastores } = createAgentShutdown({
     muteWatchdog, stopWebhookDrain, stopChatwootDrain,
