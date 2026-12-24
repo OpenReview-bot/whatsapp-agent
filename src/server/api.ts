@@ -1,14 +1,10 @@
-import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
-import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
-import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
-import type { AttributionStore } from '../attribution/store';
-import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
-import type { OwnerAgenda } from '../agenda/owner-agenda';
+import { registerOwnerAttributionReport } from '../attribution/owner-report';
+import { registerFunnelCaptureRoutes } from './funnel-capture-routes';
+import { registerLeadAdsRoutes } from './lead-ads-routes';
+import { registerOwnerPromptRoutes } from '../prompts/routes';
 import { registerOwnerAgendaRoutes } from '../agenda/owner-agenda-routes';
 import { registerPublicBookingRoutes } from '../agenda/public-booking-routes';
 import { secureHeaders } from 'hono/secure-headers';
-import { createHash } from 'node:crypto';
-import type { GroupAdminService } from '../agent/group-admin-service';
 import { registerGroupRoutes } from './group-routes';
 import { registerLearningRoutes } from './learning-routes';
 import { registerProactiveRoutes } from './proactive-routes';
@@ -23,7 +19,13 @@ import { registerPollLiveRoutes } from './poll-live-routes';
 import { registerShareableSourceRoutes } from './shareable-source-routes';
 import { registerDraftRoutes } from './draft-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
+import { registerApiMcpRoutes } from './api-mcp-routes';
+import { registerChatListRoutes } from './chat-list-routes';
+import { registerConnectionStatusRoutes } from './connection-status-routes';
+import { registerLiveRoutes } from './live-routes';
+import { registerOwnerSendRoutes } from './owner-send-routes';
 import { registerRichSendRoutes } from './rich-send-routes';
+import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
 import { registerCallLogRoutes } from './call-log-routes';
@@ -32,95 +34,52 @@ import { registerStickerStudioRoutes } from './sticker-studio-routes';
 import { registerMessageRoutes } from './message-routes';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
-import { streamSSE } from 'hono/streaming';
-import { decodeStickerBase64, readRequestBodyTextWithCap, readRequestBodyBytesWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
-import { admitMedia, mediaOutboxDir, MediaRefusalError, prepareMediaForSend, resolveMediaRoots, writeOutboxFile, type MediaDescriptor } from '../media/media-store';
+import { fetchGuardedImage } from '../agent/media-bounds';
+import { prepareMediaForSend, resolveMediaRoots } from '../media/media-store';
 import { sharedAudioPrep } from '../media/audio-prep';
-import type { MediaRetrievalService } from '../agent/media-retrieval';
-import type { AudioTranscriber } from '../ai/audio-transcriber';
-import type { ModeratorAgent } from '../ai/moderator-agent';
-import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile } from '../ai/voice-synthesizer';
-import type { TtsProvider } from '../ai/providers/speech';
-import type { VoiceSampleStore } from '../ai/voice-sample-store';
-import type { MemoryStore } from '../domain/memory-store';
-import type { DossierReextractionService } from '../domain/dossier-reextract';
-import type { HistoryBackfillService } from '../domain/history-backfill';
-import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
-import type { PollResults } from '../domain/poll-message';
 import { SendIntentService } from '../domain/send-intent-service';
-import { campaignReplyRatesFor } from '../domain/broadcast-store';
-import { BAILEYS_ACCOUNT_KEY, metaAccountKey, OutboundGate, outboundPolicyFromPersona, type OutboundMetaTierInput } from '../domain/outbound-budget';
-import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
+import { createWhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { registerVerificationRoutes } from './verification-routes';
-import type { LiveShareService } from '../domain/live-share-service';
-import { isRecord } from '../domain/sqlite-values';
-import { CONTACT_STAGES, CONVERSATION_STATUSES, type ChatListFilter, type ChatMessage } from '../domain/types';
-import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
-import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
-import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
-import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
-import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
-import {
-  RECYCLE_WINDOW_MS,
-  evaluateMuteSignal,
-  evaluateStuckConnecting,
-  type MuteEvaluation,
-} from '../transport/mute-signal';
-import type { TransportHealthSnapshot } from '../transport/transport-health-store';
-import { diffPhoneHealth, type MetaHealthTransition, type MetaPhoneHealth } from '../transport/meta-error';
-import { MetaCloudTransportError } from '../transport/meta-cloud-api';
-import type { SSEBroadcaster } from './sse';
-import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
-import { evaluateHostPinning, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
-import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
-import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
-import { registerTeamCoordinatorHostRoutes, type ProductionHostState } from './team-coordinator-host-routes';
-import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
-import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
-import { registerTeamCoordinatorRuntimeControlsRoutes, type TeamRuntimeControlsRoutes } from './team-coordinator-runtime-controls-routes';
-import { registerExecutiveTeamLinkRoutes, type ExecutiveTeamLinkRoutes } from './team-coordinator-executive-team-link-routes';
-import { registerProjectLibraryRoutes, type ProjectLibraryConfig } from './team-coordinator-library-routes';
-import { registerTeamCoordinatorDraftProposeRoutes, type TeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
-import { registerTeamCoordinatorDraftAssignmentRoutes, type TeamCoordinatorDraftAssignmentRoutes } from './team-coordinator-draft-assignment-routes';
+import {
+  evaluateHostPinning,
+  resolveHostPinningConfig,
+  type HostPinningConfig,
+} from './host-pinning';
+import {
+  registerTeamCoordinatorApprovalPreviewRoutes,
+} from './team-coordinator-approval-preview-routes';
+import { registerTeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorHostRoutes } from './team-coordinator-host-routes';
+import { registerTeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
+import { registerProjectEnrollmentRequests } from './team-coordinator-enrollment-requests';
+import {
+  registerTeamCoordinatorRuntimeControlsRoutes,
+} from './team-coordinator-runtime-controls-routes';
+import { registerExecutiveTeamLinkRoutes } from './team-coordinator-executive-team-link-routes';
+import { registerProjectLibraryRoutes } from './team-coordinator-library-routes';
+import { registerTeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
+import {
+  registerTeamCoordinatorDraftAssignmentRoutes,
+} from './team-coordinator-draft-assignment-routes';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
-import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
+import { registerTeamCoordinatorMutationRoutes } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
-import type { CapabilityEngine } from '../agent/capabilities-api';
-import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
-import { runtimeAttachAllowedTools, type RuntimeReadMcpHandler } from './runtime-attach';
-import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
-import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
+import { registerTeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
+import { registerTeamCoordinatorRoutes } from './team-coordinator-routes';
 import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
-import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
-import { handleGitHubWebhook } from './github-webhook';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerStatusRoutes } from './status-routes';
-import type { StatusService } from '../agent/status-service';
-import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
-import type { ContactIdentityDirectory } from '../identity/contact-directory';
+import { registerOwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { registerClaimBackfillRoutes } from './claim-backfill-routes';
-import type { LabelSyncService } from '../crm/label-sync-service';
 import { registerChatwootRoutes } from '../integrations/chatwoot/chatwoot-routes';
-import type { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
-import { normalizeIdempotencyKey } from '../domain/idempotency-receipts';
-import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
 import { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
-import type { DualMemoryManager } from '../domain/learning-memory';
-import type { ReflectionWorker } from '../agent/reflection-worker';
-import type { ReflectionEngine } from '../ai/reflection-engine';
-import type { DiagnosticsCore } from '../observability/diagnostics-core';
-import type { WebhookReplayService } from '../domain/webhook-archive';
-import type { RsiLedger } from '../domain/rsi-ledger';
-import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
-import type { JepaWorldModel } from '../ai/jepa-world-model';
-import type { McpClientManager } from '../mcp/client-manager';
 import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
@@ -128,8 +87,6 @@ import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
 import { registerAccountRoutes } from '../accounts/routes';
 import { registerAccountScope } from '../accounts/request-scope';
-import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
-import type { AccountRegistry } from '../accounts/account-registry';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
 import { AutonomousRunBrake } from '../agent/run-brake';
 import { BudgetPolicyStore } from '../ai/budget-policy-store';
@@ -138,17 +95,10 @@ import { ToolSafeguardAuditLedger } from '../security/tool-safeguard-audit';
 import { SecretProposalStore } from '../security/secret-proposals';
 import { registerFounderRoutes } from './founder-routes';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
-import type { SalesPipelineStore } from '../sales/pipeline-store';
-import type { RetentionScheduler } from '../persistence/retention-sweep';
 import { registerFablePatchRoutes } from './fable-patch-routes';
-import { registerFlywheelRoutes, type FlywheelRouteDeps } from './flywheel-routes';
-import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
-
-/** Latest of the present timestamps, or null when none is known. */
-function maxTimestamp(...values: (number | null | undefined)[]): number | null {
-  const present = values.filter((value): value is number => typeof value === 'number');
-  return present.length ? Math.max(...present) : null;
-}
+import { registerFlywheelRoutes } from './flywheel-routes';
+import type { ApiDependencies } from './api-dependencies';
+export type { ApiDependencies } from './api-dependencies';
 
 function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string {
   const result = evaluateHostPinning(
@@ -161,154 +111,7 @@ function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string 
   return result.ok ? result.effectiveOrigin : new URL(c.req.url).origin;
 }
 
-// A short heartbeat survives reverse proxies that drop idle HTTP streams after 10 seconds.
-export const SSE_KEEP_ALIVE_MS = 5000;
-
-export interface ApiDependencies {
-  registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
-  /** #497: owner-closed polls reach the runtime's poll automation runner. */
-  onPollClosed?: (results: PollResults) => void;
-  memoryStore: MemoryStore;
-  whatsappClient?: WhatsAppSocketClient;
-  /** #502: two-way WhatsApp label ↔ CRM tag sync (Baileys runtimes only). */
-  labelSync?: LabelSyncService;
-  /** WA-023: explicit profile state for capability reporting and disabled responses. */
-  runtimeProfile?: string;
-  capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
-  funnelDisabled?: boolean;
-  /**
-   * #265: the founder pricing calculators (/api/founder/*) are seller tools,
-   * registered only when set here or with FOUNDER_TOOLS_ENABLED=1. Off by default.
-   */
-  founderTools?: boolean;
-  moderatorAgent: ModeratorAgent;
-  /** #625: dossier re-extraction service for the operator re-extract route. */
-  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
-  sse: SSEBroadcaster;
-  audioTranscriber?: AudioTranscriber;
-  /** #258 slice 3: the TTS capability slot (Google synthesizer or an honest unavailable slot). */
-  voiceSynthesizer?: TtsProvider;
-  /** #258 slice 14: encrypted voice-sample store for retention/re-clone. */
-  voiceSampleStore?: VoiceSampleStore;
-  voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
-  fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
-  funnelEngine?: FableFunnelEngine;
-  dashboardToken?: string;
-  ownerAgenda?: OwnerAgenda;
-  ownerAttributionReport?: OwnerAttributionReport;
-  /** #463 slice b: public funnel-click capture; absent when the brand has not opted in. */
-  funnelCapture?: FunnelCaptureDeps;
-  /** #463: Meta Lead Ads webhook intake; absent until the owner configures it. */
-  leadAds?: LeadAdsRouteDeps;
-  /** #463: attribution store for the #424 merge carry, when the runtime captures attribution. */
-  crmAttribution?: { brandId: string; store: AttributionStore };
-  /** #459: the composed prompt a scope resolves to right now; read-only. */
-  ownerPromptReport?: OwnerPromptReport;
-  ownerIdentityReview?: OwnerIdentityReview;
-  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
-  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
-  brandId?: string;
-  /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
-  allowedHosts?: string[];
-  trustedProxy?: boolean;
-  bindHost?: string;
-  teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
-  /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
-  teamCoordinatorContext?: boolean;
-  teamCoordinatorContextReady?: ()=>boolean;
-  /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
-  teamCoordinatorMetadata?: boolean;
-  /** Member roster is a separate opt-in using the same exact project read grant. */
-  teamCoordinatorRoster?: boolean;
-  /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
-  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'|'readProjectPage'>;
-  teamCoordinatorProductionHost?: ProductionHostState;
-  proactiveCoordinator?: ProactiveCoordinator;
-  proactiveIntelligenceStore?: ProactiveIntelligenceStore;
-  teamCoordinatorEnrollment?: Pick<ProjectEnrollmentConfig,'canManageProject'>;
-  /** #260 slice 3: owner writes to the team follow-up runtime controls and recipient opt-ins. */
-  teamCoordinatorRuntimeControls?: Pick<TeamRuntimeControlsRoutes,'canManageProject'|'now'>;
-  /** #260 slice 3: owner links from executive follow-ups to Team Coordinator tasks. */
-  teamCoordinatorExecutiveLink?: Pick<ExecutiveTeamLinkRoutes,'canManageProject'|'now'>;
-  teamCoordinatorGrants?: Omit<TeamCoordinatorGrantRoutes,'database'|'dashboardOwner'>;
-  /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
-  teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
-  /** Exact pending preview only, using the same initialized store and resolver as decisions. */
-  teamCoordinatorApprovalPreview?: boolean;
-  teamCoordinatorLibraries?: Pick<ProjectLibraryConfig,'canManageProject'|'readRoomMembers'>;
-  teamCoordinatorDraft?: Omit<TeamCoordinatorDraftProposeRoutes,'dashboardOwner'>;
-  /** #258 slice 11: consented-roster reads and owner draft assignments; scope comes from the shared coordinator scope. */
-  teamCoordinatorDraftAssignments?: Pick<TeamCoordinatorDraftAssignmentRoutes,'roster'|'assignments'>;
-  teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
-  sseHeartbeatMs?: number;
-  dualMemoryManager?: DualMemoryManager;
-  reflectionWorker?: ReflectionWorker;
-  reflectionEngine?: ReflectionEngine;
-  /** #458: live flywheel judge surface (Evolution gaps + proposal review queue). */
-  flywheel?: FlywheelRouteDeps;
-  rsiLedger?: RsiLedger;
-  rsiOrchestrator?: RsiCycleOrchestrator;
-  jepaWorldModel?: JepaWorldModel;
-  sendIntents?: SendIntentService;
-  /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
-  groupAdmin?: GroupAdminService;
-  /** #493: shared onWhatsApp verification service; built from the store + transport when absent. */
-  verification?: WhatsAppVerificationService;
-  /** #504: owner live-share sessions; routes answer 503 when unwired. */
-  liveShares?: LiveShareService;
-  /** #504: Chatwoot bridge; routes register only when the runtime wires it. */
-  chatwootBridge?: ChatwootBridge;
-  diagnostics?: DiagnosticsCore;
-  transportMode?: 'baileys' | 'meta-cloud';
-  webhookReplay?: WebhookReplayService;
-  /** #413: Meta phone quality + messaging tier for the status surface (meta-cloud mode only). */
-  metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
-  /**
-   * #413: called when the Meta phone-health observation changes meaningfully
-   * (quality/tier transition, lookup outage or recovery). The runtime wires
-   * this to its operator surfaces; the API also logs and exposes the last
-   * transition on /api/status regardless.
-   */
-  onMetaPhoneHealthTransition?: (event: {
-    transitions: MetaHealthTransition[];
-    health: MetaPhoneHealth | 'unavailable';
-    atMs: number;
-  }) => void;
-  /** #413: background Meta health poll interval; defaults to 5 minutes. Tests may raise it. */
-  metaPhoneHealthPollMs?: number;
-  /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
-  metaPhoneNumberId?: string;
-  /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
-  integrationVerifier?: SandboxVerifier;
-  /** #217: the shared account registry, when configured; owner routes answer 503 without it. */
-  accountRegistry?: AccountRegistry;
-  /** #217: the registered account this process runs as, when bound. */
-  accountId?: string;
-  dataDir?: string;
-  mcpClientManager?: McpClientManager;
-  broadcastOrchestrator?: BroadcastOrchestrator;
-  statusService?: StatusService;
-  ceoSettings?: CeoExecutiveSettingsStore;
-  usageLedger?: AiUsageLedger;
-  runBrake?: AutonomousRunBrake;
-  budgetPolicies?: BudgetPolicyStore;
-  /** #215: workspace that budgets apply to; the same id moderator admission uses. */
-  budgetWorkspaceId?: string;
-  decisionQueues?: DecisionQueueStore;
-  safeguardAudits?: ToolSafeguardAuditLedger;
-  secretProposals?: SecretProposalStore;
-  /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; voiceCloning?: boolean; designedVoices?: number; clonedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number }; sampleRetention?: { available: boolean; retained: number; nearestExpiry?: string } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean; consentedRoster?: { available: boolean; consentedMembers: number; ownerId: string } } };
-  trafficRadar?: AiTrafficRadar;
-  capabilities?: CapabilityEngine;
-  salesPipeline?: SalesPipelineStore;
-  /** #452: retention lifecycle owner; an unstarted one is created when absent. */
-  retention?: RetentionScheduler;
-  /** #579: lazy media retrieval behind the media endpoints and viewer. */
-  mediaRetrieval?: MediaRetrievalService;
-  /** #580: composed older-history fetch service; absent refuses backfill honestly. */
-  historyBackfill?: HistoryBackfillService;
-}
+export { SSE_KEEP_ALIVE_MS } from './live-routes';
 
 export function createApiServer(deps: ApiDependencies): Hono {
   const app = new Hono();
@@ -474,7 +277,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // WA-023: when the profile disables the funnel, routes answer with explicit disabled
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
-
 
   // #442: pin Host before anything else can act on the request. Only loopback
   // and operator-configured hosts reach the API in any mode, so a rebound
@@ -649,749 +451,29 @@ export function createApiServer(deps: ApiDependencies): Hono {
     } : undefined);
 
   registerDiagnosticsRoutes(app, deps);
+  // Liveness, readiness and Meta phone health (#451, #413, #719; #270: own module).
+  const { metaHealthPayload, transportHealthFacts, metaTierInput } = registerRuntimeHealthRoutes(app, deps, { isVerifiedDashboardOwner });
 
-  // Liveness & Readiness Probes (#451: truthful health — every check is a
-  // real probe, every failure carries a cause and a runbook, and no payload
-  // ever carries message targets such as chat ids or phone numbers).
-  type HealthCause = 'config' | 'unavailable' | 'degraded';
-  interface HealthFailure { check: string; cause: HealthCause; runbook: string }
-  const INBOUND_BACKLOG_DEGRADED_MS = 15 * 60_000;
-
-  const handleLiveness = (c: Context) => {
-    const probe = deps.memoryStore.probeDatabase();
-    const failures: HealthFailure[] = [];
-    if (!probe.ok) {
-      failures.push({
-        check: 'database',
-        cause: probe.cause,
-        runbook: probe.cause === 'config'
-          ? 'The database answers but records no schema version from this app. Point DATA_DIR at the app data directory or restore a backup, then restart.'
-          : 'The database did not answer a probe query. Check the data directory is writable and the disk is not full, then restart the process.',
-      });
-    }
-    const isHealthy = probe.ok;
-    return c.json({
-      status: isHealthy ? 'ok' : 'unhealthy',
-      uptimeSeconds: Math.round(process.uptime()),
-      database: isHealthy ? 'available' : 'unavailable',
-      checks: {
-        database: {
-          status: isHealthy ? 'pass' : 'fail',
-          ...(probe.ok ? {} : { cause: probe.cause, runbook: failures[0]?.runbook }),
-        },
-        // Schema detail is operator information; unauthenticated probes get
-        // status, cause and runbook only.
-        ...(probe.ok && isVerifiedDashboardOwner(c) ? { schema: { status: 'pass', stores: probe.schemaVersions } } : {}),
-      },
-      failures,
-      timestamp: Date.now()
-    }, isHealthy ? 200 : 503);
-  };
-  app.get('/health', handleLiveness);
-  app.get('/api/health', handleLiveness);
-  app.get('/healthz', handleLiveness);
-  app.get('/api/healthz', handleLiveness);
-
-  /**
-   * #451: merge durable transport facts (TransportHealthStore) with the
-   * client's in-memory liveness. The durable store wins where it has data —
-   * it survives restarts — and the client's state stays authoritative for
-   * the current connection state.
-   */
-  const transportHealthFacts = (now: number) => {
-    const transportMode = deps.transportMode ?? 'baileys';
-    const state = deps.whatsappClient && typeof deps.whatsappClient.getState === 'function'
-      ? deps.whatsappClient.getState()
-      : { state: 'disconnected' as const, updatedAt: now };
-    const liveness = deps.whatsappClient?.getLiveness?.();
-    let snapshot: TransportHealthSnapshot;
-    let evidence: { sends: { sentAt: number; ackLevel: 0 }[]; transportFailures: { failedAt: number }[] } = { sends: [], transportFailures: [] };
-    let recycleAttemptsInWindow = 0;
-    let alertActive = false;
-    try {
-      const store = deps.memoryStore.getTransportHealthStore();
-      snapshot = store.snapshot();
-      evidence = deps.memoryStore.getSendLedger().getMuteEvidence(now);
-      recycleAttemptsInWindow = store.recycleAttempts(now - RECYCLE_WINDOW_MS).length;
-      alertActive = snapshot.alertActiveSince !== null;
-    } catch (err) {
-      logEvent('warn', 'readiness_transport_facts_failed', { error: describeErrorDetail(err) });
-      snapshot = { state: 'disconnected', stateChangedAt: 0, lastInboundAt: null, lastReceiptAt: null, alertActiveSince: null, alertEpisodeStartedAt: null };
-    }
-    const stateChangedAt = snapshot.state === state.state && snapshot.stateChangedAt > 0
-      ? snapshot.stateChangedAt
-      : (liveness?.state === state.state ? liveness.stateChangedAt : state.updatedAt);
-    const connectedSince = transportMode === 'meta-cloud'
-      ? (snapshot.stateChangedAt > 0 ? snapshot.stateChangedAt : null)
-      : state.state === 'connected'
-        ? (snapshot.state === 'connected' && snapshot.stateChangedAt > 0 ? snapshot.stateChangedAt : (liveness?.connectedAt ?? state.updatedAt))
-        : null;
-    const evaluation: MuteEvaluation = evaluateMuteSignal({
-      now,
-      mode: transportMode,
-      state: transportMode === 'meta-cloud' ? 'meta-cloud' : state.state,
-      connectedSince,
-      lastInboundAt: maxTimestamp(snapshot.lastInboundAt, liveness?.lastInboundAt),
-      lastReceiptAt: maxTimestamp(snapshot.lastReceiptAt, liveness?.lastReceiptAt),
-      sends: evidence.sends,
-      transportFailures: evidence.transportFailures,
-    });
-    const stuck = evaluateStuckConnecting({ now, state: state.state, stateChangedAt });
-    // #494: egress proxy facts ride the same merge — the client's agent
-    // outcomes are the live evidence, credential-free by construction.
-    const egressProxy = deps.whatsappClient?.getEgressProxyStatus?.()
-      ?? { configured: false, state: 'none' as const };
-    return { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive, egressProxy };
-  };
-
-  const handleReadiness = (c: Context) => {
-    const now = Date.now();
-    const probe = deps.memoryStore.probeDatabase();
-    let dbOk = probe.ok;
-    let chatsCount = 0;
-    let ledger: { oldestUncertainAgeMs: number; oldestPendingInboundAgeMs: number; pendingInboundCount: number } | null = null;
-    if (dbOk) {
-      try {
-        chatsCount = deps.memoryStore.listChats().length;
-        const pending = deps.memoryStore.getInboundJobLedger().getPendingSummary(now);
-        ledger = {
-          oldestUncertainAgeMs: deps.memoryStore.getSendLedger().getDiagnosticsSummary(now).oldestUncertainAgeMs,
-          oldestPendingInboundAgeMs: pending.oldestPendingAgeMs,
-          pendingInboundCount: pending.pendingCount,
-        };
-      } catch (err) {
-        // The probe answered but real queries fail: readiness must not
-        // claim ready on a datastore it cannot actually use.
-        logEvent('warn', 'readiness_database_check_failed', { error: describeErrorDetail(err) });
-        dbOk = false;
-      }
-    }
-
-    const { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive, egressProxy } = transportHealthFacts(now);
-    // WA-010: readiness must reflect the serving channel, not the datastore
-    // alone. Baileys serves only when connected; meta-cloud is a stateless
-    // webhook channel, so mode configuration is the readiness signal and
-    // outbound credential validity is enforced per send. #413: a RED Meta
-    // quality rating means Meta restricts sending, so the channel is not
-    // ready; stale or unavailable health stays ready but is named below.
-    // #451: a mute channel (connected but not moving messages) is not ready
-    // in either mode — the watchdog recycles Baileys sockets and alerts on
-    // Meta silence, and readiness must say so while it lasts.
-    if (transportMode === 'meta-cloud' && deps.metaPhoneHealth
-      && (!metaHealthCache || Date.now() - metaHealthCache.atMs >= META_HEALTH_TTL_MS)) {
-      void refreshMetaHealth();
-    }
-    const metaQualityRed = transportMode === 'meta-cloud' && lastGoodMetaHealth?.qualityRating === 'RED';
-    const channelReady = transportMode === 'meta-cloud'
-      ? !metaQualityRed && !evaluation.mute
-      : state.state === 'connected' && !evaluation.mute;
-    const backlogStuck = ledger !== null && ledger.oldestPendingInboundAgeMs > INBOUND_BACKLOG_DEGRADED_MS;
-    const isReady = dbOk && channelReady && !backlogStuck;
-
-    const failures: HealthFailure[] = [];
-    if (!dbOk) {
-      failures.push({
-        check: 'database',
-        cause: probe.ok ? 'unavailable' : probe.cause,
-        runbook: !probe.ok && probe.cause === 'config'
-          ? 'The database answers but records no schema version from this app. Point DATA_DIR at the app data directory or restore a backup, then restart.'
-          : 'The database did not answer a probe query. Check the data directory is writable and the disk is not full, then restart the process.',
-      });
-    }
-    if (transportMode === 'baileys' && state.state !== 'connected') {
-      failures.push({
-        check: 'transport',
-        cause: state.state === 'failed' ? 'config' : 'unavailable',
-        runbook: state.state === 'failed'
-          ? 'The WhatsApp session ended terminally (logged out or forbidden). Re-pair the device from the dashboard; the watchdog never auto-restarts terminal states.'
-          : 'The WhatsApp socket is not connected. Check network reachability and the session state on the dashboard; reconnects run automatically within their bounded budget.',
-      });
-    }
-    // #494: a configured proxy that is invalid or unreachable is its own
-    // readiness failure with its own runbook — "socket not connected"
-    // alone would send the owner debugging the session instead of the
-    // proxy. The socket fails closed, so channelReady already excludes
-    // this state; the failure entry names why.
-    if (transportMode === 'baileys' && egressProxy.configured && egressProxy.state !== 'reachable' && egressProxy.state !== 'unknown') {
-      failures.push({
-        check: 'transport.proxy',
-        cause: egressProxy.state === 'invalid' ? 'config' : 'unavailable',
-        runbook: egressProxy.state === 'invalid'
-          ? 'The egress proxy configuration is invalid and the socket refuses to connect directly. Fix WA_EGRESS_PROXY_URL (http, https, socks5 or socks5h) or unset it, then restart.'
-          : 'The configured egress proxy cannot tunnel to WhatsApp and the socket fails closed instead of connecting directly. Check the proxy process, its credentials and its own egress, or unset WA_EGRESS_PROXY_URL to restore direct egress.',
-      });
-    }
-    if (stuck.stuck) {
-      failures.push({
-        check: 'transport.stuck-connecting',
-        cause: 'degraded',
-        runbook: 'The socket has been connecting past the stuck deadline. The watchdog recycles it (bounded); if this persists, check network reachability and restart the process.',
-      });
-    }
-    if (evaluation.mute) {
-      failures.push({
-        check: 'transport.mute',
-        cause: 'degraded',
-        runbook: transportMode === 'meta-cloud'
-          ? 'Meta webhooks have been silent while sends fail at the transport layer. Verify the webhook subscription and callback URL in the Meta app, and check the phone number health below.'
-          : 'The socket reports connected but no inbound message or receipt has confirmed flow within the mute window while sends go unacknowledged. The watchdog recycles the socket (bounded); if the alert is active, check the phone connection and restart the process.',
-      });
-    }
-    if (metaQualityRed) {
-      failures.push({
-        check: 'transport.meta-quality',
-        cause: 'degraded',
-        runbook: 'Meta rates this phone number RED and restricts sending. Review quality signals and messaging limits in WhatsApp Manager.',
-      });
-    }
-    if (backlogStuck) {
-      failures.push({
-        check: 'inbound.backlog',
-        cause: 'degraded',
-        runbook: 'Inbound jobs have been pending past the backlog threshold, so message processing is stalled. Check the process logs for inbound recovery errors and restart if the stall persists.',
-      });
-    }
-
-    const payload = {
-      status: isReady ? 'ready' : 'unready',
-      checks: {
-        database: dbOk ? 'healthy' : 'unhealthy',
-        chatsCount,
-        transport: {
-          mode: transportMode,
-          state: state.state,
-          ready: channelReady,
-          mute: {
-            mute: evaluation.mute,
-            capability: evaluation.capability,
-            episodeAgeMs: evaluation.episodeAgeMs,
-            unackedCount: evaluation.unackedCount,
-            transportFailureCount: evaluation.transportFailureCount,
-            lastConfirmationAt: evaluation.lastConfirmationAt,
-            recycleAttemptsInWindow,
-            alertActive,
-          },
-          stuckConnecting: stuck.stuck,
-          // #494: proxy state is public readiness signal; the endpoint
-          // (host:port) is operator information gated like schema detail.
-          proxy: {
-            configured: egressProxy.configured,
-            state: egressProxy.state,
-            ...(egressProxy.scheme ? { scheme: egressProxy.scheme } : {}),
-            ...(egressProxy.endpoint && isVerifiedDashboardOwner(c) ? { endpoint: egressProxy.endpoint } : {}),
-            ...(egressProxy.lastCheckedAt ? { lastCheckedAt: egressProxy.lastCheckedAt } : {}),
-          },
-        },
-        ledger: ledger ?? { oldestUncertainAgeMs: 0, oldestPendingInboundAgeMs: 0, pendingInboundCount: 0 },
-        ...(transportMode === 'meta-cloud' ? {
-          metaPhoneHealth: {
-            state: metaHealthCache ? (metaHealthCache.ok ? (Date.now() - metaHealthCache.atMs < META_HEALTH_TTL_MS ? 'fresh' : 'stale') : 'unavailable') : 'pending',
-            ...(lastGoodMetaHealth ? { qualityRating: lastGoodMetaHealth.qualityRating } : {}),
-            ...(lastMetaHealthTransition ? { lastTransition: lastMetaHealthTransition } : {})
-          }
-        } : {})
-      },
-      failures,
-      timestamp: now
-    };
-
-    return c.json(payload, isReady ? 200 : 503);
-  };
-  app.get('/readyz', handleReadiness);
-  app.get('/api/readyz', handleReadiness);
-
-  // #413: Meta phone health is an operator signal with explicit freshness.
-  // A background poller keeps it current without depending on status polls;
-  // every refresh is diffed against the last good observation so quality or
-  // tier degradation surfaces as a transition (log + hook + status payload)
-  // instead of silently flipping. Stale, pending and unavailable are named
-  // states — never presented as healthy. Status never blocks on Graph:
-  // serve the cache while a refresh runs and cap the first-ever wait.
-  const META_HEALTH_TTL_MS = 60_000;
-  let metaHealthCache: { atMs: number; payload: Record<string, unknown>; ok: boolean } | undefined;
-  let metaHealthInFlight: Promise<Record<string, unknown>> | undefined;
-  let lastGoodMetaHealth: MetaPhoneHealth | undefined;
-  let lastMetaHealthTransition: { atMs: number; kinds: string[]; severity: string; summary: string } | undefined;
-  const recordMetaHealthTransitions = (next: MetaPhoneHealth | 'unavailable'): void => {
-    const transitions = diffPhoneHealth(lastGoodMetaHealth, next);
-    if (next !== 'unavailable') lastGoodMetaHealth = next;
-    if (!transitions.length) return;
-    const atMs = Date.now();
-    const severity = transitions.some((t) => t.severity === 'critical') ? 'critical'
-      : transitions.some((t) => t.severity === 'warn') ? 'warn' : 'info';
-    lastMetaHealthTransition = {
-      atMs,
-      kinds: transitions.map((t) => t.kind),
-      severity,
-      summary: transitions.map((t) => t.summary).join(' ')
-    };
-    logEvent(severity === 'info' ? 'info' : 'warn', 'meta_phone_health_transition', {
-      kinds: lastMetaHealthTransition.kinds.join(','),
-      severity,
-      quality: next === 'unavailable' ? 'unavailable' : next.qualityRating
-    });
-    try {
-      deps.onMetaPhoneHealthTransition?.({ transitions, health: next, atMs });
-    } catch {
-      // A broken operator hook must not break health reporting.
-    }
-  };
-  const refreshMetaHealth = (): Promise<Record<string, unknown>> => {
-    metaHealthInFlight ??= (async (): Promise<Record<string, unknown>> => {
-      const atMs = Date.now();
-      let payload: Record<string, unknown>;
-      let ok = false;
-      try {
-        const health = await deps.metaPhoneHealth?.();
-        if (!health) throw new Error('Meta phone health probe is not configured');
-        recordMetaHealthTransitions(health);
-        ok = true;
-        payload = {
-          ...health,
-          state: 'fresh',
-          stale: false,
-          fetchedAtMs: atMs,
-          ...(lastMetaHealthTransition ? { lastTransition: lastMetaHealthTransition } : {})
-        };
-      } catch (err) {
-        recordMetaHealthTransitions('unavailable');
-        const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
-        payload = explanation
-          ? {
-            unavailable: true,
-            state: 'unavailable',
-            stale: false,
-            fetchedAtMs: atMs,
-            classification: explanation.classification,
-            summary: explanation.summary,
-            nextAction: explanation.nextAction,
-            ...(explanation.code !== undefined ? { code: explanation.code } : {}),
-            ...(explanation.subcode !== undefined ? { subcode: explanation.subcode } : {}),
-            ...(explanation.fbtraceId ? { fbtraceId: explanation.fbtraceId } : {}),
-            ...(explanation.details ? { details: explanation.details } : {}),
-            ...(lastGoodMetaHealth ? {
-              lastKnown: {
-                qualityRating: lastGoodMetaHealth.qualityRating,
-                messagingLimit: lastGoodMetaHealth.messagingLimit
-              }
-            } : {}),
-            ...(lastMetaHealthTransition ? { lastTransition: lastMetaHealthTransition } : {})
-          }
-          : {
-            unavailable: true, state: 'unavailable', stale: false, fetchedAtMs: atMs,
-            classification: 'meta_side', nextAction: 'contact_meta_support',
-            summary: 'Meta phone health lookup failed.'
-          };
-      }
-      metaHealthCache = { atMs, payload, ok };
-      return payload;
-    })().finally(() => { metaHealthInFlight = undefined; });
-    return metaHealthInFlight;
-  };
-  const metaHealthPayload = async (): Promise<unknown> => {
-    if (deps.transportMode !== 'meta-cloud' || !deps.metaPhoneHealth) return undefined;
-    if (metaHealthCache && Date.now() - metaHealthCache.atMs < META_HEALTH_TTL_MS) return metaHealthCache.payload;
-    const refresh = refreshMetaHealth();
-    if (metaHealthCache) {
-      // Serving past the TTL while a refresh runs: say so, and say how old it is.
-      return {
-        ...metaHealthCache.payload,
-        stale: true,
-        ...(metaHealthCache.ok ? { state: 'stale' } : {})
-      };
-    }
-    return Promise.race([
-      refresh,
-      new Promise((resolve) => setTimeout(() => resolve({
-        unavailable: true, state: 'pending', stale: true,
-        classification: 'meta_side', nextAction: 'wait_and_retry',
-        summary: 'Meta phone health lookup is still in progress.'
-      }), 2_500))
-    ]);
-  };
-  if (deps.transportMode === 'meta-cloud' && deps.metaPhoneHealth) {
-    // No fetch at construction: the first observation comes from the first
-    // status/readiness poll or the first interval tick, so embedding the API
-    // (tests, tooling) never touches the network by itself.
-    const pollMs = deps.metaPhoneHealthPollMs ?? 5 * 60_000;
-    const poller = setInterval(() => { void refreshMetaHealth(); }, pollMs);
-    (poller as { unref?: () => void }).unref?.();
-  }
-
-  // Status & Connection
-  // #257: number-health read model + operator pause/resume. The live gate
-  // on the send service is authoritative; the fallback gate reads the same
-  // durable store so status stays truthful in profiles without one wired.
-  const outboundGateFor = (): OutboundGate => delivery?.outboundGateRef() ?? new OutboundGate({
-    store: deps.memoryStore.getOutboundBudgetStore(),
-    policy: () => outboundPolicyFromPersona(deps.moderatorAgent.getPersona()),
-    hasPriorInbound: (chatId) => deps.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
-    campaignReplyRates: campaignReplyRatesFor(deps.memoryStore.getBroadcastStore()),
-  });
-
-  // #719: on Meta Cloud the number health is the Meta number's: its recorded sends beside the
-  // messaging tier Meta reports. The tier comes from the cached phone health; a failed or pending
-  // lookup is reported as unavailable, never as a tier.
-  const metaTierInput = (): OutboundMetaTierInput => {
-    if (deps.metaPhoneHealth && (!metaHealthCache || Date.now() - metaHealthCache.atMs >= META_HEALTH_TTL_MS)) {
-      void refreshMetaHealth();
-    }
-    if (!metaHealthCache?.ok || !lastGoodMetaHealth) return { state: 'unavailable', limit: null };
-    return { state: lastGoodMetaHealth.messagingLimitState, limit: lastGoodMetaHealth.messagingLimit };
-  };
-  const outboundAccount = (): { accountKey: string; metaTier?: OutboundMetaTierInput } =>
-    deps.transportMode === 'meta-cloud' && deps.metaPhoneNumberId
-      ? { accountKey: metaAccountKey(deps.metaPhoneNumberId), metaTier: metaTierInput() }
-      : { accountKey: BAILEYS_ACCOUNT_KEY };
-  const outboundHealth = () => {
-    const account = outboundAccount();
-    return outboundGateFor().health(account.accountKey, undefined, account.metaTier);
-  };
-
-  app.get('/api/outbound/health', (c) => {
-    return c.json({ outbound: outboundHealth() });
-  });
-
-  app.post('/api/outbound/pause', (c) => {
-    const gate = outboundGateFor();
-    gate.pause(BAILEYS_ACCOUNT_KEY, 'manual', 'owner');
-    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
-  });
-
-  app.post('/api/outbound/resume', (c) => {
-    const gate = outboundGateFor();
-    gate.resume(BAILEYS_ACCOUNT_KEY, 'owner');
-    void getDelivery().dispatchDue().catch((error) => logEvent('warn', 'outbound_resume_dispatch_failed', { error: describeErrorDetail(error) }));
-    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
-  });
-
-  app.get('/api/status', async (c) => {
-    const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
-    // #451: the dashboard status carries the same mute facts readiness
-    // reports, so "connected but silent" is visible where the owner looks.
-    const { evaluation, stuck, recycleAttemptsInWindow, alertActive, egressProxy } = transportHealthFacts(Date.now());
-    const transportHealth = {
-      mute: evaluation.mute,
-      capability: evaluation.capability,
-      episodeAgeMs: evaluation.episodeAgeMs,
-      unackedCount: evaluation.unackedCount,
-      transportFailureCount: evaluation.transportFailureCount,
-      lastConfirmationAt: evaluation.lastConfirmationAt,
-      stuckConnecting: stuck.stuck,
-      recycleAttemptsInWindow,
-      alertActive,
-      // #494: the dashboard shows proxied egress where the owner looks;
-      // the endpoint is credential-free (scheme://host:port).
-      egressProxy,
-    };
-    // #453: webhook alert counts ride the status the owner already polls,
-    // so a tripped breaker is visible before any SSE event arrives.
-    const webhookAlerts = deps.memoryStore.getCrmStore().webhookAlertSummary();
-    // #297: the status surface carries the draft-outcome tally so calibration
-    // progress is visible where the owner already looks.
-    const draftOutcomes = deps.memoryStore.getDraftOutcomeSummary();
-    if (!deps.whatsappClient) {
-      return c.json({
-        state: 'disabled',
-        transportMode: deps.transportMode ?? 'baileys',
-        metaCloudConfigured: deps.transportMode === 'meta-cloud',
-        reason: 'Baileys transport is not enabled in this runtime profile',
-        transportHealth,
-        webhookAlerts,
-        draftOutcomes,
-        outbound: outboundHealth(),
-        ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
-        ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
-      });
-    }
-    const state = deps.whatsappClient.getState();
-    const pendingDrafts = deps.memoryStore.getPendingDrafts();
-    return c.json({
-      ...state,
-      transportMode: deps.transportMode ?? 'baileys',
-      metaCloudConfigured: deps.transportMode === 'meta-cloud',
-      pendingDraftsCount: pendingDrafts.length,
-      draftOutcomes,
-      inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
-      inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
-      transportHealth,
-      webhookAlerts,
-      // #257: number health (budget remaining, warm-up day, pause state)
-      // rides the dashboard status the owner already watches.
-      outbound: outboundHealth(),
-      // #493: verification cache health where the owner already looks.
-      verification: verification.stats(),
-      ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
-      ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
-    });
-  });
-
-  // A transport's wire support does not grant permission to send from the dashboard.
-  app.get('/api/runtime/capabilities', (c) => {
-    const capability = 'owner:interactive-send';
-    const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
-    // #497: poll sending is owner-gated the same way, on the Baileys transport.
-    const pollCapability = 'owner:poll-send';
-    const pollEnabled = isVerifiedDashboardOwner(c) && pollDelivery() !== undefined;
-    const locationContactCapability = 'owner:location-contact-send';
-    const locationContactEnabled = isVerifiedDashboardOwner(c) && delivery?.locationContactAvailable === true;
-    const liveLocationCapability = 'owner:live-location-send';
-    const liveLocationEnabled = isVerifiedDashboardOwner(c) && deps.liveShares?.available === true;
-    c.header('Cache-Control', 'private, no-store');
-    return c.json({
-      profile: deps.runtimeProfile ?? 'FULL',
-      capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== pollCapability && row.capability !== locationContactCapability && row.capability !== liveLocationCapability),
-        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
-        { capability: pollCapability, enabled: pollEnabled, reason: pollEnabled ? 'configured owner delivery' : 'requires verified owner and the Baileys transport (Meta Cloud has no poll message type)' },
-        { capability: locationContactCapability, enabled: locationContactEnabled, reason: locationContactEnabled ? 'configured owner delivery' : 'requires verified owner and a configured location/contact transport' },
-        { capability: liveLocationCapability, enabled: liveLocationEnabled, reason: liveLocationEnabled ? 'configured owner delivery' : 'requires verified owner and a Baileys live-location transport' }
-      ]
-    });
+  // #257: number health, status and connection (#270: own module).
+  const { outboundAccount } = registerConnectionStatusRoutes(app, deps, {
+    currentDelivery: () => delivery, getDelivery, interactiveDelivery, pollDelivery, isVerifiedDashboardOwner,
+    metaHealthPayload, metaTierInput, transportHealthFacts, verification,
   });
 
   registerDatabaseRoutes(app, deps, idempotency);
 
-  app.post('/api/connect', async (c) => {
-    if (deps.transportMode === 'meta-cloud') {
-      return c.json({ error: 'Baileys pairing is disabled in Meta Cloud transport mode' }, 409);
-    }
-    const body = await c.req.json().catch(() => ({}));
-    const phone = body.pairingPhoneNumber ? String(body.pairingPhoneNumber) : undefined;
-    const refresh = Boolean(body.refresh);
-    if (!deps.whatsappClient) {
-      return c.json({ error: 'Baileys pairing is not enabled in this runtime profile' }, 503);
-    }
-    // #218: a registered account pairs under its own lease; a second pair for it is refused.
-    const lease = takePairingLease(deps.accountRegistry, deps.accountId);
-    if (!lease.ok) return c.json({ error: lease.error }, 409);
-    const client = deps.whatsappClient;
-    // start() records a setup failure as state 'failed' and resolves; free the lease then.
-    void (async () => {
-      try {
-        await client.start(phone, { refresh });
-        if (client.getState().state === 'failed') releasePairingLease(deps.accountRegistry, deps.accountId);
-      } catch {
-        releasePairingLease(deps.accountRegistry, deps.accountId);
-      }
-    })();
-    return c.json({ status: 'initiated', phone, refresh });
-  });
-
-  app.post('/api/disconnect', async (c) => {
-    if (deps.transportMode === 'meta-cloud') {
-      return c.json({ error: 'Baileys disconnect is disabled in Meta Cloud transport mode' }, 409);
-    }
-    const body = await c.req.json().catch(() => ({}));
-    if (!deps.whatsappClient) {
-      return c.json({ error: 'Baileys disconnect is not enabled in this runtime profile' }, 503);
-    }
-    // #218: a registered account's disconnect keeps its credentials and data unless asked to clear
-    // them; deleting the account is the registry's separate two-phase step. Unbound runtimes keep
-    // today's default.
-    const clearSession = deps.accountId ? body.clearSession === true : body.clearSession !== false;
-    await deps.whatsappClient.disconnect(clearSession);
-    releasePairingLease(deps.accountRegistry, deps.accountId);
-    return c.json({ status: 'disconnected' });
-  });
-
-  // Chats
-  app.get('/api/chats', (c) => {
-    // #419: lifecycle filters so the cockpit can ask for what needs attention.
-    // #585: discovery parity with whatsapp_list_chats — query, sortBy, keyset
-    // cursor, group/unread/tag/stage filters. Without limit/cursor the legacy
-    // all-chats response is preserved for the dashboard.
-    const filter: ChatListFilter = {};
-    const statusParam = c.req.query('status');
-    if (statusParam !== undefined) {
-      const status = parseConversationStatus(statusParam);
-      if (!status) return c.json({ error: `status must be one of ${CONVERSATION_STATUSES.join(', ')}` }, 400);
-      filter.status = status;
-    }
-    const assigneeParam = c.req.query('assignee');
-    if (assigneeParam !== undefined) {
-      if (!isValidAssignee(assigneeParam)) return c.json({ error: 'assignee must be owner or a roster member id' }, 400);
-      filter.assignee = assigneeParam;
-    }
-    if (c.req.query('unassigned') === '1') filter.unassigned = true;
-    if (c.req.query('needsAttention') === '1') filter.needsAttention = true;
-    const queryParam = c.req.query('query');
-    if (queryParam !== undefined) {
-      if (queryParam.length > 200) return c.json({ error: 'query must be at most 200 characters' }, 400);
-      filter.query = queryParam;
-    }
-    const sortParam = c.req.query('sortBy');
-    if (sortParam !== undefined) {
-      const sortBy = parseChatListSort(sortParam);
-      if (!sortBy) return c.json({ error: `sortBy must be one of ${CHAT_LIST_SORTS.join(', ')}` }, 400);
-      filter.sortBy = sortBy;
-    }
-    const stageParam = c.req.query('stage');
-    if (stageParam !== undefined) {
-      const stage = CONTACT_STAGES.find((candidate) => candidate === stageParam);
-      if (!stage) return c.json({ error: `stage must be one of ${CONTACT_STAGES.join(', ')}` }, 400);
-      filter.stage = stage;
-    }
-    const tagParam = c.req.query('tag');
-    if (tagParam !== undefined) {
-      if (tagParam.trim().length === 0 || tagParam.length > 100) return c.json({ error: 'tag must be 1-100 characters' }, 400);
-      filter.tag = tagParam;
-    }
-    const groupParam = c.req.query('isGroup');
-    if (groupParam !== undefined) {
-      if (groupParam !== '1' && groupParam !== '0') return c.json({ error: 'isGroup must be 1 or 0' }, 400);
-      filter.isGroup = groupParam === '1';
-    }
-    if (c.req.query('unreadOnly') === '1') filter.unreadOnly = true;
-    if (c.req.query('includeLastMessage') === '0') filter.includeLastMessage = false;
-    const cursorParam = c.req.query('cursor');
-    if (cursorParam !== undefined) filter.cursor = cursorParam;
-    const limitParam = c.req.query('limit');
-    if (limitParam !== undefined) {
-      const limit = Number(limitParam);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-        return c.json({ error: 'limit must be an integer between 1 and 100' }, 400);
-      }
-      filter.limit = limit;
-    }
-    const scoreStore = deps.memoryStore.getPredictiveScoreStore();
-    const withScores = <T extends { id: string }>(chat: T): T => {
-      const score = scoreStore.get('default', chat.id);
-      if (!score) return chat;
-      return Object.assign({}, chat, {
-        predictiveClassification: score.classification,
-        buyProbability: score.buyProbability,
-        churnRisk: score.churnRisk
-      });
-    };
-    if (filter.limit === undefined && filter.cursor === undefined && (filter.sortBy === undefined || filter.sortBy === 'last_active')) {
-      return c.json({ chats: deps.memoryStore.listChats(filter).map(withScores), hasMore: false, sortBy: filter.sortBy ?? 'last_active' });
-    }
-    try {
-      const page = deps.memoryStore.listChatsPage(filter);
-      return c.json({
-        chats: page.chats.map(withScores),
-        ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
-        hasMore: page.hasMore,
-        sortBy: page.sortBy,
-      });
-    } catch (error) {
-      if (error instanceof ChatListCursorError) return c.json({ error: error.message, code: error.code }, 400);
-      throw error;
-    }
-  });
+  registerChatListRoutes(app, deps);
 
   registerCallLogRoutes(app, deps);
 
   // #501: group metadata, invites, participants and join requests (#270: own module).
   registerGroupRoutes(app, deps);
 
-  app.get('/api/predictive/scores', (c) => {
-    const scores = deps.memoryStore.getPredictiveScoreStore().list('default', 200);
-    const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;
-    const churnRisks = scores.filter((s) => s.classification === 'churn_risk').length;
-    c.header('Cache-Control', 'no-store');
-    return c.json({ scores, summary: { hotLeads, churnRisks, total: scores.length } });
-  });
-
-  app.post('/api/predictive/recompute', async (c) => {
-    const body = await c.req.json().catch(() => ({}));
-    const queueDrafts = Boolean(isRecord(body) && body.queueDrafts);
-    const scores = deps.memoryStore.recomputePredictiveScores({ brandId: 'default', queueDrafts });
-    const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;
-    const churnRisks = scores.filter((s) => s.classification === 'churn_risk').length;
-    return c.json({ scores, summary: { hotLeads, churnRisks, total: scores.length } });
-  });
-
-  app.delete('/api/chats/:chatId', async (c) => {
-    let chatId = c.req.param('chatId');
-    if (deps.whatsappClient?.canonicalizeJid) {
-      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
-    }
-    const success = deps.memoryStore.deleteChat(chatId);
-    deps.sse.broadcast('chat_deleted', { chatId });
-    return c.json({ success, chatId });
-  });
-
-  app.delete('/api/chats/:chatId/messages', async (c) => {
-    let chatId = c.req.param('chatId');
-    if (deps.whatsappClient?.canonicalizeJid) {
-      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
-    }
-    try {
-      const success = deps.memoryStore.clearChatMessages(chatId);
-      deps.sse.broadcast('messages_cleared', { chatId });
-      return c.json({ success, chatId });
-    } catch (error) {
-      if (error instanceof ConversationWorkPendingError) return c.json({ error: error.message }, 409);
-      throw error;
-    }
-  });
-
   registerChatMemoryRoutes(app, deps);
 
   registerMessageRoutes(app, deps);
 
   registerMediaRetrievalRoutes(app, deps, { dashboardToken, isVerifiedDashboardOwner });
-
-  app.post('/api/chats/:chatId/messages', async (c) => {
-    let chatId = c.req.param('chatId');
-    if (deps.whatsappClient?.canonicalizeJid) {
-      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
-    }
-    const body = await c.req.json().catch(() => ({}));
-    const messageText = String(body.text ?? '');
-    const replyToMessageId = body.replyToMessageId ? String(body.replyToMessageId) : undefined;
-
-    if (!messageText.trim()) return c.json({ error: 'Text is required' }, 400);
-
-    const sourceRevision = Number(body.sourceRevision ?? 1);
-    const keyInfo = normalizeIdempotencyKey(
-      body.clientMutationId !== undefined && body.clientMutationId !== null
-        ? String(body.clientMutationId)
-        : c.req.header('Idempotency-Key'),
-    );
-    const outcome = await runIdempotent(idempotency, {
-      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/messages`,
-      key: keyInfo.key,
-      invalidKey: keyInfo.invalid,
-      identity: { chatId, text: messageText, replyToMessageId, sourceRevision },
-      chatId,
-      route: 'POST /api/chats/:chatId/messages',
-    }, async () => {
-      try {
-        const result = await getDelivery().sendText({
-          sourceKind: 'ui',
-          sourceId: keyInfo.key ?? crypto.randomUUID(),
-          sourceRevision,
-          actionKind: 'text',
-          chatId,
-          text: messageText,
-          replyToMessageId,
-          policyRevision: 1
-        });
-        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
-        const payload = {
-          success,
-          intentId: result.intent.id,
-          state: result.intent.state,
-          message: result.message,
-          needsReconciliation: result.intent.state === 'uncertain',
-          ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
-        };
-        return { status: success ? 200 : 202, body: payload };
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        const name = error instanceof Error ? error.name : '';
-        if (name === 'SendIntentConflictError') {
-          return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
-        }
-        return { status: 500, body: { error: msg } };
-      }
-    });
-    return respondIdempotent(c, outcome, 'dashboard');
-  });
 
   registerRichSendRoutes(app, deps, {
     isVerifiedDashboardOwner, idempotency, ownerScope, getDelivery, currentDelivery: () => delivery,
@@ -1400,217 +482,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   registerPollLiveRoutes(app, deps, { isVerifiedDashboardOwner, idempotency, ownerScope, supersedeHeldDraftsAfterHumanSend });
 
-  // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
-  // rate limits and audit trail as the agent's own voice replies.
-  app.post('/api/chats/:chatId/voice', async (c) => {
-    if (!deps.whatsappClient && !deps.sendIntents) return c.json({ error: 'Voice notes are not available in this runtime' }, 503);
-    let chatId = c.req.param('chatId');
-    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
-    const body: unknown = await c.req.json().catch(() => null);
-    // #584: text (synthesized) XOR mediaRef (allowlisted audio → PTT).
-    const mediaRef = isRecord(body) && typeof body.mediaRef === 'string' && body.mediaRef.trim() ? body.mediaRef : undefined;
-    const textValue = isRecord(body) && typeof body.text === 'string' ? body.text : undefined;
-    const hasText = textValue !== undefined && textValue.trim().length > 0;
-    if (!isRecord(body) || (mediaRef === undefined) === !hasText ||
-        (textValue !== undefined && textValue.length > 2000)) {
-      return c.json({ error: 'Provide exactly one of text (up to 2000 characters) or mediaRef' }, 400);
-    }
-    if (!mediaRef && !deps.voiceSynthesizer?.available) {
-      return c.json({ error: deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis is not available in this runtime' }, 503);
-    }
-    const voiceText = hasText && textValue !== undefined ? textValue : '';
-    let voiceMedia: MediaDescriptor | undefined;
-    if (mediaRef) {
-      try {
-        voiceMedia = await admitMedia(mediaRef, resolveMediaRoots(getWorkspaceDataDir()), { forVoice: true });
-      } catch (error) {
-        if (error instanceof MediaRefusalError) return c.json({ error: error.message, code: error.code }, 400);
-        throw error;
-      }
-    }
-    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
-    const keyInfo = normalizeIdempotencyKey(
-      typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
-        ? body.clientMutationId
-        : c.req.header('Idempotency-Key'),
-    );
-    const outcome = await runIdempotent(idempotency, {
-      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/voice`,
-      key: keyInfo.key,
-      invalidKey: keyInfo.invalid,
-      identity: { chatId, text: voiceText, mediaRef: voiceMedia?.ref, replyToMessageId },
-      chatId,
-      route: 'POST /api/chats/:chatId/voice',
-    }, async () => {
-      try {
-        const result = await getDelivery().sendVoice({
-          sourceKind: 'ui', sourceId: keyInfo.key ?? crypto.randomUUID(), sourceRevision: 1, actionKind: 'voice', chatId, text: voiceText,
-          ...(voiceMedia ? { media: voiceMedia } : {}),
-          replyToMessageId,
-          policyRevision: 1,
-        });
-        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
-        const payload = {
-          success,
-          intentId: result.intent.id,
-          state: result.intent.state,
-          message: result.message,
-          ...(result.media ? { media: result.media } : {}),
-          ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
-        };
-        return { status: success ? 200 : 202, body: payload };
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (error instanceof Error && error.name === 'SendIntentConflictError') {
-          return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
-        }
-        return { status: 500, body: { error: msg } };
-      }
-    });
-    return respondIdempotent(c, outcome, 'dashboard');
-  });
-
-  // #584: owner-sent file (document/image/audio) from the allowlisted media
-  // store, through the same send ledger, rate limits and audit trail.
-  app.post('/api/chats/:chatId/media', async (c) => {
-    if (!deps.whatsappClient && !deps.sendIntents) return c.json({ error: 'Media sends are not available in this runtime' }, 503);
-    let chatId = c.req.param('chatId');
-    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
-    const body: unknown = await c.req.json().catch(() => null);
-    if (!isRecord(body) || typeof body.mediaRef !== 'string' || !body.mediaRef.trim()) {
-      return c.json({ error: 'mediaRef is required' }, 400);
-    }
-    const caption = typeof body.caption === 'string' ? body.caption : '';
-    if (caption.length > 1024) return c.json({ error: 'Caption must be at most 1024 characters' }, 400);
-    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
-    let media: MediaDescriptor;
-    try {
-      media = await admitMedia(body.mediaRef, resolveMediaRoots(getWorkspaceDataDir()));
-    } catch (error) {
-      if (error instanceof MediaRefusalError) return c.json({ error: error.message, code: error.code }, 400);
-      throw error;
-    }
-    const keyInfo = normalizeIdempotencyKey(
-      typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
-        ? body.clientMutationId
-        : c.req.header('Idempotency-Key'),
-    );
-    const outcome = await runIdempotent(idempotency, {
-      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/media`,
-      key: keyInfo.key,
-      invalidKey: keyInfo.invalid,
-      identity: { chatId, mediaRef: media.ref, sha256: media.sha256, caption, replyToMessageId },
-      chatId,
-      route: 'POST /api/chats/:chatId/media',
-    }, async () => {
-      try {
-        const result = await getDelivery().sendDocument({
-          sourceKind: 'ui', sourceId: keyInfo.key ?? crypto.randomUUID(), sourceRevision: 1,
-          actionKind: 'document', chatId, text: caption, media, replyToMessageId, policyRevision: 1,
-        });
-        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
-        return {
-          status: success ? 200 : 202,
-          body: {
-            success, intentId: result.intent.id, state: result.intent.state, message: result.message,
-            ...(result.media ? { media: result.media } : {}),
-            ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {}),
-          },
-        };
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (error instanceof Error && error.name === 'SendIntentConflictError') {
-          return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
-        }
-        return { status: 500, body: { error: msg } };
-      }
-    });
-    return respondIdempotent(c, outcome, 'dashboard');
-  });
-
   registerShareableSourceRoutes(app, deps, {
     isVerifiedDashboardOwner, idempotency, ownerScope, getDelivery, currentDelivery: () => delivery, supersedeHeldDraftsAfterHumanSend,
   });
 
-  // #584: bounded upload into the media outbox; the returned mediaRef is
-  // what MCP/REST sends reference. Bytes are capped during transfer and the
-  // content must sniff as a supported type before anything is stored.
-  app.post('/api/media/outbox', async (c) => {
-    const outbox = mediaOutboxDir(getWorkspaceDataDir());
-    if (!outbox) return c.json({ error: 'Media outbox is not available in this runtime' }, 503);
-    const name = c.req.query('name') ?? '';
-    const cap = 100 * 1024 * 1024;
-    if (Number(c.req.header('content-length') ?? 0) > cap) return c.json({ error: 'Upload too large' }, 413);
-    let bytes: Buffer;
-    try {
-      bytes = await readRequestBodyBytesWithCap(c.req.raw, cap);
-    } catch (error) {
-      return c.json({ error: 'Upload too large' }, error instanceof MediaTooLargeError ? 413 : 400);
-    }
-    try {
-      const descriptor = await writeOutboxFile(outbox, name, bytes);
-      return c.json({ mediaRef: descriptor.ref, kind: descriptor.kind, mimetype: descriptor.mimetype, sizeBytes: descriptor.sizeBytes }, 201);
-    } catch (error) {
-      if (error instanceof MediaRefusalError) {
-        return c.json({ error: error.message, code: error.code }, error.code === 'too_large' ? 413 : 400);
-      }
-      throw error;
-    }
-  });
-
-  app.post('/api/chats/:chatId/stickers', async (c) => {
-    if (!deps.whatsappClient || deps.transportMode === 'meta-cloud') {
-      return c.json({ error: 'Sticker delivery requires Baileys transport' }, 503);
-    }
-    const maxBody = 144_000;
-    if (Number(c.req.header('content-length') ?? 0) > maxBody) return c.json({ error: 'Sticker request too large' }, 413);
-    let payload: unknown;
-    try {
-      payload = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, maxBody));
-    } catch (err) {
-      return c.json({ error: 'Invalid sticker request' }, err instanceof MediaTooLargeError ? 413 : 400);
-    }
-    if (typeof payload !== 'object' || payload === null ||
-        !('stickerBase64' in payload) || typeof payload.stickerBase64 !== 'string' || !decodeStickerBase64(payload.stickerBase64) ||
-        !('clientMutationId' in payload) || typeof payload.clientMutationId !== 'string' ||
-        !payload.clientMutationId.trim() || payload.clientMutationId.length > 128) {
-      return c.json({ error: 'A valid WebP sticker and client mutation ID are required' }, 400);
-    }
-    const stickerBase64 = payload.stickerBase64;
-    const clientMutationId = payload.clientMutationId;
-    const chatId = await deps.whatsappClient.canonicalizeJid(c.req.param('chatId'));
-    const keyInfo = normalizeIdempotencyKey(clientMutationId);
-    const outcome = await runIdempotent(idempotency, {
-      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/stickers`,
-      key: keyInfo.key,
-      invalidKey: keyInfo.invalid,
-      identity: {
-        chatId,
-        stickerSha256: createHash('sha256').update(stickerBase64).digest('hex'),
-      },
-      chatId,
-      route: 'POST /api/chats/:chatId/stickers',
-    }, async () => {
-      try {
-        const result = await getDelivery().sendSticker({
-          sourceKind: 'ui', sourceId: clientMutationId, sourceRevision: 1,
-          actionKind: 'sticker', chatId, text: '[Sticker]', stickerBase64, policyRevision: 1,
-        });
-        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-        const response = { success, intentId: result.intent.id, state: result.intent.state, message: result.message };
-        return { status: success ? 200 : 202, body: response };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Sticker delivery failed';
-        if (err instanceof Error && err.name === 'SendIntentConflictError') {
-          return { status: 409, body: { error: message, code: 'idempotency_conflict' }, store: false };
-        }
-        return { status: 500, body: { error: message } };
-      }
-    });
-    return respondIdempotent(c, outcome, 'dashboard');
-  });
+  registerOwnerSendRoutes(app, deps, { getDelivery, getWorkspaceDataDir, idempotency, ownerScope, supersedeHeldDraftsAfterHumanSend });
 
   registerInboundOpsRoutes(app, deps);
 
@@ -1633,145 +509,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   registerContactRoutes(app, deps, { idempotency, ownerScope });
 
-  // Keep preview requests outside live conversations and customer history.
-  app.post('/api/simulate', async (c) => {
-    const body = await c.req.json().catch(() => null);
-    if (!body || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 4000 ||
-        (body.senderName !== undefined && (typeof body.senderName !== 'string' || body.senderName.length > 120))) {
-      return c.json({ error: 'Enter a test message of up to 4,000 characters' }, 400);
-    }
-
-    const simulatedMsg: ChatMessage = {
-      id: crypto.randomUUID(),
-      chatId: `sim_${crypto.randomUUID()}@simulator.invalid`,
-      sender: 'simulator_user',
-      senderName: body.senderName?.trim() || 'عميل تجريبي',
-      text: body.text.trim(),
-      timestamp: Date.now(),
-      isFromMe: false,
-      type: 'text'
-    };
-
-    const result = await deps.moderatorAgent.processInboundMessage(simulatedMsg, { dryRun: true });
-    c.header('Cache-Control', 'no-store');
-    return c.json({
-      success: true,
-      simulatedMessage: simulatedMsg,
-      decision: result.decision,
-      draftCreated: result.draftCreated,
-      shouldSendImmediately: result.shouldSendImmediately
-    });
-  });
+  registerLiveRoutes(app, deps);
 
   // Sticker Studio conversion endpoint
   registerStickerStudioRoutes(app);
 
-  // Real-Time Server-Sent Events (SSE)
-  app.get('/api/events', (c) => {
-    // WA-019: refuse new streams once the broadcaster is at capacity.
-    if (deps.sse.streamClientCount >= deps.sse.maxStreamClients) {
-      return c.json({ error: 'Too many SSE clients connected' }, 503);
-    }
-    return streamSSE(c, async (stream) => {
-      let pingInterval: ReturnType<typeof setInterval> | undefined;
-      const stopPing = () => {
-        if (pingInterval) {
-          clearInterval(pingInterval);
-          pingInterval = undefined;
-        }
-      };
-      let resolveEndStream: (() => void) | undefined;
-      const streamEnded = new Promise<void>((resolve) => {
-        resolveEndStream = resolve;
-      });
-      let unsubscribe: (() => void) | null = null;
-      const finish = () => {
-        stopPing();
-        unsubscribe?.();
-        resolveEndStream?.();
-      };
-      // Broadcast writes are serialized and awaited per subscriber behind a
-      // bounded queue; a slow client is disconnected so it reconnects and
-      // resyncs from the authoritative snapshot instead of growing RAM.
-      // #213: events carry `id`, so a reconnecting EventSource sends
-      // Last-Event-ID and gets the gap replayed (or `resync_required` when
-      // the gap is gone, and the client reloads its snapshot).
-      unsubscribe = deps.sse.subscribeStream(
-        async (msg) => {
-          await stream.writeSSE({
-            event: msg.event,
-            data: JSON.stringify(msg.data),
-            ...(msg.id ? { id: msg.id } : {}),
-          });
-        },
-        {
-          onDisconnect: () => {
-            finish();
-          },
-          prelude: [{ event: 'connected', data: { timestamp: Date.now(), lastEventId: deps.sse.lastEventId } }],
-          lastEventId: c.req.header('last-event-id') ?? c.req.query('lastEventId'),
-        }
-      );
-      if (!unsubscribe) {
-        // Lost a capacity race; ending here lets streamSSE close the stream.
-        resolveEndStream?.();
-        return;
-      }
-
-      // Keep alive interval; never leave more than one ping write pending.
-      let pingInFlight = false;
-      pingInterval = setInterval(() => {
-        if (pingInFlight) return;
-        pingInFlight = true;
-        void stream
-          .writeSSE({ event: 'ping', data: '{}' })
-          .catch(() => {
-            finish();
-          })
-          .finally(() => {
-            pingInFlight = false;
-          });
-      }, deps.sseHeartbeatMs ?? SSE_KEEP_ALIVE_MS);
-
-      stream.onAbort(() => {
-        finish();
-      });
-
-      // Stay open until the client aborts or the broadcaster disconnects us;
-      // the callback then returns and streamSSE closes the stream.
-      await streamEnded;
-    });
-  });
-
   registerFunnelRoutes(app, funnelEngine);
-
-  // Adaptive Conversation Style Routes
-  app.get('/api/chats/:jid/style', (c) => {
-    const jid = c.req.param('jid');
-    const style = deps.memoryStore.getChatStyle(jid) || 'casual';
-    return c.json({ style });
-  });
-
-  app.post('/api/chats/:jid/style', async (c) => {
-    const jid = c.req.param('jid');
-    const body: unknown = await c.req.json().catch(() => ({}));
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-      return c.json({ error: 'Invalid style payload' }, 400);
-    }
-    const value = 'style' in body ? body.style : undefined;
-    const style = value === undefined ? 'casual' : value;
-    if (style !== 'professional' && style !== 'casual' && style !== 'playful' && style !== 'assertive' && style !== 'empathetic') {
-      return c.json({ error: 'Unsupported conversation style' }, 400);
-    }
-    deps.memoryStore.setChatStyle(jid, style);
-    return c.json({ success: true, style });
-  });
-
-  // OpenReview GitHub App Webhook Endpoint
-  app.post('/api/webhooks/github', async (c) => {
-    // verifySignature verifies x-hub-signature-256 HMAC
-    return handleGitHubWebhook(c);
-  });
 
   // --- Workspace & Data Lifecycle Management ---
   registerWorkspaceRoutes(app, deps, { getWorkspaceDataDir });
@@ -1886,68 +629,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     fablePatchPlanner: deps.fablePatchPlanner,
   });
 
-  const mcpDeps: Omit<McpHttpRouteDeps, 'isAuthorized'> = {
-    memoryStore: deps.memoryStore,
-    whatsappClient: deps.whatsappClient,
-    moderatorAgent: deps.moderatorAgent,
-    audioTranscriber: deps.audioTranscriber,
-    voiceSynthesizer: deps.voiceSynthesizer,
-    voiceSampleStore: deps.voiceSampleStore,
-    voiceDesignPlanner: deps.voiceDesignPlanner,
-    funnelEngine,
-    sendIntents: delivery,
-    groupAdmin: deps.groupAdmin,
-    mcpClientManager: deps.mcpClientManager,
-    usageLedger,
-    budgetWorkspaceId: deps.budgetWorkspaceId,
-    trafficRadar,
-    dualMemoryManager: deps.dualMemoryManager,
-    reflectionWorker: deps.reflectionWorker,
-    reflectionEngine: deps.reflectionEngine,
-    flywheelStore: deps.flywheel?.store,
-    flywheelBrandId: deps.flywheel?.brandId,
-    flywheelApply: deps.flywheel?.apply,
-    rsiLedger: deps.rsiLedger,
-    rsiOrchestrator: deps.rsiOrchestrator,
-    jepaWorldModel: deps.jepaWorldModel,
-    broadcastOrchestrator: deps.broadcastOrchestrator,
-    statusService: deps.statusService,
-    ownerAgenda: deps.ownerAgenda,
-    ceoSettings: deps.ceoSettings,
-    capabilities: deps.capabilities,
-    diagnostics: deps.diagnostics,
-    mediaRetrieval: deps.mediaRetrieval,
-    outboundAccount,
-    accountRegistry: deps.accountRegistry,
-    accountId: deps.accountId,
-    sse: deps.sse,
-    historyBackfill: deps.historyBackfill,
-    transportMode: deps.transportMode,
-    contactDirectory: deps.contactDirectory,
-    brandId: deps.brandId,
-    labelSync: deps.labelSync,
-    runtimeProfile: deps.runtimeProfile,
-    capabilityMatrix: deps.capabilityMatrix,
-    dataDir: getWorkspaceDataDir(),
-  };
-  registerMcpHttpRoute(app, { ...mcpDeps, isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c) });
-  // The attach credential grants only core owner reads. Existing read-only annotations
-  // also cover model calls, arbitrary SQL and administrative data; they are not grants.
-  // #200: an owner who opted into writes gets the two delivery tools as well; everything else stays read-only.
-  // #201: an owner who opted into pairing gets the two pairing tools instead; never sends or approvals.
-  const attachHandler = (write: boolean, pair: boolean) => createMcpHttpHandler({
-    ...mcpDeps,
-    readOnly: !write && !pair,
-    runtimeAttached: true,
-    allowedTools: runtimeAttachAllowedTools(write, pair),
+  registerApiMcpRoutes(app, deps, {
+    currentDelivery: () => delivery, dashboardToken, funnelEngine, getWorkspaceDataDir, outboundAccount, trafficRadar, usageLedger,
   });
-  const attachReadHandler = attachHandler(false, false);
-  const attachWriteHandler = attachHandler(true, false);
-  const attachPairHandler = attachHandler(false, true);
-  deps.registerRuntimeReadMcp?.((request, write, pair) =>
-    (pair ? attachPairHandler : write ? attachWriteHandler : attachReadHandler)(request));
 
   registerProactiveRoutes(app, deps);
 
   return app;
 }
+

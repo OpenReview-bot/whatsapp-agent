@@ -18,6 +18,7 @@ name: Docs Verification
       - tests/**
       - ui/tests/**
       - src/server/api.ts
+      - src/server/api-mcp-routes.ts
       - package.json
       - .github/workflows/docs.yml
   pull_request:
@@ -33,6 +34,7 @@ name: Docs Verification
       - tests/**
       - ui/tests/**
       - src/server/api.ts
+      - src/server/api-mcp-routes.ts
       - package.json
       - .github/workflows/docs.yml
   workflow_dispatch:

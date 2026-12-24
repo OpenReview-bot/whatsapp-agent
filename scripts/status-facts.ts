@@ -62,6 +62,7 @@ function modeCount(modes: InventoryMode[], id: string): number {
 export function collectStatusFacts(): StatusFacts {
   const modes = readInventoryModes();
   const api = readFileSync(join(root, 'src/server/api.ts'), 'utf8');
+  const apiMcpRoutes = readFileSync(join(root, 'src/server/api-mcp-routes.ts'), 'utf8');
   return {
     commit: currentCommit(),
     bunVersion: Bun.version,
@@ -72,7 +73,7 @@ export function collectStatusFacts(): StatusFacts {
       readOnlyNoChannel: modeCount(modes, 'standalone-none'),
       scopedReader: modeCount(modes, 'g04-scoped-reader'),
     },
-    httpMcpEndpointRegistered: /\bregisterMcpHttpRoute\(app\b/.test(api),
+    httpMcpEndpointRegistered: /\bregisterApiMcpRoutes\(app\b/.test(api) && /\bregisterMcpHttpRoute\(app\b/.test(apiMcpRoutes),
   };
 }
 
