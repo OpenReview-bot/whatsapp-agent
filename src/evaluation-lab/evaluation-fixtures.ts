@@ -20,6 +20,13 @@ export const ALLOWED_LOCALES = new Set<string>(['ar-EG', 'ar-SA', 'en']);
 export const ALLOWED_MODES = new Set<string>(['autopilot', 'copilot', 'human']);
 export const MAX_TIMEOUT_MS = 120_000;
 
+/**
+ * Record ids (prompt version ids, snapshot ids) are random UUIDs, and about one
+ * in 750 has a run of digit groups that the card-number pattern reads as a
+ * card. They are masked before screening so an id never trips the check.
+ */
+const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
 /** Fail-closed, bounded credential screening before replay memory and report writes. */
 export function assertSafeFixtureContent(value: unknown): void {
   const pending: unknown[] = [value];
@@ -31,7 +38,8 @@ export function assertSafeFixtureContent(value: unknown): void {
     if (++inspected > maxEntries) throw new Error('Fixture safety scan limit exceeded');
     const item = pending.pop();
     if (typeof item === 'string') {
-      if (scrubCredentials(item) !== item) {
+      const screened = item.replace(UUID_PATTERN, 'uuid');
+      if (scrubCredentials(screened) !== screened) {
         throw new Error('Sensitive fixture content: redact credentials before offline replay');
       }
       continue;
