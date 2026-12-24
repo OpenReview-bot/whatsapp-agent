@@ -177,6 +177,10 @@ export class BudgetPolicyStore {
         `);
         db.run('CREATE INDEX IF NOT EXISTS idx_budget_incidents_created ON budget_incidents(workspace_id, created_at)');
       } },
+      // #890: open incidents are looked up by policy and threshold, and by id, beyond the cached window.
+      { version: 2, name: 'open_incident_lookup', up: () => {
+        db.run('CREATE INDEX IF NOT EXISTS idx_budget_incidents_open ON budget_incidents(status, policy_id, threshold_type)');
+      } },
     ]);
     for (const row of db.query('SELECT * FROM budget_policies').all()) {
       const policy = policyFromRow(row);
@@ -207,6 +211,12 @@ export class BudgetPolicyStore {
         resolution_note=excluded.resolution_note, resolved_at=excluded.resolved_at
     `).run(incident.id, incident.workspaceId, incident.policyId, incident.thresholdType, incident.limitMicroUsd, incident.observedMicroUsd,
       incident.status, incident.decisionItemId ?? null, incident.resolutionNote ?? null, incident.createdAt, incident.resolvedAt ?? null);
+  }
+
+  /** #890: reads one incident row the cache no longer holds; undefined without a database. */
+  private storedIncident(sql: string, ...params: string[]): BudgetIncident | undefined {
+    const row = this.db?.query(sql).get(...params);
+    return row ? incidentFromRow(row) : undefined;
   }
 
   private policyKey(workspaceId: string, scopeType: BudgetScopeType, scopeId: string, windowKind: BudgetWindowKind): string {
@@ -264,8 +274,13 @@ export class BudgetPolicyStore {
     observedMicroUsd: number,
     now: number,
   ): BudgetIncident {
-    const existing = this.incidents.find(
+    const cached = this.incidents.find(
       (i) => i.policyId === policy.id && i.thresholdType === thresholdType && i.status === 'open',
+    );
+    // #890: an open incident older than the cached window still lives in the table.
+    const existing = cached ?? this.storedIncident(
+      "SELECT * FROM budget_incidents WHERE status = 'open' AND policy_id = ? AND threshold_type = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      policy.id, thresholdType,
     );
     if (existing) {
       // Persist first: a failed write leaves the cached incident as it was.
@@ -438,6 +453,11 @@ export class BudgetPolicyStore {
   }
 
   listIncidents(workspaceId = 'default', status?: BudgetIncidentStatus): BudgetIncident[] {
+    // #890: open incidents come from the table, so one older than the cached window still shows.
+    if (status === 'open' && this.db) {
+      return this.db.query("SELECT * FROM budget_incidents WHERE status = 'open' AND workspace_id = ? ORDER BY created_at, rowid")
+        .all(workspaceId).flatMap((row) => incidentFromRow(row) ?? []);
+    }
     const out: BudgetIncident[] = [];
     for (const i of this.incidents) {
       if (i.workspaceId === workspaceId && (!status || i.status === status)) {
@@ -448,7 +468,8 @@ export class BudgetPolicyStore {
   }
 
   resolveIncident(incidentId: string, note?: string, now = Date.now()): BudgetIncident | undefined {
-    const incident = this.incidents.find((i) => i.id === incidentId);
+    const incident = this.incidents.find((i) => i.id === incidentId)
+      ?? this.storedIncident('SELECT * FROM budget_incidents WHERE id = ?', incidentId);
     if (!incident) return undefined;
     const proposed: BudgetIncident = { ...incident, status: 'resolved', resolutionNote: note, resolvedAt: now };
     this.persistIncident(proposed);
