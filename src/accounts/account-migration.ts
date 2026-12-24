@@ -7,7 +7,7 @@ import { combinedDigest, dataDirDigest } from '../persistence/install-drills';
 import { collectSchemaStatus } from '../persistence/sqlite/db-status';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import type { SchemaVersion } from '../persistence/sqlite/migrations';
-import type { AccountRecord, AccountRegistry } from './account-registry';
+import type { AccountRecord, AccountRegistry, AccountRegistryReader } from './account-registry';
 
 /**
  * #220 (AC-25): move today's single-session data directory into a registered account's own
@@ -78,7 +78,7 @@ function targetBlockers(account: AccountRecord | undefined, source: string): Mig
 }
 
 /** Reads the source and the registry; writes nothing anywhere. */
-export function planAccountMigration(options: { registry: AccountRegistry; accountId: string; sourceDataDir: string }): MigrationPlan {
+export function planAccountMigration(options: { registry: AccountRegistryReader; accountId: string; sourceDataDir: string }): MigrationPlan {
   const source = resolve(options.sourceDataDir);
   const account = options.registry.get(options.accountId);
   const blockers = targetBlockers(account, source);
