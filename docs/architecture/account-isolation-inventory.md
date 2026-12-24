@@ -138,7 +138,7 @@ whose denial is exercised by a test.
 
 ### enterprise-memory
 
-- Owner: `src/domain/enterprise-memory.ts`, `src/domain/memory-store.ts`, `src/domain/aspect-memory.ts`, `src/domain/entity-graph.ts`, `src/domain/fold-repository.ts`, `src/domain/learning-memory.ts`, `src/agent/brand-knowledge.ts`, `src/agent/customer-context.ts`
+- Owner: `src/domain/enterprise-memory.ts`, `src/domain/enterprise-memory-schema.ts`, `src/domain/memory-store.ts`, `src/domain/aspect-memory.ts`, `src/domain/entity-graph.ts`, `src/domain/fold-repository.ts`, `src/domain/learning-memory.ts`, `src/agent/brand-knowledge.ts`, `src/agent/customer-context.ts`
 - Scope key today: brand_id + scope + scope_id on every memory row and index; credential screening fails closed before writes.
 - Migration risk: medium — Brand-scoped today; account multiplexing needs the account folded into scope_id or a new key column, plus cache re-keying (see caches).
 - Proof: proven — negative test: `tests/enterprise-memory.test.ts :: isolates memories by brandId and scope and excludes expired memories`

@@ -13,7 +13,7 @@ import type {
   MemoryEntity,
   MemoryRelationship,
   MemoryScope,
-} from './enterprise-memory';
+} from './enterprise-memory-types';
 import { isRecord } from './sqlite-values';
 import { containsSensitiveCredentials } from './user-memory';
 
