@@ -14,7 +14,9 @@ import {
 import {
   type BookingLanePort, type BookingTrace, type BookableService,
 } from '../domain/booking-lane';
-import type { InteractivePayload } from '../domain/interactive-message';
+import type { InteractivePayload, InteractiveSelection } from '../domain/interactive-message';
+import type { ContactDossier } from '../domain/dossier-types';
+import type { DisclosurePolicy, KnowledgeMode } from '../domain/persona-types';
 import {
   bookingLocale,
   type BookingLocale,
@@ -34,7 +36,7 @@ import { llmKnownModelIds, userTextMessage, type LlmProvider } from './providers
 import { GEMINI_DEFAULT_MODEL } from './providers/gemini-models';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
-import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
+import { checkBudget, describeTurnBudget, planTurnBudget, type TurnBudget } from './turn-budget';
 import { compilePersonaAnchor, computeStyleMetrics } from './persona-anchor';
 import { checkFindings, checksHoldReply } from './decision-checks';
 import { appendCustomerState, formatCustomerState, reconcileAffect, trajectory, type CustomerTurnState } from '../domain/customer-state';
@@ -100,7 +102,8 @@ import {
   buildTemporalEnvelope,
   clockTruth,
   formatEnvelopeForAgent,
-  formatRelativeAge
+  formatRelativeAge,
+  type TemporalEnvelope,
 } from './temporal-guard';
 import { auditTemporalAnswer } from './temporal-audit';
 import { ACKNOWLEDGEMENT_LOOKBACK, ModeratorBookingTurns } from './moderator-booking-turns';
@@ -253,6 +256,56 @@ export interface ModeratorFlywheelHooks {
   routerPreferences?: () => ResolvedRouterPreferences;
   activeLessonIds?: () => string[];
   promptVersionId?: () => string | undefined;
+}
+
+/** What one inbound turn produces: the decision, any draft, and whether to send now. */
+export interface ModeratorTurnResult {
+  decision: AgentDecision;
+  draftCreated?: AgentDraft;
+  shouldSendImmediately: boolean;
+}
+
+/** The turn's inbound reading, mode and context, once the early guards let it through. */
+interface ModeratorTurnStart {
+  flywheelTurnStartedAt: number;
+  inboundText: string;
+  turnPrompt: TurnPrompt | undefined;
+  disclosure: DisclosurePolicy;
+  referencedId: string | undefined;
+  storedQuoted: ChatMessage | undefined;
+  turnNowMs: number;
+  temporalEnvelope: TemporalEnvelope;
+  temporalBlock: string;
+  history: ChatMessage[];
+  foldContext: string;
+  agentMode: AgentMode;
+  tapSelection: InteractiveSelection | undefined;
+}
+
+/** The turn once its prompt, rules and grounding are built. */
+interface ModeratorTurnPrompted extends ModeratorTurnStart {
+  dossier: ContactDossier | undefined;
+  ruleSelection: RuleSelection;
+  turnRules: ConditionalRule[];
+  turnWindows: Map<string, ContinuousWindow>;
+  isGroup: boolean;
+  grounding: {
+    prompt: string;
+    trace?: { mode: KnowledgeMode; state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean } | undefined;
+  };
+  brandKey: string;
+  prompt: string;
+  turnBudget: TurnBudget;
+  systemInstruction: string;
+}
+
+/** The turn once the model has decided. */
+interface ModeratorTurnDecided extends ModeratorTurnPrompted {
+  parsedDecision: AgentDecision;
+  turnToolResults: TurnToolResult[];
+  routing: RoutingDecision;
+  /** Records the turn's token usage; reads the usage the decide step collected. */
+  recordTurnUsage: () => void;
 }
 
 export class ModeratorAgent {
@@ -758,11 +811,7 @@ export class ModeratorAgent {
     }
   }
 
-  private async processInboundMessageTurn(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number } = {}): Promise<{
-    decision: AgentDecision;
-    draftCreated?: AgentDraft;
-    shouldSendImmediately: boolean;
-  }> {
+  private async processInboundMessageTurn(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number } = {}): Promise<ModeratorTurnResult> {
     const flywheelTurnStartedAt = Date.now();
     const inboundText = message.text || message.transcription || '';
 
@@ -936,7 +985,14 @@ export class ModeratorAgent {
     // answered by the deterministic booking lane; verified slots only.
     const booking = await this.bookingTurn(message, inboundText, agentMode, Boolean(options.dryRun));
     if (booking) return booking;
+    return this.buildTurnPrompt(message, options, {
+      flywheelTurnStartedAt, inboundText, turnPrompt, disclosure, referencedId, storedQuoted, turnNowMs, temporalEnvelope, temporalBlock, history, foldContext, agentMode, tapSelection,
+    });
+  }
 
+  /** Turn step 2: builds the model prompt from history, memory, rules and persona, then decides. */
+  private async buildTurnPrompt(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number }, turn: ModeratorTurnStart): Promise<ModeratorTurnResult> {
+    const { agentMode, disclosure, foldContext, history, inboundText, referencedId, storedQuoted, tapSelection, temporalBlock, temporalEnvelope, turnNowMs, turnPrompt } = turn;
     // 2. Build Gemini prompt with history and persona (applying CCR for oversized content)
     const historyText = history
       .map((m) => {
@@ -1307,7 +1363,14 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     const liveSystemPrompt = turnPrompt?.tenant?.systemPrompt ?? this.persona.systemPrompt;
     const liveRules = turnPrompt?.tenant?.rules ?? this.persona.rules;
     const systemInstruction = `${turnPrompt?.platformText ?? STRICT_PERSONA_LOCK_HIERARCHY}\n\n${liveSystemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${liveRules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}\n\n${describeTurnBudget(turnBudget, this.persona.language.toLowerCase().startsWith('en') ? 'en' : 'ar')}`;
+    return this.decideTurn(message, options, {
+      ...turn, dossier, ruleSelection, turnRules, turnWindows, isGroup, grounding, brandKey, prompt, turnBudget, systemInstruction,
+    });
+  }
 
+  /** Turn step 3: routes, budgets and runs the model with its tools, then settles the decision. */
+  private async decideTurn(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number }, turn: ModeratorTurnPrompted): Promise<ModeratorTurnResult> {
+    const { agentMode, flywheelTurnStartedAt, history, inboundText, prompt, ruleSelection, systemInstruction, temporalEnvelope, turnBudget, turnPrompt, turnRules } = turn;
     let parsedDecision: AgentDecision;
 
     const mcpTools = agentMode !== 'human' && this.mcpClientManager
@@ -1778,7 +1841,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         this.budgetPolicies?.releaseReservation(reservationId, this.now());
       }
     }
+    return this.settleTurn(message, options, { ...turn, parsedDecision, turnToolResults, routing, recordTurnUsage });
+  }
 
+  /** Turn step 4: the freshness, claim, rule and register gates, the final action and its draft or send. */
+  private async settleTurn(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number }, turn: ModeratorTurnDecided): Promise<ModeratorTurnResult> {
+    const { agentMode, brandKey, disclosure, dossier, grounding, history, inboundText, isGroup, parsedDecision, recordTurnUsage, routing, ruleSelection, tapSelection, temporalEnvelope, turnNowMs, turnPrompt, turnRules, turnToolResults, turnWindows } = turn;
     // 2.5 Temporal freshness & clock audit gate (fail-safe to draft on unverified LIVE/stale-year blocks)
     const hasVerifiedEvidence = Boolean(
       parsedDecision.externalToolCalls?.some((t) => t.decision === 'execute' && t.ok === true)
