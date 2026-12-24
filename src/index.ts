@@ -150,7 +150,7 @@ import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
-import { releasePairingLease } from './accounts/pairing-gate';
+import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
 
 // #461: optional public origin for absolutizing waitlist claim links in
@@ -2895,98 +2895,16 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     if (whatsappClient) void whatsappClient.start();
   }
 
-  const shutdown = async () => {
-    muteWatchdog.stop();
-    const webhookDrainFinished = stopWebhookDrain();
-    void stopChatwootDrain();
-    if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
-    clearInterval(liveShareSweepTimer);
-    clearInterval(inboundRecoveryTimer);
-    clearInterval(heldDraftExpiryTimer);
-    clearInterval(broadcastFollowUpTimer);
-    clearInterval(statusTickTimer);
-    retentionScheduler.stop();
-    await reflectionWorker?.stopPeriodicSweep();
-    proactiveCoordinator.stop();
-    if (agendaTickTimer) clearInterval(agendaTickTimer);
-    proactiveAbort?.abort();
-    // WA-008: drain and retry outstanding learning-state writes before closing stores.
-    await dualMemoryManager.flushPendingWrites();
-    // WA-007: stop intake first so late inbound work is durably deferred to
-    // the job ledger, then drain within a deadline and report what is left.
-    burstAccumulator.stopIntake();
-    const drainResult = await burstAccumulator.drain({ deadlineMs: 10_000 });
-    if (!drainResult.completed) {
-      logEvent('warn', 'burst_drain_deadline_elapsed', { inFlight: drainResult.inFlightChats.length });
-    }
-    sse.close();
-    if (transportMode === 'baileys') {
-      await whatsappClient?.disconnect(false);
-      releasePairingLease(accountBinding.registry, accountBinding.account?.id);
-    }
-    await webhookDrainFinished;
-    clearInterval(attributionTimer);
-    if (conversionSyncTimer) clearInterval(conversionSyncTimer);
-    attributionStore?.close();
-    memoryStore.close();
-    proactiveIntelligenceStore.close();
-    rsiLedger?.close();
-    shadowIngress?.close();
-    participantAuthorization?.close();
-    host?.close();
-    recipientDirectory?.close();
-    followUpAutopilot.stop();
-    ceoSettings.close();
-    capabilities.close();
-    await mcpClientManager.shutdown();
-    dataDirectoryUse.release();
-  };
-
-  const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
-    muteWatchdog.stop();
-    void stopWebhookDrain();
-    if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
-    clearInterval(heldDraftExpiryTimer);
-    clearInterval(broadcastFollowUpTimer);
-    clearInterval(statusTickTimer);
-    retentionScheduler.stop();
-    await reflectionWorker?.stopPeriodicSweep();
-    proactiveCoordinator.stop();
-    if (agendaTickTimer) clearInterval(agendaTickTimer);
-    proactiveAbort?.abort();
-  });
-  const unregBurst = defaultLifecycle.register('burst_queue', 'drain_queues', async () => {
-    clearInterval(inboundRecoveryTimer);
-    burstAccumulator.stopIntake();
-    const result = await burstAccumulator.drain({ deadlineMs: 10_000 });
-    if (!result.completed) {
-      logEvent('warn', 'burst_drain_deadline_elapsed', { inFlight: result.inFlightChats.length });
-    }
-  });
-  const unregTransport = defaultLifecycle.register('transport', 'disconnect_transport', async () => {
-    sse.close();
-    if (transportMode === 'baileys') {
-      await whatsappClient?.disconnect(false);
-      releasePairingLease(accountBinding.registry, accountBinding.account?.id);
-    }
-  });
-  const unregDatastores = defaultLifecycle.register('datastores', 'close_datastores', async () => {
-    await dualMemoryManager.flushPendingWrites();
-    await stopWebhookDrain();
-    clearInterval(attributionTimer);
-    attributionStore?.close();
-    memoryStore.close();
-    proactiveIntelligenceStore.close();
-    rsiLedger?.close();
-    shadowIngress?.close();
-    participantAuthorization?.close();
-    host?.close();
-    recipientDirectory?.close();
-    followUpAutopilot.stop();
-    ceoSettings.close();
-    capabilities.close();
-    await mcpClientManager.shutdown();
-    dataDirectoryUse.release();
+  const { shutdown, unregSchedulers, unregBurst, unregTransport, unregDatastores } = createAgentShutdown({
+    muteWatchdog, stopWebhookDrain, stopChatwootDrain,
+    get deliveryRetryTimer() { return deliveryRetryTimer; }, liveShareSweepTimer, inboundRecoveryTimer,
+    heldDraftExpiryTimer, broadcastFollowUpTimer, statusTickTimer, retentionScheduler,
+    get reflectionWorker() { return reflectionWorker; }, proactiveCoordinator,
+    get agendaTickTimer() { return agendaTickTimer; }, proactiveAbort, dualMemoryManager, burstAccumulator,
+    sse, transportMode, get whatsappClient() { return whatsappClient; }, accountBinding, attributionTimer,
+    conversionSyncTimer, attributionStore, memoryStore, proactiveIntelligenceStore, rsiLedger, shadowIngress,
+    get participantAuthorization() { return participantAuthorization; }, host, recipientDirectory,
+    followUpAutopilot, ceoSettings, capabilities, mcpClientManager, dataDirectoryUse
   });
 
   return {
