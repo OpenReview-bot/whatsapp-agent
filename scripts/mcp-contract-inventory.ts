@@ -40,7 +40,12 @@ function sourceInventory(): Map<string, SourceInfo> {
       result.set(name, { path, directContextReferences: refs, explicitlyRequiredServices: required });
     }
   };
-  capture('src/mcp/server.ts', /^\s*case '(whatsapp_[a-z0-9_]+)':/gm);
+  // #270: the switch cases live in server.ts and its tool family modules (server-*-tools.ts).
+  const caseSources = readdirSync(new URL('src/mcp/', repositoryRoot))
+    .filter((entry) => /^server-[a-z]+-tools\.ts$/.test(entry))
+    .toSorted()
+    .map((entry) => 'src/mcp/' + entry);
+  for (const path of ['src/mcp/server.ts', ...caseSources]) capture(path, /^\s*case '(whatsapp_[a-z0-9_]+)':/gm);
   for (const entry of readdirSync(new URL('src/mcp/tools/', repositoryRoot)).toSorted()) {
     if (entry === 'index.ts' || !entry.endsWith('.ts')) continue;
     capture('src/mcp/tools/' + entry, /^\s*name: '(whatsapp_[a-z0-9_]+)',/gm);
