@@ -1,110 +1,54 @@
-import { createCapabilities } from './agent/capabilities-api';
-import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
-import { runPollAutomations } from './crm/inbound-automations';
-import { isRecord } from './domain/sqlite-values';
-import { classifySendState } from './agent/automation-standdown';
-import type { AutomationReplyDispatch } from './domain/types';
-import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import type { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { assertAttachAllowed } from './runtime-mode';
 import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
-import { ShadowMetaIngress, validateShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
+import { validateShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
-import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
-import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
-import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
-import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
-import { RadarAlertEngine } from './sales/radar-alerts';
-import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { type createExecutiveTeamRoute, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
 import type { ProactiveEngagementScheduler } from './agent/proactive-scheduler';
-import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
 import type { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { DossierReextractionService } from './domain/dossier-reextract';
-import { applyReplyCorrection } from './domain/reply-correction';
 import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
 import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
 import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
-import { createBurstReplyHandler } from './agent/burst-reply-handler';
-import { createInboundMessageHandler } from './agent/inbound-message-handler';
-import { createMetaEventHandler } from './agent/meta-event-handler';
-import { BurstAccumulator } from './domain/burst-accumulator';
-import { InboundJobLedger } from './domain/inbound-job-ledger';
-import type { OwnerAgenda } from './agenda/owner-agenda';
-import type { AgendaDeliveryOutcome } from './agenda/message-delivery';
-import { PresenceTracker } from './domain/presence-tracker';
 import { MemoryStore } from './domain/memory-store';
-import { resolveDataDir, resolveDataPath } from './domain/data-dir';
-import { type SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { resolveDataDir } from './domain/data-dir';
+import { type SendIntentService } from './domain/send-intent-service';
 import { meterProvider } from './ai/metered-provider';
 import type { BudgetAgentId } from './ai/budget-policy-store';
 import type { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
-import { BAILEYS_ACCOUNT_KEY, type OutboundGate } from './domain/outbound-budget';
+import { type OutboundGate } from './domain/outbound-budget';
 import { type WhatsAppVerificationService } from './domain/whatsapp-verification';
-import { WebhookReplayService } from './domain/webhook-archive';
-import { classifyFailure } from './domain/failure-classification';
-import type { SendIntent } from './domain/send-ledger';
-import { mapPollVoteHashes } from './domain/poll-vote-crypto';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
-import type { ChatMessage } from './domain/types';
-import { FlywheelApplyService } from './flywheel/apply';
-import { FlywheelStore } from './flywheel/flywheel-store';
-import { createLabLessonGate } from './flywheel/lesson-gate';
-import { FlywheelWorker, buildJudgeTurns, resolveOpenHandoffs } from './flywheel/worker';
 import { resolveActiveRouterPreferences } from './flywheel/router-preferences';
-import { PromptVersionStore } from './prompts/prompt-versions';
-import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
-import { resolveFlywheelSettings } from './flywheel/types';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapMessageDeleted, mapMessageEdited, mapReplyCorrectionFlagged,
-  mapPollClosed, mapPollVoted, mapMessageReaction, mapMessageSent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
-import { HistoryBackfillService } from './domain/history-backfill';
 import type { CallHandler } from './agent/call-handler';
 import type { GroupAdminService } from './agent/group-admin-service';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
-import { WhatsAppSocketClient, type WhatsAppPollVoteEvent, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
-import { BaileysLabelRegistry } from './transport/label-events';
-import { LabelSyncService } from './crm/label-sync-service';
-import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
-import { MuteWatchdog } from './transport/mute-watchdog';
-import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi } from './transport/meta-cloud-api';
-import { createLinkPreviewResolver } from './agent/link-preview';
+import { type WhatsAppSocketClient } from './transport/whatsapp-socket';
+import type { LabelSyncService } from './crm/label-sync-service';
 import type { StatusService } from './agent/status-service';
-import { ContactIdentityDirectory } from './identity/contact-directory';
-import { DualMemoryManager } from './domain/learning-memory';
-import { ReflectionEngine } from './ai/reflection-engine';
-import { RsiLedger } from './domain/rsi-ledger';
-import { JepaWorldModel } from './ai/jepa-world-model';
-import { RsiCycleOrchestrator } from './ai/rsi-loop';
 import { resolveRuntimeProfile, capabilityMatrix } from './runtime-profile';
-import { ReflectionWorker } from './agent/reflection-worker';
-import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { DataDirectoryUse } from './persistence/data-directory-use';
-import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
-import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
-import { existsSync } from 'node:fs';
-import { GroupChimeInGate } from './agent/group-chime-in-gate';
-import { describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { AttributionStore, agentVisibleOrigin, bindFunnelRef, captureMetaReferral, captureOrganic, createConversionSenderRouter, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
-import type { CtwaAttribution } from './crm/compliance-guard';
+import { describeError, logEvent } from './observability/safe-log';
+import { agentVisibleOrigin } from './attribution';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
-import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
+import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
+export { resolveAutopilotReplyCap } from './startup/agent-options';
 import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
 import { startBackgroundWork } from './startup/background-work';
@@ -116,6 +60,14 @@ import { wireBroadcastAndFunnel } from './startup/broadcast-funnel';
 import { wireChannelServices } from './startup/channel-services';
 import { wireStatusAndChatwoot } from './startup/status-chatwoot';
 import { wireSendIntents } from './startup/send-intents';
+import { wireTemplateAuthorization } from './startup/template-authorization';
+import { wireMetaTransport } from './startup/meta-transport';
+import { wireBaileysTransport } from './startup/baileys-transport';
+import { wirePollAutomation } from './startup/poll-automation';
+import { wireInboundPipeline } from './startup/inbound-pipeline';
+import { wireExecutiveTeam } from './startup/executive-team';
+import { wireLearningStack } from './startup/learning-stack';
+import { wireAttributionAndCapabilities } from './startup/attribution-capabilities';
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
@@ -225,232 +177,25 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   // mints its access tokens and invalid explicit configuration fails closed.
   const draftSlot = createHostDraftProvider({ provider: llmProvider });
   logEvent('info', 'draft_slot_selected', { draft: draftSlot.id, draftAvailable: draftSlot.available, draftModel: draftSlot.modelId ?? 'none', draftMount: draftSlot.mount?.implementation ?? 'unavailable', draftTokenSource: draftSlot.mount?.tokenSource ?? 'none' });
-  const recipientDirectory = transportMode === 'meta-cloud'
-    ? new ContactIdentityDirectory({
-      dbPath: dataFilePath('contactIdentity', dataDir)
-    })
-    : undefined;
   let proactiveScheduler: ProactiveEngagementScheduler | undefined;
-  const directoryContactId = (directoryBrandId: string, jid: string): string | undefined => {
-    try {
-      const alias = recipientDirectory?.resolve({ brandId: directoryBrandId, jid });
-      return alias?.kind === 'direct' ? alias.contactId : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  // Sales follow-ups are only recorded where the proactive scheduler can deliver them.
-  const resolveFollowUpContact: SalesFollowUpContactResolver = (salesBrandId, chatId) => {
-    if (!proactiveScheduler || !recipientDirectory || salesBrandId !== brandId) return { unavailable: 'proactive_delivery_off' };
-    const contactId = directoryContactId(salesBrandId, chatId);
-    return contactId ? { contactId } : { unavailable: 'unknown_contact' };
-  };
-  const attributionPath = dataFilePath('attribution', dataDir);
-  const captureAttribution = transportMode === 'meta-cloud' && Boolean(brandId) &&
-    (options.metaAttributionBrandId ?? process.env.WA_META_ATTRIBUTION_BRAND_ID) === brandId;
-  // #463 slice b: funnel capture is transport-independent — a Google click that
-  // lands on /lp/* reaches the chat over Baileys as often as over Meta Cloud.
-  // The brand opts in once; the Meta brand id doubles as the funnel opt-in
-  // unless WA_FUNNEL_ATTRIBUTION_BRAND_ID names the brand explicitly.
-  const funnelCaptureBrandId = brandId &&
-    (options.funnelAttributionBrandId ?? process.env.WA_FUNNEL_ATTRIBUTION_BRAND_ID ??
-      options.metaAttributionBrandId ?? process.env.WA_META_ATTRIBUTION_BRAND_ID) === brandId
-    ? brandId : undefined;
-  const attributionStore = captureAttribution || funnelCaptureBrandId ||
-    (attributionPath !== ':memory:' && existsSync(attributionPath))
-    ? new AttributionStore({ dbPath: attributionPath }) : undefined;
-  const pruneAttribution = () => {
-    try { attributionStore?.pruneExpired(); }
-    catch { logEvent('warn', 'attribution_retention_failed'); }
-  };
-  pruneAttribution();
-  const attributionTimer = attributionStore ? setInterval(pruneAttribution, 6 * 60 * 60_000) : undefined;
-  attributionTimer?.unref();
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? meteredProvider('capabilities'), {
-    resolveFollowUpContact,
-    directoryContactId,
-    // #294: off unless the owner turns it on; the reading is recomputed from stored messages.
-    customerStateFloor: options.salesCustomerStateFloor ?? process.env.AGENT_SALES_CUSTOMER_STATE_FLOOR === '1',
-    customerTurns: (chatId, beforeTimestamp) => memoryStore.getMessages(chatId, 20, beforeTimestamp - 1)
-      .filter((m) => !m.isFromMe && m.text.trim().length > 0)
-      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp })),
-    // #497: the polls.results tool reads the durable poll store.
-    pollResults: (chatId, pollMessageId) => memoryStore.getPollStore().getResults(chatId, pollMessageId),
-    pollList: (chatId, limit) => memoryStore.getPollStore().listPolls(chatId, limit),
-    tts: voiceSynthesizer
+  const {
+    capabilities, attributionStore, recipientDirectory, captureAttribution, funnelCaptureBrandId,
+    conversionSuppression, metaConversionSender, googleConversionSender, attributionTimer,
+    conversionSyncTimer
+  } = wireAttributionAndCapabilities({
+    transportMode, dataDir, get proactiveScheduler() { return proactiveScheduler; }, brandId, options,
+    meteredProvider, memoryStore, voiceSynthesizer
   });
-  // #463: keep the conversion ledger current for the brand this runtime captures attribution
-  // for, then deliver what is due. Each platform's sender exists only when the owner's
-  // ad-account values are configured; the router defers a platform without one (or one the
-  // owner disabled in settings) instead of killing its conversions, and a repeat sync cannot
-  // enqueue one twice. The owner's settings are read per tick, so a rules change in the
-  // dashboard takes effect on the next sync without a restart.
-  const metaConversionSender = metaSenderFromEnv(process.env);
-  const googleConversionSender = googleSenderFromEnv(process.env);
-  const conversionSender = createConversionSenderRouter({
-    meta: metaConversionSender,
-    google: googleConversionSender,
-    isEnabled: (platform) => !attributionStore || !brandId
-      || attributionStore.getAttributionSettings(brandId).sendersEnabled[platform],
-  });
-  // #463: a conversion never leaves for a contact who opted out, and never on a click older
-  // than its platform window. The verdict reads the two opt-out records that already exist -
-  // broadcast opt-outs by chat, follow-up opt-outs by brand and contact (asked under both the
-  // chat id and its directory contact id) - and a record that cannot answer defers the send
-  // instead of clearing it.
-  const conversionSuppression = createOptOutSuppressionChecker({
-    isBroadcastOptedOut: (chatId) => memoryStore.getBroadcastStore().isOptedOut(chatId),
-    isFollowUpOptedOut: (optOutBrandId, contactId) => capabilities.followups.isOptedOut(optOutBrandId, contactId),
-    resolveContactId: directoryContactId,
-  });
-  const conversionWindows = platformWindowsFromEnv(process.env);
-  const conversionSyncTimer = attributionStore && brandId
-    ? setInterval(() => {
-        void (async () => {
-          const settings = attributionStore.getAttributionSettings(brandId);
-          const windows = effectiveWindows(settings, conversionWindows);
-          try {
-            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), settings.stageEvents, {
-              suppression: conversionSuppression,
-              windows,
-            });
-          } catch (error) {
-            logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
-            return;
-          }
-          try {
-            const flushed = await flushConversions(attributionStore, conversionSender, Date.now(), 25, {
-              suppression: conversionSuppression,
-              windows,
-            });
-            if (flushed.sent || flushed.failed || flushed.dead || flushed.suppressed || flushed.expired || flushed.deferred) {
-              logEvent('info', 'attribution_conversions_flushed', { ...flushed });
-            }
-          } catch (error) {
-            logEvent('warn', 'attribution_conversion_flush_failed', { error: describeError(error) });
-          }
-        })();
-      }, 15 * 60_000)
-    : undefined;
-  conversionSyncTimer?.unref();
-
   const audioTranscriber = new AudioTranscriber(llmProvider);
   const rateLimiter = new HumanRateLimiter();
 
-  // WA-009: the Postgres learning mirror activates only through the explicit resolver.
-  // SQLite stays authoritative; a mirror construction failure is degraded, never silent.
-  const mirrorResolution = resolveLearningMirror();
-  const learningMirror: { enabled: boolean; reason: string; degraded?: string } = {
-    enabled: mirrorResolution.mode === 'mirror',
-    reason: mirrorResolution.reason
-  };
-  let postgresLearningStore: PostgresLearningStore | undefined;
-  if (mirrorResolution.mode === 'mirror' && mirrorResolution.databaseUrl) {
-    try {
-      postgresLearningStore = new PostgresLearningStore({ databaseUrl: mirrorResolution.databaseUrl });
-    } catch (err: unknown) {
-      learningMirror.degraded = err instanceof Error ? err.message : String(err);
-      logEvent('warn', 'learning_mirror_degraded', { error: describeErrorDetail(err) });
-    }
-  }
-
-  const learningBrandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
-  const dualMemoryManager = new DualMemoryManager({
-    storageDir: dataDir === ':memory:' ? resolveDataPath(DATA_DIRECTORIES.learning.dir) : join(dataDir, DATA_DIRECTORIES.learning.dir),
-    persistenceStore: postgresLearningStore,
-    sqliteStore: postgresLearningStore ? undefined : memoryStore.getSqliteStore(),
-    persistSqlite: !postgresLearningStore,
-    brandId: learningBrandId
+  const {
+    learningBrandId, dualMemoryManager, jepaWorldModel, proactiveIntelligenceStore, flywheelStore,
+    flywheelPromptVersions, moderatorAgentRef, reflectionWorker, reflectionEngine, flywheelWorker,
+    flywheelApply, rsiLedger, rsiOrchestrator, learningMirror
+  } = await wireLearningStack({
+    options, dataDir, memoryStore, runtimeProfile, meteredProvider, capabilities, emitCatalog
   });
-  await dualMemoryManager.hydrateFromPersistence();
-
-  // #261: JEPA and the RSI loop are lab modules, built only when the profile
-  // enables them; the moderator, proactive coordinator and reflection engine
-  // already run without them.
-  const rsiLedger = runtimeProfile.labJepaWorldModel || runtimeProfile.labRsiLoop
-    ? new RsiLedger({ dbPath: dataFilePath('rsiLedger', dataDir) })
-    : undefined;
-  const proactiveIntelligenceStore = new ProactiveIntelligenceStore({
-    dbPath: dataFilePath('proactiveIntelligence', dataDir)
-  });
-  const jepaWorldModel = runtimeProfile.labJepaWorldModel && rsiLedger
-    ? new JepaWorldModel({ initialWeights: rsiLedger.loadWorldWeights(learningBrandId) })
-    : undefined;
-  const rsiOrchestrator = runtimeProfile.labRsiLoop && jepaWorldModel && rsiLedger
-    ? new RsiCycleOrchestrator({ worldModel: jepaWorldModel, memoryManager: dualMemoryManager, ledger: rsiLedger })
-    : undefined;
-
-  // WA-023: reflection owns a periodic sweep timer; construct it only when the profile
-  // enables the capability so CORE_MINIMAL boots with no reflection timers or workers.
-  let reflectionEngine: ReflectionEngine | undefined;
-  let reflectionWorker: ReflectionWorker | undefined;
-  // #458: live flywheel judge — offline verdicts + proposals on completed
-  // turns, riding the reflection sweep. Settings read the owner persona at
-  // run time, so the provider is a lazy closure over moderatorAgent below.
-  let flywheelStore: FlywheelStore | undefined;
-  let flywheelWorker: FlywheelWorker | undefined;
-  let flywheelApply: FlywheelApplyService | undefined;
-  let flywheelPromptVersions: PromptVersionStore | undefined;
-  const moderatorAgentRef: { current?: ModeratorAgent } = {};
-  if (runtimeProfile.reflectionEnabled) {
-    reflectionEngine = new ReflectionEngine(meteredProvider('reflection'), dualMemoryManager, {
-      rsiOrchestrator,
-      brandId: learningBrandId
-    });
-    flywheelStore = new FlywheelStore();
-    capabilities.knowledge.setObservationSink((observation) => flywheelStore?.recordRetrievalObservation(observation));
-    // #458 slice 2: owner-gated apply. Prompt lessons publish tenant
-    // versions through the #570 store; the lab gate replays critical
-    // fixtures under the candidate persona before any pointer moves.
-    flywheelPromptVersions = new PromptVersionStore();
-    flywheelApply = new FlywheelApplyService({
-      store: flywheelStore,
-      brandId: learningBrandId,
-      promptVersions: flywheelPromptVersions,
-      workbook: dualMemoryManager,
-      knowledge: capabilities.knowledge,
-      persona: () => {
-        const persona = moderatorAgentRef.current?.getPersona();
-        return { systemPrompt: persona?.systemPrompt ?? '', rules: persona?.rules ?? [] };
-      },
-      gate: createLabLessonGate(),
-      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-    });
-    flywheelWorker = new FlywheelWorker({
-      store: flywheelStore,
-      brandId: learningBrandId,
-      settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
-      model: createGeminiJudgeModel(meteredProvider('flywheel_judge')),
-      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-      evaluateLessons: () => flywheelApply?.evaluateLessons(),
-      // #458 slice 3: handoff outcomes resolve from later chat activity.
-      resolveHandoffs: () => {
-        if (flywheelStore) {
-          resolveOpenHandoffs({
-            store: flywheelStore, memoryStore, brandId: learningBrandId,
-            emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-          });
-        }
-      },
-    });
-    reflectionWorker = new ReflectionWorker({
-      memoryStore,
-      memoryManager: dualMemoryManager,
-      reflectionEngine,
-      persistenceStore: postgresLearningStore,
-      brandId: learningBrandId,
-      idleThresholdMs: 15 * 60 * 1000, // 15 mins cold thread threshold
-      flywheelRun: async () => {
-        await flywheelWorker?.runOnce(buildJudgeTurns({
-          memoryStore,
-          customers: capabilities.customers,
-          brandId: learningBrandId,
-          flywheelStore,
-        }));
-      },
-    });
-    reflectionWorker.startPeriodicSweep(60_000);
-  }
 
   const mcpClientManager = new McpClientManager({ brandId: learningBrandId });
   await mcpClientManager.initialize();
@@ -556,93 +301,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
       return false;
     }
     : undefined;
-  const executiveSenders = createExecutiveSenders({
-    getService: () => deferredServices.sendIntents,
-    getLedger: () => memoryStore.getSendLedger(),
-    policyRevision: () => moderatorAgent.getPolicy().version,
-    teamRoute: () => executiveTeamRoute,
-  });
-  const sendExecutiveText = executiveSenders.sendText;
-  const conflictMediator = new ConflictMediator({
-    store: ceoSettings,
-    memoryStore,
-    provider: meteredProvider('team'),
-    sendDirectMessage: sendExecutiveText,
-    publishSse: (event, data) => sse.broadcast(event, data),
-  });
-  // #465 remainder: radar hits route to the CEO through the autopilot tick.
-  // Activity reads timestamps only; delivery rides the executive sender's
-  // logical-id ledger; catalog emission fans out to webhooks and SSE.
-  const radarAlerts = new RadarAlertEngine({
-    pipeline: capabilities.salesPipeline,
-    recentChatActivity: (chatId) => {
-      const messages = memoryStore.getMessages(chatId, 20);
-      return {
-        customerAt: messages.filter((m) => !m.isFromMe).map((m) => m.timestamp),
-        ownerAt: messages.filter((m) => m.isFromMe).map((m) => m.timestamp)
-      };
-    },
-    deliverCeoAlert: sendExecutiveText,
-    emitCatalog: (emission) => emitCatalog(emission, 'crm')
-  });
-  // #296: consensus escalations reach the CEO through the executive sender; without a CEO
-  // phone the notice stays pending in the proposal row instead of dropping silently.
-  const consensusEngine = new TeamConsensusEngine({
-    dbPath: dataFilePath('teamConsensus', dataDir),
-    notifyCeo: async (notice) => {
-      const { ceoPhone } = ceoSettings.getSettings();
-      if (!ceoPhone) throw new Error('CEO phone is not configured');
-      await sendExecutiveText(`${ceoPhone}@s.whatsapp.net`, notice.text, notice.logicalId);
-    },
-    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-  });
-  const followUpAutopilot = new FollowUpAutopilot({
-    store: ceoSettings,
-    memoryStore,
-    teamGovernedChat,
-    consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
-    sendDirectMessage: sendExecutiveText,
-    publishSse: (event, data) => sse.broadcast(event, data),
-    // #304 remainder: task escalations fan out through the catalog outbox.
-    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-    resumeMediations: () => conflictMediator.resumeDueWaits(),
-    radarAlerts: {
-      evaluate: (nowMs, ctx) => radarAlerts.evaluate(nowMs, ctx),
-      digestData: (windowStart, nowMs) => radarAlerts.digestData(windowStart, nowMs)
-    },
-  });
-  if (options.autoConnect !== false) {
-    followUpAutopilot.start();
-  }
-  const ceoCommand = new CeoCommandHandler({
-    store: ceoSettings,
-    memoryStore,
-    provider: meteredProvider('team'),
-    sendDirectMessage: sendExecutiveText,
-    sendDirectVoiceMessage: executiveSenders.sendVoice,
-    publishSse: (event, data) => sse.broadcast(event, data),
-    conflictMediator,
-    assistantName: () => moderatorAgent.getPersona().name,
-    teamGovernedChat,
-  });
-  try {
-    const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
-    if (retiredLeadDossiers > 0) logEvent('info', 'executive_lead_dossiers_retired', { count: retiredLeadDossiers });
-  } catch (err: unknown) {
-    // A best-effort cleanup never stops the agent from starting.
-    logEvent('warn', 'executive_lead_dossier_cleanup_failed', { error: describeError(err) });
-  }
-
-  const coordinator = new AgentTurnCoordinator({
-    moderator: moderatorAgent,
-    memory: memoryStore,
-    operator: capabilities.operator,
-    planner: inboundPlanner,
-    salesAgent: capabilities.salesAgent,
-    ceoCommand,
-    brandId,
-    enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId),
-    autopilotReplyCap: resolveAutopilotReplyCap(options)
+  const { coordinator, sendExecutiveText, followUpAutopilot } = wireExecutiveTeam({
+    deferredServices, memoryStore, moderatorAgent, get executiveTeamRoute() { return executiveTeamRoute; },
+    ceoSettings, meteredProvider, sse, capabilities, emitCatalog, dataDir, teamGovernedChat, options,
+    inboundPlanner, brandId
   });
 
   let participantAuthorization: ProductionParticipantAuthorization | undefined;
@@ -650,927 +312,52 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   // start. Team consent messages (TC-ID / TC-CONSENT / TC-REVOKE) are accepted only while it is known.
   let metaReceivingAccount: string | undefined;
   const TEAM_PROVIDER_COMMAND = /^TC-(?:ID|CONSENT|REVOKE)(?:\s|$)/;
-  // Track newly observed chats so CRM 'new_contact' automations fire on their first burst.
-  const newContactChats = new Set<string>();
-
-  // Burst Accumulator: fuses multi-line rapid messages before calling Gemini
-  const webhookReplayRef: { current?: WebhookReplayService } = {};
-  // #496: live customer typing state (Baileys presence), consulted by the
-  // burst accumulator and the send path; never persisted.
-  const presenceTracker = new PresenceTracker();
-  const customerTyping = (chatId: string): boolean =>
-    moderatorAgent.getPersona().presenceAwareTurnTaking !== false &&
-    presenceTracker.isTyping(chatId, Date.now());
-  const burstAccumulator = new BurstAccumulator({
-    windowMs: 2000,
-    maxBurstMessages: 6,
-    typingProbe: customerTyping,
-    onBurst: createBurstReplyHandler({
-      transportMode,
-      sse,
-      memoryStore,
-      emitCatalog,
-      rateLimiter,
-      learningBrandId,
-      moderatorAgent,
-      deferredServices,
-      coordinator,
-      newContactChats,
-      webhookReplayRef,
-      // Assigned later in composition; the handler reads them when a burst arrives.
-      get reflectionWorker() { return reflectionWorker; },
-      get flywheelStore() { return flywheelStore; },
-      get whatsappClient() { return whatsappClient; },
-      get metaClient() { return metaClient; },
-      get voiceTransportReady() { return voiceTransportReady; },
-    }),
+  const {
+    transportHealth, correctionSideEffects, presenceTracker, handleInboundMessage, burstAccumulator,
+    inboundOwner, webhookReplayRef, customerTyping, retentionScheduler, inboundRecoveryTimer,
+    heldDraftExpiryTimer, shadowIngress
+  } = wireInboundPipeline({
+    moderatorAgent, transportMode, sse, memoryStore, emitCatalog, rateLimiter, learningBrandId,
+    deferredServices, coordinator, reflectionWorker, flywheelStore,
+    get whatsappClient() { return whatsappClient; }, get metaClient() { return metaClient; },
+    get voiceTransportReady() { return voiceTransportReady; }, options, recipientDirectory, dataDir,
+    dossierReextraction, brandId, get proactiveScheduler() { return proactiveScheduler; },
+    get recordAttribution() { return recordAttribution; }, get chatwootBridge() { return chatwootBridge; },
+    diagnostics
   });
 
-  const shadowIngress = options.teamCoordinatorShadow && recipientDirectory
-    ? new ShadowMetaIngress(dataDir, options.teamCoordinatorShadow, recipientDirectory) : undefined;
-
-  // Both transports share the durable inbound path and replay detection.
-  const groupGate = new GroupChimeInGate();
-  // #451: durable transport liveness facts feeding the mute watchdog and
-  // truthful readiness. Historical sync is not a live confirmation.
-  const transportHealth = memoryStore.getTransportHealthStore();
-
-  /**
-   * #495: everything a sender edit/delete sets in motion after the store
-   * applied it — SSE + catalog emission, draft expiry, queued-send
-   * supersede, and (edits only, and only when a reply was produced from
-   * the stale text) a replan turn against the corrected text. A delete
-   * never replans. Historical corrections repair stored truth quietly:
-   * no catalog event, no replan.
-   */
-  const correctionSideEffects = (input: {
-    kind: 'edit' | 'delete'; chatId: string; messageId: string;
-    message: ChatMessage; historical: boolean; sender?: string;
-  }): void => {
-    const { kind, chatId, messageId, message, historical } = input;
-    // #625: facts extracted from the corrected message stale/retract and
-    // re-extract from corrected store truth (historical repairs included).
-    const dossierOutcome = dossierReextraction.handleCorrection({
-      chatId, messageId, kind,
-      correctedText: kind === 'edit' ? message.text : undefined,
-      historical,
-      at: kind === 'edit' ? message.editedAt : message.deletedAt,
-    });
-    if (kind === 'edit') {
-      sse.broadcast('message_edited', {
-        chatId, messageId, text: message.text, editedAt: message.editedAt, editCount: message.editCount,
-      });
-      if (!historical) {
-        emitCatalog(mapMessageEdited({
-          chatId, messageId, text: message.text, editedAt: message.editedAt ?? Date.now(),
-          editCount: message.editCount, sender: input.sender,
-        }), 'baileys');
-      }
-    } else {
-      sse.broadcast('message_deleted', { chatId, messageId, deletedAt: message.deletedAt });
-      if (!historical) {
-        emitCatalog(mapMessageDeleted({
-          chatId, messageId, deletedAt: message.deletedAt ?? Date.now(), sender: input.sender,
-        }), 'baileys');
-      }
-    }
-    sse.broadcast('chat_updated', { chatId });
-    if (historical) return;
-
-    const expiredDrafts = memoryStore.expireDraftsForAnsweredMessage(chatId, messageId);
-    for (const draftId of expiredDrafts) sse.broadcast('draft_updated', { draftId, status: 'expired' });
-    const quotingIds = memoryStore.getMessages(chatId, 50)
-      .filter((candidate) => candidate.replyToId === messageId)
-      .map((candidate) => candidate.id);
-    const superseded = deferredServices.sendIntents?.supersedeForAnsweredMessage(
-      chatId, [messageId, ...quotingIds],
-      kind === 'edit' ? 'answered_message_edited' : 'answered_message_deleted',
-    ) ?? [];
-    if (expiredDrafts.length > 0 || superseded.length > 0) {
-      logEvent('info', 'message_correction_replan', {
-        chat: hashChatId(chatId), kind, drafts: expiredDrafts.length, sends: superseded.length,
-      });
-    }
-    // #624: a reply that already went out cannot be unsent. Flag it; when a
-    // commitment rested on the corrected message, leave the owner a
-    // correction draft. Never an automatic send.
-    try {
-      const correction = applyReplyCorrection({
-        intentsForAnsweredMessage: (id, answered) => memoryStore.getSendLedger().intentsForAnsweredMessage(id, answered)
-          .map((intent) => ({
-            intentId: intent.id, sourceKind: intent.sourceKind, state: intent.state,
-            nativeMessageId: intent.nativeMessageId, createdAt: intent.createdAt,
-          })),
-        pendingDrafts: (id) => memoryStore.getPendingDrafts(id),
-        getDraft: (id) => memoryStore.getDraft(id),
-        expireDraft: (id) => {
-          memoryStore.updateDraftStatus(id, 'expired');
-          sse.broadcast('draft_updated', { draftId: id, status: 'expired' });
-        },
-        saveDraft: (draft) => {
-          memoryStore.saveDraft(draft);
-          sse.broadcast('new_draft', draft);
-        },
-        language: () => moderatorAgent.getPersona().language,
-        now: () => Date.now(),
-      }, {
-        chatId, messageId, kind, fromMe: message.isFromMe,
-        correctedText: kind === 'edit' ? message.text : undefined,
-        editCount: message.editCount,
-        dossierRecords: [...dossierOutcome.staled, ...dossierOutcome.retracted],
-      });
-      if (correction.decision.action !== 'none') {
-        const commitmentCount = correction.decision.action === 'draft_correction'
-          ? correction.decision.commitmentIds.length : 0;
-        sse.broadcast('reply_correction', {
-          chatId, messageId, kind, action: correction.decision.action,
-          ...(correction.draftId ? { draftId: correction.draftId } : {}),
-        });
-        emitCatalog(mapReplyCorrectionFlagged({
-          chatId, messageId, kind, action: correction.decision.action,
-          replyIntentIds: correction.decision.replyIntentIds, commitmentCount,
-          ...(correction.draftId ? { draftId: correction.draftId } : {}),
-        }), 'baileys');
-        logEvent('info', 'reply_correction_flagged', {
-          chat: hashChatId(chatId), kind, action: correction.decision.action,
-          replies: correction.decision.replyIntentIds.length, commitments: commitmentCount,
-        });
-      }
-    } catch (error) {
-      logEvent('warn', 'reply_correction_failed', { chat: hashChatId(chatId), error: describeError(error) });
-    }
-    if (kind !== 'edit') return;
-    // Replan only the turns whose produced work the edit invalidated:
-    // drafts that expired and sends that were superseded name them.
-    const staleAnsweredIds = new Set<string>();
-    for (const draftId of expiredDrafts) {
-      const incoming = memoryStore.getDraft(draftId)?.incomingMessageId;
-      if (incoming) staleAnsweredIds.add(incoming);
-    }
-    for (const intent of superseded) staleAnsweredIds.add(intent.replyToMessageId ?? messageId);
-    const ledger = memoryStore.getInboundJobLedger();
-    for (const staleId of staleAnsweredIds) {
-      const corrected = memoryStore.getMessage(chatId, staleId);
-      if (!corrected || corrected.deletedAt !== undefined || corrected.isFromMe) continue;
-      const reopened = ledger.reopenForReplan(InboundJobLedger.jobIdFor(chatId, staleId), corrected);
-      if (!reopened?.reopened) continue;
-      const claimed = ledger.claim(reopened.job.id, inboundOwner);
-      if (claimed) burstAccumulator.push(claimed.payload);
-    }
-  };
-
-  const handleInboundMessage = createInboundMessageHandler({
-    transportMode,
-    brandId,
-    sse,
-    memoryStore,
-    emitCatalog,
-    recipientDirectory,
-    moderatorAgent,
-    deferredServices,
-    newContactChats,
-    burstAccumulator,
-    shadowIngress,
-    groupGate,
-    transportHealth,
-    correctionSideEffects,
-    // Assigned or declared later in composition; the handler reads them per message.
-    get proactiveScheduler() { return proactiveScheduler; },
-    get whatsappClient() { return whatsappClient; },
-    get inboundOwner() { return inboundOwner; },
-    get recordAttribution() { return recordAttribution; },
-    get chatwootBridge() { return chatwootBridge; },
+  const { linkPreviewResolver, handlePollVote, runPollAutomationActions } = wirePollAutomation({
+    moderatorAgent, transportMode, memoryStore, flywheelStore, learningBrandId, deferredServices, rateLimiter,
+    sse, emitCatalog
   });
 
-  // WA-005: re-drive durable inbound jobs whose owner died mid-flight.
-  const inboundOwner = 'inbound-' + process.pid + '-' + Date.now();
-  const recoverInboundJobs = () => {
-    try {
-      const ledger = memoryStore.getInboundJobLedger();
-      ledger.recoverExpiredLeases();
-      for (const job of ledger.due()) {
-        if (job.provenance?.shadow && !shadowIngress) continue;
-        const claimed = ledger.claim(job.id, inboundOwner);
-        if (!claimed) continue;
-        if (claimed.provenance?.shadow) {
-          shadowIngress?.finishClaim(claimed, Date.now());
-        } else if (!burstAccumulator.push(claimed.payload)) return;
-      }
-    } catch (err) {
-      logEvent('warn', 'inbound_recovery_sweep_failed', { error: describeError(err) });
-    }
-  };
-  recoverInboundJobs();
-  const inboundRecoveryTimer = setInterval(recoverInboundJobs, 5000);
-  inboundRecoveryTimer.unref();
-
-  // #452: retention lifecycle for the operational ledgers — a deferred boot
-  // sweep, then one batched sweep per policy interval (6h by default).
-  const retentionScheduler = new RetentionScheduler({
-    runSweep: (policy, sweepOptions) => memoryStore.runRetentionSweep(policy, sweepOptions),
-    diagnostics,
-    onVacuum: () => memoryStore.checkpointAndVacuum(),
-    onSweep: (report) => sse.broadcast('retention_sweep', {
-      ok: report.ok,
-      emptied: report.tables.reduce((sum, t) => sum + t.emptied, 0),
-      deleted: report.tables.reduce((sum, t) => sum + t.deleted, 0),
-      budgetExhausted: report.budgetExhausted,
-    }),
-  });
-  retentionScheduler.start();
-  // #415: held stand-down drafts expire with the service window; the sweep is
-  // idempotent and lazy reads expire too, so a missed tick never sends a stale draft.
-  const expireHeldDrafts = () => {
-    try {
-      const expired = memoryStore.expirePendingDrafts();
-      if (expired.length === 0) return;
-      logEvent('info', 'held_drafts_expired', { count: expired.length });
-      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
-    } catch (err) {
-      logEvent('warn', 'held_draft_expiry_failed', { error: describeError(err) });
-    }
-  };
-  expireHeldDrafts();
-  const heldDraftExpiryTimer = setInterval(expireHeldDrafts, 60_000);
-  heldDraftExpiryTimer.unref();
-
-  // #503: one resolver (one cache) for ledger sends, direct socket sends,
-  // and Meta broadcasts. Meta generates previews server-side, so the Meta
-  // outcome only asserts preview_url; Baileys previews ride guardedFetch.
-  const linkPreviewResolver = createLinkPreviewResolver({
-    enabled: () => moderatorAgent.getPersona().linkPreviews !== false,
-    transport: transportMode === 'meta-cloud' ? 'meta' : 'baileys',
-  });
-  // #497: poll lifecycle — votes become deterministic intent (catalog
-  // event + automations + live tally), never a moderator turn. Expiry is
-  // swept on the same cadence as held drafts; vote-time expiry inside the
-  // store makes a missed tick harmless.
-  const runPollAutomationActions = async (
-    chatId: string,
-    event: 'poll_vote' | 'poll_closed',
-    pollSelection?: Parameters<typeof runPollAutomations>[0]['pollSelection'],
-    pollResults?: Parameters<typeof runPollAutomations>[0]['pollResults'],
-  ): Promise<void> => {
-    const crmStore = memoryStore.getCrmStore();
-    if (!crmStore.listAutomations().some((rule) => rule.enabled)) return;
-    let autoReplyIndex = 0;
-    try {
-      await runPollAutomations({
-        crmStore,
-        memoryStore,
-        // #458 slice 3: poll-driven stage moves feed flywheel stage accounting too.
-        onStageTransition: flywheelStore
-          ? (input) => flywheelStore?.recordTurnEvent({ brandId: learningBrandId, kind: 'stage_transition', ...input })
-          : undefined,
-        chatId,
-        event,
-        pollSelection,
-        pollResults,
-        sendText: async (targetChatId, text) => {
-          const sendIntents = deferredServices.sendIntents;
-          if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
-          const replyIdx = ++autoReplyIndex;
-          let dispatch: AutomationReplyDispatch = { disposition: 'unknown', state: 'dispatch_incomplete' };
-          await rateLimiter.enqueue(targetChatId, async () => {
-            const sent = await sendIntents.sendText({
-              sourceKind: 'autopilot',
-              sourceId: `${chatId}:${pollSelection?.pollMessageId ?? pollResults?.pollMessageId ?? 'poll'}:poll-automation:${replyIdx}`,
-              sourceRevision: 1,
-              actionKind: 'text',
-              chatId: targetChatId,
-              text,
-              policyRevision: moderatorAgent.getPolicy().version
-            });
-            dispatch = { disposition: classifySendState(sent.intent.state), intentId: sent.intent.id, state: sent.intent.state };
-            sse.broadcast('chat_updated', { chatId: targetChatId });
-          });
-          return dispatch;
-        },
-        sendPoll: async (targetChatId, payload) => {
-          const sendIntents = deferredServices.sendIntents;
-          if (!sendIntents) return;
-          const replyIdx = ++autoReplyIndex;
-          await rateLimiter.enqueue(targetChatId, async () => {
-            await sendIntents.sendPoll({
-              sourceKind: 'autopilot',
-              sourceId: `${chatId}:${pollSelection?.pollMessageId ?? pollResults?.pollMessageId ?? 'poll'}:poll-automation-poll:${replyIdx}`,
-              sourceRevision: 1,
-              actionKind: 'poll',
-              chatId: targetChatId,
-              text: payload.question,
-              poll: payload,
-              policyRevision: moderatorAgent.getPolicy().version
-            });
-            sse.broadcast('chat_updated', { chatId: targetChatId });
-          });
-        },
-      });
-    } catch (err) {
-      logEvent('warn', 'poll_automation_failed', { error: describeError(err) });
-    }
-  };
-
-  const handlePollVote = (event: WhatsAppPollVoteEvent): void => {
-    try {
-      const pollStore = memoryStore.getPollStore();
-      const context = pollStore.getPollDecryptionContext(event.chatId, event.pollMessageId);
-      if (!context) {
-        // Unknown poll or missing secret: count it when the poll is known,
-        // never invent a tally for a poll we cannot verify.
-        if (pollStore.getResults(event.chatId, event.pollMessageId)) {
-          pollStore.noteUndecryptable(event.chatId, event.pollMessageId);
-        } else {
-          logEvent('warn', 'poll_vote_unknown_poll', { chat: hashChatId(event.chatId) });
-        }
-        return;
-      }
-      const mapping = mapPollVoteHashes(context.options, context.selectableCount, event.selectedHashes);
-      if (!mapping.ok) {
-        pollStore.noteInvalid(event.chatId, event.pollMessageId);
-        logEvent('warn', 'poll_vote_invalid', { reason: mapping.reason });
-        return;
-      }
-      const wasOpen = pollStore.getResults(event.chatId, event.pollMessageId)?.state === 'open';
-      const selection = pollStore.recordVote({
-        chatId: event.chatId,
-        pollMessageId: event.pollMessageId,
-        voterJid: event.voterJid,
-        selectedIndexes: mapping.indexes,
-        votedAtMs: event.votedAtMs,
-        nowMs: Date.now(),
-      });
-      const results = pollStore.getResults(event.chatId, event.pollMessageId);
-      if (results) sse.broadcast('poll_updated', { chatId: event.chatId, pollMessageId: event.pollMessageId, results });
-      if (selection.status === 'applied') {
-        emitCatalog(mapPollVoted(event.chatId, selection), 'baileys');
-        void runPollAutomationActions(event.chatId, 'poll_vote', selection, results);
-      }
-      if (wasOpen && results?.state === 'expired') {
-        emitCatalog(mapPollClosed({
-          chatId: event.chatId, pollMessageId: event.pollMessageId, reason: 'expired',
-          totalVoters: results.totalVoters,
-          tallies: results.options.map((option) => ({ index: option.index, votes: option.votes })),
-          closedAt: results.closedAt,
-        }), 'baileys');
-        void runPollAutomationActions(event.chatId, 'poll_closed', undefined, results);
-      }
-    } catch (err) {
-      logEvent('warn', 'poll_vote_handle_failed', { error: describeError(err) });
-    }
-  };
-
-  const expirePolls = () => {
-    try {
-      const expired = memoryStore.getPollStore().expireDue(Date.now());
-      for (const results of expired) {
-        sse.broadcast('poll_updated', { chatId: results.chatId, pollMessageId: results.pollMessageId, results });
-        emitCatalog(mapPollClosed({
-          chatId: results.chatId, pollMessageId: results.pollMessageId, reason: 'expired',
-          totalVoters: results.totalVoters,
-          tallies: results.options.map((option) => ({ index: option.index, votes: option.votes })),
-          closedAt: results.closedAt,
-        }), 'baileys');
-        void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
-      }
-    } catch (err) {
-      logEvent('warn', 'poll_expiry_failed', { error: describeError(err) });
-    }
-  };
-  expirePolls();
-  const pollExpiryTimer = setInterval(expirePolls, 60_000);
-  pollExpiryTimer.unref();
-
-  // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
-  // constructs it, in any profile.
-  if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
-    // #494: resolve the egress proxy once at composition. An invalid
-    // config reaches the client, which refuses to connect (fail-closed)
-    // while the dashboard stays up so the owner can see and fix it.
-    const egressProxy = resolveEgressProxyConfig(process.env);
-    if (egressProxy.kind === 'configured') {
-      logEvent('info', 'whatsapp_egress_proxy_configured', { endpoint: describeEgressProxy(egressProxy.config) });
-    } else if (egressProxy.kind === 'invalid') {
-      logEvent('error', 'whatsapp_egress_proxy_invalid', { error: egressProxy.error });
-    }
-    let lastCatalogConnectionKey = '';
-    let lastCatalogPairingCredential = '';
-    // #502: the registry exists before the socket so no label event can land
-    // before the sync service is composed; the service adopts it below.
-    const labelRegistry = new BaileysLabelRegistry();
-    const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
-    sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
-    audioTranscriber,
-    egressProxy,
-    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
-    onStateChange: (state) => {
-      logEvent('info', 'whatsapp_state_changed', { state: state.state, egress: egressProxy.kind === 'configured' ? 'proxy' : 'direct' });
-      transportHealth.recordState(state.state, Date.now());
-      sse.broadcast('state_change', state);
-      // #492: connection lifecycle to catalog subscribers. State changes
-      // dedupe on the mapped state; QR rotations dedupe on the credential
-      // value locally (the credential itself never leaves the process).
-      for (const emission of mapBaileysPairingState(state, egressProxy.kind === 'configured' ? 'proxy' : 'direct')) {
-        if (emission.event === 'connection.state_changed') {
-          const key = `${String(emission.data.state)}:${String(emission.data.rawState)}`;
-          if (key === lastCatalogConnectionKey) continue;
-          lastCatalogConnectionKey = key;
-        } else {
-          const credential = state.qrDataUrl ?? state.pairingCode ?? '';
-          if (!credential || credential === lastCatalogPairingCredential) continue;
-          lastCatalogPairingCredential = credential;
-        }
-        emitCatalog(emission, 'baileys');
-      }
-      if (state.state === 'connected') {
-        // #257: pairing/first connection anchors the warm-up age.
-        memoryStore.getOutboundBudgetStore().noteAccountSeen(BAILEYS_ACCOUNT_KEY, Date.now());
-        void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
-        // #502: labels have synced through app-state; run the initial pass.
-        deferredServices.labelSync?.notifyConnected();
-      }
-      // #257: unexpected disconnects and terminal transport failures feed
-      // the auto-pause rules; a deliberate owner disconnect is not a signal.
-      if (state.state === 'disconnected') {
-        deferredServices.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'disconnect' });
-      } else if (state.state === 'failed') {
-        deferredServices.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'restriction' });
-      }
-    },
-    onMessageStatus: ({ chatId, messageId, status, receipt }) => {
-      if (status !== 'pending') transportHealth.recordReceipt(Date.now());
-      if (status !== 'pending') sendIntents?.receipt(chatId, messageId, status);
-      if (status === 'delivered' || status === 'read') broadcastOrchestrator?.onMessageReceipt(messageId, status);
-      // #493: a delivery receipt proves the number is registered.
-      if (status === 'delivered' || status === 'read') deferredServices.verification?.recordReceipt(chatId);
-      const persistedStatus = memoryStore.updateMessageStatus(chatId, messageId, status);
-      if (persistedStatus) sse.broadcast('message_status', { chatId, messageId, status: persistedStatus });
-      // #492: receipts/statuses to catalog subscribers (pending is not a
-      // provider-confirmed status and stays internal).
-      const kind = receipt ?? (status === 'delivered' || status === 'read' ? status : status === 'sent' ? 'sent' : undefined);
-      if (kind) emitCatalog(mapBaileysReceipt({ chatId, messageId, receipt: kind }), 'baileys');
-    },
-    onReaction: ({ chatId, messageId, emoji, fromMe }) => {
-      memoryStore.addReaction(chatId, messageId, emoji);
-      sse.broadcast('message_reaction', { chatId, messageId, emoji });
-      sse.broadcast('chat_updated', { chatId });
-      // #504 final: reactions reach catalog subscribers (the Chatwoot
-      // mirror above all). Customer reactions emit message.reaction;
-      // owner reactions from the phone emit message.sent as a reaction
-      // dispatch. #504 remainder: removals (empty emoji) emit too, as
-      // explicit retractions a mirror can surface honestly.
-      if (fromMe) {
-        emitCatalog(mapMessageSent({
-          chatId, text: emoji, status: 'sent', sourceKind: 'ui', sourceId: `phone-reaction:${messageId}`,
-          actionKind: 'reaction', reactionEmoji: emoji, reactionTargetMessageId: messageId,
-          ...(emoji ? {} : { reactionRemoved: true }),
-        }), 'baileys');
-      } else {
-        emitCatalog(mapMessageReaction({
-          chatId, messageId, reactionEmoji: emoji, ...(emoji ? {} : { reactionRemoved: true }),
-        }), 'baileys');
-      }
-    },
-    // #495: sender edits correct stored history and replan stale replies.
-    onMessageEdit: (event, metadata) => {
-      const historical = metadata?.historical === true;
-      const result = memoryStore.applyMessageEdit(event.chatId, event.messageId, {
-        text: event.text, editedAt: event.editedAt, actor: event.sender, fromMe: event.fromMe,
-      });
-      if (result.applied && result.message) {
-        correctionSideEffects({
-          kind: 'edit', chatId: event.chatId, messageId: event.messageId,
-          message: result.message, historical, sender: event.sender,
-        });
-        return;
-      }
-      // A history-only original: materialize the corrected message so the
-      // stored history is complete (the buffered edit applies on save).
-      if (result.buffered && historical && event.fallbackMessage) {
-        const saved = memoryStore.saveInboundMessageWithJob(event.fallbackMessage, {
-          createJob: false, trackLifecycle: false,
-        });
-        if (saved.message && saved.isNew) {
-          sse.broadcast('new_message', saved.message);
-          sse.broadcast('chat_updated', { chatId: event.chatId });
-        }
-      }
-    },
-    // #495: sender deletes tombstone the message and withdraw stale work.
-    onMessageDelete: (event, metadata) => {
-      const result = memoryStore.applyMessageDelete(event.chatId, event.messageId, {
-        deletedAt: event.deletedAt, actor: event.sender, fromMe: event.fromMe,
-      });
-      if (result.applied && result.message) {
-        correctionSideEffects({
-          kind: 'delete', chatId: event.chatId, messageId: event.messageId,
-          message: result.message, historical: metadata?.historical === true, sender: event.sender,
-        });
-      }
-    },
-    // #501 slice 3: join-request events feed the durable queue; the service
-    // is constructed after the client, so route through deferredServices
-    // like the group-metadata inbound refresh does.
-    onGroupJoinRequest: (event) => {
-      void deferredServices.groupAdmin?.ingestJoinRequestEvent(event).catch((error: unknown) => {
-        logEvent('warn', 'group_join_request_ingest_failed', {
-          chat: hashChatId(event.groupId),
-          error: describeError(error),
-        });
-      });
-    },
-    onCall: (event) => {
-      void deferredServices.callHandler?.handle(event);
-    },
-    // #496: presence feeds turn taking and the catalog. Events fire on
-    // transitions only; the tracker itself is never persisted.
-    onPresence: (event) => {
-      const changed = presenceTracker.record(event.chatId, event.presence, Date.now());
-      if (changed) {
-        emitCatalog({
-          event: 'presence.updated',
-          data: {
-            chatId: event.chatId, presence: event.presence,
-            ...(event.lastSeenAt !== undefined ? { lastSeenAt: event.lastSeenAt } : {})
-          }
-        }, 'baileys');
-      }
-    },
-    // #331: read live so a settings change applies without a restart.
-    presenceMode: () => moderatorAgent.getPersona().presenceMode ?? 'always_online',
-    // #499: per-viewer receipts on our own Status posts.
-    onStatusReceipt: (event) => {
-      deferredServices.statusService?.onStatusReceipt(event);
-    },
-    // #497: poll wiring — register creations durably, decrypt votes with
-    // the stored secret, and turn applied votes into deterministic intent.
-    onPollMessage: (event) => {
-      try {
-        memoryStore.getPollStore().registerPoll({
-          chatId: event.chatId,
-          pollMessageId: event.pollMessageId,
-          creatorJid: event.creatorJid,
-          payload: event.payload,
-          ...(event.messageSecret ? { messageSecret: event.messageSecret } : {}),
-          source: 'inbound',
-          createdAt: event.timestampMs,
-        });
-      } catch (err) {
-        logEvent('warn', 'poll_register_failed', { error: describeError(err) });
-      }
-    },
-    onPollVote: handlePollVote,
-    onPollVoteUndecryptable: ({ chatId, pollMessageId }) => {
-      try {
-        memoryStore.getPollStore().noteUndecryptable(chatId, pollMessageId);
-      } catch (err) {
-        logEvent('warn', 'poll_undecryptable_note_failed', { error: describeError(err) });
-      }
-    },
-    pollDecryptionContext: async (chatId, pollMessageId) => {
-      const context = memoryStore.getPollStore().getPollDecryptionContext(chatId, pollMessageId);
-      return context ? { creatorJid: context.creatorJid, secret: context.secret } : null;
-    },
-    onLabelEvent: (event) => {
-      // #502: before the service is composed the registry still records the
-      // event, so the initial reconcile plans against everything the phone sent.
-      if (deferredServices.labelSync) void deferredServices.labelSync.handleLabelEvent(event);
-      else labelRegistry.apply(event);
-    },
-    onTeamProviderMessage: event => {
-      try {
-        participantAuthorization?.accept(event);
-      } catch (err) {
-        logEvent('warn', 'team_provider_message_error', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    },
-    // #504: capture inbound media bytes only while the Chatwoot mirror wants them.
-    mediaCaptureEnabled: () => {
-      const settings = memoryStore.getChatwootStore().getSettings();
-      return settings.enabled && settings.mediaMirror;
-    },
-    onMessage: handleInboundMessage,
-    onDroppedMessage: ({ reason, raw, historical, messageId }) => {
-      const archive = memoryStore.getWebhookArchive();
-      const now = Date.now();
-      try {
-        const recorded = archive.record({
-          provider: 'baileys',
-          rawBody: JSON.stringify(raw),
-          headers: {},
-          receivedAt: now,
-          dedupeKey: messageId ? `baileys:${messageId}` : undefined,
-          historical
-        });
-        if (recorded.created) {
-          archive.markAttemptFailed(recorded.row.id, reason, classifyFailure({ code: reason }), now, reason);
-        }
-        const rawKey = isRecord(raw) && isRecord(raw.key) ? raw.key : undefined;
-        archive.linkContacts(recorded.row.id, [rawKey?.remoteJid, rawKey?.participant].filter(
-          (jid): jid is string => typeof jid === 'string' && jid.length > 0
-        ));
-      } catch (error) {
-        logEvent('warn', 'inbound_archive_baileys_drop_failed', { error: describeError(error) });
-      }
-    }
-    };
-    whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
-    // #502: two-way label/tag sync. The writer rides the socket client's
-    // label methods (honest errors when a port lacks them); every CRM tag
-    // write reaches the phone through the store's mutation hook.
-    const labelWriterClient = whatsappClient;
-    const labelSyncService = new LabelSyncService({
-      registry: labelRegistry,
-      writer: {
-        upsertLabel: (label) => labelWriterClient.upsertWhatsAppLabel(label),
-        addChatLabel: (chatId, labelId) => labelWriterClient.addChatLabel(chatId, labelId),
-        removeChatLabel: (chatId, labelId) => labelWriterClient.removeChatLabel(chatId, labelId),
-      },
-      crmStore: memoryStore.getCrmStore(),
-      knownChats: () => new Set(memoryStore.listDossiers().map((dossier) => dossier.chatId)),
-      emitCatalog,
-      publishSse: (event, data) => sse.broadcast(event, data),
-      transport: 'baileys',
-    });
-    labelSync = labelSyncService;
-    deferredServices.labelSync = labelSyncService;
-    memoryStore.getCrmStore().onTagMutation = (mutation) => { void labelSyncService.handleTagMutation(mutation); };
-    labelSyncService.startPeriodic(6 * 60 * 60_000);
-    // The CEO and the team can write from a LID chat that carries no phone number; let the
-    // transport match those chats to the numbers saved in Settings and the Team tab.
-    whatsappClient.setKnownPhonesProvider(() => [
-      ceoSettings.getSettings().ceoPhone ?? '',
-      ...ceoSettings.listRoster(true).map((member) => member.phone),
-    ]);
-  }
-
-  // #580: older-history fetch orchestration. Meta mode composes the
-  // service without a fetcher so every surface answers unsupported
-  // honestly instead of pretending parity.
-  const historyBackfill = new HistoryBackfillService({
-    store: memoryStore,
-    transportMode,
-    fetcher: whatsappClient
-      ? (chatId, count, anchor) => whatsappClient.fetchOlderHistory(chatId, count, anchor)
-      : undefined,
-    onCoverageUpdated: (coverage) => {
-      emitCatalog(mapHistoryCoverageUpdated(coverage, 'fetch'), 'baileys');
-      sse.broadcast('chat_updated', { chatId: coverage.chatId });
-    },
-  });
-
-  // #451: silent-dead session watchdog. Baileys sockets recycle through the
-  // client's generation machinery (bounded, durable cap, no credential
-  // flush); Meta mode has no socket, so the same signal alerts directly.
-  if (transportMode === 'meta-cloud') transportHealth.recordState('meta-cloud', Date.now());
-  const muteWatchdog = new MuteWatchdog({
-    mode: transportMode,
-    store: transportHealth,
-    getEvidence: (now) => memoryStore.getSendLedger().getMuteEvidence(now),
-    recycle: whatsappClient ? () => whatsappClient.recycle() : undefined,
-    onAlert: (alert) => sse.broadcast('transport_alert', alert),
-    onAlertResolved: () => sse.broadcast('transport_alert_resolved', {}),
-  });
-  if (options.autoConnect) muteWatchdog.start();
-
-  /**
-   * #463: stamp where the conversation came from, at the moment the inbound arrives.
-   * Evidence order: a Meta ctwa referral is platform-attested and records first; a
-   * funnel ref token in the message text binds its pending click next (kept as a
-   * later touch when the referral already claimed the origin); organic is the
-   * default only when neither produced a touch. A capture failure never drops a
-   * customer message, but it is logged, not swallowed.
-   */
-  const recordAttribution = (event: {
-    chatId: string; timestampMs: number; attribution?: CtwaAttribution; text?: string;
-  }): void => {
-    if ((!captureAttribution && !funnelCaptureBrandId) || !attributionStore || !brandId ||
-        isWhatsAppServiceChat(event.chatId)) return;
-    const now = Date.now();
-    if (event.timestampMs > now || now - event.timestampMs > 24 * 60 * 60_000) return;
-    try {
-      const context = { brandId, chatId: event.chatId, capturedAt: event.timestampMs };
-      let captured = false;
-      if (event.attribution && captureAttribution) {
-        captured = captureMetaReferral(attributionStore, context, event.attribution).captured;
-      }
-      if (funnelCaptureBrandId && event.text) {
-        const bound = bindFunnelRef(attributionStore, {
-          brandId, chatId: event.chatId, text: event.text, now,
-        });
-        captured = captured || bound.bound;
-      }
-      if (!captured) captureOrganic(attributionStore, context);
-    } catch {
-      logEvent('warn', 'attribution_capture_failed');
-    }
-  };
-
-  const handleMetaEvent = createMetaEventHandler({
-    brandId,
-    metaConfig,
-    sse,
-    memoryStore,
-    emitCatalog,
-    recipientDirectory,
-    audioTranscriber,
-    deferredServices,
-    TEAM_PROVIDER_COMMAND,
-    burstAccumulator,
-    transportHealth,
+  const { historyBackfill, muteWatchdog } = wireBaileysTransport({
+    runtimeProfile, transportMode, dataDir, audioTranscriber, linkPreviewResolver, transportHealth, sse,
+    emitCatalog, memoryStore, get sendIntents() { return sendIntents; }, deferredServices,
+    get broadcastOrchestrator() { return broadcastOrchestrator; }, correctionSideEffects, presenceTracker,
+    moderatorAgent, handlePollVote, get participantAuthorization() { return participantAuthorization; },
     handleInboundMessage,
-    inboundOwner,
-    recordAttribution,
-    // Assigned or declared later in composition; the handler reads them per event.
+    get whatsappClient() { return whatsappClient; }, set whatsappClient(value) { whatsappClient = value; },
+    options, get labelSync() { return labelSync; }, set labelSync(value) { labelSync = value; }, ceoSettings
+  });
+
+  const { metaClient, webhookReplay, recordAttribution } = wireMetaTransport({
+    captureAttribution, funnelCaptureBrandId, attributionStore, brandId, metaConfig, sse, memoryStore,
+    emitCatalog, recipientDirectory, audioTranscriber, deferredServices, TEAM_PROVIDER_COMMAND,
+    burstAccumulator, transportHealth, handleInboundMessage, inboundOwner,
     get participantAuthorization() { return participantAuthorization; },
-    get metaReceivingAccount() { return metaReceivingAccount; },
-    get metaClient() { return metaClient; },
-    get sendIntents() { return sendIntents; },
-    get broadcastOrchestrator() { return broadcastOrchestrator; },
+    get metaReceivingAccount() { return metaReceivingAccount; }, get sendIntents() { return sendIntents; },
+    get broadcastOrchestrator() { return broadcastOrchestrator; }, transportMode, options, whatsappClient,
+    diagnostics, webhookReplayRef
   });
 
-  const metaClient = transportMode === 'meta-cloud'
-    ? new MetaCloudApi({
-      config: metaConfig,
-      fetch: options.metaCloud?.fetch,
-      now: options.metaCloud?.now,
-      onEvent: handleMetaEvent,
-      archive: memoryStore.getWebhookArchive()
-    })
-    : undefined;
-
-  // Replay sweep: re-drives unfinished accepted archive rows through the
-  // same parse+dispatch as live traffic; InboundJobLedger job ids and
-  // message-id dedupe keep redelivery idempotent across restarts.
-  const webhookReplay = new WebhookReplayService({
-    store: memoryStore.getWebhookArchive(),
-    extraDeadCount: () => memoryStore.getInboundJobLedger().failedCount(),
-    processors: {
-      'meta-cloud': async (row) => metaClient ? metaClient.replayArchived(row.id) : 'skipped',
-      baileys: async (row) => {
-        if (!whatsappClient) return 'skipped';
-        const archive = memoryStore.getWebhookArchive();
-        const now = Date.now();
-        archive.noteReplay(row.id, now);
-        const outcome = await whatsappClient.replayArchivedMessage(row.rawBody);
-        if (outcome.message && !outcome.dropReason) {
-          await handleInboundMessage(outcome.message, { historical: row.historical, replayed: true });
-          archive.markProcessed(row.id, now);
-          return 'processed';
-        }
-        const reason = outcome.dropReason ?? 'unknown_drop';
-        const updated = archive.markAttemptFailed(
-          row.id, reason, classifyFailure({ code: reason }), now, reason
-        );
-        return updated?.status === 'dead' ? 'dead' : 'error';
-      }
-    },
-    onAlert: (kind, summary) => {
-      sse.broadcast('inbound_archive_alert', {
-        kind, summary, failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
-      });
-      if (kind === 'raised') {
-        logEvent('warn', 'inbound_dead_letter_alert', {
-          deadArchiveRows: summary.dead,
-          failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
-        });
-        try {
-          const traceId = diagnostics.startTrace();
-          diagnostics.recordStage({ traceId, stage: 'received', outcome: 'failed' });
-        } catch { /* diagnostics must never break intake */ }
-      }
-    }
+  const {
+    verifyAgendaTemplateAuthorization, agendaRef, verifyProactiveTemplateAuthorization, sendChatReaction,
+    voiceTransportReady, lastInboundAtMs, agendaForTemplateVerify, agendaOutcomeFromIntent
+  } = wireTemplateAuthorization({
+    memoryStore, metaClient, transportMode, whatsappClient, options, recipientDirectory, brandId,
+    capabilities
   });
-  webhookReplayRef.current = webhookReplay;
-
-  // Meta's 24-hour service window opens with the customer's latest inbound message.
-  const lastInboundAtMs = (chatId: string): number => memoryStore.getMessages(chatId, 100)
-    .filter(message => !message.isFromMe)
-    .reduce((latest, message) => Math.max(latest, message.timestamp), 0);
-  // #259: both transports can send voice replies and reactions.
-  const voiceTransportReady = metaClient !== undefined || (transportMode === 'baileys' && whatsappClient !== undefined);
-  const sendChatReaction = metaClient
-    ? (chatId: string, messageId: string, emoji: string) =>
-      metaClient.sendReaction({ to: chatId, messageId, emoji, lastInboundAtMs: lastInboundAtMs(chatId) })
-    : whatsappClient
-      ? (chatId: string, messageId: string, emoji: string) => whatsappClient.sendReaction(chatId, messageId, emoji)
-      : undefined;
-
-  // #461 remainder: agenda reminder template sends re-verify at dispatch
-  // against live agenda state — the delivery is still live, the booking
-  // still stands at the same start, the configured template still matches
-  // the intent, and the synced registry still calls it approved. Agenda
-  // fails closed with no synced approval record. Reminders are
-  // transactional (the customer booked), so proactive quiet hours do not
-  // gate them; relevance expires at the appointment start.
-  const agendaForTemplateVerify: { current?: ReturnType<MemoryStore['createOwnerAgenda']> } = {};
-  const verifyAgendaTemplateAuthorization = async (
-    intent: SendIntent, now: number
-  ): Promise<VerifiedTemplateAuthorization> => {
-    const agenda = agendaForTemplateVerify.current;
-    if (!agenda || intent.sourceKind !== 'autopilot' || intent.actionKind !== 'template' ||
-        !intent.template || !intent.templateEligibility) {
-      throw new Error('Trusted agenda template authorization is unavailable');
-    }
-    const context = agenda.reminderDispatchContext(intent.sourceId);
-    if (!context) throw new Error('Agenda reminder delivery no longer exists');
-    const { delivery, reservation, chatId: reminderChatId } = context;
-    const configured = agenda.reminderTransports().whatsappTemplate;
-    const record = memoryStore.getMetaTemplateStore().getTemplate(intent.template.name, intent.template.languageCode);
-    if (delivery.kind !== 'reminder' || delivery.channel !== 'whatsapp' ||
-        reminderChatId !== intent.chatId ||
-        reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs ||
-        reservation.startMs <= now ||
-        !configured || configured.name !== intent.template.name ||
-        configured.languageCode !== intent.template.languageCode ||
-        !record || record.status !== 'approved' || record.missingSince !== undefined ||
-        intent.templateEligibility.consentRef !== `agenda-booking:${reservation.id}` ||
-        intent.templateEligibility.optedInAtMs !== delivery.createdAtMs ||
-        intent.templateEligibility.sourceWorkflowId !== 'agenda-reminder') {
-      throw new Error('Agenda reminder consent, booking or template authorization revoked');
-    }
-    return {
-      consentRef: intent.templateEligibility.consentRef,
-      optedInAtMs: delivery.createdAtMs,
-      approvedTemplate: { name: record.name, languageCode: record.language },
-      sourceWorkflowId: 'agenda-reminder',
-      relevant: true,
-      relevanceVerifiedAtMs: now,
-      relevanceExpiresAtMs: Math.min(reservation.startMs, now + 5 * 60_000),
-      quietHours: { from: 0, to: 0, timeZone: 'UTC' },
-    };
-  };
-
-  // Late-bound agenda handle: the template verifier is wired before the
-  // agenda exists, and fails closed until it does.
-  const agendaRef: { current?: OwnerAgenda } = {};
-
-  // Maps a ledger outcome to the agenda delivery vocabulary (#461): a
-  // dispatch-time template/identity refusal holds the delivery with its
-  // reason for the owner; anything else is a bounded transport failure.
-  const agendaOutcomeFromIntent = (state: string, intentId: string): AgendaDeliveryOutcome => {
-    if (state === 'accepted' || state === 'delivered' || state === 'read') return { state: 'sent' };
-    const reason = memoryStore.getSendLedger().getEvents(intentId).at(-1)?.reason ?? '';
-    if (/template|authorization|identity|binding/i.test(reason)) {
-      return { state: 'held', holdReason: `dispatch_blocked: ${reason.slice(0, 400)}` };
-    }
-    return { state: 'failed' };
-  };
-
-  // The template ledger rechecks fresh owner evidence after the durable intent is claimed.
-  // A scheduled trigger, including its original consent reference, never proves eligibility.
-  const verifyProactiveTemplateAuthorization = async (
-    intent: SendIntent, now: number
-  ): Promise<VerifiedTemplateAuthorization> => {
-    const source = intent.sourceId.match(/^a08:([a-f0-9]{64})$/);
-    if (!source || intent.sourceKind !== 'autopilot' || intent.sourceRevision !== 1 ||
-        intent.actionKind !== 'template' || !options.proactiveEligibility ||
-        !recipientDirectory || !brandId || !intent.template || !intent.templateEligibility) {
-      throw new Error('Trusted proactive template authorization is unavailable');
-    }
-    const triggerId = source[1];
-    if (!triggerId) {
-      throw new Error('Trusted proactive template authorization is unavailable');
-    }
-    const trigger = capabilities.followups.get(triggerId);
-    const alias = recipientDirectory.resolve({ brandId, jid: intent.chatId });
-    if (!trigger || trigger.status !== 'attempting' || trigger.brandId !== brandId ||
-        !alias || alias.kind !== 'direct' || alias.contactId !== trigger.contactId ||
-        !trigger.consentRef ||
-        trigger.consentRef !== intent.templateEligibility.consentRef ||
-        trigger.sourceWorkflowId !== intent.templateEligibility.sourceWorkflowId ||
-        trigger.templateRef !== intent.template.name) {
-      throw new Error('Proactive source or recipient identity changed');
-    }
-    const live = await options.proactiveEligibility(trigger, now);
-    if (live.channel !== 'meta-cloud' || !Object.is(live.optIn, true) ||
-        !Object.is(live.templateApproved, true) || live.contactJid !== intent.chatId ||
-        live.optedInAtMs !== intent.templateEligibility.optedInAtMs ||
-        live.template?.name !== intent.template.name ||
-        live.template?.languageCode !== intent.template.languageCode ||
-        !live.relevance || !Object.is(live.relevance.relevant, true) ||
-        live.relevance.sourceWorkflowId !== trigger.sourceWorkflowId) {
-      throw new Error('Proactive consent, recipient or template authorization revoked');
-    }
-    return {
-      consentRef: trigger.consentRef,
-      optedInAtMs: live.optedInAtMs,
-      approvedTemplate: {
-        name: live.template.name,
-        languageCode: live.template.languageCode
-      },
-      sourceWorkflowId: trigger.sourceWorkflowId,
-      relevant: true,
-      relevanceVerifiedAtMs: live.relevance.verifiedAtMs,
-      relevanceExpiresAtMs: live.relevance.expiresAtMs,
-      quietHours: {
-        from: live.quietHours.from,
-        to: live.quietHours.to,
-        timeZone: live.timeZone
-      }
-    };
-  };
 
   // #260 slice 2: set once the production host is known (it is built after this service).
   // Until then, and on any deployment without the host, owner and Meta Cloud, team sends deny.
@@ -1638,10 +425,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     voiceSampleStore, llmProvider, transcriptionSlot, draftSlot, host,
     get participantAuthorization() { return participantAuthorization; }, funnelEngine, promptUsageLedger,
     budgetPolicies, budgetWorkspaceId, metaClient, dashboardToken,
-    get productionHost() { return productionHost; }, productionReadScope, dualMemoryManager,
-    get reflectionWorker() { return reflectionWorker; }, get reflectionEngine() { return reflectionEngine; },
-    get flywheelStore() { return flywheelStore; }, get flywheelWorker() { return flywheelWorker; },
-    learningBrandId, emitCatalog, get flywheelApply() { return flywheelApply; }, rsiLedger, rsiOrchestrator,
+    productionHost, productionReadScope, dualMemoryManager,
+    reflectionWorker, reflectionEngine,
+    flywheelStore, flywheelWorker,
+    learningBrandId, emitCatalog, flywheelApply, rsiLedger, rsiOrchestrator,
     jepaWorldModel, transportMode, webhookReplay, metaConfig, accountBinding, runtimeProfile,
     mcpClientManager, broadcastOrchestrator, statusService
   });
@@ -1653,10 +440,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
 
   const { shutdown, unregSchedulers, unregBurst, unregTransport, unregDatastores } = createAgentShutdown({
     muteWatchdog, stopWebhookDrain, stopChatwootDrain,
-    get deliveryRetryTimer() { return deliveryRetryTimer; }, liveShareSweepTimer, inboundRecoveryTimer,
+    deliveryRetryTimer, liveShareSweepTimer, inboundRecoveryTimer,
     heldDraftExpiryTimer, broadcastFollowUpTimer, statusTickTimer, retentionScheduler,
-    get reflectionWorker() { return reflectionWorker; }, proactiveCoordinator,
-    get agendaTickTimer() { return agendaTickTimer; }, proactiveAbort, dualMemoryManager, burstAccumulator,
+    reflectionWorker, proactiveCoordinator,
+    agendaTickTimer, proactiveAbort, dualMemoryManager, burstAccumulator,
     sse, transportMode, get whatsappClient() { return whatsappClient; }, accountBinding, attributionTimer,
     conversionSyncTimer, attributionStore, memoryStore, proactiveIntelligenceStore, rsiLedger, shadowIngress,
     get participantAuthorization() { return participantAuthorization; }, host, recipientDirectory,
@@ -1725,17 +512,4 @@ if (import.meta.main) {
     await defaultLifecycle.shutdown('STARTUP_FAILURE');
     throw error;
   }
-}
-
-/**
- * #416: the owner's reply cap. An explicit option wins; the env var is the deployment knob, and a
- * missing or invalid value means off, which is the shipped default.
- */
-export function resolveAutopilotReplyCap(
-  options: { maxAutopilotRepliesPerConversation?: number },
-  env: Readonly<Record<string, string | undefined>> = process.env
-): number {
-  const raw = options.maxAutopilotRepliesPerConversation ?? Number(env.AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT ?? 0);
-  if (!Number.isFinite(raw) || raw <= 0) return 0;
-  return Math.min(100, Math.floor(raw));
 }
