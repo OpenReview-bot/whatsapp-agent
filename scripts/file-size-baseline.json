@@ -1,6 +1,5 @@
 {
   "files": {
-    "src/agent/team-coordinator/executive/ceo-settings.ts": 1826,
     "src/ai/moderator-agent.ts": 2272,
     "src/domain/send-intent-service.ts": 1873,
     "src/index.ts": 2657,
