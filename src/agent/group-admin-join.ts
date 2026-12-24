@@ -365,8 +365,24 @@ export class GroupJoinAdmin extends GroupAdminCore {
     return normalized;
   }
 
-  /** Policy evaluation that can never fail its caller: holds and failures stay pending. */
-  private async evaluateJoinPolicyGuarded(
+  /**
+   * Policy evaluation that can never fail its caller: holds and failures stay pending. #869: runs for
+   * one group take turns, so a run that overlaps another reads the hourly budget after the earlier
+   * run's decisions are recorded and cannot take the group past the cap.
+   */
+  private evaluateJoinPolicyGuarded(
+    record: GroupRecord,
+  ): Promise<{ autoApproved: number; autoRejected: number }> {
+    const previous = this.joinPolicyRuns.get(record.groupId) ?? Promise.resolve();
+    const run = previous.then(() => this.evaluateJoinPolicySafely(record));
+    this.joinPolicyRuns.set(record.groupId, run);
+    void run.finally(() => {
+      if (this.joinPolicyRuns.get(record.groupId) === run) this.joinPolicyRuns.delete(record.groupId);
+    });
+    return run;
+  }
+
+  private async evaluateJoinPolicySafely(
     record: GroupRecord,
   ): Promise<{ autoApproved: number; autoRejected: number }> {
     try {
