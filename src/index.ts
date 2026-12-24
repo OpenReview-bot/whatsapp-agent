@@ -63,7 +63,6 @@ import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/
 import { quietHoursFromEnv } from './domain/quiet-hours';
 import { meterProvider } from './ai/metered-provider';
 import type { BudgetAgentId } from './ai/budget-policy-store';
-import { LiveShareService } from './domain/live-share-service';
 import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
 import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
@@ -107,13 +106,10 @@ import { LabelSyncService } from './crm/label-sync-service';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi, MetaCloudMediaError } from './transport/meta-cloud-api';
+import { MetaCloudApi } from './transport/meta-cloud-api';
 import { fetchGuardedImage, fetchGuardedStatusVideo } from './agent/media-bounds';
 import { createTransportSendAdapters } from './agent/transport-send-adapters';
 import { createLinkPreviewResolver } from './agent/link-preview';
-import { MediaRetrievalService, resolveMediaReferenceSecret } from './agent/media-retrieval';
-import { MediaRetrievalError } from './domain/media-descriptor';
-import { Readable } from 'node:stream';
 import { StatusService } from './agent/status-service';
 import { supportsFeature, transportCapabilities } from './transport/capabilities';
 import { ContactIdentityDirectory } from './identity/contact-directory';
@@ -132,7 +128,6 @@ import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selectio
 import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { GroupChimeInGate } from './agent/group-chime-in-gate';
 import { describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { renderInteractiveFallbackText } from './domain/interactive-message';
@@ -147,6 +142,7 @@ import { createAgentShutdown } from './startup/agent-shutdown';
 import type { FableWhatsAppAgentOptions } from './startup/agent-options';
 import { startBackgroundWork } from './startup/background-work';
 import { createAgentApiApp } from './startup/api-app';
+import { startMediaServices } from './startup/media-services';
 
 // #461: optional public origin for absolutizing waitlist claim links in
 // WhatsApp offer messages; linear validation, https only, no path/query.
@@ -2541,50 +2537,9 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     proactiveCoordinator.startPeriodicSweep(5 * 60_000);
   }
 
-  // #579: lazy media retrieval — durable descriptors fetch on demand through
-  // the active transport (Baileys via the #494 fetchAgent egress, Meta by
-  // media id), cached content-hash keyed under the data directory.
-  const mediaRetrieval = new MediaRetrievalService({
-    store: memoryStore.getMediaDescriptorStore(),
-    cacheDir: dataDir === ':memory:' ? join(tmpdir(), `wa-media-cache-${process.pid}`) : join(dataDir, DATA_DIRECTORIES.mediaCache.dir),
-    referenceSecret: resolveMediaReferenceSecret(dataDir),
-    fetchers: {
-      baileys: async (descriptor) => {
-        if (!whatsappClient) throw new MediaRetrievalError('transport_unavailable', 'Baileys transport is not connected');
-        return whatsappClient.downloadMediaStream(descriptor);
-      },
-      'meta-cloud': async (descriptor, capBytes) => {
-        if (!metaClient || descriptor.retrieval.transport !== 'meta-cloud') {
-          throw new MediaRetrievalError('transport_unavailable', 'Meta Cloud transport is not connected');
-        }
-        try {
-          const downloaded = await metaClient.downloadMedia(descriptor.retrieval.mediaId, capBytes);
-          return Readable.from([downloaded.bytes]);
-        } catch (error) {
-          if (error instanceof MetaCloudMediaError) {
-            if (error.reason === 'too_large') throw new MediaRetrievalError('too_large', 'Meta media exceeds the size cap');
-            if (error.metaError?.httpStatus === 404) throw new MediaRetrievalError('expired', 'Meta no longer serves this media');
-          }
-          throw error;
-        }
-      },
-    },
+  const { liveShares, mediaRetrieval, liveShareSweepTimer } = startMediaServices({
+    memoryStore, dataDir, get whatsappClient() { return whatsappClient; }, metaClient, sendIntents
   });
-  // Cache retention: a boot sweep clears bytes orphaned by offline erasures,
-  // then one sweep per retention interval prunes by age and size budget.
-  const sweepMediaCache = () => {
-    void mediaRetrieval.sweepCache().catch((error) => logEvent('warn', 'media_cache_sweep_failed', { error: describeErrorDetail(error) }));
-  };
-  sweepMediaCache();
-  const mediaSweepTimer = setInterval(sweepMediaCache, 6 * 60 * 60_000);
-  mediaSweepTimer.unref();
-  // #504: owner live-share sessions over the same store + delivery;
-  // the sweep settles expired/inactive shares beside the mirror drain.
-  const liveShares = new LiveShareService({ store: memoryStore, delivery: sendIntents });
-  const liveShareSweepTimer = setInterval(() => {
-    void liveShares.sweep().catch((error) => logEvent('warn', 'live_share_sweep_failed', { error: describeError(error) }));
-  }, 30_000);
-  liveShareSweepTimer.unref();
 
   // Create API App
   const { app } = createAgentApiApp({
