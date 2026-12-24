@@ -425,10 +425,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     voiceSampleStore, llmProvider, transcriptionSlot, draftSlot, host,
     get participantAuthorization() { return participantAuthorization; }, funnelEngine, promptUsageLedger,
     budgetPolicies, budgetWorkspaceId, metaClient, dashboardToken,
-    get productionHost() { return productionHost; }, productionReadScope, dualMemoryManager,
-    get reflectionWorker() { return reflectionWorker; }, get reflectionEngine() { return reflectionEngine; },
-    get flywheelStore() { return flywheelStore; }, get flywheelWorker() { return flywheelWorker; },
-    learningBrandId, emitCatalog, get flywheelApply() { return flywheelApply; }, rsiLedger, rsiOrchestrator,
+    productionHost, productionReadScope, dualMemoryManager,
+    reflectionWorker, reflectionEngine,
+    flywheelStore, flywheelWorker,
+    learningBrandId, emitCatalog, flywheelApply, rsiLedger, rsiOrchestrator,
     jepaWorldModel, transportMode, webhookReplay, metaConfig, accountBinding, runtimeProfile,
     mcpClientManager, broadcastOrchestrator, statusService
   });
@@ -440,10 +440,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
 
   const { shutdown, unregSchedulers, unregBurst, unregTransport, unregDatastores } = createAgentShutdown({
     muteWatchdog, stopWebhookDrain, stopChatwootDrain,
-    get deliveryRetryTimer() { return deliveryRetryTimer; }, liveShareSweepTimer, inboundRecoveryTimer,
+    deliveryRetryTimer, liveShareSweepTimer, inboundRecoveryTimer,
     heldDraftExpiryTimer, broadcastFollowUpTimer, statusTickTimer, retentionScheduler,
-    get reflectionWorker() { return reflectionWorker; }, proactiveCoordinator,
-    get agendaTickTimer() { return agendaTickTimer; }, proactiveAbort, dualMemoryManager, burstAccumulator,
+    reflectionWorker, proactiveCoordinator,
+    agendaTickTimer, proactiveAbort, dualMemoryManager, burstAccumulator,
     sse, transportMode, get whatsappClient() { return whatsappClient; }, accountBinding, attributionTimer,
     conversionSyncTimer, attributionStore, memoryStore, proactiveIntelligenceStore, rsiLedger, shadowIngress,
     get participantAuthorization() { return participantAuthorization; }, host, recipientDirectory,
