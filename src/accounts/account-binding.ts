@@ -7,11 +7,13 @@
  * Anything else stops startup with a typed reason, so a suspended or deleted account can never
  * attach a socket, and a process can never open another account's files.
  */
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { openDatabase } from '../persistence/sqlite/datastore';
+import { openDatabase, openReadOnlyDatabase } from '../persistence/sqlite/datastore';
 import { REGISTRY_FILES } from '../persistence/sqlite/data-files';
-import { AccountRegistry, canonicalDir, isAccountId, resolvedDir, type AccountRecord, type AccountTransport } from './account-registry';
+import {
+  AccountRegistry, canonicalDir, isAccountId, resolvedDir, type AccountRecord, type AccountRegistryReader, type AccountTransport,
+} from './account-registry';
 
 export const ACCOUNT_REGISTRY_FILE = REGISTRY_FILES.accountRegistry.file;
 
@@ -39,6 +41,18 @@ export function openAccountRegistry(registryDir: string): AccountRegistry {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   return new AccountRegistry(openDatabase(join(dir, ACCOUNT_REGISTRY_FILE)), dir);
+}
+
+/**
+ * #866: the registry as it is, for a plan that writes nothing. It creates no directory or database
+ * and changes no permissions; a registry that does not exist yet reads as empty.
+ */
+export function readAccountRegistry(registryDir: string): AccountRegistryReader {
+  const dir = canonicalDir(resolve(registryDir));
+  if (!dir) throw new AccountBindingError('invalid_registry_dir');
+  const file = join(dir, ACCOUNT_REGISTRY_FILE);
+  if (!existsSync(file)) return { get: () => undefined, findByNumber: () => [] };
+  return new AccountRegistry(openReadOnlyDatabase(file), dir, { migrate: false });
 }
 
 /** Compared as written and as the filesystem resolves them, so a symlinked path cannot stand in. */

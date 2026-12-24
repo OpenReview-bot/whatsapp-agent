@@ -15,7 +15,7 @@ import { supportedSchemaVersions } from './persistence/supported-versions';
 import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
 import { runSecondOwnerDrill } from './persistence/second-owner-drill';
-import { openAccountRegistry } from './accounts/account-binding';
+import { openAccountRegistry, readAccountRegistry } from './accounts/account-binding';
 import { planAccountMigration, runAccountMigration } from './accounts/account-migration';
 import { formatPilotEvidence, runPilotGate, writePilotEvidence } from './accounts/pilot-gate';
 
@@ -169,15 +169,16 @@ export function migrateAccountCommand(flags: string[]) {
     process.exitCode = 1;
     return;
   }
-  const registry = openAccountRegistry(registryDir);
   const sourceDataDir = resolveDataDir();
   if (!flags.includes('--apply')) {
-    const plan = planAccountMigration({ registry, accountId, sourceDataDir });
+    // #866: the dry run reads the registry as it is and writes nothing, not even the registry folder.
+    const plan = planAccountMigration({ registry: readAccountRegistry(registryDir), accountId, sourceDataDir });
     console.log(JSON.stringify(plan, null, 2));
     console.log(plan.blockers.length === 0 ? 'Dry run only; nothing was written. Stop the agent, then rerun with --apply.' : `Blocked: ${plan.blockers.join(', ')}`);
     if (plan.blockers.length > 0) process.exitCode = 1;
     return;
   }
+  const registry = openAccountRegistry(registryDir);
   const outcome = runAccountMigration({
     registry, accountId, sourceDataDir, workDir: resolve(workDir), appVersion: appVersion(), supportedVersions: supportedSchemaVersions, now: () => Date.now(),
   });

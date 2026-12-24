@@ -188,8 +188,13 @@ export function dirsOverlap(a: string, b: string): boolean {
 const ok = <T>(value: T): AccountResult<T> => ({ ok: true, value });
 const refuse = <T>(refusal: AccountRefusal, detail?: string): AccountResult<T> => (detail ? { ok: false, refusal, detail } : { ok: false, refusal });
 
+/** #866: the reads a migration plan needs, from a registry it must not change. */
+export type AccountRegistryReader = Pick<AccountRegistry, 'get' | 'findByNumber'>;
+
 export class AccountRegistry {
-  constructor(private readonly db: Database, private readonly registryDir?: string) {
+  /** `migrate: false` reads the database as it is, for a read-only view (#866). */
+  constructor(private readonly db: Database, private readonly registryDir?: string, options: { migrate?: boolean } = {}) {
+    if (options.migrate === false) return;
     runMigrations(db, 'accounts.registry', [{ version: 1, name: 'baseline', up: () => {
       db.run(`
         CREATE TABLE IF NOT EXISTS account_instances (
