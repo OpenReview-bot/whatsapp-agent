@@ -81,7 +81,7 @@ flowchart TD
   - `src/crm/crm-store.ts:93` (`CrmStore`)
   - `src/crm/inbound-automations.ts:22` (`runInboundAutomations`)
   - `src/crm/automation-engine.ts:10` (`CrmAutomationEngine`)
-  - `src/crm/crm-routes.ts:15` (`registerCrmRoutes`)
+  - `src/crm/crm-routes.ts:40` (`registerCrmRoutes`)
 - **Internal Dependencies**: `src/domain`, `src/server`
 - **Internal Dependents**: `src/agent`, `src/domain`, `src/index.ts`, `src/server`
 
