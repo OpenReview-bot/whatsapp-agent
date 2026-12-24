@@ -69,6 +69,8 @@ class FakeTransport implements GroupTransportPort {
   failDecide = false;
   decideStatuses = new Map<string, string>();
   decideCalls: Array<{ participants: string[]; action: string }> = [];
+  /** When set, a decision waits on it after it is recorded, so a test can overlap two runs. */
+  decideGate?: Promise<void>;
 
   constructor(metadata: GroupMetadataSnapshot) {
     this.metadata = metadata;
@@ -100,6 +102,7 @@ class FakeTransport implements GroupTransportPort {
   async updateGroupJoinRequests(_groupId: string, participants: string[], action: 'approve' | 'reject') {
     if (this.failDecide) throw new Error('socket closed');
     this.decideCalls.push({ participants: [...participants], action });
+    if (this.decideGate) await this.decideGate;
     const results = participants.map((jid) => ({ jid, status: this.decideStatuses.get(jid) ?? '200' }));
     const decided = new Set(results.filter((entry) => entry.status === '200').map((entry) => entry.jid));
     this.pending = this.pending.filter((entry) => !decided.has(entry.jid));
@@ -322,6 +325,28 @@ describe('join auto-policy evaluation on ingestion', () => {
     expect(result.pendingCount).toBe(1);
     const audit = store.listAdminAudit(GROUP);
     expect(audit.some((entry) => entry.action === 'join_policy_eval' && entry.detail.includes('rate'))).toBe(true);
+  });
+
+  it('overlapping evaluations take turns, so the hourly cap holds across them (#869)', async () => {
+    const { service, transport, store } = harness();
+    transport.pending = [{ jid: REQUESTER }];
+    await service.listJoinRequests(GROUP, { refresh: true });
+    const gate = Promise.withResolvers<void>();
+    transport.decideGate = gate.promise;
+    const saving = service.updateJoinPolicy(GROUP, {
+      enabled: true, autoApprove: 'all', maxAutoDecisionsPerHour: 1,
+    }, 'ui');
+    for (let turn = 0; turn < 50 && transport.decideCalls.length === 0; turn += 1) await Promise.resolve();
+    expect(transport.decideCalls).toHaveLength(1);
+    const ingesting = service.ingestJoinRequestEvent({
+      groupId: GROUP, participantJid: REQUESTER2, action: 'created', method: 'non_admin_add',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    gate.resolve();
+    await Promise.all([saving, ingesting]);
+    expect(transport.decideCalls).toEqual([{ participants: [REQUESTER], action: 'approve' }]);
+    expect(store.getJoinRequest(GROUP, REQUESTER)?.status).toBe('approved');
+    expect(store.getJoinRequest(GROUP, REQUESTER2)?.status).toBe('pending');
   });
 
   it('saving a policy evaluates the existing backlog immediately', async () => {

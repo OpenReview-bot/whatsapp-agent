@@ -49,6 +49,8 @@ export class GroupAdminCore {
   protected readonly mutationWindowMs: number;
   protected readonly approvalTtlMs: number;
   protected readonly mutationStamps = new Map<string, number[]>();
+  /** #869: the last join-policy evaluation of each group, so overlapping runs take turns. */
+  protected readonly joinPolicyRuns = new Map<string, Promise<unknown>>();
 
   constructor(protected readonly deps: GroupAdminServiceDeps) {
     this.now = deps.now ?? Date.now;
