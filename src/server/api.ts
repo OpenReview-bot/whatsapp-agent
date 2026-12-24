@@ -1,14 +1,11 @@
-import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
-import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
-import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
-import type { AttributionStore } from '../attribution/store';
-import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
-import type { OwnerAgenda } from '../agenda/owner-agenda';
+import { registerOwnerAttributionReport } from '../attribution/owner-report';
+import { registerFunnelCaptureRoutes } from './funnel-capture-routes';
+import { registerLeadAdsRoutes } from './lead-ads-routes';
+import { registerOwnerPromptRoutes } from '../prompts/routes';
 import { registerOwnerAgendaRoutes } from '../agenda/owner-agenda-routes';
 import { registerPublicBookingRoutes } from '../agenda/public-booking-routes';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
-import type { GroupAdminService } from '../agent/group-admin-service';
 import { registerGroupRoutes } from './group-routes';
 import { registerLearningRoutes } from './learning-routes';
 import { registerProactiveRoutes } from './proactive-routes';
@@ -33,35 +30,46 @@ import { registerMessageRoutes } from './message-routes';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
-import { decodeStickerBase64, readRequestBodyTextWithCap, readRequestBodyBytesWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
-import { admitMedia, mediaOutboxDir, MediaRefusalError, prepareMediaForSend, resolveMediaRoots, writeOutboxFile, type MediaDescriptor } from '../media/media-store';
+import {
+  decodeStickerBase64,
+  readRequestBodyTextWithCap,
+  readRequestBodyBytesWithCap,
+  MediaTooLargeError,
+  fetchGuardedImage,
+} from '../agent/media-bounds';
+import {
+  admitMedia,
+  mediaOutboxDir,
+  MediaRefusalError,
+  prepareMediaForSend,
+  resolveMediaRoots,
+  writeOutboxFile,
+  type MediaDescriptor,
+} from '../media/media-store';
 import { sharedAudioPrep } from '../media/audio-prep';
-import type { MediaRetrievalService } from '../agent/media-retrieval';
-import type { AudioTranscriber } from '../ai/audio-transcriber';
-import type { ModeratorAgent } from '../ai/moderator-agent';
-import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile } from '../ai/voice-synthesizer';
-import type { TtsProvider } from '../ai/providers/speech';
-import type { VoiceSampleStore } from '../ai/voice-sample-store';
-import type { MemoryStore } from '../domain/memory-store';
-import type { DossierReextractionService } from '../domain/dossier-reextract';
-import type { HistoryBackfillService } from '../domain/history-backfill';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
-import type { PollResults } from '../domain/poll-message';
 import { SendIntentService } from '../domain/send-intent-service';
 import { campaignReplyRatesFor } from '../domain/broadcast-store';
-import { BAILEYS_ACCOUNT_KEY, metaAccountKey, OutboundGate, outboundPolicyFromPersona, type OutboundMetaTierInput } from '../domain/outbound-budget';
-import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
+import {
+  BAILEYS_ACCOUNT_KEY,
+  metaAccountKey,
+  OutboundGate,
+  outboundPolicyFromPersona,
+  type OutboundMetaTierInput,
+} from '../domain/outbound-budget';
+import { createWhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { registerVerificationRoutes } from './verification-routes';
-import type { LiveShareService } from '../domain/live-share-service';
 import { isRecord } from '../domain/sqlite-values';
-import { CONTACT_STAGES, CONVERSATION_STATUSES, type ChatListFilter, type ChatMessage } from '../domain/types';
+import {
+  CONTACT_STAGES,
+  CONVERSATION_STATUSES,
+  type ChatListFilter,
+  type ChatMessage,
+} from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
-import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
-import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
-import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import {
   RECYCLE_WINDOW_MS,
   evaluateMuteSignal,
@@ -69,58 +77,55 @@ import {
   type MuteEvaluation,
 } from '../transport/mute-signal';
 import type { TransportHealthSnapshot } from '../transport/transport-health-store';
-import { diffPhoneHealth, type MetaHealthTransition, type MetaPhoneHealth } from '../transport/meta-error';
+import { diffPhoneHealth, type MetaPhoneHealth } from '../transport/meta-error';
 import { MetaCloudTransportError } from '../transport/meta-cloud-api';
-import type { SSEBroadcaster } from './sse';
-import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
-import { evaluateHostPinning, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
-import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
-import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
-import { registerTeamCoordinatorHostRoutes, type ProductionHostState } from './team-coordinator-host-routes';
-import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
-import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
-import { registerTeamCoordinatorRuntimeControlsRoutes, type TeamRuntimeControlsRoutes } from './team-coordinator-runtime-controls-routes';
-import { registerExecutiveTeamLinkRoutes, type ExecutiveTeamLinkRoutes } from './team-coordinator-executive-team-link-routes';
-import { registerProjectLibraryRoutes, type ProjectLibraryConfig } from './team-coordinator-library-routes';
-import { registerTeamCoordinatorDraftProposeRoutes, type TeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
-import { registerTeamCoordinatorDraftAssignmentRoutes, type TeamCoordinatorDraftAssignmentRoutes } from './team-coordinator-draft-assignment-routes';
+import {
+  evaluateHostPinning,
+  resolveHostPinningConfig,
+  type HostPinningConfig,
+} from './host-pinning';
+import {
+  registerTeamCoordinatorApprovalPreviewRoutes,
+} from './team-coordinator-approval-preview-routes';
+import { registerTeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorHostRoutes } from './team-coordinator-host-routes';
+import { registerTeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
+import { registerProjectEnrollmentRequests } from './team-coordinator-enrollment-requests';
+import {
+  registerTeamCoordinatorRuntimeControlsRoutes,
+} from './team-coordinator-runtime-controls-routes';
+import { registerExecutiveTeamLinkRoutes } from './team-coordinator-executive-team-link-routes';
+import { registerProjectLibraryRoutes } from './team-coordinator-library-routes';
+import { registerTeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
+import {
+  registerTeamCoordinatorDraftAssignmentRoutes,
+} from './team-coordinator-draft-assignment-routes';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
-import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
+import { registerTeamCoordinatorMutationRoutes } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
-import type { CapabilityEngine } from '../agent/capabilities-api';
-import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
-import { runtimeAttachAllowedTools, type RuntimeReadMcpHandler } from './runtime-attach';
-import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
-import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
+import {
+  createMcpHttpHandler,
+  registerMcpHttpRoute,
+  type McpHttpRouteDeps,
+} from '../mcp/http-endpoint';
+import { runtimeAttachAllowedTools } from './runtime-attach';
+import { registerTeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
+import { registerTeamCoordinatorRoutes } from './team-coordinator-routes';
 import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
-import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { handleGitHubWebhook } from './github-webhook';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerStatusRoutes } from './status-routes';
-import type { StatusService } from '../agent/status-service';
-import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
-import type { ContactIdentityDirectory } from '../identity/contact-directory';
+import { registerOwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { registerClaimBackfillRoutes } from './claim-backfill-routes';
-import type { LabelSyncService } from '../crm/label-sync-service';
 import { registerChatwootRoutes } from '../integrations/chatwoot/chatwoot-routes';
-import type { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
 import { normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
 import { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
-import type { DualMemoryManager } from '../domain/learning-memory';
-import type { ReflectionWorker } from '../agent/reflection-worker';
-import type { ReflectionEngine } from '../ai/reflection-engine';
-import type { DiagnosticsCore } from '../observability/diagnostics-core';
-import type { WebhookReplayService } from '../domain/webhook-archive';
-import type { RsiLedger } from '../domain/rsi-ledger';
-import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
-import type { JepaWorldModel } from '../ai/jepa-world-model';
-import type { McpClientManager } from '../mcp/client-manager';
 import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
@@ -129,7 +134,6 @@ import { registerIntegrationDraftRoutes } from '../integrations/routes';
 import { registerAccountRoutes } from '../accounts/routes';
 import { registerAccountScope } from '../accounts/request-scope';
 import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
-import type { AccountRegistry } from '../accounts/account-registry';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
 import { AutonomousRunBrake } from '../agent/run-brake';
 import { BudgetPolicyStore } from '../ai/budget-policy-store';
@@ -138,11 +142,10 @@ import { ToolSafeguardAuditLedger } from '../security/tool-safeguard-audit';
 import { SecretProposalStore } from '../security/secret-proposals';
 import { registerFounderRoutes } from './founder-routes';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
-import type { SalesPipelineStore } from '../sales/pipeline-store';
-import type { RetentionScheduler } from '../persistence/retention-sweep';
 import { registerFablePatchRoutes } from './fable-patch-routes';
-import { registerFlywheelRoutes, type FlywheelRouteDeps } from './flywheel-routes';
-import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+import { registerFlywheelRoutes } from './flywheel-routes';
+import type { ApiDependencies } from './api-dependencies';
+export type { ApiDependencies } from './api-dependencies';
 
 /** Latest of the present timestamps, or null when none is known. */
 function maxTimestamp(...values: (number | null | undefined)[]): number | null {
@@ -163,152 +166,6 @@ function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string 
 
 // A short heartbeat survives reverse proxies that drop idle HTTP streams after 10 seconds.
 export const SSE_KEEP_ALIVE_MS = 5000;
-
-export interface ApiDependencies {
-  registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
-  /** #497: owner-closed polls reach the runtime's poll automation runner. */
-  onPollClosed?: (results: PollResults) => void;
-  memoryStore: MemoryStore;
-  whatsappClient?: WhatsAppSocketClient;
-  /** #502: two-way WhatsApp label ↔ CRM tag sync (Baileys runtimes only). */
-  labelSync?: LabelSyncService;
-  /** WA-023: explicit profile state for capability reporting and disabled responses. */
-  runtimeProfile?: string;
-  capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
-  funnelDisabled?: boolean;
-  /**
-   * #265: the founder pricing calculators (/api/founder/*) are seller tools,
-   * registered only when set here or with FOUNDER_TOOLS_ENABLED=1. Off by default.
-   */
-  founderTools?: boolean;
-  moderatorAgent: ModeratorAgent;
-  /** #625: dossier re-extraction service for the operator re-extract route. */
-  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
-  sse: SSEBroadcaster;
-  audioTranscriber?: AudioTranscriber;
-  /** #258 slice 3: the TTS capability slot (Google synthesizer or an honest unavailable slot). */
-  voiceSynthesizer?: TtsProvider;
-  /** #258 slice 14: encrypted voice-sample store for retention/re-clone. */
-  voiceSampleStore?: VoiceSampleStore;
-  voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
-  fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
-  funnelEngine?: FableFunnelEngine;
-  dashboardToken?: string;
-  ownerAgenda?: OwnerAgenda;
-  ownerAttributionReport?: OwnerAttributionReport;
-  /** #463 slice b: public funnel-click capture; absent when the brand has not opted in. */
-  funnelCapture?: FunnelCaptureDeps;
-  /** #463: Meta Lead Ads webhook intake; absent until the owner configures it. */
-  leadAds?: LeadAdsRouteDeps;
-  /** #463: attribution store for the #424 merge carry, when the runtime captures attribution. */
-  crmAttribution?: { brandId: string; store: AttributionStore };
-  /** #459: the composed prompt a scope resolves to right now; read-only. */
-  ownerPromptReport?: OwnerPromptReport;
-  ownerIdentityReview?: OwnerIdentityReview;
-  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
-  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
-  brandId?: string;
-  /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
-  allowedHosts?: string[];
-  trustedProxy?: boolean;
-  bindHost?: string;
-  teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
-  /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
-  teamCoordinatorContext?: boolean;
-  teamCoordinatorContextReady?: ()=>boolean;
-  /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
-  teamCoordinatorMetadata?: boolean;
-  /** Member roster is a separate opt-in using the same exact project read grant. */
-  teamCoordinatorRoster?: boolean;
-  /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
-  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'|'readProjectPage'>;
-  teamCoordinatorProductionHost?: ProductionHostState;
-  proactiveCoordinator?: ProactiveCoordinator;
-  proactiveIntelligenceStore?: ProactiveIntelligenceStore;
-  teamCoordinatorEnrollment?: Pick<ProjectEnrollmentConfig,'canManageProject'>;
-  /** #260 slice 3: owner writes to the team follow-up runtime controls and recipient opt-ins. */
-  teamCoordinatorRuntimeControls?: Pick<TeamRuntimeControlsRoutes,'canManageProject'|'now'>;
-  /** #260 slice 3: owner links from executive follow-ups to Team Coordinator tasks. */
-  teamCoordinatorExecutiveLink?: Pick<ExecutiveTeamLinkRoutes,'canManageProject'|'now'>;
-  teamCoordinatorGrants?: Omit<TeamCoordinatorGrantRoutes,'database'|'dashboardOwner'>;
-  /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
-  teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
-  /** Exact pending preview only, using the same initialized store and resolver as decisions. */
-  teamCoordinatorApprovalPreview?: boolean;
-  teamCoordinatorLibraries?: Pick<ProjectLibraryConfig,'canManageProject'|'readRoomMembers'>;
-  teamCoordinatorDraft?: Omit<TeamCoordinatorDraftProposeRoutes,'dashboardOwner'>;
-  /** #258 slice 11: consented-roster reads and owner draft assignments; scope comes from the shared coordinator scope. */
-  teamCoordinatorDraftAssignments?: Pick<TeamCoordinatorDraftAssignmentRoutes,'roster'|'assignments'>;
-  teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
-  sseHeartbeatMs?: number;
-  dualMemoryManager?: DualMemoryManager;
-  reflectionWorker?: ReflectionWorker;
-  reflectionEngine?: ReflectionEngine;
-  /** #458: live flywheel judge surface (Evolution gaps + proposal review queue). */
-  flywheel?: FlywheelRouteDeps;
-  rsiLedger?: RsiLedger;
-  rsiOrchestrator?: RsiCycleOrchestrator;
-  jepaWorldModel?: JepaWorldModel;
-  sendIntents?: SendIntentService;
-  /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
-  groupAdmin?: GroupAdminService;
-  /** #493: shared onWhatsApp verification service; built from the store + transport when absent. */
-  verification?: WhatsAppVerificationService;
-  /** #504: owner live-share sessions; routes answer 503 when unwired. */
-  liveShares?: LiveShareService;
-  /** #504: Chatwoot bridge; routes register only when the runtime wires it. */
-  chatwootBridge?: ChatwootBridge;
-  diagnostics?: DiagnosticsCore;
-  transportMode?: 'baileys' | 'meta-cloud';
-  webhookReplay?: WebhookReplayService;
-  /** #413: Meta phone quality + messaging tier for the status surface (meta-cloud mode only). */
-  metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
-  /**
-   * #413: called when the Meta phone-health observation changes meaningfully
-   * (quality/tier transition, lookup outage or recovery). The runtime wires
-   * this to its operator surfaces; the API also logs and exposes the last
-   * transition on /api/status regardless.
-   */
-  onMetaPhoneHealthTransition?: (event: {
-    transitions: MetaHealthTransition[];
-    health: MetaPhoneHealth | 'unavailable';
-    atMs: number;
-  }) => void;
-  /** #413: background Meta health poll interval; defaults to 5 minutes. Tests may raise it. */
-  metaPhoneHealthPollMs?: number;
-  /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
-  metaPhoneNumberId?: string;
-  /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
-  integrationVerifier?: SandboxVerifier;
-  /** #217: the shared account registry, when configured; owner routes answer 503 without it. */
-  accountRegistry?: AccountRegistry;
-  /** #217: the registered account this process runs as, when bound. */
-  accountId?: string;
-  dataDir?: string;
-  mcpClientManager?: McpClientManager;
-  broadcastOrchestrator?: BroadcastOrchestrator;
-  statusService?: StatusService;
-  ceoSettings?: CeoExecutiveSettingsStore;
-  usageLedger?: AiUsageLedger;
-  runBrake?: AutonomousRunBrake;
-  budgetPolicies?: BudgetPolicyStore;
-  /** #215: workspace that budgets apply to; the same id moderator admission uses. */
-  budgetWorkspaceId?: string;
-  decisionQueues?: DecisionQueueStore;
-  safeguardAudits?: ToolSafeguardAuditLedger;
-  secretProposals?: SecretProposalStore;
-  /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; voiceCloning?: boolean; designedVoices?: number; clonedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number }; sampleRetention?: { available: boolean; retained: number; nearestExpiry?: string } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean; consentedRoster?: { available: boolean; consentedMembers: number; ownerId: string } } };
-  trafficRadar?: AiTrafficRadar;
-  capabilities?: CapabilityEngine;
-  salesPipeline?: SalesPipelineStore;
-  /** #452: retention lifecycle owner; an unstarted one is created when absent. */
-  retention?: RetentionScheduler;
-  /** #579: lazy media retrieval behind the media endpoints and viewer. */
-  mediaRetrieval?: MediaRetrievalService;
-  /** #580: composed older-history fetch service; absent refuses backfill honestly. */
-  historyBackfill?: HistoryBackfillService;
-}
 
 export function createApiServer(deps: ApiDependencies): Hono {
   const app = new Hono();
@@ -474,7 +331,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // WA-023: when the profile disables the funnel, routes answer with explicit disabled
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
-
 
   // #442: pin Host before anything else can act on the request. Only loopback
   // and operator-configured hosts reach the API in any mode, so a rebound
