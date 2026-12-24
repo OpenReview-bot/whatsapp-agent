@@ -1,0 +1,6 @@
+# Markdownlint settings for Qlty. The README uses a few HTML elements that
+# GitHub renders and Markdown cannot express: a centered title and hero image,
+# side-by-side columns and collapsible sections. Any other inline HTML is still
+# flagged.
+MD033:
+  allowed_elements: [h1, div, img, table, tr, td, details, summary, b]

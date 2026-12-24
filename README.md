@@ -1,75 +1,378 @@
-# Fable Agentic WhatsApp
+<h1 align="center">Fable Agentic WhatsApp</h1>
 
-> Browserless WhatsApp copilot and autonomous moderator with SSE streaming, multi-model fallback, SQLite WAL runtime storage, optional PostgreSQL learning-memory integration, PostgreSQL migration tooling, and MCP support.
+<div align="center">
 
-For an evidence-based breakdown of what is implemented, partial, and planned, see [Implementation status](docs/IMPLEMENTATION_STATUS.md). A source-code implementation or green unit test does not by itself establish live WhatsApp delivery or production readiness.
+<img src="docs/assets/fable-readme-hero.png" width="100%" alt="Fable: AI for WhatsApp. Hosted by you. Original brand illustration.">
+
+**An open-source AI agent for WhatsApp customer conversations, sales, support, and team follow-up.**
+
+Host it on your own infrastructure. Bring your own AI model. Decide what the assistant can handle and when it needs you.
+
+[![Release](https://img.shields.io/github/v/release/imMamdouhaboammar/whatsapp-agent?color=047857)](https://github.com/imMamdouhaboammar/whatsapp-agent/releases)
+[![License](https://img.shields.io/badge/license-MPL--2.0-047857)](LICENSE)
+[![Runtime](https://img.shields.io/badge/runtime-Bun-18181B)](https://bun.sh)
+
+**[Quick start](#quick-start) · [Capabilities](#core-capabilities) · [MCP](#mcp-server-integration) · [Architecture](#architecture) · [Documentation](#documentation)**
+
+</div>
+
+---
+
+## Built around your business
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### Your infrastructure
+
+Run Fable on your machine or server. Keep the application and its operational data under your control.
+
+</td>
+<td width="33%" valign="top">
+
+### Your AI provider
+
+Use Gemini, Claude or an OpenAI-compatible endpoint. Choose the model that meets your needs.
+
+</td>
+<td width="33%" valign="top">
+
+### Your level of autonomy
+
+Let the assistant respond, prepare a draft for you, or leave the conversation in human hands.
+
+</td>
+</tr>
+</table>
+
+The [MPL-2.0 core](LICENSE) is free to run and modify. No Fable subscription is required for the open-source application; hosting, AI usage, official WhatsApp API fees where applicable, and optional services are separate.
+
+> **Before connecting a real business number:** Fable is actively developed. Use a dedicated permitted test number first. Read the [implementation status](docs/IMPLEMENTATION_STATUS.md) and validate your chosen transport, provider, and business workflows.
 
 ## Core capabilities
 
-- **Socket transport**: Browserless WebSocket engine powered by `@whiskeysockets/baileys` directly over the Noise Protocol (no browser engine; measured about 96 MiB resident at idle, unpaired, with no traffic, see docs/ENDPOINTS_AND_ENVIRONMENT.md). Supports QR and 8-digit phone pairing.
-- **Multi-model fallback**: Full support for Google Gemini 4 generation (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-flash`, `gemini-4-pro`) as well as Gemini 3 (`gemini-3.1-pro`, `gemini-3.8-flash`) via Vertex AI using the local gcloud CLI. Fails closed on authentication errors (401/403); falls back automatically on rate limits (429) and upstream server errors (5xx).
-- **Human cadence simulation**: Inbound burst accumulator fuses rapid sequential messages into a single turn. Multi-bubble message splitting and randomized typing delays (1500 to 4500 ms) reflect natural conversational pacing.
-- **Push-to-talk voice notes & reactions**: Inbound audio notes (`audio/ogg`, `audio/mp4`, `audio/mpeg`) are transcribed via Gemini across both Baileys socket and Meta Cloud API transports. Outbound voice synthesis generates WhatsApp voice notes (`ptt: true`) with configurable voice profiles, alongside native emoji reactions that the model proposes only when it judges them a clear fit; a guard drops laughter or surprise on complaints and bad news, and the owner can turn reactions off via persona settings.
-- **Continuous learning & memless retrieval**: Sub-millisecond zero-LLM memory retrieval (`MemlessMemoryIndex`) with Arabic/English bilingual normalization, bitemporal valid/transaction time auditing, and background reflection synthesis extracting procedural rules and semantic contact preferences into durable memory with fail-closed credential scrubbing.
-- **Operational moderation & AI disclosure**:
-  - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
-  - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
-  - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 254 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
-- **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
-- **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
-- **Web cockpit**: React 19 interface with Tailwind CSS, bilingual layout (Arabic RTL and English LTR), real-time Server-Sent Events (SSE), CRM Hub, Brand Brain manager, and owner session authentication.
+### Conversations with context
+
+- AI-powered inbox, message burst merging, and natural multi-bubble replies
+- Conversation history, contact memory and background learning
+- Versioned business knowledge, FAQs and approved source retrieval
+
+</td>
+<td width="50%" valign="top">
+
+### Sales & CRM
+
+- Contact tags, pipeline stages, quick replies and automations
+- Catalog-grounded answers, buying signals and follow-up suggestions
+- Commercial claim checks and review of unsupported offers
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Voice & media
+
+- Inbound voice-note transcription and WhatsApp voice replies
+- Configurable voice profiles
+- Bounded document extraction on supported hosts
+
+</td>
+<td valign="top">
+
+### Team follow-up
+
+- Roster, delegated tasks, reminders, and commitments
+- Follow-up and approval workflows with the owner
+- Staff communications separated from customer sales flows
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Customer engagement
+
+- Templates, eligible broadcasts, opt-outs and scheduled follow-ups
+- Delivery visibility and configurable outbound controls
+- Some proactive flows require additional eligibility providers
+
+</td>
+<td valign="top">
+
+### Developer integrations
+
+- MCP tools, scoped REST APIs, signed webhooks, configurable Chatwoot bridge
+- Runtime attach with scoped permissions
+- Fable Patch configuration preview, activation and rollback
+
+</td>
+</tr>
+</table>
+
+**Arabic and English from the start.** The cockpit supports RTL/LTR, Egyptian, Gulf, Levantine and MSA persona styles, as well as configurable voice-note workflows.
+
+## One assistant, three ways to work
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### Autopilot
+
+**Let the assistant respond.**
+
+Eligible replies can be sent automatically within configured permissions and delivery controls.
+
+</td>
+<td width="33%" valign="top">
+
+### Copilot
+
+**Review before sending.**
+
+Fable prepares a draft. You can edit, approve or reject it.
+
+</td>
+<td width="33%" valign="top">
+
+### Human
+
+**Take the conversation yourself.**
+
+The operator handles messages manually; automatic AI replies stay off for that chat.
+
+</td>
+</tr>
+</table>
+
+The mode is configurable per conversation. New chats currently default to Autopilot, so evaluate the assistant on a dedicated test number before linking customer traffic. See [onboarding](docs/ONBOARDING.md) and [assistant disclosure](docs/DISCLOSURE.md).
+
+## Architecture
+
+A customer can send a question, then a voice note, then a follow-up. Fable can combine them into one turn, consult the selected business knowledge and memory, and apply the chosen reply policy.
+
+```mermaid
+flowchart LR
+    WA["WhatsApp"] --> IN["Inbound queue"]
+    IN --> AI["AI decision"]
+    KNOW["Business knowledge"] --> AI
+    MEM["Conversation memory"] --> AI
+    AI --> CTRL{"Reply policy"}
+    CTRL -->|Autopilot| DEL["Send ledger"]
+    CTRL -->|Copilot| REVIEW["Owner review"]
+    REVIEW -->|Approved| DEL
+    CTRL -->|Human| MANUAL["Manual handling"]
+    MANUAL -->|Operator sends| DEL
+    DEL --> WA
+
+    classDef focal fill:#047857,stroke:#047857,color:#FFFFFF
+    classDef support fill:#ECFDF5,stroke:#A7F3D0,color:#064E3B
+    classDef policy fill:#F7F7F5,stroke:#E4E4E0,color:#18181B
+    class WA,AI,DEL focal
+    class KNOW,MEM,IN support
+    class REVIEW,MANUAL,CTRL policy
+```
+
+<details>
+<summary><b>Technical stack and runtime components</b></summary>
+
+| Layer | Technology |
+| --- | --- |
+| Runtime & API | Bun, TypeScript, Hono |
+| WhatsApp transport | Baileys WebSocket companion, or Meta Cloud API |
+| AI | Gemini, Anthropic and OpenAI-compatible provider adapters |
+| Cockpit | React 19, Vite, Tailwind CSS, Arabic/English RTL/LTR, Server-Sent Events |
+| State | SQLite WAL for the operational runtime; optional PostgreSQL learning memory and offline migration tooling |
+| Media & cache | Optional Redis, bounded Python document worker, FFmpeg/Opus |
+| Integration | MCP, REST APIs, signed webhooks and scoped runtime attach |
+
+Read [Architecture](docs/ARCHITECTURE.md) for the complete topology, [implementation status](docs/IMPLEMENTATION_STATUS.md) for verified boundaries, and [persistence ownership](docs/persistence-ownership.md) for authoritative state.
+
+</details>
 
 ## Quick start
 
-See [Onboarding guide](docs/ONBOARDING.md) for initial setup, phone pairing, and moderation mode selection. To find the right guide for a task, and the evidence behind it, see the [need-to-path table](docs/NEED_TO_PATH.md).
+**Before starting:** you need [Bun](https://bun.sh) 1.4.4 or later, writable local storage, an AI model credential and a dedicated WhatsApp test number. Voice features may need FFmpeg; document extraction has an optional Python worker.
 
-### Prerequisites
-
-- [Bun](https://bun.sh) (v1.4.4 or later; Baileys 7.3 needs it to honour the egress proxy agent)
-- Google Cloud SDK authenticated (`gcloud auth login`) with a configured project
-- Writable SQLite storage for the current chat/draft/capability runtime; a PostgreSQL URL is optional for learning memory and migration operations
-- Optional: Python 3.9+ for bounded document extraction (`workers/media-python`)
-
-### Installation
+### 1. Install
 
 ```bash
+git clone https://github.com/imMamdouhaboammar/whatsapp-agent.git
+cd whatsapp-agent
 bun install --frozen-lockfile
 (cd ui && bun install --frozen-lockfile)
 bun run build
+cp .env.example .env
 ```
 
-### Environment diagnostics
+### 2. Configure
 
-```bash
-bun run cli doctor
+For a local Gemini API-key setup, edit `.env` and replace the placeholders:
+
+```dotenv
+HOST=127.0.0.1
+PORT=3000
+WHATSAPP_TRANSPORT=baileys
+LLM_PROVIDER=gemini
+GEMINI_PROVIDER=api_key
+GEMINI_API_KEY=<your-key>
+GEMINI_MODEL=<model-available-to-your-account>
+AGENT_DASHBOARD_TOKEN=<random-secret-at-least-24-characters>
 ```
 
-### Starting the application
+Generate the owner token with `openssl rand -hex 32`. See [provider configuration](#configuration) for Claude, OpenAI-compatible endpoints, or Vertex AI.
+
+### 3. Start and pair
 
 ```bash
-# Start in development mode with hot reloading
-bun run dev
-
-# Or start the production server
+bun run cli doctor --preflight
 bun run start
 ```
 
-The web cockpit runs at `http://localhost:3000`.
+Open **[localhost:3000](http://localhost:3000)**, sign in, configure the assistant, then pair your test number using the dashboard. Do not run two sockets against the same session directory.
 
-### Terminal testing
+<details>
+<summary><b>Test without sending a WhatsApp message</b></summary>
 
 ```bash
-# Test the Gemini moderator decision pipeline without sending a message
-bun run cli simulate "السلام عليكم، هو الكورس متاح حالياً وبكام؟"
-
-# Pair a WhatsApp companion client from the command line
-bun run cli pair
+bun run cli simulate "السلام عليكم، المنتج متوفر وبكام؟"
 ```
 
+The simulator calls the configured model and may record local test data; it does not send the WhatsApp reply. Run `bun run cli doctor` after startup to inspect runtime state. A passing diagnostic check is not proof of live delivery.
+
+Use `bun run dev` for hot reloading. If you use `bun run cli pair` for offline pairing, stop the running owner process first.
+
+</details>
+
+[Full onboarding guide](docs/ONBOARDING.md) · [Need-to-path table](docs/NEED_TO_PATH.md) · [Troubleshooting and deployment drills](docs/runbooks/install-upgrade-rollback-drills.md)
+
+## Self-hosting with Docker & Redis
+
+Prefer containers? The included Compose configuration runs Fable and Redis with persistent application state.
+
+```bash
+git clone https://github.com/imMamdouhaboammar/whatsapp-agent.git
+cd whatsapp-agent
+cp .env.example .env
+# Set GEMINI_API_KEY and AGENT_DASHBOARD_TOKEN in .env
+docker compose up -d --build
+```
+
+The stock Docker image uses Gemini API-key credentials and does not include `gcloud` or FFmpeg. Compose publishes port `3000`; restrict access with a private bind or firewall and an HTTPS reverse proxy. Protect the persistent volume: it contains sensitive session and business state.
+
+[Container deployment guide](DEPLOYMENT.md) · [Storage and backup/restore](docs/persistence-ownership.md)
+
+## Choose your WhatsApp connection
+
+| | **Baileys (default)** | **Meta Cloud API** |
+| --- | --- | --- |
+| Sign in | Linked Devices, QR or phone pairing | Meta app, business account and access token |
+| Browser | Not required | Not required |
+| API billing | No Meta Cloud API account or API billing required | Applicable Meta pricing and template policies |
+| Important | Unofficial; WhatsApp can restrict or disconnect accounts | Official transport; verify account permissions and live delivery |
+
+Baileys is independent of WhatsApp and must be used with permission and within applicable terms. For Meta, follow the [official-channel activation guide](docs/B2_RUNTIME_ACTIVATION.md) and [webhook configuration](docs/meta-cloud-webhook-routes.md).
+
 ## Configuration
+
+Choose the provider with `LLM_PROVIDER`.
+
+| Provider | Configuration |
+| --- | --- |
+| Gemini | `GEMINI_PROVIDER=api_key` + `GEMINI_API_KEY`, or Vertex AI with your Google Cloud project |
+| Claude | `ANTHROPIC_API_KEY` + `ANTHROPIC_MODEL` |
+| OpenAI-compatible | `OPENAI_COMPATIBLE_BASE_URL` + `OPENAI_COMPATIBLE_MODEL` + API key where required |
+
+Model fallback is provider-specific and fails closed on authentication errors. Transcription requires an audio-capable Gemini configuration; TTS uses a separate provider. Check your instance's capability status: provider features are not interchangeable.
+
+[Environment template](.env.example) · [Endpoints, authentication and variables](docs/ENDPOINTS_AND_ENVIRONMENT.md)
+
+## MCP server integration
+
+<div align="center">
+
+**254 tools in the full runtime profile**  
+Chat, memory, CRM, sales, approved actions, knowledge, scheduling, and team workflows
+
+</div>
+
+Connect the stdio server to an MCP client:
+
+```json
+{
+  "mcpServers": {
+    "whatsapp": {
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/whatsapp-agent/src/mcp/cli.ts"]
+    }
+  }
+}
+```
+
+The full profile supports a registry exposing 254 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+
+[Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
+
+## Security & pilot readiness
+
+Fable provides owner authentication, delivery tracking and rate controls, scoped tool permissions, commercial claim checks, credential screening, redacted diagnostics and contact data management. Self-hosting does not make cloud AI local: configured providers may receive conversation excerpts, media, and business data.
+
+**What needs your verification:** real WhatsApp delivery and receipt reconciliation, model accuracy with your business data, consent and privacy requirements, configured external connectors, and recovery. Full PostgreSQL runtime cutover is not implemented; application state remains SQLite-backed.
+
+[Security policy](SECURITY.md) · [Implementation status](docs/IMPLEMENTATION_STATUS.md) · [Launch readiness](docs/MVP_LAUNCH_READINESS.md) · [Outbound budget](docs/outbound-budget.md)
+
+## Documentation
+
+| I want to... | Where to go |
+| --- | --- |
+| Install and pair | [Onboarding](docs/ONBOARDING.md) |
+| Find the right guide for a task, and the evidence behind it | [Need-to-path table](docs/NEED_TO_PATH.md) |
+| Deploy and operate | [Deployment](DEPLOYMENT.md), [Runbooks](docs/runbooks/) |
+| Understand implementation | [Architecture](docs/ARCHITECTURE.md), [Implementation status](docs/IMPLEMENTATION_STATUS.md) |
+| Build integrations | [API and environment](docs/ENDPOINTS_AND_ENVIRONMENT.md), [MCP contracts](docs/MCP_SYSTEM.md) |
+| Configure data and recover | [Persistence ownership](docs/persistence-ownership.md), [PostgreSQL migration](docs/POSTGRES_MIGRATION.md) |
+| Follow development | [Changelog](CHANGELOG.md), [Releases](https://github.com/imMamdouhaboammar/whatsapp-agent/releases), [Issues](https://github.com/imMamdouhaboammar/whatsapp-agent/issues) |
+
+<details>
+<summary><b>Contributing, verification and release workflow</b></summary>
+
+Contributors use Bun and committed lockfiles; install the required Node.js runtime for UI tests (see [package engines](package.json)). Read [AGENTS.md](AGENTS.md), work on a focused branch and run relevant checks:
+
+```bash
+bun run docs:verify
+bun run lint:ts
+bun run lint:python
+bun run typecheck
+bun test --parallel
+(cd ui && bun run test:ui)
+bun run build
+bun run security:audit
+```
+
+Report reproducible issues on [GitHub](https://github.com/imMamdouhaboammar/whatsapp-agent/issues). Report vulnerabilities privately following [SECURITY.md](SECURITY.md). Never commit credentials, private conversations, session files or runtime state. Release Please manages versioned releases through reviewed PRs.
+
+</details>
+
+## License
+
+The project-authored core is available under [MPL-2.0](LICENSE), unless explicitly specified otherwise. Commercial or personal self-hosting is permitted under the license; distributing modified MPL-covered files carries source and notice obligations. Separately developed extensions may have distinct licensing. See [Licensing and extensions](docs/LICENSING.md).
+
+Fable is independent of WhatsApp and Meta; their marks belong to their respective owners.
+
+---
+
+## Technical appendix
+
+The detailed operator and integration references below are kept here for existing users and developers. Expand only the sections you need; the [MCP discovery schema](docs/architecture/mcp-contract-inventory.json) and source code remain the authority for available tools.
+
+<details>
+<summary>Detailed environment variable reference</summary>
 
 Set environment variables in `.env`. See [`.env.example`](.env.example) for default values.
 
@@ -120,7 +423,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `GEMINI_FALLBACK_MODELS` | string | | Comma-separated fallback model chain |
 | `GEMINI_TRANSCRIBE_MODEL` | string | `gemini-3.8-flash` | Voice note audio transcription model (e.g. `gemini-4-hydrogen` or `gemini-4-neon`) |
 | `MAX_MESSAGES_PER_CHAT_PER_MINUTE` | number | `20` | Per-chat outbound cap for every send path (auto, manual, drafts, MCP); refused sends are recorded as `rate_limited` |
-| `AGENT_DASHBOARD_TOKEN` | string | | Secret token (24+ characters) required to access web cockpit |
+| `AGENT_DASHBOARD_TOKEN` | string | | Owner dashboard secret, required for non-loopback binds (24+ characters) |
 | `AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT` | integer | `0` | Maximum AI reply turns per chat since the last confirmed dashboard reply, within retained ledger history; 0 disables it |
 | `AGENT_SALES_CUSTOMER_STATE_FLOOR` | 0 or 1 | 0 | Let recent, distinct sales turns raise the review requirement for a reply; never grants permission to send |
 | `AGENT_DASHBOARD_TRUSTED_PROXY` | string | | Optional exact IPs of controlled immediate proxies for per-client login throttling; proxy must overwrite or append the adjacent client to X-Forwarded-For |
@@ -135,38 +438,21 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `MIN_TYPING_DELAY_MS` | number | `2000` | Minimum simulated typing delay |
 | `MAX_TYPING_DELAY_MS` | number | `5000` | Maximum simulated typing delay |
 
-## Web cockpit access and security
+</details>
 
-The web cockpit listens on `127.0.0.1` by default. When deployed on a remote host:
-
-1. Configure `HOST=0.0.0.0` and set `AGENT_DASHBOARD_TOKEN` to a secret of at least 24 characters.
-2. Route traffic through an HTTPS reverse proxy (such as Cloudflare or Nginx).
-3. Set `AGENT_ALLOWED_ORIGINS` to the public HTTPS domain. The API pins the `Host` header to loopback and configured hosts (the origins above, `AGENT_ALLOWED_HOSTS`, and a specific `HOST` bind), so requests arriving under any other hostname — including a DNS-rebinding domain — are rejected before they reach the API.
-4. If the proxy sets `X-Forwarded-Host`/`X-Forwarded-Proto`, set `AGENT_TRUSTED_PROXY=true` so those headers are honored; they are ignored otherwise.
-5. The web application authenticates using `AGENT_DASHBOARD_TOKEN` and issues an `HttpOnly`, `SameSite=Strict` session cookie.
-
-Brand Brain management APIs are separately protected by `AGENT_CAPABILITIES_OWNER_TOKEN`.
-
-## MCP server integration
-
-To use WhatsApp Agent tools inside Claude Desktop, Cursor, or Gemini CLI, register the stdio runner:
-
-```json
-{
-  "mcpServers": {
-    "whatsapp": {
-      "command": "bun",
-      "args": ["run", "/absolute/path/to/whatsapp-agent/src/mcp/cli.ts"]
-    }
-  }
-}
-```
+<details>
+<summary>Runtime attach and standalone behavior</summary>
 
 By default (`WA_RUNTIME_MODE=owner`) the running agent is the only process that opens the WhatsApp session, so the standalone runner opens no socket: it runs read-only (`MCP_WHATSAPP_CHANNEL=none`), offering the list, read, search, fold and status tools, and reading messages does not mark chats read. `MCP_WHATSAPP_CHANNEL=managed` is refused in owner mode. To let the runner own the session itself, as older setups did, set `WA_RUNTIME_MODE=legacy`: it then starts its own managed socket from the saved session (`./data/session`) and waits up to `MCP_CONNECT_TIMEOUT_MS` (default 20000) for it to connect. If it does not connect, tools still start and `whatsapp_get_status` reports the real state. WhatsApp allows one live socket per session, so do not run a legacy runner while the main app (`bun run start`) uses the same `./data` directory.
 
-When the main app already owns the session, run the MCP server as an attached client instead of a second socket: set `MCP_WHATSAPP_CHANNEL=attach` with `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_TOKEN` and `RUNTIME_ATTACH_CA_FILE`. It negotiates with the app on a loopback listener, pins the app's certificate, and proxies its tools. By default it gets four read tools (status, list chats, get messages, search chat memory). Sending and approving drafts require the owner to opt in with `RUNTIME_ATTACH_WRITE=1` on both sides and a TLS listener (`RUNTIME_ATTACH_CERT_FILE` / `RUNTIME_ATTACH_KEY_FILE`); the grant is refused without it, and a send still goes through the owner's send ledger, so the caller's `mutationId` is the stable key and a changed payload on the same key is refused. Pairing is a separate grant: with `RUNTIME_ATTACH_PAIR=1` on both sides and the TLS listener, an attached client gets `whatsapp_connect_whatsapp` and `whatsapp_get_pairing` (the pairing code or QR text) beside the reads, never the send tools; the write grant never includes pairing. See [Endpoint inventory, permissions and environment](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach).
+When the main app already owns the session, run the MCP server as an attached client instead of a second socket: set `MCP_WHATSAPP_CHANNEL=attach` with `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_TOKEN` and `RUNTIME_ATTACH_CA_FILE`. It negotiates with the app on a loopback listener, pins the app's certificate, and proxies its tools. By default it gets four read tools (status, list chats, get messages, search chat memory). Sending and approving drafts require the owner to opt in with `RUNTIME_ATTACH_WRITE=1` on both sides and a TLS listener (`RUNTIME_ATTACH_CERT_FILE` / `RUNTIME_ATTACH_KEY_FILE`); the grant is refused without it, and a send still goes through the owner's send ledger, so the caller's `mutationId` is the stable key and a changed payload on the same key is refused. See [Endpoint inventory, permissions and environment](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach).
 
 Limits of the standalone runner: it does not ingest new inbound messages or delivery receipts while running (the main app does that), so message reads show history up to the last main-app run, and send statuses are not updated by receipts. Closing the stdio session stops the socket, but a send in flight when the process is killed can be left `uncertain` in the ledger. Diagnostics go to stderr; stdout carries only the MCP protocol.
+
+</details>
+
+<details>
+<summary>Complete MCP tool reference and typed parameters</summary>
 
 ### Available MCP tools
 
@@ -436,11 +722,16 @@ Graph history recorded before the version-history migration cannot be reconstruc
 
 Feed plans are reviewable before applying, and a held price change requires the confirmation ID for that exact price change. A missing or incomplete feed cannot retire listings implicitly. Store events retain submitted phone numbers as candidates; an owner must verify and assign a direct recipient before the agent can report order status in a conversation. Catalog picture delivery uses checked bytes on Baileys; Meta Cloud catalog pictures are not enabled.
 
+</details>
+
+<details>
+<summary>Webhook events, SSE and Meta template lifecycle</summary>
+
 ## Transport event catalog (webhooks + SSE)
 
-Outbound webhooks subscribe to the typed event catalog in `src/domain/event-catalog.ts` — the single source of truth for endpoint validation, the CRM hub picker, and the MCP webhook tools. Every catalog emission is fanned out once: to subscribed webhook endpoints through the durable outbox (retry ladder, circuit-breaker, redrive), to SSE subscribers under the same dotted event name, and to the delivery log. Internal cockpit SSE events (`draft_updated`, `agent_thought`, …) stay internal and are never sent to webhook endpoints.
+Outbound webhooks subscribe to the typed event catalog in `src/domain/event-catalog.ts`: the single source of truth for endpoint validation, the CRM hub picker, and the MCP webhook tools. Every catalog emission is fanned out once: to subscribed webhook endpoints through the durable outbox (retry ladder, circuit-breaker, redrive), to SSE subscribers under the same dotted event name, and to the delivery log. Internal cockpit SSE events (`draft_updated`, `agent_thought`, …) stay internal and are never sent to webhook endpoints.
 
-Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data }` (HMAC-SHA256 signed as before); `data` carries the versioned envelope `{ event, version, occurredAt, source, chatId?, ...fields, data: { ...fields } }`, so existing consumers reading `data.<field>` keep working unchanged. Payloads carry ids and states only — never tokens, raw provider bodies, or pairing credentials (a QR update signals that a fresh QR is ready, never the QR itself).
+Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data }` (HMAC-SHA256 signed as before); `data` carries the versioned envelope `{ event, version, occurredAt, source, chatId?, ...fields, data: { ...fields } }`, so existing consumers reading `data.<field>` keep working unchanged. Payloads include event-specific fields (some include message text). They do not include tokens, raw provider bodies or pairing credentials. A QR update signals that a new QR is ready, not the QR itself. Treat webhook payloads as customer data.
 
 | Event                            | Sources                  | Payload fields                                                                                                                                               |
 |----------------------------------|--------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -461,17 +752,22 @@ Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data 
 | `interactive.prompt_sent`        | Meta Cloud, Baileys      | `chatId`, `promptIntentId`, `promptMessageId?`, `deliveryMode` (`native`/`numbered`), `promptKind`, `choiceCount?`, `state?`                                 |
 | `interactive.selection_matched`  | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `selectedTitle?`, `tapKind?`, `promptMessageId?`, `promptIntentId?`                                                    |
 | `interactive.selection_rejected` | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?`      |
-| `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496)                                                                                           |
-| `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500)                                                                                          |
+| `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (see sources for current emitter coverage)                                                                               |
+| `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (see sources for current emitter coverage)                                                                         |
 | `contact.verification_updated`   | Baileys, CRM             | `chatId`, `status` (`on_whatsapp`/`not_on_whatsapp`), `previousStatus?`, `source`, `lidJid?`, `checkedAt?`, `expiresAt?`                                     |
 
-Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Customer edits and deletes emit `message.edited` / `message.deleted` (#495). When the corrected message already has a delivered agent reply, `reply.correction_flagged` fires with ids only, and if a dossier commitment rested on that message the owner gets a correction draft that quotes the delivered reply; nothing is sent automatically (#624); Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope — webhook + SSE covers the integrator need without the ops burden.
+Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Customer edits and deletes emit `message.edited` / `message.deleted` (#495). When the corrected message already has a delivered agent reply, `reply.correction_flagged` fires with ids only, and if a dossier commitment rested on that message the owner gets a correction draft that quotes the delivered reply; nothing is sent automatically (#624); Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope: webhook + SSE covers the integrator need without the ops burden.
 
 ## Meta template lifecycle
 
-Meta Cloud template broadcasts are gated on Meta's approval lifecycle. Sync the WhatsApp Business Account's templates with `bun run cli templates sync`, `POST /api/broadcasts/templates/sync`, or the `whatsapp_sync_meta_templates` MCP tool; `GET /api/broadcasts/templates` and `whatsapp_list_meta_templates` report each template's normalized status (`approved`, `pending`, `rejected`, `paused`, `disabled`, `unknown`), sendability, and last-sync state, and `doctor` warns when the sync is missing, stale, or holding non-sendable templates. Provider statuses are normalized (`PENDING_REVIEW`/`IN_APPEAL` → `pending`, `LIMIT_EXCEEDED` → `paused`, unrecognized → `unknown`), `message_template_status_update` and quality webhooks update the stored status between syncs, and a complete sync marks templates Meta stopped returning as missing. Campaign creation and dispatch fail fast — pausing mid-campaign with recipients intact — when the synced status is not `approved`; templates with no sync record at all keep the pre-sync behavior until the first successful sync.
+Meta Cloud template broadcasts are gated on Meta's approval lifecycle. Sync the WhatsApp Business Account's templates with `bun run cli templates sync`, `POST /api/broadcasts/templates/sync`, or the `whatsapp_sync_meta_templates` MCP tool; `GET /api/broadcasts/templates` and `whatsapp_list_meta_templates` report each template's normalized status (`approved`, `pending`, `rejected`, `paused`, `disabled`, `unknown`), sendability, and last-sync state, and `doctor` warns when the sync is missing, stale, or holding non-sendable templates. Provider statuses are normalized (`PENDING_REVIEW`/`IN_APPEAL` → `pending`, `LIMIT_EXCEEDED` → `paused`, unrecognized → `unknown`), `message_template_status_update` and quality webhooks update the stored status between syncs, and a complete sync marks templates Meta stopped returning as missing. Campaign creation and dispatch fail fast: pausing mid-campaign with recipients intact: when the synced status is not `approved`; templates with no sync record at all keep the pre-sync behavior until the first successful sync.
 
 Template body variables bind positionally (`templateVariables`, entry *i* binds `{{i+1}}`) from contact fields (`name`, `first_name`, `phone`, `stage`, `chat_id`) and explicit values, with precedence per-recipient (`templateVariableValuesByChatId`) over campaign (`templateVariableValues`) over contact field; empty values count as absent and fall through the chain. Variable counts are validated against the campaign's `templateBody` and the synced template body, header media/text variables (`templateHeaderMediaUrl`, `templateHeaderVariable`) and URL-button parameters (a `{{name}}` placeholder in `urlOrPayload` binds per recipient) are preflighted against the synced components, and explicit values no binding references are rejected at campaign creation. A recipient whose variables cannot be bound fails preflight with the variable named and receives nothing, while other recipients proceed.
+
+</details>
+
+<details>
+<summary>CLI commands and maintenance</summary>
 
 ## Command-line interface
 
@@ -508,90 +804,13 @@ bun run db:postgres --import --apply --data-dir ./data --legacy-brand <brand-id>
 bun run security:audit
 ```
 
-## Architecture
+</details>
 
-```
-whatsapp-agent/
-├── src/
-│   ├── index.ts                 # Server setup, Hono routes, SSE streaming, turn loop
-│   ├── cli.ts                   # CLI entry point (doctor, simulate, pair)
-│   ├── agent/                   # Autonomous workflows, CRM/context harness, and team coordinator
-│   ├── ai/                      # Model routing, reflection, audio transcription, and voice synthesis
-│   ├── crm/                     # Contacts, tags, quick replies, automations, webhooks, scoped API keys
-│   ├── domain/                  # SQLite WAL stores, context folding/tiering, enterprise memory
-│   ├── founder/                 # Founder economics lab and unit-economics models
-│   ├── funnel/                  # Scatter-gather external API fan-out and circuit breakers
-│   ├── identity/                # Reversible contact identity and phone/LID directory
-│   ├── mcp/                     # MCP server, tool registry, domain tool modules, and stdio runner
-│   ├── persistence/             # PostgreSQL schema migrations and learning store
-│   ├── sales/                   # Sales agent playbook, catalog, pipeline, and predictive scoring
-│   ├── security/                # Credential scrubber, key transparency audit, privacy logging
-│   └── server/                  # Hono REST endpoints, owner session auth, and SSE broadcaster
-├── docs/                        # Architecture guides (docs/ARCHITECTURE.md) and QA audits
-├── changelog-site/              # Static product updates center (Vite, React 19)
-├── ui/                          # Web cockpit (Vite, React 19, Tailwind CSS, Radix)
-│   └── src/
-│       ├── components/            # ChatThread, ModeratorDrawer, BrandBrain, etc.
-│       └── i18n.tsx               # Bilingual layout (Arabic RTL and English LTR)
-├── workers/                     # Bounded microservices
-│   └── media-python/            # Document extraction worker (CSV, Excel, PDF)
-└── tests/                       # Automated test suites
-```
-
-## Verification and testing
-
-Run verification before opening a pull request:
-
-```bash
-bun run lint:ts                  # Type-aware oxlint across backend, UI, scripts, and tests
-bun run lint:python              # Ruff / mypy checks on Python workers and QA scripts
-bun run typecheck                # Backend and UI TypeScript type checking
-bun test                         # Backend test suite
-(cd ui && bun test:ui)           # UI SSR component and bundle budget tests
-(cd ui && bun run build)         # Frontend production bundle
-bun run security:audit           # Polyglot dependency vulnerability audit
-```
-
-## Contributing and release workflow
-
-Create a branch for each independently reviewable change. Run the verification commands above, open a pull request, and resolve required checks and review threads before merging. For dependent changes, merge the prerequisite pull request first and update the next branch against the merged commit.
-
-Keep `.env` files, runtime databases, WhatsApp session credentials, local agent state, and private working documents out of Git. Use `.git/info/exclude` for machine-specific files that should not affect other contributors. The tracked `.env.example` files are configuration templates, not credential stores.
-
-Release Please prepares version and changelog changes from merged commits. Merge its release pull request only after verification; the release workflow publishes the corresponding tag and container image. See [GitHub releases](https://github.com/imMamdouhaboammar/whatsapp-agent/releases) for published versions.
-
-## Self-hosting with Docker & Redis
-
-`docker-compose.yml` provisions `whatsapp-agent` alongside a bounded `redis:7-alpine` service (`128 MB`, `allkeys-lru`, AOF persistence) with `REDIS_URL=redis://redis:6379`:
-
-```bash
-cp .env.example .env
-# Set AGENT_DASHBOARD_TOKEN (min 24 chars) and Vertex AI credentials in .env
-docker compose up -d --build
-```
-
-How Redis supports Agentic Memory:
-
-- **L2 Distributed Semantic Cache**: `EnterpriseMemoryStore` uses Bun's native `RedisClient` (`src/domain/redis-cache.ts`) as a persistent L2 cache for AUDN consolidation decisions (`ADD`/`UPDATE`/`DELETE`/`NOOP`), surviving container restarts and avoiding redundant LLM calls.
-- **Graceful Fallback**: When `REDIS_URL` is unset (such as local `bun run dev`) or Redis is unreachable, the agent falls back to its in-memory `O(1)` LRU `SemanticMemoryCache` with exponential backoff and jitter.
-
-## Migration and enterprise storage
-
-The repository has an offline import path to Supabase PostgreSQL, but the current chat, draft and capability runtime writers still use SQLite WAL. Only learning memory switches to PostgreSQL when configured; completing the runtime cutover requires further implementation and verification:
-
-- Run schema migrations: `bun run db:postgres --schema`
-- Perform offline migration from SQLite: `bun run db:postgres --import --apply --data-dir ./data --legacy-brand <brand-id>`
-- See [PostgreSQL migration guide](docs/POSTGRES_MIGRATION.md) for details on IPv4 pooler setup, schema namespaces, and rollback steps.
-
-## License
-
-Source code authored in this repository is licensed under the [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`).
-
-- Free to run, modify, and self-host for commercial and private use.
-- Modifications to MPL-covered files must be made available under the same license when distributed.
-- Separately developed extensions, plugins, and custom skills may maintain their own licensing terms.
-- See [Licensing and Extensions](docs/LICENSING.md) for details. WhatsApp and Meta trademarks belong to their respective owners.
+<details>
+<summary>How customer-facing Brand Brain knowledge is approved</summary>
 
 ### Customer-facing BrandBrain knowledge
 
 Customer turns do not share BrandBrain documents by default. To opt in, use the owner-authenticated `PUT /api/persona` endpoint with `persona.consultBeforeReply: true`, `persona.knowledgeMode: "search"` (matching excerpts) or `"direct_read"` (a bounded read), and `persona.customerKnowledgeSources` containing up to 32 `{"sourceId":"…","versionId":"…"}` pairs returned by ingestion. Only explicitly selected current official versions of the same brand are available. Editing or retiring a source stops the old approval from applying. Disable the consult or clear the selections to stop sharing. This is separate from catalog pricing and never authorizes a discount, commercial promise or send. Direct-read does not expose a document-reading MCP tool.
+
+</details>
