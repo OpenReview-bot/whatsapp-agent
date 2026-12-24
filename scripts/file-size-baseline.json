@@ -5,7 +5,6 @@
     "src/index.ts": 2657,
     "src/mcp/server.ts": 1404,
     "src/server/api.ts": 1686,
-    "src/transport/whatsapp-socket.ts": 2102,
-    "ui/src/api/client.ts": 1445
+    "src/transport/whatsapp-socket.ts": 2102
   }
 }
