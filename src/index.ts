@@ -47,9 +47,8 @@ import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/
 import { quietHoursFromEnv } from './domain/quiet-hours';
 import { meterProvider } from './ai/metered-provider';
 import type { BudgetAgentId } from './ai/budget-policy-store';
-import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
-import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
-import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
+import type { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
+import { prepareMediaForSend, resolveMediaRoots } from './media/media-store';
 import { sharedAudioPrep } from './media/audio-prep';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
 import { campaignReplyRatesFor } from './domain/broadcast-store';
@@ -92,8 +91,7 @@ import { MetaCloudApi } from './transport/meta-cloud-api';
 import { fetchGuardedImage, fetchGuardedStatusVideo } from './agent/media-bounds';
 import { createTransportSendAdapters } from './agent/transport-send-adapters';
 import { createLinkPreviewResolver } from './agent/link-preview';
-import { StatusService } from './agent/status-service';
-import { supportsFeature, transportCapabilities } from './transport/capabilities';
+import type { StatusService } from './agent/status-service';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { DualMemoryManager } from './domain/learning-memory';
 import { ReflectionEngine } from './ai/reflection-engine';
@@ -127,6 +125,7 @@ import { wireOwnerAgenda } from './startup/owner-agenda';
 import { wireProductionHost } from './startup/production-host';
 import { wireBroadcastAndFunnel } from './startup/broadcast-funnel';
 import { wireChannelServices } from './startup/channel-services';
+import { wireStatusAndChatwoot } from './startup/status-chatwoot';
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
@@ -1775,78 +1774,10 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   });
   deferredServices.sendIntents = sendIntents;
 
-  // #499: WhatsApp Status posting. Constructed on every transport so the
-  // API/MCP surfaces answer honestly; creation is refused where the
-  // capability row says unsupported (Meta Cloud has no Status endpoint).
-  const statusService = new StatusService({
-    store: memoryStore.getStatusStore(),
-    broadcastStore: memoryStore.getBroadcastStore(),
-    ledger: memoryStore.getSendLedger(),
-    delivery: sendIntents,
-    deleteStatus: transportMode === 'baileys' && whatsappClient
-      ? (nativeMessageId) => whatsappClient.deleteStatusPost(nativeMessageId)
-      : undefined,
-    statusSupported: () => supportsFeature(transportCapabilities(transportMode), 'status-posting')
-      && Boolean(whatsappClient),
-    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
-    publish: (event, data) => sse.broadcast(event, data),
-    policyRevision: () => moderatorAgent.getPolicy().version,
+  const { statusService, chatwootBridge, statusTickTimer } = wireStatusAndChatwoot({
+    memoryStore, sendIntents, transportMode, whatsappClient, emitCatalog, sse, moderatorAgent,
+    deferredServices, dataDir
   });
-  deferredServices.statusService = statusService;
-  const statusTickTimer = setInterval(() => {
-    void statusService.tick().catch((err) => logEvent('warn', 'status_tick_failed', { error: describeError(err) }));
-  }, 30_000);
-  statusTickTimer.unref();
-  // #504: Chatwoot bridge — mirror rides the catalog's durable sink so a
-  // mirror row commits atomically with the webhook outbox rows; reply-back
-  // sends through the same SendIntentService as every human send. Secrets
-  // are env-only; with none configured the bridge stays inert.
-  const chatwootEnv = chatwootEnvConfig(process.env);
-  const chatwootBridge = new ChatwootBridge({
-    store: memoryStore.getChatwootStore(),
-    apiToken: chatwootEnv.apiToken,
-    webhookSecret: chatwootEnv.webhookSecret,
-    // #504 final: group chats name their Chatwoot contact by subject.
-    contactName: (chatId) => memoryStore.getDossier(chatId)?.name ?? memoryStore.getChat(chatId)?.name,
-    // #504 final: Chatwoot attachment bytes enter the same allowlisted
-    // outbox as owner uploads, then re-admit so voice notes carry the
-    // voice kind the PTT preparation requires.
-    admitReplyMedia: async ({ fileName, bytes, forVoice }) => {
-      const outbox = mediaOutboxDir(dataDir);
-      if (!outbox) throw new Error('Media outbox is unavailable');
-      const written = await writeOutboxFile(outbox, fileName, bytes);
-      return forVoice ? admitMedia(written.ref, resolveMediaRoots(dataDir), { forVoice: true }) : written;
-    },
-    getDelivery: () => sendIntents,
-    setChatMode: (chatId, mode) => memoryStore.setChatMode(chatId, mode),
-    expireHeldDrafts: (chatId) => {
-      const expired = memoryStore.expireHeldDraftsForChat(chatId);
-      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
-      return expired;
-    },
-    onMirrorDead: (delivery) => sse.broadcast('chatwoot_mirror_dead', { deliveryId: delivery.id, event: delivery.event }),
-    // #504 depth: labels sync rides CRM tags (which #502/#615 keep aligned
-    // with WhatsApp labels); assignment/status sync rides the #419
-    // lifecycle as the 'helpdesk' actor.
-    getContactTags: (chatId) => memoryStore.getCrmStore().getContactTags(chatId).map((tag) => tag.name),
-    setContactTags: (chatId, names) => {
-      const crmStore = memoryStore.getCrmStore();
-      crmStore.setContactTags(chatId, names);
-      // The catalog event makes the change visible to every integrator;
-      // the bridge recognizes its own sync state and does not echo it.
-      void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: names });
-    },
-    assignConversation: (chatId, assignee, actor) => {
-      const result = memoryStore.assignConversation(chatId, assignee, actor);
-      return result.ok ? { ok: true, changed: result.changed } : { ok: false };
-    },
-    setConversationStatus: (chatId, status, actor) => {
-      const result = memoryStore.setConversationStatus(chatId, status, actor);
-      return result.ok ? { ok: true, changed: result.changed } : { ok: false, reason: result.reason };
-    },
-  });
-  deferredServices.chatwootBridge = chatwootBridge;
-  memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => chatwootBridge.enqueueCatalogEvent(envelope);
 
   const { groupAdmin } = wireChannelServices({
     get whatsappClient() { return whatsappClient; }, deferredServices, memoryStore, moderatorAgent,
