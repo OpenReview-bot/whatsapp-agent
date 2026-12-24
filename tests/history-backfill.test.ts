@@ -462,6 +462,18 @@ describe('#580 socket fetch', () => {
     }
   });
 
+  it('a history message parsed after its socket retires is not delivered (#887)', async () => {
+    const { client, sock, received, cleanup } = await startedClient(true);
+    try {
+      const delivery = sock.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [historyMessage('late-1', 1)] });
+      const closing = client.disconnect();
+      await Promise.all([delivery, closing]);
+      expect(received.map((r) => r.message.id)).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('a socket without fetchMessageHistory fails honestly as unsupported', async () => {
     const { client, cleanup } = await startedClient(false);
     try {

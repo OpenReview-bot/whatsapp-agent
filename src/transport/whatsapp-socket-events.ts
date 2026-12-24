@@ -306,6 +306,9 @@ export class WhatsAppSocketEvents extends WhatsAppSocketCore {
 
         try {
           const outcome = await this.parseIncomingMessageDetailed(raw, true);
+          // #887: a socket that retired during the parse delivers nothing more, so a stale
+          // message cannot count toward a fetch that a newer socket made.
+          if (generation !== this.socketGeneration || this.sock !== sock) return;
           if (outcome.message && !outcome.dropReason) {
             // #580: results of an on-demand fetch are tagged so the store
             // records fetch provenance and the batch settles on arrival.
