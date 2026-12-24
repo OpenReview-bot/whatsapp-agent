@@ -102,7 +102,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'send-ledger',
     category: 'queue',
-    ownerPaths: ['src/domain/send-ledger.ts', 'src/domain/send-ledger-types.ts', 'src/domain/send-ledger-schema.ts', 'src/domain/send-intent-service.ts'],
+    ownerPaths: ['src/domain/send-ledger.ts', 'src/domain/send-ledger-types.ts', 'src/domain/send-ledger-core.ts', 'src/domain/send-ledger-lifecycle.ts', 'src/domain/send-ledger-schema.ts', 'src/domain/send-intent-service.ts'],
     scopeKey: 'Send intents stamp transportAccountId at creation; dispatch denies when the live transport account differs.',
     migrationRisk: 'medium',
     migrationNote: 'Dispatch must select the transport by the stamped account instead of comparing against the single live one.',
