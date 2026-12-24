@@ -1,6 +1,4 @@
-import { serveStatic } from 'hono/bun';
-import { compress } from 'hono/compress';
-import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
+import { createCapabilities } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runPollAutomations } from './crm/inbound-automations';
 import { isRecord } from './domain/sqlite-values';
@@ -8,16 +6,10 @@ import { classifySendState } from './agent/automation-standdown';
 import type { AutomationReplyDispatch } from './domain/types';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
-import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
-import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import type { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { assertAttachAllowed } from './runtime-mode';
-import { createProductionTeamDeliveryVerifier } from './agent/team-coordinator/live-delivery';
-import { createTeamRuntimeFactsPort } from './agent/team-coordinator/runtime-facts';
 import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
-import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
-import { DraftAssigneeAssignments } from './agent/team-coordinator/draft-assignee-assignments';
-import type { ProductionHostState } from './server/team-coordinator-host-routes';
-import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
+import { ShadowMetaIngress, validateShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
@@ -25,27 +17,15 @@ import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-a
 import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
-import { createExecutiveTeamRoute, ExecutiveTeamBridge, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
-import type { TeamCoordinatorApprovalRoutes } from './server/team-coordinator-approval-routes';
-import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
-import { ProactiveIntelligenceStore, deterministicOpportunityId } from './agent/proactive-intelligence-store';
-import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
-import { ProactiveCoordinator } from './agent/proactive-coordinator';
-import { BroadcastComposer } from './agent/broadcast-composer';
-import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
-import { registerBroadcastTools } from './agent/broadcast-tools';
-import { registerStatusTools } from './agent/status-tools';
-import { registerOperationalHarnessTools, registerShareableSourceTools } from './agent/harness-tools';
-import { registerContextHarnessTools } from './agent/context-harness-tools';
-import type { FollowUpTrigger } from './agent/follow-ups';
+import { type createExecutiveTeamRoute, ExecutiveTeamSendError } from './agent/team-coordinator/executive/team-bridge';
+import type { ProactiveEngagementScheduler } from './agent/proactive-scheduler';
+import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
+import type { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { AudioTranscriber } from './ai/audio-transcriber';
-import type { LlmProvider } from './ai/providers/llm-provider';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
-import { createWebSearchProvider } from './ai/providers/web-search';
-import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
+import { ModeratorAgent } from './ai/moderator-agent';
 import { DossierReextractionService } from './domain/dossier-reextract';
 import { applyReplyCorrection } from './domain/reply-correction';
-import { selectVoiceProfile } from './ai/voice-synthesizer';
 import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
 import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
 import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
@@ -56,37 +36,23 @@ import { createMetaEventHandler } from './agent/meta-event-handler';
 import { BurstAccumulator } from './domain/burst-accumulator';
 import { InboundJobLedger } from './domain/inbound-job-ledger';
 import type { OwnerAgenda } from './agenda/owner-agenda';
-import {
-  AGENDA_TEMPLATE_WORKFLOW_ID, verifyAgendaTemplateAuthorization as verifyAgendaOfferTemplateAuthorization,
-  type AgendaDeliveryOutcome, type AgendaOutboundMessage,
-} from './agenda/message-delivery';
-import { RecipientBindingChangedError } from './identity/contact-directory';
+import type { AgendaDeliveryOutcome } from './agenda/message-delivery';
 import { PresenceTracker } from './domain/presence-tracker';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
-import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
-import { quietHoursFromEnv } from './domain/quiet-hours';
+import { type SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import { meterProvider } from './ai/metered-provider';
 import type { BudgetAgentId } from './ai/budget-policy-store';
-import { LiveShareService } from './domain/live-share-service';
-import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
-import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
-import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
-import { sharedAudioPrep } from './media/audio-prep';
-import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
-import { campaignReplyRatesFor } from './domain/broadcast-store';
-import { createOutboundPauseAlerter } from './domain/outbound-pause-alert';
-import { createWhatsAppVerificationService, type WhatsAppVerificationService } from './domain/whatsapp-verification';
+import type { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
+import { BAILEYS_ACCOUNT_KEY, type OutboundGate } from './domain/outbound-budget';
+import { type WhatsAppVerificationService } from './domain/whatsapp-verification';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { mapPollVoteHashes } from './domain/poll-vote-crypto';
-import { renderContactSummary, renderLocationSummary } from './domain/location-contact-message';
-import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sources';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
-import { createApiServer, type ApiDependencies } from './server/api';
 import { FlywheelApplyService } from './flywheel/apply';
 import { FlywheelStore } from './flywheel/flywheel-store';
 import { createLabLessonGate } from './flywheel/lesson-gate';
@@ -95,18 +61,15 @@ import { resolveActiveRouterPreferences } from './flywheel/router-preferences';
 import { PromptVersionStore } from './prompts/prompt-versions';
 import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
 import { resolveFlywheelSettings } from './flywheel/types';
-import { planVoiceDesign } from './ai/voice-design-planner';
-import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
   mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapMessageDeleted, mapMessageEdited, mapReplyCorrectionFlagged,
-  mapOutboundBudgetEvent, mapPollClosed, mapPollVoted, mapMessageReaction, mapMessageSent,
+  mapPollClosed, mapPollVoted, mapMessageReaction, mapMessageSent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { HistoryBackfillService } from './domain/history-backfill';
-import { CallHandler } from './agent/call-handler';
-import { GroupAdminService } from './agent/group-admin-service';
-import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
+import type { CallHandler } from './agent/call-handler';
+import type { GroupAdminService } from './agent/group-admin-service';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppPollVoteEvent, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
@@ -115,18 +78,10 @@ import { LabelSyncService } from './crm/label-sync-service';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi, MetaCloudMediaError, type MetaCloudApiConfig } from './transport/meta-cloud-api';
-import { fetchGuardedImage, fetchGuardedStatusVideo } from './agent/media-bounds';
-import { createTransportSendAdapters } from './agent/transport-send-adapters';
+import { MetaCloudApi } from './transport/meta-cloud-api';
 import { createLinkPreviewResolver } from './agent/link-preview';
-import { MediaRetrievalService, resolveMediaReferenceSecret } from './agent/media-retrieval';
-import { MediaRetrievalError } from './domain/media-descriptor';
-import { Readable } from 'node:stream';
-import { StatusService } from './agent/status-service';
-import { supportsFeature, transportCapabilities } from './transport/capabilities';
-import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
+import type { StatusService } from './agent/status-service';
 import { ContactIdentityDirectory } from './identity/contact-directory';
-import { createDefaultFunnelEngine } from './funnel/default-engine';
 import { DualMemoryManager } from './domain/learning-memory';
 import { ReflectionEngine } from './ai/reflection-engine';
 import { RsiLedger } from './domain/rsi-ledger';
@@ -141,74 +96,28 @@ import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selectio
 import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { GroupChimeInGate } from './agent/group-chime-in-gate';
 import { describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { renderInteractiveFallbackText } from './domain/interactive-message';
-import { AttributionStore, agentVisibleOrigin, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createConversionSenderRouter, createGraphLeadFetcher, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, processLeadAdsWebhook, syncConversions } from './attribution';
+import { AttributionStore, agentVisibleOrigin, bindFunnelRef, captureMetaReferral, captureOrganic, createConversionSenderRouter, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
-import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
+import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
-import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
-import { releasePairingLease } from './accounts/pairing-gate';
+import { createAgentShutdown } from './startup/agent-shutdown';
+import type { FableWhatsAppAgentOptions } from './startup/agent-options';
+import { startBackgroundWork } from './startup/background-work';
+import { createAgentApiApp } from './startup/api-app';
+import { startMediaServices } from './startup/media-services';
+import { wireOwnerAgenda } from './startup/owner-agenda';
+import { wireProductionHost } from './startup/production-host';
+import { wireBroadcastAndFunnel } from './startup/broadcast-funnel';
+import { wireChannelServices } from './startup/channel-services';
+import { wireStatusAndChatwoot } from './startup/status-chatwoot';
+import { wireSendIntents } from './startup/send-intents';
 
-// #461: optional public origin for absolutizing waitlist claim links in
-// WhatsApp offer messages; linear validation, https only, no path/query.
-function publicBookingBaseUrl(): string | null {
-  const raw = process.env.WA_PUBLIC_BOOKING_BASE_URL?.trim();
-  if (!raw || raw.length > 200 || !raw.startsWith('https://')) return null;
-  const originHost = raw.slice('https://'.length).replace(/\/$/, '');
-  if (!originHost || originHost.includes('/') || originHost.includes('?') ||
-      originHost.includes('#') || originHost.includes('@')) return null;
-  for (let i = 0; i < originHost.length; i++) {
-    const ch = originHost.charAt(i);
-    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
-      ch === '.' || ch === '-' || ch === ':';
-    if (!ok) return null;
-  }
-  return `https://${originHost}`;
-}
-
-export async function createFableWhatsAppAgent(options: {
-  port?: number;
-  dataDir?: string;
-  autoConnect?: boolean;
-  registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
-  baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
-  capabilityToken?: string;
-  dashboardToken?: string;
-  metaAttributionBrandId?: string;
-  funnelAttributionBrandId?: string;
-  ownerAgendaEnabled?: boolean;
-  /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
-  bindHost?: string;
-  capabilityAutopilotBrandId?: string;
-  /**
-   * #416: how many autopilot replies one conversation may get before a human takes over.
-   * 0 (the default) turns the cap off. Global config, not a per-brand column.
-   */
-  maxAutopilotRepliesPerConversation?: number;
-  /** #294: apply the customer-state trajectory floor in the sales turn path. Off by default. */
-  salesCustomerStateFloor?: boolean;
-  capabilityModel?: LlmProvider;
-  transport?: 'baileys' | 'meta-cloud';
-  /** #217: the shared account registry directory; unset keeps today's single-account runtime. */
-  accountRegistryDir?: string;
-  /** #217: the registered account this process runs as; needs accountRegistryDir. */
-  accountId?: string;
-  /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
-  runtimeProfile?: string;
-  metaCloud?: { config: MetaCloudApiConfig; fetch?: typeof fetch; now?: () => number };
-  plannerEnv?: Readonly<Record<string, string | undefined>>;
-  /** Programmatic fixture only. No environment-controlled or production activation. */
-  teamCoordinatorShadow?: ShadowMetaSetup;
-  /** Explicit trusted host composition. No default project, owner, grant or effect authority is manufactured. */
-  teamCoordinatorHost?: Pick<ApiDependencies,'teamCoordinatorDigest'|'teamCoordinatorContext'|'teamCoordinatorMetadata'|'teamCoordinatorRoster'|'teamCoordinatorProjects'|'teamCoordinatorApproval'|'teamCoordinatorApprovalPreview'|'teamCoordinatorMutation'|'teamCoordinatorEnrollment'|'teamCoordinatorGrants'|'teamCoordinatorDraft'|'teamCoordinatorLibraries'>;
-  /** Trusted owner/business data source. No proactive sends when absent. */
-  proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
-} = {}) {
+export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
   resolveRuntimeDatastore();
   const port = options.port ?? Number(process.env.PORT || 3000);
@@ -1663,1368 +1572,95 @@ export async function createFableWhatsAppAgent(options: {
     };
   };
 
-  // #257: one outbound budget gate shared by the send-intent layer and
-  // broadcasts. Eligibility reads prior inbound history from the store;
-  // template consent counts as opt-in at the intent itself.
-  // #719: the owner's own number is never held by the gate, and an
-  // automatic pause reaches the owner on WhatsApp through the executive sender.
-  const ownerChatId = (): string | undefined => {
-    const { ceoPhone } = ceoSettings.getSettings();
-    return ceoPhone ? `${ceoPhone}@s.whatsapp.net` : undefined;
-  };
-  const alertOwnerOfPause = createOutboundPauseAlerter({
-    ownerChatId,
-    send: sendExecutiveText,
-    language: () => moderatorAgent.getPersona().language ?? 'en',
-  });
-  const outboundGate = new OutboundGate({
-    store: memoryStore.getOutboundBudgetStore(),
-    policy: () => outboundPolicyFromPersona(moderatorAgent.getPersona()),
-    hasPriorInbound: (chatId) => memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
-    emitCatalog: (event, data) => {
-      emitCatalog(mapOutboundBudgetEvent(event, data), 'baileys');
-      alertOwnerOfPause(event, data);
-    },
-    exemptChat: (chatId) => chatId === ownerChatId(),
-    campaignReplyRates: campaignReplyRatesFor(memoryStore.getBroadcastStore()),
-  });
-  deferredServices.outboundGate = outboundGate;
-  // #493: one verification service for the send gate, broadcast/import
-  // preflight, and the operator surfaces. Baileys probes through the
-  // socket's onWhatsApp; Meta Cloud gets no probe (unsupported, honestly
-  // reported). LID pairings land in contact identity as observed aliases
-  // plus a transport-candidate review — a verified merge still needs the
-  // directory's evidence adapters, never this check alone.
-  const verification = createWhatsAppVerificationService({
-    store: memoryStore.getWhatsAppVerificationStore(),
-    ...(whatsappClient && transportMode === 'baileys'
-      ? { probe: { verifyBatch: (digits: readonly string[]) => whatsappClient.verifyOnWhatsApp(digits) } }
-      : {}),
-    getPersona: () => moderatorAgent.getPersona(),
-    hasInboundHistory: (chatId) => memoryStore.hasInboundMessage(chatId),
-    ...(recipientDirectory && brandId ? {
-      captureLid: (phoneJid: string, lidJid: string) => {
-        recipientDirectory.observeAlias({ brandId, jid: phoneJid });
-        recipientDirectory.observeAlias({ brandId, jid: lidJid });
-        const phone = recipientDirectory.resolve({ brandId, jid: phoneJid });
-        const lid = recipientDirectory.resolve({ brandId, jid: lidJid });
-        const alreadyPaired = phone?.verified === true && lid?.verified === true && phone.contactId === lid.contactId;
-        if (!alreadyPaired && !recipientDirectory.hasConflictingProviderPair(brandId, phoneJid, lidJid)) {
-          recipientDirectory.queueReview({ brandId, firstJid: phoneJid, secondJid: lidJid, reason: 'transport_candidate' });
-        }
-      },
-    } : {}),
-    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
-  });
-  deferredServices.verification = verification;
-
   // #260 slice 2: set once the production host is known (it is built after this service).
   // Until then, and on any deployment without the host, owner and Meta Cloud, team sends deny.
   let teamDeliveryVerifier: TeamDeliveryVerifier | undefined;
-  // #211: owner-set quiet hours for automated proactive sends; unset keeps dispatch unchanged.
-  const proactiveQuietHours = quietHoursFromEnv();
-  const sendIntents = new SendIntentService({
-    memoryStore,
-    verifyTeamDelivery: (intent, db, at) => teamDeliveryVerifier?.(intent, db, at) === true,
-    teamGovernedChat,
-    // #211: the same opt-out records conversions honour, rechecked at dispatch.
-    consent: (chatId) => conversionSuppression(brandId ?? 'default', chatId),
-    quietHours: () => proactiveQuietHours,
-    diagnostics,
-    outboundGate,
-    verification,
-    cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
-    customerTyping,
-    // #622: share draft approvals re-read the configured payload from settings.
-    resolveSharePayload: (selection) => resolveSharePayload(moderatorAgent.getPersona(), selection),
-    brandId: recipientDirectory ? brandId : undefined,
-    recipientDirectory,
-    interactiveTransport: metaClient && recipientDirectory && brandId ? {
-      accountId: metaConfig.phoneNumberId,
-      send: (to, payload) => {
-        const ledger = memoryStore.getInboundJobLedger();
-        const now = Date.now();
-        const recent = memoryStore.getMessages(to, 100).find(message => {
-          if (message.isFromMe || message.timestamp <= now - 86_400_000 || message.timestamp > now) return false;
-          const source = ledger.getJob(InboundJobLedger.jobIdFor(to, message.id))?.provenance;
-          return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
-            source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
-        });
-        return metaClient.sendInteractive({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
-      }
-    } : undefined,
-    // #499: Baileys-only status dispatch; absent on Meta Cloud so status
-    // intents fail terminally with the honest adapter reason. The budget
-    // seam wires the #257 gate: admission resolves at network time (a
-    // hold or refusal fails the post with the reason recorded rather
-    // than landing stale), and only a landed post is recorded.
-    statusDispatch: transportMode === 'baileys' && whatsappClient ? {
-      resolveAudience: (postId) => deferredServices.statusService?.resolveAudience(postId)
-        ?? { ok: false, reason: 'status_service_unavailable' },
-      checkBudget: (request) => {
-        const admission = outboundGate.admit({
-          accountKey: request.accountId, intentKey: request.postId,
-          chatId: 'status@broadcast', sendClass: request.classification,
-        });
-        return admission.decision === 'allow' ? { ok: true } : { ok: false, reason: admission.reason };
-      },
-      recordBudget: (request) => {
-        outboundGate.recordDispatch({
-          accountKey: request.accountId, intentKey: request.postId,
-          chatId: 'status@broadcast', sendClass: request.classification,
-        });
-      },
-      prepareMedia: (mediaUrl, kind) => kind === 'image'
-        ? fetchGuardedImage(mediaUrl)
-        : fetchGuardedStatusVideo(mediaUrl),
-      send: (request) => whatsappClient.sendStatusPost({
-        kind: request.kind,
-        text: request.text,
-        ...(request.media ? { media: { bytes: request.media.bytes, mimetype: request.media.mimetype } } : {}),
-        ...(request.backgroundColor !== undefined ? { backgroundColor: request.backgroundColor } : {}),
-        ...(request.font !== undefined ? { font: request.font } : {}),
-        statusJidList: request.statusJidList,
-      }),
-    } : undefined,
-    // One dispatch-time template gate: proactive (A08) intents keep their
-    // trigger verifier; agenda intents (#461) verify against live agenda
-    // consent/relevance evidence and the synced template lifecycle.
-    verifyTemplateEligibility: metaClient
-      ? async (intent, now) => {
-        if (intent.sourceId.startsWith('rem:')) return verifyAgendaTemplateAuthorization(intent, now);
-        // Internal waitlist offers (#461) verify against live offer evidence.
-        if (intent.sourceId.startsWith('agenda-offer:')) {
-          const agenda = agendaRef.current;
-          if (!agenda) throw new Error('Agenda template authorization is unavailable');
-          return verifyAgendaOfferTemplateAuthorization(intent, now, {
-            settings: () => agenda.messageSettings(),
-            registry: (name, language) => ({
-              record: memoryStore.getMetaTemplateStore().getTemplate(name, language),
-              syncState: memoryStore.getMetaTemplateStore().getSyncState(),
-            }),
-            evidence: (candidate, atMs) => agenda.templateEvidence(candidate.sourceId, atMs),
-          });
-        }
-        return verifyProactiveTemplateAuthorization(intent, now);
-      }
-      : undefined,
-    prepareText: async (intent, inboundId) => {
-      const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
-      const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
-      // #331: the durable timeline records the read mark, so a resume after
-      // admission marking (or an earlier bubble) never marks read twice.
-      const ledger = memoryStore.getSendLedger();
-      const timeline = intent.pacing ?? (intent.batchId ? ledger.batchFirst(intent.id)?.pacing : undefined);
-      const alreadyRead = timeline?.readMarkedAt !== undefined;
-      if (metaClient) {
-        const startedAt = Date.now();
-        // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
-        if (readReceipts) {
-          if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
-          else if (intent.batchOrdinal === 0 && !alreadyRead) await metaClient.markRead(inboundId);
-          if (!alreadyRead && (typingMs > 0 || intent.batchOrdinal === 0)) {
-            ledger.markPacingRead(intent.batchId ? ledger.batchFirst(intent.id)?.id ?? intent.id : intent.id, Date.now());
-          }
-        }
-        const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
-        if (remaining > 0) await Bun.sleep(remaining);
-      } else {
-        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient && !alreadyRead) {
-          const marked = await whatsappClient.markRead(intent.chatId, inboundId);
-          if (marked) ledger.markPacingRead(intent.id, Date.now());
-        }
-        if (typingMs > 0) await Bun.sleep(typingMs);
-      }
-    },
-    prepareLinkPreview: (text) => linkPreviewResolver.resolve(text),
-    sendReaction: sendChatReaction,
-    prepareVoice: voiceSynthesizer?.available && voiceTransportReady
-      ? async (text, chatId) => {
-          const opus = await voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId));
-          const enriched = await sharedAudioPrep.enrichOpus(opus, false);
-          return { bytes: enriched.bytes, seconds: enriched.seconds, durationSeconds: enriched.durationSeconds, waveform: enriched.waveform, waveformPresent: enriched.waveformPresent };
-        }
-      : undefined,
-    prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(dataDir)),
-    // Transport send adapters for both transports (#259, #497, #498, #504, #584).
-    ...createTransportSendAdapters({ metaClient, whatsappClient, transportMode, voiceTransportReady, lastInboundAtMs }),
-    stageSentMedia: (input) => deferredServices.chatwootBridge?.stageOutboundMedia({ ...input, kind: input.mediaKind }),
-    stageSentLocation: (input) => deferredServices.chatwootBridge?.stageOutboundLocation(input),
-    stageSentLiveLocation: (input) => deferredServices.chatwootBridge?.stageOwnerLiveLocationUpdate(input),
-    publish: (event, data) => sse.broadcast(event, data)
-  });
-  deferredServices.sendIntents = sendIntents;
-
-  // #499: WhatsApp Status posting. Constructed on every transport so the
-  // API/MCP surfaces answer honestly; creation is refused where the
-  // capability row says unsupported (Meta Cloud has no Status endpoint).
-  const statusService = new StatusService({
-    store: memoryStore.getStatusStore(),
-    broadcastStore: memoryStore.getBroadcastStore(),
-    ledger: memoryStore.getSendLedger(),
-    delivery: sendIntents,
-    deleteStatus: transportMode === 'baileys' && whatsappClient
-      ? (nativeMessageId) => whatsappClient.deleteStatusPost(nativeMessageId)
-      : undefined,
-    statusSupported: () => supportsFeature(transportCapabilities(transportMode), 'status-posting')
-      && Boolean(whatsappClient),
-    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
-    publish: (event, data) => sse.broadcast(event, data),
-    policyRevision: () => moderatorAgent.getPolicy().version,
-  });
-  deferredServices.statusService = statusService;
-  const statusTickTimer = setInterval(() => {
-    void statusService.tick().catch((err) => logEvent('warn', 'status_tick_failed', { error: describeError(err) }));
-  }, 30_000);
-  statusTickTimer.unref();
-  // #504: Chatwoot bridge — mirror rides the catalog's durable sink so a
-  // mirror row commits atomically with the webhook outbox rows; reply-back
-  // sends through the same SendIntentService as every human send. Secrets
-  // are env-only; with none configured the bridge stays inert.
-  const chatwootEnv = chatwootEnvConfig(process.env);
-  const chatwootBridge = new ChatwootBridge({
-    store: memoryStore.getChatwootStore(),
-    apiToken: chatwootEnv.apiToken,
-    webhookSecret: chatwootEnv.webhookSecret,
-    // #504 final: group chats name their Chatwoot contact by subject.
-    contactName: (chatId) => memoryStore.getDossier(chatId)?.name ?? memoryStore.getChat(chatId)?.name,
-    // #504 final: Chatwoot attachment bytes enter the same allowlisted
-    // outbox as owner uploads, then re-admit so voice notes carry the
-    // voice kind the PTT preparation requires.
-    admitReplyMedia: async ({ fileName, bytes, forVoice }) => {
-      const outbox = mediaOutboxDir(dataDir);
-      if (!outbox) throw new Error('Media outbox is unavailable');
-      const written = await writeOutboxFile(outbox, fileName, bytes);
-      return forVoice ? admitMedia(written.ref, resolveMediaRoots(dataDir), { forVoice: true }) : written;
-    },
-    getDelivery: () => sendIntents,
-    setChatMode: (chatId, mode) => memoryStore.setChatMode(chatId, mode),
-    expireHeldDrafts: (chatId) => {
-      const expired = memoryStore.expireHeldDraftsForChat(chatId);
-      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
-      return expired;
-    },
-    onMirrorDead: (delivery) => sse.broadcast('chatwoot_mirror_dead', { deliveryId: delivery.id, event: delivery.event }),
-    // #504 depth: labels sync rides CRM tags (which #502/#615 keep aligned
-    // with WhatsApp labels); assignment/status sync rides the #419
-    // lifecycle as the 'helpdesk' actor.
-    getContactTags: (chatId) => memoryStore.getCrmStore().getContactTags(chatId).map((tag) => tag.name),
-    setContactTags: (chatId, names) => {
-      const crmStore = memoryStore.getCrmStore();
-      crmStore.setContactTags(chatId, names);
-      // The catalog event makes the change visible to every integrator;
-      // the bridge recognizes its own sync state and does not echo it.
-      void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: names });
-    },
-    assignConversation: (chatId, assignee, actor) => {
-      const result = memoryStore.assignConversation(chatId, assignee, actor);
-      return result.ok ? { ok: true, changed: result.changed } : { ok: false };
-    },
-    setConversationStatus: (chatId, status, actor) => {
-      const result = memoryStore.setConversationStatus(chatId, status, actor);
-      return result.ok ? { ok: true, changed: result.changed } : { ok: false, reason: result.reason };
-    },
-  });
-  deferredServices.chatwootBridge = chatwootBridge;
-  memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => chatwootBridge.enqueueCatalogEvent(envelope);
-
-  // #500: call handling composes the call log, the send ledger, and the
-  // transport's reject. Baileys-only: Meta Cloud exposes no call events
-  // (see the call-handling capability row), so no handler exists there.
-  if (whatsappClient) {
-    const client = whatsappClient;
-    deferredServices.callHandler = new CallHandler({
-      callLog: memoryStore.getCallLogStore(),
-      settings: () => {
-        const persona = moderatorAgent.getPersona();
-        return {
-          autoReject: persona.callAutoReject === true,
-          fallbackText: persona.callFallbackText ?? CALL_FALLBACK_DEFAULT_TEXT,
-          fallbackCooldownMinutes: persona.callFallbackCooldownMinutes ?? CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
-        };
-      },
-      policyRevision: () => moderatorAgent.getPolicy().version,
-      rejectCall: (callId, callFrom) => client.rejectCall(callId, callFrom),
-      sendFallbackText: (input) => sendIntents.sendText(input),
-      sendFailureReason: (intentId) => memoryStore.getSendLedger().getEvents(intentId).at(-1)?.reason,
-      timeline: {
-        save: (message) => memoryStore.addCallTimelineMessage(message),
-        updateText: (chatId, messageId, text) => memoryStore.updateCallTimelineText(chatId, messageId, text),
-      },
-      publish: (event, data) => sse.broadcast(event, data),
-      // #492: call.received rides the catalog — one emission fans out to
-      // webhook endpoints and SSE parity under the catalog name.
-      onCallReceived: (record) => emitCatalog({
-        event: 'call.received',
-        data: { chatId: record.chatId, callId: record.callId, isVideo: record.isVideo, status: record.status },
-      }, 'baileys'),
-    });
-  }
-
-  // #501 slice 1: group metadata + invite lifecycle. Baileys-only like call
-  // handling — Meta Cloud has no group administration (group-admin capability
-  // row), so no service exists there and the surfaces say so honestly.
-  const groupAdmin = whatsappClient
-    ? new GroupAdminService({
-        transport: whatsappClient,
-        store: memoryStore.getGroupStore(),
-        sendInviteText: (input) => sendIntents.sendText(input),
-        isOptedOut: (chatId) => memoryStore.getBroadcastStore().isOptedOut(chatId),
-        policyRevision: () => moderatorAgent.getPolicy().version,
-        emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
-      })
-    : undefined;
-  deferredServices.groupAdmin = groupAdmin;
-
-  const resolvedProactiveEligibility = options.proactiveEligibility ?? (
-    process.env.AGENT_PROACTIVE_AUTOPILOT_ENABLED === '1'
-      ? createDefaultProactiveEligibility({
-          brandId: learningBrandId,
-          intelligenceStore: proactiveIntelligenceStore,
-          getContactMeta: (contactId) => {
-            const chat = memoryStore.getChat(contactId);
-            if (!chat) return null;
-            return {
-              contactJid: chat.id,
-              optedInAtMs: chat.lastTimestamp ?? undefined,
-              templateApproved: false,
-            };
-          },
-        })
-      : undefined
-  );
-
-  // Proactive delivery is opt-in at runtime: a trusted source must provide live
-  // consent, template approval and workflow relevance for every actual send.
-  if (runtimeProfile.proactiveEnabled && metaClient && recipientDirectory && brandId && resolvedProactiveEligibility) {
-    proactiveScheduler = new ProactiveEngagementScheduler({
-      store: capabilities.followups,
-      eligibility: resolvedProactiveEligibility,
-      sender: {
-        submit: async (command: ProactiveTemplateIntentCommand) => {
-          const trigger = capabilities.followups.get(command.triggerId);
-          const alias = recipientDirectory.resolve({ brandId, jid: command.contactJid });
-          if (!trigger || trigger.status !== 'attempting' ||
-              command.brandId !== brandId || trigger.brandId !== brandId ||
-              trigger.contactId !== command.contactId ||
-              trigger.sourceWorkflowId !== command.sourceWorkflowId ||
-              trigger.consentRef !== command.consentRef ||
-              trigger.templateRef !== command.templateRef ||
-              !alias || alias.kind !== 'direct' || alias.contactId !== trigger.contactId ||
-              command.sourceId !== `a08:${trigger.triggerId}` ||
-              command.template.name !== trigger.templateRef) {
-            throw new Error('Proactive trigger or recipient does not match trusted identity');
-          }
-          const result = await sendIntents.sendTemplate({
-            sourceKind: 'autopilot',
-            sourceId: command.sourceId,
-            sourceRevision: command.sourceRevision,
-            actionKind: 'template',
-            chatId: alias.jid,
-            text: '',
-            policyRevision: moderatorAgent.getPolicy().version,
-            expiresAt: command.expiresAtMs,
-            template: command.template,
-            templateEligibility: {
-              consentRef: command.consentRef,
-              optedInAtMs: command.optedInAtMs,
-              sourceWorkflowId: command.sourceWorkflowId,
-              relevanceVerifiedAtMs: command.relevanceVerifiedAtMs,
-              quietHours: command.quietHours
-            }
-          });
-          return {
-            intentId: result.intent.id,
-            state: result.intent.state,
-            providerMessageId: result.intent.nativeMessageId
-          };
-        },
-        lookup: async (identity) => {
-          if (identity.brandId !== brandId) return undefined;
-          const saved = memoryStore.getSendLedger().getBySource({
-            sourceKind: identity.sourceKind,
-            sourceId: identity.sourceId,
-            sourceRevision: identity.sourceRevision,
-            actionKind: 'template'
-          });
-          return saved ? {
-            intentId: saved.id,
-            state: saved.state,
-            providerMessageId: saved.nativeMessageId
-          } : undefined;
-        }
-      }
-    });
-  }
-
-  // Initialize Smart Broadcast Orchestrator
-  const broadcastStore = memoryStore.getBroadcastStore();
-  const broadcastOrchestrator = new BroadcastOrchestrator({
-    store: broadcastStore,
-    memoryStore,
-    composer: new BroadcastComposer({
-      provider: meteredProvider('broadcast'),
-      brandName: moderatorAgent.getPersona().name,
-      brandContext: async (goal) => {
-        const result = await capabilities.knowledge.retrieve({brandId: brandId || 'default', question: goal, limit: 5});
-        return result.evidence.filter(item => item.authority === 'official').map(item => item.text);
-      },
-    }),
-    whatsappClient,
-    metaClient,
-    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
-    verification,
-    templateStore: memoryStore.getMetaTemplateStore(),
-    voiceSynthesizer,
-    voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
-    defaultTransport: transportMode,
-    outboundGate,
-    publish: (event, data) => sse.broadcast(event, data),
-  });
-  deferredServices.broadcastOrchestrator = broadcastOrchestrator;
-  registerBroadcastTools(capabilities.registry, brandId || 'default', {
-    store: broadcastStore,
-    orchestrator: broadcastOrchestrator,
-  });
-  registerStatusTools(capabilities.registry, brandId || 'default', { service: statusService });
-  const broadcastFollowUpTimer = setInterval(() => {
-    void broadcastOrchestrator?.tickFollowUps().catch((err) => logEvent('warn', 'broadcast_followup_tick_failed', { error: describeError(err) }));
-  }, 60_000);
-  broadcastFollowUpTimer.unref();
-
-  // Initialize Scatter-Gather Funnel Engine (WA-023: only when the profile enables it)
-  const funnelEngine = runtimeProfile.funnelEnabled ? createDefaultFunnelEngine({ port }) : undefined;
-  registerOperationalHarnessTools(capabilities.registry, brandId || 'default', {
-    funnelEngine,
-    sendSticker: transportMode === 'baileys' && whatsappClient
-      ? (chatId, bytes) => whatsappClient.sendSticker(chatId, bytes)
-      : undefined,
-    // #498: harness location/contact sends go through the send ledger (FL-064).
-    sendLocation: async (chatId, payload) => {
-      const result = await sendIntents.sendLocation({
-        sourceKind: 'mcp', sourceId: `harness-location:${crypto.randomUUID()}`, sourceRevision: 1,
-        actionKind: 'location', chatId, text: renderLocationSummary(payload), location: payload, policyRevision: 1,
-      });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Location send did not complete: ${result.intent.state}`);
-      }
-      return result;
-    },
-    sendContact: async (chatId, payload) => {
-      const result = await sendIntents.sendContact({
-        sourceKind: 'mcp', sourceId: `harness-contact:${crypto.randomUUID()}`, sourceRevision: 1,
-        actionKind: 'contact', chatId, text: renderContactSummary(payload), contact: payload, policyRevision: 1,
-      });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Contact send did not complete: ${result.intent.state}`);
-      }
-      return result;
-    },
-  });
-  // #622: moderator share tools select configured sources by id only.
-  registerShareableSourceTools(capabilities.registry, brandId || 'default', {
-    listSources: () => shareSourceMetadata(moderatorAgent.getPersona()),
-    sendShare: async (chatId, selection) => {
-      const payload = resolveSharePayload(moderatorAgent.getPersona(), selection);
-      if (!payload) throw new Error(`Configured share source ${selection.sourceId} is unavailable`);
-      const sourceId = `${chatId}:harness:share:${selection.sourceId}:${crypto.randomUUID()}`;
-      const result = 'location' in payload
-        ? await sendIntents.sendLocation({
-          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'location', chatId,
-          text: renderLocationSummary(payload.location), location: payload.location, policyRevision: 1,
-        })
-        : await sendIntents.sendContact({
-          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'contact', chatId,
-          text: renderContactSummary(payload.contact), contact: payload.contact, policyRevision: 1,
-        });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Share send did not complete: ${result.intent.state}`);
-      }
-      return result;
-    },
-  });
-  registerContextHarnessTools(capabilities.registry, brandId || 'default', {
-    memoryStore,
+  const { sendIntents, verification, outboundGate } = wireSendIntents({
+    ceoSettings, sendExecutiveText, moderatorAgent, memoryStore, emitCatalog, deferredServices,
+    whatsappClient, transportMode, recipientDirectory, brandId,
+    get teamDeliveryVerifier() { return teamDeliveryVerifier; }, teamGovernedChat, conversionSuppression,
+    diagnostics, customerTyping, metaClient, metaConfig, verifyAgendaTemplateAuthorization, agendaRef,
+    verifyProactiveTemplateAuthorization, linkPreviewResolver, sendChatReaction, voiceSynthesizer,
+    voiceTransportReady, dataDir, lastInboundAtMs, sse
   });
 
-  // Explicit dashboard-owner provisioning; no participant or execution authority is implied.
-  const dashboardToken = options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '';
-  let productionHost: ProductionHostState | undefined;
-  if (!options.teamCoordinatorHost && !options.teamCoordinatorShadow && dataDir !== ':memory:') {
-    if (dashboardToken.trim().length < 24) productionHost = { state: 'authentication_required' };
-    else {
-      try {
-        const configuredHost = new ProductionTeamCoordinatorHost(dataFilePath('main', dataDir));
-        productionHost = { state: 'configured', host: configuredHost };
-        if(configuredHost.dashboardOwner&&whatsappClient&&transportMode==='baileys'){
-          try{
-            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,DATA_FILES.contactIdentity.file),()=>whatsappClient?.getVerifiedReceivingAccount());
-            productionHost.authorization=participantAuthorization;
-          }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
-        }
-        // #260 slice 3: the same participant authority on Meta Cloud (enrollment, consent, grants),
-        // with consent messages from the signed webhook and bindings in the send service's brand.
-        if(configuredHost.dashboardOwner&&metaClient&&transportMode==='meta-cloud'&&brandId){
-          try{
-            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,DATA_FILES.contactIdentity.file),()=>metaReceivingAccount,{brandId});
-            productionHost.authorization=participantAuthorization;
-            // A supplied fetch (a test seam) makes the lookup safe without connecting anything else.
-            if(options.autoConnect!==false||options.metaCloud?.fetch){
-              void metaClient.fetchPhoneHealth().then((health)=>{
-                const digits=health.displayPhoneNumber?.replace(/\D/g,'');
-                if(digits&&/^\d{8,15}$/.test(digits))metaReceivingAccount=`${digits}@s.whatsapp.net`;
-                return metaReceivingAccount;
-              }).catch((error:unknown)=>logEvent('warn','team_meta_receiving_account_unavailable',{error:describeError(error)}));
-            }
-          }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
-        }
-      } catch (error) {
-        productionHost = { state: 'unavailable' };
-        logEvent('warn', 'team_production_host_unavailable', { error: describeError(error) });
-      }
-    }
-  }
-  const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
-  let executiveTeamApproval: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'> | undefined;
-  // #260 slice 2: live team follow-up facts. Every owner control starts closed (shadow mode,
-  // sensitive risk, no release approval, no escalation, no opt-in), so this changes nothing
-  // until the owner turns each piece on.
-  // #260 slice 3: the fence uses the participant authority's identity (its bound transport account
-  // and brand), so enrollments, grants and approvals it records are the ones the fence reads. Until
-  // the owner binds the Meta number, linked chats keep refusing executive sends.
-  const metaTeamAuthority = transportMode === 'meta-cloud' ? participantAuthorization?.policy()?.authority : undefined;
-  if (host?.dashboardOwner && host.coordinatorId && transportMode === 'meta-cloud' && recipientDirectory && brandId && !metaTeamAuthority) {
-    logEvent('info', 'team_meta_fence_waiting_for_binding', {});
-  }
-  if (host?.dashboardOwner && host.coordinatorId && metaTeamAuthority && recipientDirectory && brandId) {
-    try {
-      const authority = metaTeamAuthority;
-      const facts = createTeamRuntimeFactsPort({
-        authority, directory: recipientDirectory, database: host.database, transport: 'meta-cloud',
-        chatMode: (chatId) => memoryStore.getChat(chatId)?.agentMode,
-        lastInboundAt: (chatId, now) => {
-          const ledger = memoryStore.getInboundJobLedger();
-          const recent = memoryStore.getMessages(chatId, 100).find(message => {
-            if (message.isFromMe || message.timestamp > now) return false;
-            const source = ledger.getJob(InboundJobLedger.jobIdFor(chatId, message.id))?.provenance;
-            return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
-              source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
-          });
-          return recent?.timestamp ?? null;
-        },
-      });
-      teamDeliveryVerifier = createProductionTeamDeliveryVerifier({ authority, directory: recipientDirectory, facts, database: host.database });
-      // #260 slice 3: executive follow-ups the owner linked to a project task send through the
-      // fence, each message held for the owner's approval of its exact text.
-      const bridge = new ExecutiveTeamBridge({
-        authority, directory: recipientDirectory, database: host.database, facts,
-        ledger: () => memoryStore.getSendLedger(),
-        dispatch: (intentId) => {
-          const service = deferredServices.sendIntents;
-          if (!service) throw new Error('Send service not initialized');
-          return service.dispatch(intentId);
-        },
-      });
-      executiveTeamRoute = createExecutiveTeamRoute({
-        bridge, linkedThreads: (chatId) => ceoSettings.listActiveLinkedThreads(chatId), ledger: () => memoryStore.getSendLedger(),
-      });
-      executiveTeamApproval = {
-        directory: recipientDirectory, authority, canDecideProject: host.canReadProject,
-        resolveApproval: (scope, _db, now) => {
-          const resolved = bridge.resolve(scope.approvalId, now);
-          return resolved?.input.team.projectId === scope.projectId ? resolved : undefined;
-        },
-        onDecided: (approvalId, state, now) => {
-          if (state === 'rejected') {
-            try { bridge.markRejected(approvalId, now); } catch (error) {
-              logEvent('warn', 'executive_team_reject_record_failed', { error: describeError(error) });
-            }
-            return;
-          }
-          // The next autopilot retry releases it too if this attempt fails.
-          void bridge.release(approvalId, now).catch((error: unknown) => {
-            logEvent('warn', 'executive_team_release_failed', { error: describeError(error) });
-          });
-        },
-      };
-    } catch (error) {
-      logEvent('warn', 'team_delivery_facts_unavailable', { error: describeError(error) });
-    }
-  }
-  // #258 slice 5: the production host mounts the draft slot, so objective
-  // drafting runs through the pinned slot in production instead of staying
-  // an unmounted host-supplied adapter. An unavailable slot refuses new
-  // draft requests with its reason; stored reviews still replay.
-  // #258 slice 11: the participant authorization is the consented-roster
-  // authority for draft assignees; without it drafts stay honestly unresolved.
-  const productionDraftMount = host
-    ? createProductionDraftMount({
-      host,
-      draft: draftSlot,
-      resolveZone: () => resolveDraftZone(ceoSettings.getSettings().timeZone),
-      roster: participantAuthorization,
-    })
-    : undefined;
-  if (productionDraftMount) {
-    logEvent('info', 'team_draft_mounted', {
-      draft: productionDraftMount.draft.provider,
-      draftAvailable: productionDraftMount.draft.available,
-      draftModel: productionDraftMount.draft.modelId ?? 'none',
-      consentedRoster: productionDraftMount.consentedRoster,
-    });
-  }
-  const productionDraftAssignments = host?.dashboardOwner && participantAuthorization
-    ? new DraftAssigneeAssignments(host.database, host.dashboardOwner, host.canReadProject)
-    : undefined;
-  const productionReadScope = host?.dashboardOwner && {
-    teamCoordinatorDigest: { database: host.database, dashboardOwner: host.dashboardOwner, canReadProject: host.canReadProject },
-    teamCoordinatorContext: true,
-    teamCoordinatorContextReady: () => host.status() === 'ready',
-    teamCoordinatorMetadata: true,
-    teamCoordinatorRoster: true,
-    teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
-    teamCoordinatorRuntimeControls: { canManageProject: host.canReadProject },
-    ...(executiveTeamApproval ? { teamCoordinatorApproval: executiveTeamApproval } : {}),
-    teamCoordinatorExecutiveLink: { canManageProject: host.canReadProject },
-    teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
-    ...(productionDraftMount ? {
-      teamCoordinatorDraft: {
-        workflow: productionDraftMount.workflow,
-        resolveCurrentProject: productionDraftMount.resolveCurrentProject,
-      },
-    } : {}),
-    ...(productionDraftAssignments && participantAuthorization ? {
-      teamCoordinatorDraftAssignments: {
-        roster: participantAuthorization,
-        assignments: productionDraftAssignments,
-      },
-    } : {}),
-  };
-
-  const ownerAgenda = (options.ownerAgendaEnabled ?? process.env.WA_OWNER_AGENDA_ENABLED === '1') &&
-    dashboardToken.trim() && brandId
-    ? memoryStore.createOwnerAgenda(brandId, (jid) => {
-      if (!memoryStore.getChat(jid) || isWhatsAppServiceChat(jid) || ceoSettings.isVerifiedCeoSender(jid)) return false;
-      const phone = jid.split('@')[0];
-      if (ceoSettings.listRoster(true).some(member => member.phone.replace(/\D/g, '') === phone)) return false;
-      return transportMode !== 'meta-cloud' || recipientDirectory?.resolve({ brandId, jid })?.kind === 'direct';
-    }, {
-      salesPipeline: capabilities.salesPipeline,
-      // #461 reminder channels: global engagement opt-out suppresses
-      // email/SMS too; copy locale follows the chat's Arabic signal.
-      isContactOptedOut: (jid) => capabilities.followups.isOptedOut(brandId, jid),
-      // #461 ledger unification: WhatsApp reminders send through the
-      // SendLedger under the agenda delivery id as source identity.
-      whatsappReminder: {
-        transportKind: metaClient ? 'meta-cloud' as const : 'baileys' as const,
-        lastInboundAtMs: (chatId) => lastInboundAtMs(chatId),
-        templateRegistry: (name, languageCode) => {
-          const record = memoryStore.getMetaTemplateStore().getTemplate(name, languageCode);
-          return record ? {
-            status: record.status,
-            missing: record.missingSince !== undefined,
-            bodyVariableCount: record.bodyVariableCount,
-            headerVariableCount: record.headerVariableCount,
-            headerFormat: record.headerFormat,
-            urlButtonVariable: record.buttons?.some(b => b.urlHasVariable) ?? false,
-          } : undefined;
-        },
-        submit: async ({ deliveryId, chatId, text, revision, expiresAtMs }) => {
-          const result = await sendIntents.sendSystemText({
-            sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
-            actionKind: 'text', chatId, text,
-            policyRevision: moderatorAgent.getPolicy().version, expiresAt: expiresAtMs,
-          });
-          return {
-            intentId: result.intent.id, state: result.intent.state,
-            nativeMessageId: result.intent.nativeMessageId ?? null, route: 'text' as const,
-          };
-        },
-        // #461 remainder: out-of-window reminders ride the approved
-        // template. Only exposed when the template transport can actually
-        // dispatch (Meta + recipient directory); otherwise the agenda
-        // holds with template_unapproved instead of burning retries.
-        ...(metaClient && recipientDirectory ? {
-          submitTemplate: async ({ deliveryId, chatId, text, revision, expiresAtMs, nowMs, template }) => {
-            const context = agendaForTemplateVerify.current?.reminderDispatchContext(deliveryId);
-            const result = await sendIntents.sendTemplate({
-              sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
-              actionKind: 'template', chatId, text,
-              policyRevision: moderatorAgent.getPolicy().version,
-              // Template intents cap at a 1h TTL; dispatch is immediate and
-              // retries re-submit under fresh revisions.
-              expiresAt: Math.min(expiresAtMs, nowMs + 55 * 60_000),
-              template,
-              templateEligibility: {
-                consentRef: `agenda-booking:${context?.reservation.id ?? deliveryId}`,
-                optedInAtMs: context?.delivery.createdAtMs ?? nowMs,
-                sourceWorkflowId: 'agenda-reminder',
-                relevanceVerifiedAtMs: nowMs,
-                quietHours: { from: 0, to: 0, timeZone: 'UTC' },
-              },
-            });
-            return {
-              intentId: result.intent.id, state: result.intent.state,
-              nativeMessageId: result.intent.nativeMessageId ?? null, route: 'template' as const,
-              policyDenied: memoryStore.getSendLedger().getEvents(result.intent.id)
-                .some(e => e.reason === 'template_policy_denied'),
-            };
-          },
-        } : {}),
-        lookupBySource: ({ deliveryId, revision }) => {
-          for (const actionKind of ['template', 'text'] as const) {
-            const saved = memoryStore.getSendLedger().getBySource({
-              sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision, actionKind,
-            });
-            if (saved) return {
-              intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
-              route: actionKind,
-              policyDenied: memoryStore.getSendLedger().getEvents(saved.id)
-                .some(e => e.reason === 'template_policy_denied'),
-            };
-          }
-          return undefined;
-        },
-        lookupById: (intentId) => {
-          const saved = memoryStore.getSendLedger().getIntent(intentId);
-          return saved ? {
-            intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
-            route: saved.actionKind === 'template' ? 'template' as const : 'text' as const,
-            policyDenied: memoryStore.getSendLedger().getEvents(saved.id)
-              .some(e => e.reason === 'template_policy_denied'),
-          } : undefined;
-        },
-      },
-      // Backfill: what the pre-unification proactive path already did
-      // with this reservation's reminder (opportunity → follow-up/draft).
-      legacyWhatsAppReminder: (reservationId, contactId) => {
-        const opportunity = proactiveIntelligenceStore.getOpportunity(
-          deterministicOpportunityId('reservation_upcoming', learningBrandId, contactId, `res:${reservationId}`));
-        if (!opportunity) return { state: 'none' as const };
-        if (opportunity.state === 'sent') {
-          const trigger = capabilities.followups.getByWorkflow(learningBrandId, opportunity.id);
-          const intent = trigger ? memoryStore.getSendLedger().getBySource({
-            sourceKind: 'autopilot', sourceId: `a08:${trigger.triggerId}`,
-            sourceRevision: 1, actionKind: 'template',
-          }) : undefined;
-          return { state: 'sent' as const, intentId: intent?.id ?? null };
-        }
-        if (opportunity.state === 'drafted') {
-          const draftId = `draft_proactive_${opportunity.id}`;
-          const outcome = memoryStore.getDraftOutcome(draftId);
-          if (outcome === 'sent') {
-            const intent = memoryStore.getSendLedger().getBySource({
-              sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: 'text',
-            }) ?? memoryStore.getSendLedger().getBySource({
-              sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: 'voice',
-            });
-            return { state: 'sent' as const, intentId: intent?.id ?? null };
-          }
-          return outcome === 'waiting'
-            ? { state: 'draft_pending' as const }
-            : { state: 'none' as const };
-        }
-        return { state: 'none' as const };
-      },
-      contactLocale: (jid) => {
-        const chat = memoryStore.getChat(jid);
-        return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
-      },
-      contactName: (jid) => memoryStore.getChat(jid)?.name?.trim() || null,
-      // #461 agenda messages (public and internal waitlist offers): the
-      // agenda plans text vs approved-template vs held from the Meta 24h
-      // window; delivery rides the send ledger (FL-064) under deterministic
-      // intent ids (FL-067), so tick retries can never double-send. Links
-      // are absolutized only when the operator configures a public base URL.
-      deliveryContext: (chatId) => ({
-        transport: metaClient ? 'meta-cloud' : 'baileys',
-        lastInboundAtMs: lastInboundAtMs(chatId),
-      }),
-      templateRegistry: (name, language) => ({
-        record: memoryStore.getMetaTemplateStore().getTemplate(name, language),
-        syncState: memoryStore.getMetaTemplateStore().getSyncState(),
-      }),
-      // #461 consent aliases: a public form's explicit consent binds the
-      // entered phone in the identity directory, so never-messaged visitors
-      // stop holding as recipient_identity_unbound. Meta-only: Baileys has
-      // no directory and binds by chat id directly.
-      consentAliases: recipientDirectory ? {
-        bind: (input) => { recipientDirectory.bindConsentAlias({ brandId, ...input }); },
-        list: () => recipientDirectory.listConsentAliases(brandId),
-        revoke: (jid) => recipientDirectory.revokeConsentAlias({ brandId, jid, reason: 'owner_revoke' }),
-      } : undefined,
-      deliverAgendaMessage: async (message: AgendaOutboundMessage): Promise<AgendaDeliveryOutcome> => {
-        const base = publicBookingBaseUrl();
-        const absolutize = (value: string) =>
-          base && message.linkPath ? value.replace(message.linkPath, `${base}${message.linkPath}`) : value;
-        try {
-          if (message.route === 'template' && message.template) {
-            const sent = await sendIntents.sendTemplate({
-              sourceKind: 'autopilot',
-              sourceId: message.sourceId,
-              sourceRevision: 1,
-              actionKind: 'template',
-              chatId: message.chatId,
-              text: '',
-              policyRevision: moderatorAgent.getPolicy().version,
-              expiresAt: message.expiresAtMs,
-              template: {
-                name: message.template.name,
-                languageCode: message.template.languageCode,
-                ...(message.template.parameters.length
-                  ? {
-                    components: [{
-                      type: 'body' as const,
-                      parameters: message.template.parameters.map(text => ({ type: 'text' as const, text: absolutize(text) })),
-                    }],
-                  }
-                  : {}),
-              },
-              templateEligibility: {
-                consentRef: message.consentRef,
-                optedInAtMs: message.optedInAtMs,
-                sourceWorkflowId: AGENDA_TEMPLATE_WORKFLOW_ID,
-                relevanceVerifiedAtMs: Date.now(),
-                quietHours: { from: 0, to: 0, timeZone: 'UTC' },
-              },
-            });
-            return agendaOutcomeFromIntent(sent.intent.state, sent.intent.id);
-          }
-          const sent = await sendIntents.sendText({
-            sourceKind: 'autopilot',
-            sourceId: message.sourceId,
-            sourceRevision: 1,
-            actionKind: 'text',
-            chatId: message.chatId,
-            text: absolutize(message.text),
-            policyRevision: moderatorAgent.getPolicy().version,
-            expiresAt: message.expiresAtMs,
-          });
-          return agendaOutcomeFromIntent(sent.intent.state, sent.intent.id);
-        } catch (error) {
-          if (error instanceof RecipientBindingChangedError) {
-            return {
-              state: 'held',
-              holdReason: 'recipient_identity_unbound: this WhatsApp number has no contact identity yet; it binds when the visitor consents on a public form or messages the business once',
-            };
-          }
-          throw error;
-        }
-      },
-      onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
-        type: event.type, appointmentId: event.appointment.id,
-        status: event.appointment.status, startMs: event.appointment.startMs,
-        meetingState: event.appointment.meetingState, meetingUrl: event.appointment.meetingUrl,
-      }),
-    })
-    : undefined;
-  agendaRef.current = ownerAgenda;
-  // #461 moderator booking lane: the agenda owns verified availability and
-  // holds; the moderator detects intent and drives taps. Opt-out parity
-  // reads the broadcast store, so an opted-out chat gets no booking offers.
-  if (ownerAgenda) {
-    moderatorAgent.setBookingLane({
-      services: () => ownerAgenda.bookableServices(),
-      offerSlots: (input) => ownerAgenda.offerBookingSlots(input),
-      liveOffer: (chatId) => ownerAgenda.liveBookingOffer(chatId),
-      claimSlot: (input) => ownerAgenda.claimBookingSlot(input),
-      confirmHold: (input) => ownerAgenda.confirmBookingHold(input),
-      releaseHold: (input) => ownerAgenda.releaseBookingHold(input),
-      joinWaitlist: async (input) => ownerAgenda.joinBookingWaitlist(input),
-      nextAppointment: (chatId) => ownerAgenda.nextAppointmentForChat(chatId),
-      cancelAppointment: (input) => ownerAgenda.cancelBookingAppointment(input),
-      isOptedOut: (chatId) => broadcastStore.isOptedOut(chatId),
-    });
-    // Owner-sent offers ride the ledger: native choices on Meta, the
-    // numbered-text fallback on Baileys (sendOwnerInteractive is Meta-only).
-    ownerAgenda.setBookingOfferDelivery(async (chatId, payload, offerId) => {
-      try {
-        const sent = await sendIntents.sendOwnerInteractive({ chatId, sourceId: `booking-offer:${offerId}`, payload });
-        return sent.intent.state !== 'failed';
-      } catch {
-        const sent = await sendIntents.sendText({
-          sourceKind: 'ui', sourceId: `booking-offer:${offerId}`, sourceRevision: 1,
-          actionKind: 'text', chatId, text: renderInteractiveFallbackText(payload),
-          policyRevision: moderatorAgent.getPolicy().version,
-        });
-        return sent.intent.state !== 'failed';
-      }
-    });
-  }
-  // #461: hold expiry, waitlist promotion, no-show marking and calendar
-  // write-back retries run on a 60s tick instead of lazy on-access expiry.
-  let agendaTickTimer: ReturnType<typeof setInterval> | undefined;
-  if (ownerAgenda && options.autoConnect) {
-    agendaTickTimer = setInterval(() => {
-      void ownerAgenda.tick().catch((error) => {
-        logEvent('warn', 'agenda_tick_failed', { error: describeError(error) });
-      });
-    }, 60_000);
-    agendaTickTimer.unref();
-  }
-
-  agendaForTemplateVerify.current = ownerAgenda;
-
-  const proactiveCoordinator = new ProactiveCoordinator({
-    brandId: learningBrandId,
-    store: proactiveIntelligenceStore,
-    memoryStore,
-    proposals: capabilities.proposals,
-    salesPipeline: capabilities.salesPipeline,
-    ordersStore: capabilities.salesOrders,
-    agendaReservations: ownerAgenda,
-    followups: capabilities.followups,
-    // #461 unification: with the agenda live, its ledger owns WhatsApp
-    // reservation reminders; the proactive sweep stands down for them.
-    agendaOwnsWhatsAppReminders: ownerAgenda !== undefined,
-    worldModel: jepaWorldModel,
-    publishSse: (event, data) => sse.broadcast(event, data),
+  const { statusService, chatwootBridge, statusTickTimer } = wireStatusAndChatwoot({
+    memoryStore, sendIntents, transportMode, whatsappClient, emitCatalog, sse, moderatorAgent,
+    deferredServices, dataDir
   });
-  if (options.autoConnect) {
-    proactiveCoordinator.startPeriodicSweep(5 * 60_000);
-  }
 
-  // #579: lazy media retrieval — durable descriptors fetch on demand through
-  // the active transport (Baileys via the #494 fetchAgent egress, Meta by
-  // media id), cached content-hash keyed under the data directory.
-  const mediaRetrieval = new MediaRetrievalService({
-    store: memoryStore.getMediaDescriptorStore(),
-    cacheDir: dataDir === ':memory:' ? join(tmpdir(), `wa-media-cache-${process.pid}`) : join(dataDir, DATA_DIRECTORIES.mediaCache.dir),
-    referenceSecret: resolveMediaReferenceSecret(dataDir),
-    fetchers: {
-      baileys: async (descriptor) => {
-        if (!whatsappClient) throw new MediaRetrievalError('transport_unavailable', 'Baileys transport is not connected');
-        return whatsappClient.downloadMediaStream(descriptor);
-      },
-      'meta-cloud': async (descriptor, capBytes) => {
-        if (!metaClient || descriptor.retrieval.transport !== 'meta-cloud') {
-          throw new MediaRetrievalError('transport_unavailable', 'Meta Cloud transport is not connected');
-        }
-        try {
-          const downloaded = await metaClient.downloadMedia(descriptor.retrieval.mediaId, capBytes);
-          return Readable.from([downloaded.bytes]);
-        } catch (error) {
-          if (error instanceof MetaCloudMediaError) {
-            if (error.reason === 'too_large') throw new MediaRetrievalError('too_large', 'Meta media exceeds the size cap');
-            if (error.metaError?.httpStatus === 404) throw new MediaRetrievalError('expired', 'Meta no longer serves this media');
-          }
-          throw error;
-        }
-      },
-    },
+  const { groupAdmin } = wireChannelServices({
+    get whatsappClient() { return whatsappClient; }, deferredServices, memoryStore, moderatorAgent,
+    sendIntents, sse, emitCatalog, options, learningBrandId, proactiveIntelligenceStore, runtimeProfile,
+    metaClient, recipientDirectory, brandId,
+    get proactiveScheduler() { return proactiveScheduler; }, set proactiveScheduler(value) { proactiveScheduler = value; },
+    capabilities
   });
-  // Cache retention: a boot sweep clears bytes orphaned by offline erasures,
-  // then one sweep per retention interval prunes by age and size budget.
-  const sweepMediaCache = () => {
-    void mediaRetrieval.sweepCache().catch((error) => logEvent('warn', 'media_cache_sweep_failed', { error: describeErrorDetail(error) }));
-  };
-  sweepMediaCache();
-  const mediaSweepTimer = setInterval(sweepMediaCache, 6 * 60 * 60_000);
-  mediaSweepTimer.unref();
-  // #504: owner live-share sessions over the same store + delivery;
-  // the sweep settles expired/inactive shares beside the mirror drain.
-  const liveShares = new LiveShareService({ store: memoryStore, delivery: sendIntents });
-  const liveShareSweepTimer = setInterval(() => {
-    void liveShares.sweep().catch((error) => logEvent('warn', 'live_share_sweep_failed', { error: describeError(error) }));
-  }, 30_000);
-  liveShareSweepTimer.unref();
+
+  const { broadcastStore, funnelEngine, broadcastOrchestrator, broadcastFollowUpTimer } = wireBroadcastAndFunnel({
+    memoryStore, meteredProvider, moderatorAgent, capabilities, brandId,
+    get whatsappClient() { return whatsappClient; }, metaClient, linkPreviewResolver, verification,
+    voiceSynthesizer, transportMode, outboundGate, sse, deferredServices, statusService, runtimeProfile, port,
+    sendIntents
+  });
+
+  const { dashboardToken, host, productionHost, productionReadScope } = wireProductionHost({
+    options, dataDir, get whatsappClient() { return whatsappClient; }, transportMode,
+    get participantAuthorization() { return participantAuthorization; }, set participantAuthorization(value) { participantAuthorization = value; },
+    metaClient, brandId,
+    get metaReceivingAccount() { return metaReceivingAccount; }, set metaReceivingAccount(value) { metaReceivingAccount = value; },
+    recipientDirectory, memoryStore, metaConfig,
+    get teamDeliveryVerifier() { return teamDeliveryVerifier; }, set teamDeliveryVerifier(value) { teamDeliveryVerifier = value; },
+    deferredServices,
+    get executiveTeamRoute() { return executiveTeamRoute; }, set executiveTeamRoute(value) { executiveTeamRoute = value; },
+    ceoSettings, draftSlot
+  });
+
+  const { proactiveCoordinator, ownerAgenda, agendaTickTimer } = wireOwnerAgenda({
+    options, dashboardToken, brandId, memoryStore, ceoSettings, transportMode, recipientDirectory,
+    capabilities, metaClient, lastInboundAtMs, sendIntents, moderatorAgent, agendaForTemplateVerify,
+    proactiveIntelligenceStore, learningBrandId, agendaOutcomeFromIntent, sse, agendaRef, broadcastStore,
+    jepaWorldModel
+  });
+
+  const { liveShares, mediaRetrieval, liveShareSweepTimer } = startMediaServices({
+    memoryStore, dataDir, get whatsappClient() { return whatsappClient; }, metaClient, sendIntents
+  });
 
   // Create API App
-  const app = createApiServer({
-    proactiveCoordinator,
-    proactiveIntelligenceStore,
-    ownerAgenda,
-    ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
-    contactDirectory: recipientDirectory,
-    brandId,
-    ownerAttributionReport: (captureAttribution || funnelCaptureBrandId) && brandId && attributionStore ? {
-      brandId,
-      ledger: () => attributionStore.listConversions(brandId, 100),
-      suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
-      captureCounts: () => attributionStore.pendingClickCounts(brandId),
-      health: () => attributionStore.conversionHealth(brandId),
-      settings: {
-        read: () => attributionStore.getAttributionSettings(brandId),
-        save: (settings) => attributionStore.saveAttributionSettings(brandId, settings),
-        configured: () => ({ meta: Boolean(metaConversionSender), google: Boolean(googleConversionSender) }),
-        pendingByPlatform: () => {
-          const health = attributionStore.conversionHealth(brandId);
-          return { meta: health.meta.pending, google: health.google.pending };
-        },
-      },
-      retryConversion: (idempotencyKey) => attributionStore.retryConversion(idempotencyKey),
-      origins: (chatIds) => Object.fromEntries(chatIds.map((chatId) => {
-        const origin = attributionStore.getOrigin(brandId, chatId);
-        return [chatId, origin ? agentVisibleOrigin(origin) : undefined];
-      })),
-      readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
-      read: () => {
-        const cutoff = Date.now() - 30 * 86_400_000;
-        return campaignRevenue(capabilities.salesPipeline.listPipeline(brandId, 500), (chatId) => {
-          const origin = attributionStore.getOrigin(brandId, chatId);
-          return origin && origin.capturedAt > cutoff ? origin : undefined;
-        });
-      }
-    } : undefined,
-    funnelCapture: funnelCaptureBrandId && attributionStore ? {
-      capture: ({ surface, params, capturedAt }) =>
-        captureFunnelClick(attributionStore, { brandId: funnelCaptureBrandId, surface, params, capturedAt }),
-    } : undefined,
-    // #463: Lead Ads intake runs only when the owner configured the page
-    // webhook (verify token + page token + the Meta app secret the Cloud
-    // webhook already uses) for a brand that captures attribution.
-    leadAds: attributionStore && brandId && (captureAttribution || funnelCaptureBrandId)
-      && process.env.WA_META_LEAD_ADS_VERIFY_TOKEN?.trim()
-      && process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim()
-      && process.env.META_CLOUD_APP_SECRET?.trim() ? {
-        verifyToken: process.env.WA_META_LEAD_ADS_VERIFY_TOKEN.trim(),
-        appSecret: process.env.META_CLOUD_APP_SECRET.trim(),
-        process: (body) => processLeadAdsWebhook({
-          store: attributionStore,
-          brandId,
-          fetchLead: createGraphLeadFetcher({
-            pageAccessToken: process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim() ?? '',
-          }),
-          // FL-066: roster numbers never become CRM leads.
-          isStaffChatId: (chatId) => ceoSettings.getRosterMemberByChatId(chatId)?.active === true,
-          intakeLead: (lead) => {
-            const existing = memoryStore.getDossier(lead.chatId);
-            const consentFact = `Meta Lead Ads form submitted (consent evidence ${lead.consent.evidence})`;
-            memoryStore.saveDossier(existing
-              ? {
-                ...existing,
-                facts: existing.facts.includes(consentFact) ? existing.facts : [...existing.facts, consentFact].slice(-50),
-                updatedAt: Date.now(),
-              }
-              : {
-                chatId: lead.chatId,
-                name: lead.name ?? lead.chatId.split('@')[0] ?? lead.chatId,
-                phone: lead.phone,
-                stage: 'lead',
-                facts: [consentFact],
-                commitments: [],
-                updatedAt: Date.now(),
-              });
-            memoryStore.getCrmStore().addTagToContact(lead.chatId, 'lead-ads');
-            logEvent('info', 'attribution_lead_ads_intaken', { chatIdHash: hashChatId(lead.chatId) });
-          },
-        }, body),
-      } : undefined,
-    crmAttribution: attributionStore && brandId ? { brandId, store: attributionStore } : undefined,
-    registerRuntimeReadMcp: options.registerRuntimeReadMcp,
-    onPollClosed: (results) => {
-      void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
-    },
-    memoryStore,
-    whatsappClient,
-    historyBackfill,
-    labelSync,
-    moderatorAgent,
-    dossierReextraction,
-    sendIntents,
-    groupAdmin,
-    verification,
-    liveShares,
-    chatwootBridge,
-    diagnostics,
-    mediaRetrieval,
-    retention: retentionScheduler,
-    sse,
-    audioTranscriber,
-    voiceSynthesizer,
-    voiceSampleStore,
-    voiceDesignPlanner: brief => planVoiceDesign(llmProvider,brief),
-    fablePatchPlanner: (brief, current) => planFablePatch(llmProvider, brief, current),
-    llmProvider: {
-      id: llmProvider.id,
-      capabilities: { ...llmProvider.capabilities },
-      supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
-      webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
-      transcription: { available: transcriptionSlot.available, provider: transcriptionSlot.id },
-      // #258 slice 6: draft status carries the live mount health (implementation,
-      // token source, token-cache state) recomputed per read; never the token.
-      get draft() {
-        const health = draftSlot.health?.();
-        return {
-          available: draftSlot.available,
-          provider: draftSlot.id,
-          ...(draftSlot.modelId ? { model: draftSlot.modelId } : {}),
-          ...(health ? {
-            implementation: health.implementation,
-            ...(health.tokenSource ? { tokenSource: health.tokenSource } : {}),
-            ...(health.location ? { location: health.location } : {}),
-            ...(health.tokenCached !== undefined ? { tokenCached: health.tokenCached } : {}),
-          } : {}),
-          // #258 slice 11: whether draft assignees can resolve from the
-          // consented roster, and how many members currently consent.
-          // #258 slice 12: counted inside the dashboard owner's partition.
-          consentedRoster: host?.dashboardOwner
-            ? participantAuthorization?.summary({ workspaceId: host.dashboardOwner.workspaceId, ownerId: host.dashboardOwner.actorId })
-              ?? { available: false, consentedMembers: 0, ownerId: host.dashboardOwner.actorId }
-            : { available: false, consentedMembers: 0, ownerId: '' },
-        };
-      },
-      // #258 slice 9: stored-voice support and the designed voices the
-      // persona actually owns (consented records), so Settings can tell
-      // "provider cannot serve them" apart from "none created yet".
-      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, voiceCloning: voiceSynthesizer?.voiceCloning ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length, clonedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed?.clone).length, designedVoiceLifecycle: (() => { const states = { active: 0, consentRevoked: 0, deleted: 0, providerDeleteFailed: 0 }; for (const profile of moderatorAgent.getPersona().voiceProfiles ?? []) { if (!profile.designed) continue; const state = profile.designed.lifecycle?.state ?? 'active'; if (state === 'active') states.active++; else if (state === 'consent_revoked') states.consentRevoked++; else if (state === 'deleted') states.deleted++; else states.providerDeleteFailed++; } return states; })(), sampleRetention: (() => { const status = voiceSampleStore.status(moderatorAgent.getSettingsScope()); return { available: status.available, retained: status.retained, ...(status.nearestExpiry ? { nearestExpiry: status.nearestExpiry } : {}) }; })() },
-    },
-    funnelEngine,
-    usageLedger: promptUsageLedger,
-    budgetPolicies,
-    budgetWorkspaceId,
-    // #459: operator surface for prompt versions, sharing the one store.
-    ownerPromptReport: {
-      store: capabilities.promptVersions,
-      platformText: STRICT_PERSONA_LOCK_HIERARCHY,
-      gateContext: () => ({
-        providerConfigured: llmProvider.isConfigured?.() ?? true,
-        channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
-      }),
-      onPointerMoved: (_scopeId, layer) => {
-        if (layer === 'tenant') moderatorAgent.refreshPromptText();
-      },
-    },
-    dashboardToken,
-    bindHost: options.bindHost ?? process.env.HOST,
-    teamCoordinatorProductionHost: productionHost,
-    ...productionReadScope,
-    dualMemoryManager,
-    reflectionWorker,
-    reflectionEngine,
-    flywheel: flywheelStore && flywheelWorker ? {
-      store: flywheelStore,
-      brandId: learningBrandId,
-      settings: () => resolveFlywheelSettings(moderatorAgent.getPersona()),
-      worker: flywheelWorker,
-      buildTurns: () => buildJudgeTurns({ memoryStore, customers: capabilities.customers, brandId: learningBrandId, flywheelStore }),
-      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
-      apply: flywheelApply,
-    } : undefined,
-    rsiLedger,
-    rsiOrchestrator,
-    jepaWorldModel,
-    transportMode,
-    webhookReplay,
-    // #413: phone quality + messaging tier on the status surface, with
-    // transitions pushed to the operator cockpit as they happen.
-    metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
-    // #719: Meta sends are recorded under this number's account key; health mirrors its tier.
-    metaPhoneNumberId: transportMode === 'meta-cloud' ? metaConfig.phoneNumberId : undefined,
-    accountRegistry: accountBinding.registry,
-    accountId: accountBinding.account?.id,
-    onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
-      sse.broadcast('meta_phone_health_transition', {
-        atMs,
-        kinds: transitions.map((t) => t.kind),
-        severity: transitions.some((t) => t.severity === 'critical') ? 'critical'
-          : transitions.some((t) => t.severity === 'warn') ? 'warn' : 'info',
-        summary: transitions.map((t) => t.summary).join(' '),
-        qualityRating: health === 'unavailable' ? 'unavailable' : health.qualityRating
-      });
-    } : undefined,
-    runtimeProfile: runtimeProfile.name,
-    capabilityMatrix: capabilityMatrix(runtimeProfile, transportMode),
-    funnelDisabled: !runtimeProfile.funnelEnabled,
-    mcpClientManager,
-    broadcastOrchestrator,
-    statusService,
-    ceoSettings,
-    capabilities,
-    ...options.teamCoordinatorHost
+  const { app } = createAgentApiApp({
+    proactiveCoordinator, proactiveIntelligenceStore, ownerAgenda, brandId, recipientDirectory,
+    captureAttribution, funnelCaptureBrandId, attributionStore, metaConversionSender, googleConversionSender,
+    capabilities, ceoSettings, memoryStore, options, runPollAutomationActions,
+    get whatsappClient() { return whatsappClient; }, historyBackfill, get labelSync() { return labelSync; },
+    moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
+    diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,
+    voiceSampleStore, llmProvider, transcriptionSlot, draftSlot, host,
+    get participantAuthorization() { return participantAuthorization; }, funnelEngine, promptUsageLedger,
+    budgetPolicies, budgetWorkspaceId, metaClient, dashboardToken,
+    get productionHost() { return productionHost; }, productionReadScope, dualMemoryManager,
+    get reflectionWorker() { return reflectionWorker; }, get reflectionEngine() { return reflectionEngine; },
+    get flywheelStore() { return flywheelStore; }, get flywheelWorker() { return flywheelWorker; },
+    learningBrandId, emitCatalog, get flywheelApply() { return flywheelApply; }, rsiLedger, rsiOrchestrator,
+    jepaWorldModel, transportMode, webhookReplay, metaConfig, accountBinding, runtimeProfile,
+    mcpClientManager, broadcastOrchestrator, statusService
   });
 
-  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '', brandId);
-  if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
-
-  // Enable HTTP response compression (gzip/deflate)
-  app.use('*', compress());
-
-  // Cache-Control headers for immutable hashed assets (only when actually served as non-HTML asset)
-  app.use('/assets/*', async (c, next) => {
-    await next();
-    const contentType = c.res.headers.get('content-type') ?? '';
-    if (c.res.status === 200 && !contentType.includes('text/html')) {
-      c.header('Cache-Control', 'public, max-age=31536000, immutable');
-    }
+  const { stopWebhookDrain, stopChatwootDrain, deliveryRetryTimer, proactiveAbort } = startBackgroundWork({
+    options, get proactiveScheduler() { return proactiveScheduler; }, memoryStore, chatwootBridge,
+    webhookReplay, metaClient, get whatsappClient() { return whatsappClient; }, sendIntents
   });
 
-  // Never let unknown /api/* routes fall through to the SPA HTML fallback.
-  app.all('/api/*', (c) => c.json({ error: 'API endpoint not found' }, 404));
-
-  // Serve static UI assets if built
-  app.use('/*', serveStatic({ root: './ui/dist' }));
-  app.get('*', async (c, next) => {
-    c.header('Cache-Control', 'no-cache');
-    return serveStatic({ path: './ui/dist/index.html' })(c, next);
-  });
-
-  const proactiveAbort = options.autoConnect && proactiveScheduler ? new AbortController() : undefined;
-  if (proactiveAbort && proactiveScheduler) {
-    void proactiveScheduler.start({
-      signal: proactiveAbort.signal,
-      onError: (error) => logEvent('warn', 'proactive_scheduler_tick_failed', { error: describeError(error) })
-    });
-  }
-  // #453: durable CRM webhook delivery. Enqueue happens at the event
-  // site; this sweep claims due ledger rows under a lease, retries on
-  // the ladder, and dead-letters with an operator alert. It runs
-  // regardless of WhatsApp connectivity — receivers are independent.
-  const crmWebhookStore = memoryStore.getCrmStore();
-  // #453: log sink here; registerCrmRoutes composes the live SSE broadcast
-  // onto these sinks (mirroring transport_alert) when it owns the stream.
-  crmWebhookStore.onWebhookAlert = (alert) =>
-    logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
-  crmWebhookStore.onWebhookAlertResolved = (alert) =>
-    logEvent('info', 'crm_webhook_alert_resolved', { endpointId: alert.endpointId, kind: alert.kind });
-  crmWebhookStore.onWebhookAlertAcknowledged = (alert) =>
-    logEvent('info', 'crm_webhook_alert_acknowledged', { endpointId: alert.endpointId, kind: alert.kind });
-  let webhookDrain: Promise<void> | undefined;
-  let webhookDrainStopping = false;
-  const drainWebhooks = () => {
-    if (webhookDrain || webhookDrainStopping) return;
-    webhookDrain = crmWebhookStore
-      .drainDueWebhookDeliveries({ shouldContinue: () => !webhookDrainStopping })
-      .then(() => undefined)
-      .catch((error) => logEvent('warn', 'crm_webhook_drain_failed', { error: describeError(error) }))
-      .finally(() => { webhookDrain = undefined; });
-  };
-  drainWebhooks();
-  const webhookDrainTimer = setInterval(drainWebhooks, 30_000);
-  webhookDrainTimer.unref();
-  const stopWebhookDrain = () => {
-    webhookDrainStopping = true;
-    clearInterval(webhookDrainTimer);
-    return webhookDrain;
-  };
-
-  // #504: Chatwoot mirror drain on the same cadence as webhook deliveries;
-  // a Chatwoot outage retries on the ladder without touching WhatsApp turns.
-  let chatwootDrain: Promise<void> | undefined;
-  let chatwootDrainStopping = false;
-  const drainChatwoot = () => {
-    if (chatwootDrain || chatwootDrainStopping) return;
-    chatwootDrain = chatwootBridge
-      .drain({ shouldContinue: () => !chatwootDrainStopping })
-      .then(() => undefined)
-      .catch((error) => logEvent('warn', 'chatwoot_mirror_drain_failed', { error: describeError(error) }))
-      .finally(() => { chatwootDrain = undefined; });
-  };
-  drainChatwoot();
-  const chatwootDrainTimer = setInterval(drainChatwoot, 30_000);
-  chatwootDrainTimer.unref();
-  const stopChatwootDrain = () => {
-    chatwootDrainStopping = true;
-    clearInterval(chatwootDrainTimer);
-    return chatwootDrain;
-  };
-
-  let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
-  if (options.autoConnect) {
-    // Crash-between-ack recovery: rows accepted before a restart replay now.
-    void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_boot_replay_failed', { error: describeError(error) }));
-    deliveryRetryTimer = setInterval(() => {
-      if (metaClient || whatsappClient?.getState().state === 'connected') {
-        void sendIntents.dispatchDue().catch((error) => logEvent('warn', 'delivery_retry_scan_failed', { error: describeError(error) }));
-      }
-      void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_replay_sweep_failed', { error: describeError(error) }));
-    }, 5000);
-    deliveryRetryTimer.unref();
-    if (whatsappClient) void whatsappClient.start();
-  }
-
-  const shutdown = async () => {
-    muteWatchdog.stop();
-    const webhookDrainFinished = stopWebhookDrain();
-    void stopChatwootDrain();
-    if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
-    clearInterval(liveShareSweepTimer);
-    clearInterval(inboundRecoveryTimer);
-    clearInterval(heldDraftExpiryTimer);
-    clearInterval(broadcastFollowUpTimer);
-    clearInterval(statusTickTimer);
-    retentionScheduler.stop();
-    await reflectionWorker?.stopPeriodicSweep();
-    proactiveCoordinator.stop();
-    if (agendaTickTimer) clearInterval(agendaTickTimer);
-    proactiveAbort?.abort();
-    // WA-008: drain and retry outstanding learning-state writes before closing stores.
-    await dualMemoryManager.flushPendingWrites();
-    // WA-007: stop intake first so late inbound work is durably deferred to
-    // the job ledger, then drain within a deadline and report what is left.
-    burstAccumulator.stopIntake();
-    const drainResult = await burstAccumulator.drain({ deadlineMs: 10_000 });
-    if (!drainResult.completed) {
-      logEvent('warn', 'burst_drain_deadline_elapsed', { inFlight: drainResult.inFlightChats.length });
-    }
-    sse.close();
-    if (transportMode === 'baileys') {
-      await whatsappClient?.disconnect(false);
-      releasePairingLease(accountBinding.registry, accountBinding.account?.id);
-    }
-    await webhookDrainFinished;
-    clearInterval(attributionTimer);
-    if (conversionSyncTimer) clearInterval(conversionSyncTimer);
-    attributionStore?.close();
-    memoryStore.close();
-    proactiveIntelligenceStore.close();
-    rsiLedger?.close();
-    shadowIngress?.close();
-    participantAuthorization?.close();
-    host?.close();
-    recipientDirectory?.close();
-    followUpAutopilot.stop();
-    ceoSettings.close();
-    capabilities.close();
-    await mcpClientManager.shutdown();
-    dataDirectoryUse.release();
-  };
-
-  const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
-    muteWatchdog.stop();
-    void stopWebhookDrain();
-    if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
-    clearInterval(heldDraftExpiryTimer);
-    clearInterval(broadcastFollowUpTimer);
-    clearInterval(statusTickTimer);
-    retentionScheduler.stop();
-    await reflectionWorker?.stopPeriodicSweep();
-    proactiveCoordinator.stop();
-    if (agendaTickTimer) clearInterval(agendaTickTimer);
-    proactiveAbort?.abort();
-  });
-  const unregBurst = defaultLifecycle.register('burst_queue', 'drain_queues', async () => {
-    clearInterval(inboundRecoveryTimer);
-    burstAccumulator.stopIntake();
-    const result = await burstAccumulator.drain({ deadlineMs: 10_000 });
-    if (!result.completed) {
-      logEvent('warn', 'burst_drain_deadline_elapsed', { inFlight: result.inFlightChats.length });
-    }
-  });
-  const unregTransport = defaultLifecycle.register('transport', 'disconnect_transport', async () => {
-    sse.close();
-    if (transportMode === 'baileys') {
-      await whatsappClient?.disconnect(false);
-      releasePairingLease(accountBinding.registry, accountBinding.account?.id);
-    }
-  });
-  const unregDatastores = defaultLifecycle.register('datastores', 'close_datastores', async () => {
-    await dualMemoryManager.flushPendingWrites();
-    await stopWebhookDrain();
-    clearInterval(attributionTimer);
-    attributionStore?.close();
-    memoryStore.close();
-    proactiveIntelligenceStore.close();
-    rsiLedger?.close();
-    shadowIngress?.close();
-    participantAuthorization?.close();
-    host?.close();
-    recipientDirectory?.close();
-    followUpAutopilot.stop();
-    ceoSettings.close();
-    capabilities.close();
-    await mcpClientManager.shutdown();
-    dataDirectoryUse.release();
+  const { shutdown, unregSchedulers, unregBurst, unregTransport, unregDatastores } = createAgentShutdown({
+    muteWatchdog, stopWebhookDrain, stopChatwootDrain,
+    get deliveryRetryTimer() { return deliveryRetryTimer; }, liveShareSweepTimer, inboundRecoveryTimer,
+    heldDraftExpiryTimer, broadcastFollowUpTimer, statusTickTimer, retentionScheduler,
+    get reflectionWorker() { return reflectionWorker; }, proactiveCoordinator,
+    get agendaTickTimer() { return agendaTickTimer; }, proactiveAbort, dualMemoryManager, burstAccumulator,
+    sse, transportMode, get whatsappClient() { return whatsappClient; }, accountBinding, attributionTimer,
+    conversionSyncTimer, attributionStore, memoryStore, proactiveIntelligenceStore, rsiLedger, shadowIngress,
+    get participantAuthorization() { return participantAuthorization; }, host, recipientDirectory,
+    followUpAutopilot, ceoSettings, capabilities, mcpClientManager, dataDirectoryUse
   });
 
   return {
