@@ -1012,453 +1012,10 @@ export class WhatsAppSocketClient {
         return;
       }
 
-      // WA-013: credential writes flush only while this socket generation is current.
-      sock.ev.on('creds.update', async () => {
-        if (generation !== this.socketGeneration) return;
-        try {
-          await saveCreds();
-        } catch (err) {
-          logEvent('error', 'whatsapp_credentials_save_failed', { error: describeErrorDetail(err) });
-        }
-      });
-
-      sock.ev.on('connection.update', async (update) => {
-        if (generation !== this.socketGeneration) return;
-        const { connection, lastDisconnect, qr } = update;
-
-        if (qr) {
-          this.isConnecting = false;
-          const socket = this.sock;
-          if (socket && this.pairingCodeRequestedNumber && !socket.authState?.creds?.registered) {
-            try {
-              const code = await socket.requestPairingCode(this.pairingCodeRequestedNumber);
-              if (generation !== this.socketGeneration || this.sock !== socket) return;
-              this.setState({
-                state: 'pairing_code_ready',
-                pairingCode: code,
-                qrDataUrl: undefined,
-                error: undefined
-              });
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : String(err);
-              this.setState({ error: `Failed to request pairing code: ${msg}` });
-            }
-          } else {
-            try {
-              const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 6 });
-              if (generation !== this.socketGeneration || this.sock !== socket) return;
-              this.pairingQr = qr;
-              this.setState({
-                state: 'qr_ready',
-                qrDataUrl: dataUrl,
-                pairingCode: undefined,
-                error: undefined // Clear any transient reconnect error once fresh QR is ready
-              });
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : String(err);
-              this.setState({ error: `Failed to render QR code: ${msg}` });
-            }
-          }
-        }
-
-        if (connection === 'open') {
-          if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-          }
-          this.reconnectAttempts = 0;
-          this.qrCycleCount = 0;
-          this.isConnecting = false;
-          const user = this.sock?.user;
-          this.setState({
-            state: 'connected',
-            qrDataUrl: undefined,
-            pairingCode: undefined,
-            error: undefined,
-            connectedUser: user
-              ? {
-                  id: user.id,
-                  name: user.name,
-                  phone: user.id.split(':')[0] || user.id.split('@')[0]
-                }
-              : undefined
-          });
-        }
-
-        if (connection === 'close') {
-          this.isConnecting = false;
-          if (this.isExplicitlyClosed) {
-            this.setState({
-              state: 'disconnected',
-              error: undefined,
-              qrDataUrl: undefined,
-              pairingCode: undefined
-            });
-            return;
-          }
-
-          const error = lastDisconnect?.error;
-          const output = error && 'output' in error ? error.output : undefined;
-          const statusCode = output && typeof output === 'object' && 'statusCode' in output &&
-            typeof output.statusCode === 'number' ? output.statusCode : undefined;
-          const kind = classifyDisconnect(statusCode);
-
-          // WA-014: terminal codes never auto-retry - evading provider restrictions is not allowed.
-          if (statusCode === DisconnectReason.loggedOut) {
-            this.pendingLogoutPurge = true;
-            await this.disconnect();
-            return;
-          }
-          if (kind === 'terminal') {
-            this.setState({
-              state: 'failed',
-              error: `Connection terminated (${statusCode ?? 'unknown'}). Owner action required: review the session and reconnect manually.`
-            });
-            return;
-          }
-
-          if (kind === 'qr_cycle') {
-            // During QR pairing, 408 (timeout), 500, and 515 are routine cycling events.
-            this.qrCycleCount++;
-            if (this.qrCycleCount > MAX_QR_CYCLES) {
-              this.setState({
-                state: 'failed',
-                error: `Pairing did not complete: QR restart budget exhausted after ${MAX_QR_CYCLES} cycles. Owner action required to pair again.`
-              });
-              return;
-            }
-            this.setState({ state: 'connecting', error: undefined });
-            this.scheduleReconnect(generation, this.reconnectDelays.baseMs * 3);
-            return;
-          }
-
-          // transient: bounded retry with exponential backoff
-          this.reconnectAttempts++;
-          if (this.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
-            this.setState({
-              state: 'failed',
-              error: `Reconnect budget exhausted after ${MAX_RECONNECT_ATTEMPTS} attempts (last disconnect code ${statusCode ?? 'unknown'}). Owner action required.`
-            });
-            return;
-          }
-          const { baseMs, maxMs } = this.reconnectDelays;
-          const maxBackoff = Math.min(baseMs * 2 * Math.pow(1.5, this.reconnectAttempts), maxMs);
-          const backoff = Math.floor(baseMs + Math.random() * Math.max(1, maxBackoff - baseMs));
-          this.setState({
-            state: 'connecting',
-            error: `Connection lost. Reconnecting in ${Math.max(1, Math.round(backoff / 1000))}s...`
-          });
-          this.scheduleReconnect(generation, backoff);
-        }
-      });
-
-
-      const publishStatus = (remoteJid: string, messageId: string, status: NonNullable<ChatMessage['status']>, receipt?: WhatsAppMessageStatusEvent['receipt']) => {
-        // #451: any receipt is a confirmation that the socket still moves.
-        this.lastReceiptAt = Date.now();
-        void this.canonicalizeJid(remoteJid)
-          .then((chatId) => this.onMessageStatusCallback?.({ chatId, messageId, status, ...(receipt ? { receipt } : {}) }))
-          .catch((error: unknown) => logEvent('warn', 'whatsapp_receipt_jid_unresolved', { error: describeErrorDetail(error) }));
-      };
-
-      sock.ev.on('messages.update', (updates) => {
-        if (generation !== this.socketGeneration) return;
-        for (const { key, update } of updates) {
-          if (!key.id || !key.remoteJid) continue;
-          // #495: Baileys surfaces REVOKE as an update with a null message
-          // and the REVOKE stub, and MESSAGE_EDIT as an editedMessage
-          // payload. Both apply to inbound messages too, so they are read
-          // before the own-message status filter below.
-          if (update.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
-            void this.publishMessageDelete(key, update.key ?? key, generation)
-              .catch((error: unknown) => logEvent('warn', 'whatsapp_message_delete_failed', { error: describeErrorDetail(error) }));
-            continue;
-          }
-          const editedContent = update.message?.editedMessage?.message;
-          if (editedContent) {
-            void this.publishMessageEdit(key, editedContent, update.messageTimestamp, generation)
-              .catch((error: unknown) => logEvent('warn', 'whatsapp_message_edit_failed', { error: describeErrorDetail(error) }));
-            continue;
-          }
-          // #497: poll votes on polls we did not create arrive with fromMe
-          // false; they must reach the poll block below, so the receipt
-          // filter exempts updates carrying pollUpdates.
-          if (!key.id || !key.remoteJid || (key.fromMe === false && !update.pollUpdates?.length)) continue;
-          // #499: status receipts belong to the status stats, never to a chat.
-          if (key.remoteJid === 'status@broadcast') {
-            const statusReceipt = mapStatusUpdateReceipt(key, update.status);
-            if (statusReceipt) {
-              this.lastReceiptAt = Date.now();
-              this.onStatusReceiptCallback?.(statusReceipt);
-            }
-            continue;
-          }
-          if (!key.id || !key.remoteJid) continue;
-          // #497: Baileys decrypts poll votes on receive and reports them
-          // here, keyed by the poll creation message. Votes on polls we did
-          // not create (fromMe false) count too, so this runs before the
-          // receipt filter below.
-          if (update.pollUpdates?.length) {
-            const pollMessageId = key.id;
-            const remoteJid = key.remoteJid;
-            const pollUpdates = update.pollUpdates;
-            void (async () => {
-              try {
-                const chatId = await this.canonicalizeJid(remoteJid, key.remoteJidAlt);
-                if (generation !== this.socketGeneration || this.sock !== sock) return;
-                for (const pollUpdate of pollUpdates) {
-                  const voteKey = pollUpdate.pollUpdateMessageKey;
-                  const selected = pollUpdate.vote?.selectedOptions ?? [];
-                  const voterRaw = voteKey?.participant
-                    ?? (voteKey?.fromMe ? (sock.user?.id ?? chatId) : (voteKey?.remoteJid ?? chatId));
-                  const voteKeyRecord = isRecord(voteKey) ? voteKey : undefined;
-                  const participantAlt = typeof voteKeyRecord?.participantAlt === 'string' ? voteKeyRecord.participantAlt : undefined;
-                  const remoteJidAlt = typeof voteKeyRecord?.remoteJidAlt === 'string' ? voteKeyRecord.remoteJidAlt : undefined;
-                  const voterJid = await this.canonicalizeJid(voterRaw, participantAlt ?? remoteJidAlt);
-                  if (generation !== this.socketGeneration || this.sock !== sock) return;
-                  this.onPollVoteCallback?.({
-                    chatId,
-                    pollMessageId,
-                    voterJid,
-                    selectedHashes: selected.map((hash) => new Uint8Array(hash)),
-                    votedAtMs: Number(pollUpdate.senderTimestampMs ?? Date.now()),
-                  });
-                }
-              } catch (error) {
-                logEvent('warn', 'whatsapp_poll_update_failed', { error: describeErrorDetail(error) });
-              }
-            })();
-          }
-          if (key.fromMe !== true) continue;
-          const status = mapWhatsAppMessageStatus(update.status);
-          if (status) publishStatus(key.remoteJid, key.id, status, mapWhatsAppReceiptKind(update.status));
-        }
-      });
-
-      // Participant receipts do not establish group-wide delivery or read state.
-      sock.ev.on('message-receipt.update', (receipts) => {
-        if (generation !== this.socketGeneration) return;
-        for (const { key, receipt } of receipts) {
-          if (!key.id || !key.remoteJid || key.fromMe === false || key.remoteJid.endsWith('@g.us')) continue;
-          // #499: per-viewer status receipts (viewer = key.participant).
-          if (key.remoteJid === 'status@broadcast') {
-            const statusReceipt = mapStatusReceipt(key, receipt);
-            if (statusReceipt) {
-              this.lastReceiptAt = Date.now();
-              this.onStatusReceiptCallback?.(statusReceipt);
-            }
-            continue;
-          }
-          const kind = receipt.playedTimestamp ? 'played' : receipt.readTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
-          const status = kind === 'played' || kind === 'read' ? 'read' : kind === 'delivered' ? 'delivered' : undefined;
-          if (status && kind) publishStatus(key.remoteJid, key.id, status, kind);
-        }
-      });
-
-      // #500: inbound calls. Each payload is normalized and canonicalized
-      // (LID callers resolve through callerPn/mappings like messages do);
-      // malformed payloads are dropped with a log line, never a crash, and
-      // never reach the handler — fail closed means no reject without a
-      // well-formed offer id and caller.
-      sock.ev.on('call', async (events) => {
-        if (generation !== this.socketGeneration) return;
-        if (!Array.isArray(events)) return;
-        for (const raw of events) {
-          try {
-            const normalized = normalizeCallEvent(raw);
-            if (!normalized) {
-              logEvent('warn', 'whatsapp_call_event_malformed');
-              continue;
-            }
-            const chatId = await this.canonicalizeJid(normalized.chatId, callerPnJid(normalized.callerPn));
-            if (generation !== this.socketGeneration || this.sock !== sock) return;
-            this.onCallCallback?.({ ...normalized, chatId });
-          } catch (error) {
-            logEvent('warn', 'whatsapp_call_event_failed', { error: describeErrorDetail(error) });
-          }
-        }
-      });
-
-      // #501 slice 3: group join-request events. Baileys wires this event
-      // only for the non-admin-add stub today, so it is a fast path into
-      // the queue — the membership_approval_requests poll stays
-      // authoritative. Malformed payloads drop with a log line.
-      sock.ev.on('group.join-request', (raw) => {
-        if (generation !== this.socketGeneration) return;
-        try {
-          const normalized = normalizeJoinRequestEvent(raw);
-          if (!normalized) {
-            logEvent('warn', 'whatsapp_group_join_request_event_malformed');
-            return;
-          }
-          this.onGroupJoinRequestCallback?.(normalized);
-        } catch (error) {
-          logEvent('warn', 'whatsapp_group_join_request_event_failed', { error: describeErrorDetail(error) });
-        }
-      });
-
-      // #496: contact presence. Outbound presence was always sent; inbound
-      // was never subscribed, so the agent composed over customers mid-typing.
-      // Each participant's state is normalized to the canonical chat id and
-      // handed to the turn-taking tracker; our own presence is not news.
-      sock.ev.on('presence.update', async ({ id, presences }) => {
-        if (generation !== this.socketGeneration) return;
-        if (!id || !isRecord(presences)) return;
-        try {
-          const chatId = await this.canonicalizeJid(id);
-          if (generation !== this.socketGeneration || this.sock !== sock) return;
-          const ownJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : undefined;
-          for (const [participant, data] of Object.entries(presences)) {
-            if (!isRecord(data)) continue;
-            if (ownJid && jidNormalizedUser(participant) === ownJid) continue;
-            const presence = data.lastKnownPresence;
-            if (presence !== 'available' && presence !== 'unavailable' && presence !== 'composing' &&
-                presence !== 'recording' && presence !== 'paused') continue;
-            const lastSeen = data.lastSeen;
-            this.onPresenceCallback?.({
-              chatId,
-              presence,
-              ...(typeof lastSeen === 'number' && Number.isFinite(lastSeen) && lastSeen > 0
-                ? { lastSeenAt: Math.floor(lastSeen) * 1000 } : {})
-            });
-          }
-        } catch (error) {
-          logEvent('warn', 'whatsapp_presence_event_failed', { error: describeErrorDetail(error) });
-        }
-      });
-
-      // #502: WhatsApp labels arrive as app-state sync actions. Each payload
-      // is normalized (malformed ones dropped with a log line, message-level
-      // associations ignored) and association chat ids are canonicalized like
-      // callers are, so the label registry only ever holds CRM chat ids.
-      sock.ev.on('labels.edit', (raw) => {
-        if (generation !== this.socketGeneration) return;
-        const event = normalizeLabelEdit(raw);
-        if (!event) {
-          logEvent('warn', 'whatsapp_label_edit_malformed');
-          return;
-        }
-        this.onLabelEventCallback?.(event);
-      });
-
-      sock.ev.on('labels.association', async (raw) => {
-        if (generation !== this.socketGeneration) return;
-        try {
-          const event = normalizeLabelAssociation(raw);
-          if (!event || event.kind !== 'association') return;
-          const chatId = await this.canonicalizeJid(event.chatId);
-          if (generation !== this.socketGeneration || this.sock !== sock) return;
-          this.onLabelEventCallback?.({ ...event, chatId });
-        } catch (error) {
-          logEvent('warn', 'whatsapp_label_association_failed', { error: describeErrorDetail(error) });
-        }
-      });
-
-      // Handle incoming & synced messages (both real-time 'notify' and background 'append')
-      sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (generation !== this.socketGeneration) return;
-        // #451: a real-time upsert proves the inbound channel is alive, even
-        // when every message in it turns out to be unparseable or a status.
-        if (type === 'notify' && messages.some((raw) => raw.key?.remoteJid && raw.key.remoteJid !== 'status@broadcast')) {
-          this.lastInboundAt = Date.now();
-        }
-        for (const raw of messages) {
-          if (!raw.message) {
-            if (raw.messageStubType) {
-              logEvent('warn', 'whatsapp_message_without_payload', { type, stubType: raw.messageStubType, chat: hashChatId(raw.key?.remoteJid ?? 'unknown') });
-            }
-            if (raw.key?.remoteJid !== 'status@broadcast') this.reportDrop(raw, type !== 'notify');
-            continue;
-          }
-          // Ignore status broadcasts
-          if (raw.key?.remoteJid === 'status@broadcast') continue;
-
-          // Cache raw message for replying/quoting (bounded, composite identity).
-          // #495: correction payloads never enter the quote cache in wrapper
-          // form; handleUpsertCorrection refreshes a cached original instead.
-          if (raw.key?.id && raw.key.remoteJid && raw.message && !this.isCorrectionPayload(raw.message)) {
-            this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
-          }
-
-          try {
-            if (await this.interceptTeamCommand(raw,type,sock,generation)) continue;
-            const outcome = await this.parseIncomingMessageDetailed(raw, type !== 'notify');
-            if (generation !== this.socketGeneration || this.sock !== sock) continue;
-            if (outcome.message && !outcome.dropReason) {
-              this.onMessageCallback?.(outcome.message, { historical: type !== "notify" });
-              // #496: presence only flows for subscribed chats; a live inbound
-              // message is the moment turn taking starts to matter.
-              if (type === 'notify' && raw.key?.remoteJid) {
-                void this.subscribePresence(sock, generation, raw.key.remoteJid);
-              }
-            } else if (outcome.dropReason) {
-              // Unresolved-LID messages are held for replay instead of being
-              // delivered under a fragmented identity.
-              this.reportDrop(raw, type !== 'notify', outcome.dropReason);
-            }
-          } catch {
-            logEvent('warn', 'whatsapp_inbound_parse_failed');
-            this.reportDrop(raw, type !== 'notify', 'parse_exception');
-          }
-        }
-      });
-
-      // Handle continuous history harvest synced from phone
-      sock.ev.on('messaging-history.set', async ({ messages: historyMessages, chats, contacts }) => {
-        if (generation !== this.socketGeneration) return;
-        if (!historyMessages || !Array.isArray(historyMessages)) return;
-        // #580: the sync carries chat names (group subjects, contact names)
-        // that name history-only chats without overwriting owner-set names.
-        const nameHints = new Map<string, string>();
-        for (const chat of chats ?? []) {
-          if (chat.id && chat.name) nameHints.set(jidNormalizedUser(chat.id), chat.name);
-        }
-        for (const contact of contacts ?? []) {
-          const name = contact.name ?? contact.notify;
-          if (contact.id && name && !nameHints.has(jidNormalizedUser(contact.id))) {
-            nameHints.set(jidNormalizedUser(contact.id), name);
-          }
-        }
-        for (const raw of historyMessages) {
-          if (raw.key?.remoteJid === 'status@broadcast') continue;
-          if (!raw.message) {
-            this.reportDrop(raw, true);
-            continue;
-          }
-
-          if (raw.key?.id && raw.key.remoteJid && raw.message && !this.isCorrectionPayload(raw.message)) {
-            this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
-          }
-
-          try {
-            const outcome = await this.parseIncomingMessageDetailed(raw, true);
-            if (outcome.message && !outcome.dropReason) {
-              // #580: results of an on-demand fetch are tagged so the store
-              // records fetch provenance and the batch settles on arrival.
-              const fetching = this.pendingHistoryFetches.has(outcome.message.chatId);
-              const nameHint = raw.key?.remoteJid
-                ? nameHints.get(jidNormalizedUser(raw.key.remoteJid)) ?? nameHints.get(outcome.message.chatId)
-                : undefined;
-              this.onMessageCallback?.(outcome.message, {
-                historical: true,
-                historySource: fetching ? 'fetch' : 'history',
-                ...(nameHint ? { nameHint } : {}),
-              });
-              // After delivery: a settling batch must observe the ingest.
-              this.noteHistoryArrival(outcome.message.chatId);
-            } else if (outcome.dropReason) {
-              // Dropped payloads still count toward the batch the server
-              // sent: exhaustion is about what WhatsApp returned, not what
-              // parsed. Unresolved-LID drops cannot be attributed safely.
-              if (outcome.message) this.noteHistoryArrival(outcome.message.chatId);
-              this.reportDrop(raw, true, outcome.dropReason);
-            }
-          } catch (err) {
-            logEvent('warn', 'whatsapp_history_parse_failed', { error: describeErrorDetail(err) });
-            this.reportDrop(raw, true, 'parse_exception');
-          }
-        }
-      });
+      this.attachConnectionHandlers(sock, generation, saveCreds);
+      this.attachReceiptHandlers(sock, generation);
+      this.attachSocketEventHandlers(sock, generation);
+      this.attachMessageHandlers(sock, generation);
     } catch (err: unknown) {
       if (generation !== this.socketGeneration) return;
       this.isConnecting = false;
@@ -1468,6 +1025,466 @@ export class WhatsAppSocketClient {
       }
       this.setState({ state: 'failed', error: err instanceof Error ? err.message : String(err) });
     }
+  }
+
+  /** Credential flushes and connection lifecycle for one socket generation. */
+  private attachConnectionHandlers(sock: WhatsAppSocketPort, generation: number, saveCreds: () => Promise<void>): void {
+    // WA-013: credential writes flush only while this socket generation is current.
+    sock.ev.on('creds.update', async () => {
+      if (generation !== this.socketGeneration) return;
+      try {
+        await saveCreds();
+      } catch (err) {
+        logEvent('error', 'whatsapp_credentials_save_failed', { error: describeErrorDetail(err) });
+      }
+    });
+
+    sock.ev.on('connection.update', async (update) => {
+      if (generation !== this.socketGeneration) return;
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        this.isConnecting = false;
+        const socket = this.sock;
+        if (socket && this.pairingCodeRequestedNumber && !socket.authState?.creds?.registered) {
+          try {
+            const code = await socket.requestPairingCode(this.pairingCodeRequestedNumber);
+            if (generation !== this.socketGeneration || this.sock !== socket) return;
+            this.setState({
+              state: 'pairing_code_ready',
+              pairingCode: code,
+              qrDataUrl: undefined,
+              error: undefined
+            });
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            this.setState({ error: `Failed to request pairing code: ${msg}` });
+          }
+        } else {
+          try {
+            const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 6 });
+            if (generation !== this.socketGeneration || this.sock !== socket) return;
+            this.pairingQr = qr;
+            this.setState({
+              state: 'qr_ready',
+              qrDataUrl: dataUrl,
+              pairingCode: undefined,
+              error: undefined // Clear any transient reconnect error once fresh QR is ready
+            });
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            this.setState({ error: `Failed to render QR code: ${msg}` });
+          }
+        }
+      }
+
+      if (connection === 'open') {
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        this.reconnectAttempts = 0;
+        this.qrCycleCount = 0;
+        this.isConnecting = false;
+        const user = this.sock?.user;
+        this.setState({
+          state: 'connected',
+          qrDataUrl: undefined,
+          pairingCode: undefined,
+          error: undefined,
+          connectedUser: user
+            ? {
+                id: user.id,
+                name: user.name,
+                phone: user.id.split(':')[0] || user.id.split('@')[0]
+              }
+            : undefined
+        });
+      }
+
+      if (connection === 'close') {
+        this.isConnecting = false;
+        if (this.isExplicitlyClosed) {
+          this.setState({
+            state: 'disconnected',
+            error: undefined,
+            qrDataUrl: undefined,
+            pairingCode: undefined
+          });
+          return;
+        }
+
+        const error = lastDisconnect?.error;
+        const output = error && 'output' in error ? error.output : undefined;
+        const statusCode = output && typeof output === 'object' && 'statusCode' in output &&
+          typeof output.statusCode === 'number' ? output.statusCode : undefined;
+        const kind = classifyDisconnect(statusCode);
+
+        // WA-014: terminal codes never auto-retry - evading provider restrictions is not allowed.
+        if (statusCode === DisconnectReason.loggedOut) {
+          this.pendingLogoutPurge = true;
+          await this.disconnect();
+          return;
+        }
+        if (kind === 'terminal') {
+          this.setState({
+            state: 'failed',
+            error: `Connection terminated (${statusCode ?? 'unknown'}). Owner action required: review the session and reconnect manually.`
+          });
+          return;
+        }
+
+        if (kind === 'qr_cycle') {
+          // During QR pairing, 408 (timeout), 500, and 515 are routine cycling events.
+          this.qrCycleCount++;
+          if (this.qrCycleCount > MAX_QR_CYCLES) {
+            this.setState({
+              state: 'failed',
+              error: `Pairing did not complete: QR restart budget exhausted after ${MAX_QR_CYCLES} cycles. Owner action required to pair again.`
+            });
+            return;
+          }
+          this.setState({ state: 'connecting', error: undefined });
+          this.scheduleReconnect(generation, this.reconnectDelays.baseMs * 3);
+          return;
+        }
+
+        // transient: bounded retry with exponential backoff
+        this.reconnectAttempts++;
+        if (this.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+          this.setState({
+            state: 'failed',
+            error: `Reconnect budget exhausted after ${MAX_RECONNECT_ATTEMPTS} attempts (last disconnect code ${statusCode ?? 'unknown'}). Owner action required.`
+          });
+          return;
+        }
+        const { baseMs, maxMs } = this.reconnectDelays;
+        const maxBackoff = Math.min(baseMs * 2 * Math.pow(1.5, this.reconnectAttempts), maxMs);
+        const backoff = Math.floor(baseMs + Math.random() * Math.max(1, maxBackoff - baseMs));
+        this.setState({
+          state: 'connecting',
+          error: `Connection lost. Reconnecting in ${Math.max(1, Math.round(backoff / 1000))}s...`
+        });
+        this.scheduleReconnect(generation, backoff);
+      }
+    });
+  }
+
+  /** Message status updates and participant receipts for one socket generation. */
+  private attachReceiptHandlers(sock: WhatsAppSocketPort, generation: number): void {
+
+    const publishStatus = (remoteJid: string, messageId: string, status: NonNullable<ChatMessage['status']>, receipt?: WhatsAppMessageStatusEvent['receipt']) => {
+      // #451: any receipt is a confirmation that the socket still moves.
+      this.lastReceiptAt = Date.now();
+      void this.canonicalizeJid(remoteJid)
+        .then((chatId) => this.onMessageStatusCallback?.({ chatId, messageId, status, ...(receipt ? { receipt } : {}) }))
+        .catch((error: unknown) => logEvent('warn', 'whatsapp_receipt_jid_unresolved', { error: describeErrorDetail(error) }));
+    };
+
+    sock.ev.on('messages.update', (updates) => {
+      if (generation !== this.socketGeneration) return;
+      for (const { key, update } of updates) {
+        if (!key.id || !key.remoteJid) continue;
+        // #495: Baileys surfaces REVOKE as an update with a null message
+        // and the REVOKE stub, and MESSAGE_EDIT as an editedMessage
+        // payload. Both apply to inbound messages too, so they are read
+        // before the own-message status filter below.
+        if (update.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+          void this.publishMessageDelete(key, update.key ?? key, generation)
+            .catch((error: unknown) => logEvent('warn', 'whatsapp_message_delete_failed', { error: describeErrorDetail(error) }));
+          continue;
+        }
+        const editedContent = update.message?.editedMessage?.message;
+        if (editedContent) {
+          void this.publishMessageEdit(key, editedContent, update.messageTimestamp, generation)
+            .catch((error: unknown) => logEvent('warn', 'whatsapp_message_edit_failed', { error: describeErrorDetail(error) }));
+          continue;
+        }
+        // #497: poll votes on polls we did not create arrive with fromMe
+        // false; they must reach the poll block below, so the receipt
+        // filter exempts updates carrying pollUpdates.
+        if (!key.id || !key.remoteJid || (key.fromMe === false && !update.pollUpdates?.length)) continue;
+        // #499: status receipts belong to the status stats, never to a chat.
+        if (key.remoteJid === 'status@broadcast') {
+          const statusReceipt = mapStatusUpdateReceipt(key, update.status);
+          if (statusReceipt) {
+            this.lastReceiptAt = Date.now();
+            this.onStatusReceiptCallback?.(statusReceipt);
+          }
+          continue;
+        }
+        if (!key.id || !key.remoteJid) continue;
+        // #497: Baileys decrypts poll votes on receive and reports them
+        // here, keyed by the poll creation message. Votes on polls we did
+        // not create (fromMe false) count too, so this runs before the
+        // receipt filter below.
+        if (update.pollUpdates?.length) {
+          const pollMessageId = key.id;
+          const remoteJid = key.remoteJid;
+          const pollUpdates = update.pollUpdates;
+          void (async () => {
+            try {
+              const chatId = await this.canonicalizeJid(remoteJid, key.remoteJidAlt);
+              if (generation !== this.socketGeneration || this.sock !== sock) return;
+              for (const pollUpdate of pollUpdates) {
+                const voteKey = pollUpdate.pollUpdateMessageKey;
+                const selected = pollUpdate.vote?.selectedOptions ?? [];
+                const voterRaw = voteKey?.participant
+                  ?? (voteKey?.fromMe ? (sock.user?.id ?? chatId) : (voteKey?.remoteJid ?? chatId));
+                const voteKeyRecord = isRecord(voteKey) ? voteKey : undefined;
+                const participantAlt = typeof voteKeyRecord?.participantAlt === 'string' ? voteKeyRecord.participantAlt : undefined;
+                const remoteJidAlt = typeof voteKeyRecord?.remoteJidAlt === 'string' ? voteKeyRecord.remoteJidAlt : undefined;
+                const voterJid = await this.canonicalizeJid(voterRaw, participantAlt ?? remoteJidAlt);
+                if (generation !== this.socketGeneration || this.sock !== sock) return;
+                this.onPollVoteCallback?.({
+                  chatId,
+                  pollMessageId,
+                  voterJid,
+                  selectedHashes: selected.map((hash) => new Uint8Array(hash)),
+                  votedAtMs: Number(pollUpdate.senderTimestampMs ?? Date.now()),
+                });
+              }
+            } catch (error) {
+              logEvent('warn', 'whatsapp_poll_update_failed', { error: describeErrorDetail(error) });
+            }
+          })();
+        }
+        if (key.fromMe !== true) continue;
+        const status = mapWhatsAppMessageStatus(update.status);
+        if (status) publishStatus(key.remoteJid, key.id, status, mapWhatsAppReceiptKind(update.status));
+      }
+    });
+
+    // Participant receipts do not establish group-wide delivery or read state.
+    sock.ev.on('message-receipt.update', (receipts) => {
+      if (generation !== this.socketGeneration) return;
+      for (const { key, receipt } of receipts) {
+        if (!key.id || !key.remoteJid || key.fromMe === false || key.remoteJid.endsWith('@g.us')) continue;
+        // #499: per-viewer status receipts (viewer = key.participant).
+        if (key.remoteJid === 'status@broadcast') {
+          const statusReceipt = mapStatusReceipt(key, receipt);
+          if (statusReceipt) {
+            this.lastReceiptAt = Date.now();
+            this.onStatusReceiptCallback?.(statusReceipt);
+          }
+          continue;
+        }
+        const kind = receipt.playedTimestamp ? 'played' : receipt.readTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
+        const status = kind === 'played' || kind === 'read' ? 'read' : kind === 'delivered' ? 'delivered' : undefined;
+        if (status && kind) publishStatus(key.remoteJid, key.id, status, kind);
+      }
+    });
+  }
+
+  /** Calls, group join requests, presence and labels for one socket generation. */
+  private attachSocketEventHandlers(sock: WhatsAppSocketPort, generation: number): void {
+    // #500: inbound calls. Each payload is normalized and canonicalized
+    // (LID callers resolve through callerPn/mappings like messages do);
+    // malformed payloads are dropped with a log line, never a crash, and
+    // never reach the handler — fail closed means no reject without a
+    // well-formed offer id and caller.
+    sock.ev.on('call', async (events) => {
+      if (generation !== this.socketGeneration) return;
+      if (!Array.isArray(events)) return;
+      for (const raw of events) {
+        try {
+          const normalized = normalizeCallEvent(raw);
+          if (!normalized) {
+            logEvent('warn', 'whatsapp_call_event_malformed');
+            continue;
+          }
+          const chatId = await this.canonicalizeJid(normalized.chatId, callerPnJid(normalized.callerPn));
+          if (generation !== this.socketGeneration || this.sock !== sock) return;
+          this.onCallCallback?.({ ...normalized, chatId });
+        } catch (error) {
+          logEvent('warn', 'whatsapp_call_event_failed', { error: describeErrorDetail(error) });
+        }
+      }
+    });
+
+    // #501 slice 3: group join-request events. Baileys wires this event
+    // only for the non-admin-add stub today, so it is a fast path into
+    // the queue — the membership_approval_requests poll stays
+    // authoritative. Malformed payloads drop with a log line.
+    sock.ev.on('group.join-request', (raw) => {
+      if (generation !== this.socketGeneration) return;
+      try {
+        const normalized = normalizeJoinRequestEvent(raw);
+        if (!normalized) {
+          logEvent('warn', 'whatsapp_group_join_request_event_malformed');
+          return;
+        }
+        this.onGroupJoinRequestCallback?.(normalized);
+      } catch (error) {
+        logEvent('warn', 'whatsapp_group_join_request_event_failed', { error: describeErrorDetail(error) });
+      }
+    });
+
+    // #496: contact presence. Outbound presence was always sent; inbound
+    // was never subscribed, so the agent composed over customers mid-typing.
+    // Each participant's state is normalized to the canonical chat id and
+    // handed to the turn-taking tracker; our own presence is not news.
+    sock.ev.on('presence.update', async ({ id, presences }) => {
+      if (generation !== this.socketGeneration) return;
+      if (!id || !isRecord(presences)) return;
+      try {
+        const chatId = await this.canonicalizeJid(id);
+        if (generation !== this.socketGeneration || this.sock !== sock) return;
+        const ownJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : undefined;
+        for (const [participant, data] of Object.entries(presences)) {
+          if (!isRecord(data)) continue;
+          if (ownJid && jidNormalizedUser(participant) === ownJid) continue;
+          const presence = data.lastKnownPresence;
+          if (presence !== 'available' && presence !== 'unavailable' && presence !== 'composing' &&
+              presence !== 'recording' && presence !== 'paused') continue;
+          const lastSeen = data.lastSeen;
+          this.onPresenceCallback?.({
+            chatId,
+            presence,
+            ...(typeof lastSeen === 'number' && Number.isFinite(lastSeen) && lastSeen > 0
+              ? { lastSeenAt: Math.floor(lastSeen) * 1000 } : {})
+          });
+        }
+      } catch (error) {
+        logEvent('warn', 'whatsapp_presence_event_failed', { error: describeErrorDetail(error) });
+      }
+    });
+
+    // #502: WhatsApp labels arrive as app-state sync actions. Each payload
+    // is normalized (malformed ones dropped with a log line, message-level
+    // associations ignored) and association chat ids are canonicalized like
+    // callers are, so the label registry only ever holds CRM chat ids.
+    sock.ev.on('labels.edit', (raw) => {
+      if (generation !== this.socketGeneration) return;
+      const event = normalizeLabelEdit(raw);
+      if (!event) {
+        logEvent('warn', 'whatsapp_label_edit_malformed');
+        return;
+      }
+      this.onLabelEventCallback?.(event);
+    });
+
+    sock.ev.on('labels.association', async (raw) => {
+      if (generation !== this.socketGeneration) return;
+      try {
+        const event = normalizeLabelAssociation(raw);
+        if (!event || event.kind !== 'association') return;
+        const chatId = await this.canonicalizeJid(event.chatId);
+        if (generation !== this.socketGeneration || this.sock !== sock) return;
+        this.onLabelEventCallback?.({ ...event, chatId });
+      } catch (error) {
+        logEvent('warn', 'whatsapp_label_association_failed', { error: describeErrorDetail(error) });
+      }
+    });
+  }
+
+  /** Live and history messages for one socket generation. */
+  private attachMessageHandlers(sock: WhatsAppSocketPort, generation: number): void {
+    // Handle incoming & synced messages (both real-time 'notify' and background 'append')
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (generation !== this.socketGeneration) return;
+      // #451: a real-time upsert proves the inbound channel is alive, even
+      // when every message in it turns out to be unparseable or a status.
+      if (type === 'notify' && messages.some((raw) => raw.key?.remoteJid && raw.key.remoteJid !== 'status@broadcast')) {
+        this.lastInboundAt = Date.now();
+      }
+      for (const raw of messages) {
+        if (!raw.message) {
+          if (raw.messageStubType) {
+            logEvent('warn', 'whatsapp_message_without_payload', { type, stubType: raw.messageStubType, chat: hashChatId(raw.key?.remoteJid ?? 'unknown') });
+          }
+          if (raw.key?.remoteJid !== 'status@broadcast') this.reportDrop(raw, type !== 'notify');
+          continue;
+        }
+        // Ignore status broadcasts
+        if (raw.key?.remoteJid === 'status@broadcast') continue;
+
+        // Cache raw message for replying/quoting (bounded, composite identity).
+        // #495: correction payloads never enter the quote cache in wrapper
+        // form; handleUpsertCorrection refreshes a cached original instead.
+        if (raw.key?.id && raw.key.remoteJid && raw.message && !this.isCorrectionPayload(raw.message)) {
+          this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+        }
+
+        try {
+          if (await this.interceptTeamCommand(raw,type,sock,generation)) continue;
+          const outcome = await this.parseIncomingMessageDetailed(raw, type !== 'notify');
+          if (generation !== this.socketGeneration || this.sock !== sock) continue;
+          if (outcome.message && !outcome.dropReason) {
+            this.onMessageCallback?.(outcome.message, { historical: type !== "notify" });
+            // #496: presence only flows for subscribed chats; a live inbound
+            // message is the moment turn taking starts to matter.
+            if (type === 'notify' && raw.key?.remoteJid) {
+              void this.subscribePresence(sock, generation, raw.key.remoteJid);
+            }
+          } else if (outcome.dropReason) {
+            // Unresolved-LID messages are held for replay instead of being
+            // delivered under a fragmented identity.
+            this.reportDrop(raw, type !== 'notify', outcome.dropReason);
+          }
+        } catch {
+          logEvent('warn', 'whatsapp_inbound_parse_failed');
+          this.reportDrop(raw, type !== 'notify', 'parse_exception');
+        }
+      }
+    });
+
+    // Handle continuous history harvest synced from phone
+    sock.ev.on('messaging-history.set', async ({ messages: historyMessages, chats, contacts }) => {
+      if (generation !== this.socketGeneration) return;
+      if (!historyMessages || !Array.isArray(historyMessages)) return;
+      // #580: the sync carries chat names (group subjects, contact names)
+      // that name history-only chats without overwriting owner-set names.
+      const nameHints = new Map<string, string>();
+      for (const chat of chats ?? []) {
+        if (chat.id && chat.name) nameHints.set(jidNormalizedUser(chat.id), chat.name);
+      }
+      for (const contact of contacts ?? []) {
+        const name = contact.name ?? contact.notify;
+        if (contact.id && name && !nameHints.has(jidNormalizedUser(contact.id))) {
+          nameHints.set(jidNormalizedUser(contact.id), name);
+        }
+      }
+      for (const raw of historyMessages) {
+        if (raw.key?.remoteJid === 'status@broadcast') continue;
+        if (!raw.message) {
+          this.reportDrop(raw, true);
+          continue;
+        }
+
+        if (raw.key?.id && raw.key.remoteJid && raw.message && !this.isCorrectionPayload(raw.message)) {
+          this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+        }
+
+        try {
+          const outcome = await this.parseIncomingMessageDetailed(raw, true);
+          if (outcome.message && !outcome.dropReason) {
+            // #580: results of an on-demand fetch are tagged so the store
+            // records fetch provenance and the batch settles on arrival.
+            const fetching = this.pendingHistoryFetches.has(outcome.message.chatId);
+            const nameHint = raw.key?.remoteJid
+              ? nameHints.get(jidNormalizedUser(raw.key.remoteJid)) ?? nameHints.get(outcome.message.chatId)
+              : undefined;
+            this.onMessageCallback?.(outcome.message, {
+              historical: true,
+              historySource: fetching ? 'fetch' : 'history',
+              ...(nameHint ? { nameHint } : {}),
+            });
+            // After delivery: a settling batch must observe the ingest.
+            this.noteHistoryArrival(outcome.message.chatId);
+          } else if (outcome.dropReason) {
+            // Dropped payloads still count toward the batch the server
+            // sent: exhaustion is about what WhatsApp returned, not what
+            // parsed. Unresolved-LID drops cannot be attributed safely.
+            if (outcome.message) this.noteHistoryArrival(outcome.message.chatId);
+            this.reportDrop(raw, true, outcome.dropReason);
+          }
+        } catch (err) {
+          logEvent('warn', 'whatsapp_history_parse_failed', { error: describeErrorDetail(err) });
+          this.reportDrop(raw, true, 'parse_exception');
+        }
+      }
+    });
   }
 
   /**
