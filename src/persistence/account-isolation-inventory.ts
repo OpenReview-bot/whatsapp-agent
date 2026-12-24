@@ -212,7 +212,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'agenda',
     category: 'store',
-    ownerPaths: ['src/agenda/reservations.ts', 'src/agenda/owner-agenda.ts', 'src/agenda/waitlist.ts', 'src/agenda/calendar-binding.ts', 'src/agenda/reminder-deliveries.ts', 'src/agenda/booking-payments.ts', 'src/agenda/public-booking.ts', 'src/agenda/public-booking-schema.ts', 'src/agenda/message-delivery.ts', 'src/agenda/booking-offers.ts'],
+    ownerPaths: ['src/agenda/reservations.ts', 'src/agenda/owner-agenda.ts', 'src/agenda/owner-agenda-core.ts', 'src/agenda/waitlist.ts', 'src/agenda/calendar-binding.ts', 'src/agenda/reminder-deliveries.ts', 'src/agenda/booking-payments.ts', 'src/agenda/public-booking.ts', 'src/agenda/public-booking-schema.ts', 'src/agenda/message-delivery.ts', 'src/agenda/booking-offers.ts'],
     scopeKey: 'brand_id on reservations, waitlist entries, calendar bindings, reminder transports/contacts/suppressions/deliveries, and booking payment config/payments/events, public pages/bookings/secrets, waitlist-offer message settings/outbound, and booking offers; owner schedules are single-owner rows.',
     migrationRisk: 'medium',
     migrationNote: 'Owner schedules assume one operator; multiplexing needs per-account owner rows or an account key.',
