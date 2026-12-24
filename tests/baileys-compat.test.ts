@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -45,8 +45,13 @@ describe('Baileys 7.3 version compatibility (#400)', () => {
   it('no longer ships music-metadata (removed upstream in 7.2.1) and the repo never imports it', () => {
     const installed = readJsonRecord(join(baileysDir, 'package.json'));
     expect(stringRecord(installed['dependencies'])['music-metadata']).toBeUndefined();
-    const socketSource = readFileSync(join(repoRoot, 'src', 'transport', 'whatsapp-socket.ts'), 'utf8');
-    expect(socketSource).not.toContain('music-metadata');
+    // #270: the socket client spans whatsapp-socket.ts and its layer modules.
+    const transportDir = join(repoRoot, 'src', 'transport');
+    const socketFiles = readdirSync(transportDir).filter((name) => /^whatsapp-socket(-[a-z]+)?\.ts$/.test(name));
+    expect(socketFiles.length).toBeGreaterThan(1);
+    for (const name of socketFiles) {
+      expect(readFileSync(join(transportDir, name), 'utf8')).not.toContain('music-metadata');
+    }
   });
 
   it('keeps every event the transport subscribes to in BaileysEventMap', () => {
