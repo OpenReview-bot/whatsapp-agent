@@ -3,7 +3,6 @@
     "src/agenda/owner-agenda.ts": 1506,
     "src/agent/team-coordinator/executive/ceo-settings.ts": 1826,
     "src/ai/moderator-agent.ts": 2272,
-    "src/domain/db.ts": 1600,
     "src/domain/send-intent-service.ts": 1873,
     "src/domain/send-ledger.ts": 1602,
     "src/index.ts": 2657,
