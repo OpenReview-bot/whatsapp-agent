@@ -24,10 +24,10 @@ import {
   str,
 } from './chatwoot-bridge-support';
 
-import { ChatwootBridgeEnqueue } from './chatwoot-bridge-enqueue';
+import { ChatwootBridgeIntake } from './chatwoot-bridge-intake';
 
 /** Mirror drain: delivers queued mirror instructions to Chatwoot with retries. */
-export class ChatwootBridgeDrain extends ChatwootBridgeEnqueue {
+export class ChatwootBridgeDrain extends ChatwootBridgeIntake {
   protected async ensureMapping(
     client: ChatwootClient,
     settings: ChatwootSettings,

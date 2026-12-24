@@ -14,7 +14,7 @@ import {
 import { ChatwootBridgeCore } from './chatwoot-bridge-core';
 
 /** Mirror enqueue: turns catalog events into durable Chatwoot deliveries. */
-export class ChatwootBridgeEnqueue extends ChatwootBridgeCore {
+export class ChatwootBridgeIntake extends ChatwootBridgeCore {
   /**
    * Catalog sink entry point. Runs inside the CrmStore enqueue
    * transaction: writes only the bridge outbox (INSERT OR IGNORE on the
