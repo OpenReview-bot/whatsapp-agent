@@ -160,7 +160,7 @@ flowchart TD
 - **Public Entry Points**:
   - `src/sales/sales-agent.ts:122` (`SalesAgent`)
   - `src/sales/catalog-store.ts:76` (`SalesCatalogStore`)
-  - `src/sales/pipeline-store.ts:30` (`SalesPipelineStore`)
+  - `src/sales/pipeline-store.ts:59` (`SalesPipelineStore`)
   - `src/sales/predictive-scorer.ts:25` (`PredictiveScorer`)
 - **Internal Dependencies**: `src/domain`, `src/mcp`, `src/agent`, `src/persistence`
 - **Internal Dependents**: `src/agent`, `src/domain`, `src/server`
