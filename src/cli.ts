@@ -22,6 +22,7 @@ import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-rou
 import { FastDecisionRunner } from './ai/fast-decision/runner';
 import { REPLAY_FIXTURES, replayFastDecisions } from './ai/fast-decision/replay';
 import { contact } from './cli-contact-command';
+import { rotateStoreKeyCommand } from './cli-store-key-command';
 import { doctor } from './cli-doctor-command';
 import { rotateVoiceKeyCommand } from './cli-voice-samples-command';
 import {
@@ -356,7 +357,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'pilot-check', 'rotate-voice-key', 'templates', 'simulate', 'pair', 'db', 'events']);
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -435,6 +436,9 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       console.error(`migrate-account failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
     }
+    break;
+  case 'rotate-store-key':
+    rotateStoreKeyCommand(args);
     break;
   case 'rotate-voice-key':
     try {
