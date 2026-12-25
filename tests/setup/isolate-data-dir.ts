@@ -23,6 +23,8 @@ for (const name of [
   'AGENT_LOCAL_OWNER',
   'GEMINI_API_KEY',
   'GEMINI_PROVIDER',
+  'GEMINI_MODEL',
+  'GEMINI_FALLBACK_MODELS',
 ]) delete process.env[name];
 
 // A hook registered in a preload file runs once, after every test file has finished.
