@@ -56,8 +56,8 @@ export function parsePublishedNames(template: string): string[] {
   const seen = new Set<string>();
   for (const line of template.split(/\r?\n/)) {
     const match = ASSIGNMENT_LINE.exec(line);
-    if (!match) continue;
-    const name = match[1];
+    const name = match?.[1];
+    if (!name) continue;
     if (seen.has(name)) continue;
     seen.add(name);
     names.push(name);
