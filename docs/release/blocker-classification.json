@@ -9,41 +9,61 @@
       "bucket": "release-blocking",
       "reason": "The parent outcome closes only on the owner's sign-off of a release-evidence bundle."
     },
-    "270": {
-      "bucket": "deferred",
-      "reason": "P3 module split for maintainability; no behaviour change."
-    },
-    "286": {
-      "bucket": "deferred",
-      "reason": "Research epic for later releases."
-    },
-    "299": {
-      "bucket": "deferred",
-      "reason": "Research epic for later releases."
-    },
-    "315": {
-      "bucket": "deferred",
-      "reason": "Research epic for later releases."
-    },
-    "327": {
-      "bucket": "deferred",
-      "reason": "Research epic for later releases."
-    },
-    "505": {
-      "bucket": "deferred",
-      "reason": "Multi-number design is settled as one process per account; further questions are future work."
-    },
     "592": {
       "bucket": "deferred",
       "reason": "The 1.13.0 release pull request is on hold by the owner's word."
     },
     "718": {
       "bucket": "release-note-risk",
-      "reason": "Provider follow-ups need live credentials; live model behaviour is not verified."
+      "reason": "Provider-side rename and WhatsApp disclosure metadata closed as platform limits; Gemini LLM and TTS api_key passed live; Vertex Voices billing and OpenAI-compatible/Claude live checks remain."
     },
-    "739": {
+    "898": {
       "bucket": "deferred",
-      "reason": "README presentation change; not part of the release evidence."
+      "reason": "Daily inspiration ledger; post-1.13.0 backlog."
+    },
+    "899": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "900": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "901": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item awaiting maintainer decision; post-1.13.0."
+    },
+    "902": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "903": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "904": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "905": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "906": {
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item for a future release."
+    },
+    "907": {
+      "bucket": "deferred",
+      "reason": "Daily inspiration ledger; post-1.13.0 backlog."
+    },
+    "908": {
+      "bucket": "deferred",
+      "reason": "Operator environment doc-coverage follow-up; post-1.13.0."
+    },
+    "909": {
+      "bucket": "deferred",
+      "reason": "Open PR for #908; post-1.13.0."
     }
   }
 }
