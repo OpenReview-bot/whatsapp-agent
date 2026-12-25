@@ -4,6 +4,9 @@
 - Issue: #505
 - Evidence baseline: `main` after #893 (2026-12-24)
 
+**Decision:** one process per WhatsApp number, each number serving one brand; the customer is one
+identity per brand, while conversation state stays with the number.
+
 ## Context
 
 A business that runs several WhatsApp numbers (a sales line and a support line, or one number per
@@ -21,10 +24,18 @@ What the code enforces today:
   binds a process to exactly one active account from the registry
   (`src/accounts/account-registry.ts`). Each account record carries its own `brandId`, transport,
   number attribute, data directory and session directory, and a process can never open another
-  account's files. Requests carry a typed account scope (#219), and pairing uses per-account
+  account's files. The runtime still reads its `brandId` from an option or
+  `AGENT_AUTOPILOT_BRAND_ID` (`src/index.ts`), and binding does not compare it with the account's
+  `brandId` (`src/accounts/account-binding.ts`). Requests carry a typed account scope (#219), and pairing uses per-account
   leases and owner-approved grants (#218, #220).
-- **The customer's chat id is the customer.** Chat ids are the customer's own JID, which stays
-  the same whichever of the business's numbers the customer writes to.
+- **The customer's chat id is usually the customer's phone JID, but not always.** Meta intake
+  builds the chat id from the sender's number (`src/transport/meta-cloud-webhook.ts`). On Baileys,
+  `canonicalizeJid` keeps an `@lid` JID unchanged when no phone mapping resolves
+  (`src/transport/whatsapp-socket-core.ts`), so one customer can hold a `@lid` chat and a phone
+  chat. The two join only when `mergeChat` runs, which happens when the incoming message carries a
+  known LID mapping and the LID chat exists (`src/agent/inbound-message-handler.ts`,
+  `src/domain/chat-merge-store.ts`), or when the identity directory links them through provider
+  evidence or owner review (`src/identity/contact-directory.ts`).
 - **Transport health is per process.** The mute watchdog and the transport-health rows have no
   notion of a second number.
 
@@ -50,9 +61,11 @@ evaluates policy.
 - Process-per-account already gives each number its own conversation state, because each account
   has its own data directory. Decision 2 therefore needs the brand-scoped stores to move out of the
   account directory, and nothing needs a `number_id` column while numbers never share a store.
-- A shared brand store is the one place two processes write the same SQLite files. It stays on
-  one host (the session guard already refuses network filesystems), runs in WAL mode, and is the
-  only directory a process may open outside its own account directory. Its path is recorded in
+- A shared brand store is the one place two processes write the same SQLite files. It must stay
+  on one host and run in WAL mode. The session guard checks only the session directory
+  (`src/transport/session-ownership.ts`), so Phase 1 must check that the brand directory is on a
+  local filesystem before any process opens it. It is the only directory a process may open
+  outside its own account directory. Its path is recorded in
   the registry, so the isolation rule becomes "own account directory plus own brand directory".
 - A broadcast or template send names its sending account. Template approval, messaging limits
   and quality rating belong to the number, so preflight refuses a template the sending number has
@@ -67,8 +80,20 @@ Each phase ships on its own, and a single-number install sees no change in any o
   number scope.
 - **Phase 1, brand-shared customer stores.** Add a brand directory to the registry, move the
   brand-scoped stores (dossiers, CRM, sales, learning memory) into it with a journaled migration,
-  and keep conversation state in the account directory. A registry with one account per brand
-  behaves exactly as today.
+  and keep conversation state in the account directory. Three rules come with it:
+  - Startup refuses a runtime `brandId` that differs from the bound account's, and the migration
+    rewrites existing rows from the runtime value to the registry value so no record is orphaned.
+  - Brand-shared rows key on the phone JID once a `@lid` chat is linked; until then they stay under
+    the `@lid` key, and the merge paths above move them when the link appears.
+  - The brand directory must pass the same local-filesystem check as the session directory.
+
+  A registry with one account per brand behaves exactly as today.
+- **Phase 1b, Meta webhook routing.** One Meta webhook can carry changes for several phone
+  numbers (`src/transport/meta-cloud-api.ts`), and each number-bound parser rejects the whole
+  payload when it meets another number's change (`src/transport/meta-cloud-webhook.ts`). Before a
+  second Meta number goes live, an authenticated router verifies the signature once, splits the
+  payload by `phone_number_id`, hands each part to its account's process, and acknowledges Meta
+  only after every part is accepted or durably queued.
 - **Phase 2, per-number persona and policy.** Resolve persona, routing, working hours and reply
   policy as number override, then brand default, then platform default.
 - **Phase 3, number-scoped sends.** Broadcasts and template sends name their account; preflight
