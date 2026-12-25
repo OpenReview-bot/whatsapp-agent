@@ -14,6 +14,7 @@ import { type ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from '../ai/modera
 import type { DossierReextractionService } from '../domain/dossier-reextract';
 import type { TranscriptionProvider, TtsProvider } from '../ai/providers/speech';
 import type { VoiceSampleStore } from '../ai/voice-sample-store';
+import type { VoiceDonorVerifierSlot } from '../ai/voice-donor-roster';
 import type { OwnerAgenda } from '../agenda/owner-agenda';
 import type { MemoryStore } from '../domain/memory-store';
 import type { SendIntentService } from '../domain/send-intent-service';
@@ -97,6 +98,7 @@ export interface CreateAgentApiAppDeps {
   audioTranscriber: AudioTranscriber;
   voiceSynthesizer: TtsProvider | undefined;
   voiceSampleStore: VoiceSampleStore;
+  voiceDonorVerifier: VoiceDonorVerifierSlot;
   llmProvider: LlmProvider;
   transcriptionSlot: TranscriptionProvider;
   draftSlot: DraftProvider;
@@ -139,7 +141,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     capabilities, ceoSettings, memoryStore, options, runPollAutomationActions, historyBackfill,
     moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
     diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,
-    voiceSampleStore, llmProvider, transcriptionSlot, draftSlot, host, funnelEngine, promptUsageLedger,
+    voiceSampleStore, voiceDonorVerifier, llmProvider, transcriptionSlot, draftSlot, host, funnelEngine, promptUsageLedger,
     budgetPolicies, budgetWorkspaceId, metaClient, dashboardToken, productionReadScope, dualMemoryManager,
     learningBrandId, emitCatalog, rsiLedger, rsiOrchestrator, jepaWorldModel, transportMode, webhookReplay,
     metaConfig, accountBinding, runtimeProfile, mcpClientManager, broadcastOrchestrator, statusService
@@ -247,6 +249,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     audioTranscriber,
     voiceSynthesizer,
     voiceSampleStore,
+    voiceDonorVerifier,
     voiceDesignPlanner: brief => planVoiceDesign(llmProvider,brief),
     fablePatchPlanner: (brief, current) => planFablePatch(llmProvider, brief, current),
     llmProvider: {

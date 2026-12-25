@@ -171,3 +171,37 @@ describe('roster-linked donor use', () => {
     expect(cloneConsentFromRecord(retained, 'owner').donorRoster).toEqual({ ...link, consentGeneration: 3, verifiedAt: NOW.toISOString() });
   });
 });
+
+describe('MCP clone tool with a roster donor', () => {
+  it('passes the roster link to the clone gate and refuses malformed links', async () => {
+    const { settingsTools } = await import('../src/mcp/tools/settings');
+    const { MemoryStore } = await import('../src/domain/memory-store');
+    const { ModeratorAgent } = await import('../src/ai/moderator-agent');
+    const { GeminiClient } = await import('../src/ai/gemini-client');
+    const { llmProviderFromGeminiStub } = await import('./helpers/fake-llm-provider');
+    const { SendIntentService } = await import('../src/domain/send-intent-service');
+    const { WhatsAppSocketClient } = await import('../src/transport/whatsapp-socket');
+    const cloneTool = settingsTools.find((tool) => tool.name === 'whatsapp_clone_voice');
+    if (!cloneTool) throw new Error('clone tool missing');
+    const memoryStore = new MemoryStore({ dataDir: ':memory:' });
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
+    const sendIntents = new SendIntentService({ memoryStore, sendText: async () => ({ messageId: 'mcp-test' }) });
+    const verifier = new FakeVerifier(consented());
+    const { tts } = fakeTts();
+    const ctx = {
+      memoryStore, moderatorAgent, whatsappClient: new WhatsAppSocketClient(), getDelivery: () => sendIntents,
+      voiceSynthesizer: tts, voiceDonorVerifier: { current: verifier },
+    };
+    const args = {
+      name: 'Donor', sourceAudioBase64: samples.sourceAudio.toString('base64'), consentAudioBase64: samples.consentAudio.toString('base64'),
+      sampleOwnership: 'consented_donor', consentAttested: true, donorConsentAttested: true, donorRoster: link,
+    };
+    const result: unknown = await cloneTool.handler(args, ctx);
+    expect(result).toMatchObject({ success: true, designed: { clone: { donorRoster: { ...link, consentGeneration: 3 } } } });
+    expect(verifier.checks).toEqual(['voice_donor_clone']);
+    let malformed: unknown;
+    try { await cloneTool.handler({ ...args, donorRoster: { memberId: 'member-1' } }, ctx); } catch (error) { malformed = error; }
+    expect(malformed).toBeInstanceOf(Error);
+    memoryStore.close();
+  });
+});

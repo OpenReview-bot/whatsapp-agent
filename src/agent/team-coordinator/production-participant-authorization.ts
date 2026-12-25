@@ -218,6 +218,11 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
   else sqliteTransaction(db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));
   return verdicts;
  }
+ /** ADR-0003: checks a voice donor's roster consent in the dashboard owner's partition and audits the verdict. */
+ verifyVoiceDonor(link:{workspaceId:string;projectId:string;memberId:string},context:'voice_donor_clone'|'voice_donor_use'):AssigneeVerdict{
+  const scope={workspaceId:link.workspaceId,projectId:link.projectId,ownerId:this.owner.actorId};
+  return this.verifyAssignees(scope,[link.memberId],this.db,context)[0]??{memberId:link.memberId,consented:false,reason:'consent_unverified',consentGeneration:null};
+ }
  recordConsentAudit(scope:ConsentedRosterScope,verdicts:readonly AssigneeVerdict[],context:ConsentCheckContext):void{
   if(scope.workspaceId!==this.owner.workspaceId||verdicts.length===0)return;
   sqliteTransaction(this.db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));

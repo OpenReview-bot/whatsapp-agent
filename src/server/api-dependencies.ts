@@ -11,6 +11,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import type { TtsProvider } from '../ai/providers/speech';
 import type { VoiceSampleStore } from '../ai/voice-sample-store';
+import type { VoiceDonorVerifierSlot } from '../ai/voice-donor-roster';
 import type { MemoryStore } from '../domain/memory-store';
 import type { DossierReextractionService } from '../domain/dossier-reextract';
 import type { HistoryBackfillService } from '../domain/history-backfill';
@@ -98,6 +99,8 @@ export interface ApiDependencies {
   voiceSynthesizer?: TtsProvider;
   /** #258 slice 14: encrypted voice-sample store for retention/re-clone. */
   voiceSampleStore?: VoiceSampleStore;
+  /** ADR-0003: roster check for donor voices linked to a team member; filled once the production roster is wired. */
+  voiceDonorVerifier?: VoiceDonorVerifierSlot;
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;

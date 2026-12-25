@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 253,
-      "toolListJsonBytes": 157983,
+      "toolListJsonBytes": 158443,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -424,7 +424,7 @@
         "funnelEngine"
       ],
       "count": 254,
-      "toolListJsonBytes": 158787,
+      "toolListJsonBytes": 159247,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -691,7 +691,7 @@
         "funnelEngine"
       ],
       "count": 254,
-      "toolListJsonBytes": 158787,
+      "toolListJsonBytes": 159247,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -956,7 +956,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 253,
-      "toolListJsonBytes": 157983,
+      "toolListJsonBytes": 158443,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1220,7 +1220,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 253,
-      "toolListJsonBytes": 157983,
+      "toolListJsonBytes": 158443,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -2487,6 +2487,7 @@
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
           "moderatorAgent",
+          "voiceDonorVerifier",
           "voiceSampleStore",
           "voiceSynthesizer"
         ],
@@ -2539,6 +2540,26 @@
             "donorRetentionConsentAttested": {
               "type": "boolean",
               "description": "Must be true for retained consented_donor clones: the donor consented to their recordings being retained for re-cloning"
+            },
+            "donorRoster": {
+              "type": "object",
+              "description": "Optional, consented_donor only: the team roster member who is the donor. The clone is refused unless their roster consent verifies now, and the voice stops speaking once it no longer verifies. Adds to the donor consent attestation; it does not replace it.",
+              "properties": {
+                "workspaceId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "memberId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workspaceId",
+                "projectId",
+                "memberId"
+              ]
             }
           },
           "required": [
@@ -9594,6 +9615,7 @@
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
           "moderatorAgent",
+          "voiceDonorVerifier",
           "voiceSampleStore",
           "voiceSynthesizer"
         ],

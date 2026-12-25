@@ -2,7 +2,7 @@ import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assi
 import { releasePairingLease, takePairingLease } from '../../accounts/pairing-gate';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../../domain/outbound-budget';
 import { campaignReplyRatesFor } from '../../domain/broadcast-store';
-import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
+import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId, isVoiceDonorRosterLink } from '../../domain/designed-voices';
 import {
   cloneVoiceLifecycle,
   deleteDesignedVoiceLifecycle,
@@ -209,6 +209,12 @@ export const settingsTools: McpToolDefinition[] = [
         retainSamples: { type: 'boolean', description: 'Retain both samples encrypted for later re-cloning (default: false, samples discarded)' },
         retentionDays: { type: 'number', description: 'Retention window in days, 1-365 (default: 30); only with retainSamples' },
         donorRetentionConsentAttested: { type: 'boolean', description: 'Must be true for retained consented_donor clones: the donor consented to their recordings being retained for re-cloning' },
+        donorRoster: {
+          type: 'object',
+          description: 'Optional, consented_donor only: the team roster member who is the donor. The clone is refused unless their roster consent verifies now, and the voice stops speaking once it no longer verifies. Adds to the donor consent attestation; it does not replace it.',
+          properties: { workspaceId: { type: 'string' }, projectId: { type: 'string' }, memberId: { type: 'string' } },
+          required: ['workspaceId', 'projectId', 'memberId'],
+        },
       },
       required: ['name', 'sourceAudioBase64', 'consentAudioBase64', 'sampleOwnership', 'consentAttested'],
     },
@@ -237,8 +243,12 @@ export const settingsTools: McpToolDefinition[] = [
       }
       const retentionDays = typeof args.retentionDays === 'number' ? args.retentionDays : undefined;
       if (args.retentionDays !== undefined && retentionDays === undefined) throw new Error('retentionDays must be a number of days (1-365)');
+      if (args.donorRoster !== undefined && !isVoiceDonorRosterLink(args.donorRoster)) {
+        throw new Error('donorRoster must carry workspaceId, projectId and memberId ids');
+      }
+      const donorRosterLink = isVoiceDonorRosterLink(args.donorRoster) ? args.donorRoster : undefined;
       const outcome = await cloneVoiceLifecycle(
-        { tts: synth, sampleStore: ctx.voiceSampleStore, ownerId: ctx.moderatorAgent.getSettingsScope() },
+        { tts: synth, sampleStore: ctx.voiceSampleStore, ownerId: ctx.moderatorAgent.getSettingsScope(), donorVerifier: ctx.voiceDonorVerifier?.current },
         name,
         { sourceAudio, consentAudio },
         {
@@ -247,6 +257,7 @@ export const settingsTools: McpToolDefinition[] = [
           ...(retainSamples ? { retainSamples: true as const } : {}),
           ...(retentionDays !== undefined ? { retentionDays } : {}),
           ...(retainSamples && sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+          ...(donorRosterLink ? { donorRosterLink } : {}),
         },
       );
       return {
@@ -280,7 +291,7 @@ export const settingsTools: McpToolDefinition[] = [
         ? decodeCloneSample(args.consentAudioBase64, 'consentAudioBase64', CLONE_CONSENT_MAX_BYTES)
         : undefined;
       const outcome = await recloneDesignedVoiceLifecycle(
-        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer, sampleStore: ctx.voiceSampleStore },
+        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer, sampleStore: ctx.voiceSampleStore, donorVerifier: ctx.voiceDonorVerifier?.current },
         voiceId,
         { by: 'mcp', ...(name ? { name } : {}), ...(consentAudio ? { consentAudio } : {}) },
       );

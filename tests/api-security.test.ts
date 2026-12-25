@@ -483,3 +483,36 @@ test('voice creation reports provider quota rejection distinctly without retry o
   expect(calls).toBe(1);
   expect(deps.moderatorAgent.getPersona()).toEqual(before);
 });
+
+test('donor clones linked to a roster member are verified before the provider call (ADR-0003)', async () => {
+  const deps = createTestDeps();
+  const voiceCalls: unknown[] = [];
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url,init)=>{
+      if (url.includes('/voices')) { voiceCalls.push(JSON.parse(typeof init?.body==='string'?init.body:'{}')); return Response.json({id:'voice_donor'}); }
+      return Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]});
+    },
+  });
+  const verdict = {consented:false,reason:'consent_revoked' as string|null,consentGeneration:null as number|null};
+  const slot = {current:{verify:()=>verdict}};
+  const app = createApiServer({...deps,voiceSynthesizer:synth,voiceDonorVerifier:slot});
+  const clone = (body: unknown) => app.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const donorRoster = {workspaceId:'ws-1',projectId:'proj-1',memberId:'member-1'};
+  const valid = {name:'Donor',sourceAudioBase64:cloneWavBase64(30),consentAudioBase64:cloneWavBase64(10),sampleOwnership:'consented_donor',consentAttested:true,donorConsentAttested:true,donorRoster};
+  const malformed = await clone({...valid,donorRoster:{memberId:'member-1'}});
+  expect(malformed.status).toBe(400);
+  const refused = await clone(valid);
+  expect(refused.status).toBe(422);
+  expect((await refused.json()).code).toBe('donor_not_consented');
+  const noRoster = await createApiServer({...deps,voiceSynthesizer:synth}).request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(valid)});
+  expect(noRoster.status).toBe(503);
+  expect((await noRoster.json()).code).toBe('donor_roster_unavailable');
+  expect(voiceCalls).toHaveLength(0);
+  verdict.consented = true; verdict.reason = null; verdict.consentGeneration = 2;
+  const created = await clone(valid);
+  expect(created.status).toBe(201);
+  expect((await created.json()).designed.clone.donorRoster).toMatchObject({...donorRoster,consentGeneration:2});
+});
