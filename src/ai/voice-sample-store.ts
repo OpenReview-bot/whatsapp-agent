@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -10,6 +10,10 @@ import {
   type CloneVoiceSamples,
 } from '../domain/designed-voices';
 import { isRecord } from '../domain/sqlite-values';
+import {
+  KEY_BYTES, STORE_VERSION, isIsoTimestamp, isStoredEntry, openSample, ownerHash, sealSample,
+  type EncryptedSample, type SampleKind, type StoredEntry,
+} from './voice-sample-format';
 
 /**
  * #258 slice 14: encrypted-at-rest store for voice-cloning samples.
@@ -33,10 +37,6 @@ import { isRecord } from '../domain/sqlite-values';
  */
 
 export const VOICE_SAMPLE_KEY_ENV = 'WA_VOICE_SAMPLE_KEY';
-const STORE_VERSION = 1;
-const GCM_IV_BYTES = 12;
-const GCM_TAG_BYTES = 16;
-const KEY_BYTES = 32;
 
 export interface StoredVoiceSampleMeta {
   voiceId: string;
@@ -60,23 +60,6 @@ export interface VoiceSampleStoreStatus {
   nearestExpiry?: string;
 }
 
-interface EncryptedSample {
-  iv: string;
-  tag: string;
-  data: string;
-  sha256: string;
-  bytes: number;
-}
-
-interface StoredEntry {
-  version: number;
-  ownerHash: string;
-  voiceId: string;
-  createdAt: string;
-  expiresAt: string;
-  source: EncryptedSample;
-  consent: EncryptedSample;
-}
 
 export interface VoiceSampleStoreOptions {
   /** Directory holding the encrypted entries; omit for an ephemeral in-memory store. */
@@ -109,29 +92,6 @@ export function createVoiceSampleStoreFromEnv(
   });
 }
 
-function ownerHash(ownerId: string): string {
-  return createHash('sha256').update(ownerId).digest('hex');
-}
-
-function isIsoTimestamp(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value));
-}
-
-function isEncryptedSample(value: unknown): value is EncryptedSample {
-  return isRecord(value)
-    && typeof value.iv === 'string' && typeof value.tag === 'string' && typeof value.data === 'string'
-    && typeof value.sha256 === 'string' && /^[0-9a-f]{64}$/.test(value.sha256)
-    && typeof value.bytes === 'number' && Number.isInteger(value.bytes) && value.bytes > 0;
-}
-
-function isStoredEntry(value: unknown): value is StoredEntry {
-  return isRecord(value)
-    && value.version === STORE_VERSION
-    && typeof value.ownerHash === 'string' && /^[0-9a-f]{64}$/.test(value.ownerHash)
-    && typeof value.voiceId === 'string' && isDesignedVoiceId(value.voiceId)
-    && isIsoTimestamp(value.createdAt) && isIsoTimestamp(value.expiresAt)
-    && isEncryptedSample(value.source) && isEncryptedSample(value.consent);
-}
 
 export class VoiceSampleStore {
   private readonly directory: string | undefined;
@@ -170,30 +130,13 @@ export class VoiceSampleStore {
     return `${ownerHash(ownerId)}:${voiceId}`;
   }
 
-  private encrypt(ownerId: string, voiceId: string, kind: 'source' | 'consent', sample: Buffer): EncryptedSample {
-    const iv = randomBytes(GCM_IV_BYTES);
-    const cipher = createCipheriv('aes-256-gcm', this.requireKey(), iv, { authTagLength: GCM_TAG_BYTES });
-    cipher.setAAD(Buffer.from(`voice-sample:v${STORE_VERSION}:${ownerHash(ownerId)}:${voiceId}:${kind}`, 'utf8'));
-    const data = Buffer.concat([cipher.update(sample), cipher.final()]);
-    return {
-      iv: iv.toString('base64'),
-      tag: cipher.getAuthTag().toString('base64'),
-      data: data.toString('base64'),
-      sha256: createHash('sha256').update(sample).digest('hex'),
-      bytes: sample.length,
-    };
+  private encrypt(ownerId: string, voiceId: string, kind: SampleKind, sample: Buffer): EncryptedSample {
+    return sealSample(this.requireKey(), ownerHash(ownerId), voiceId, kind, sample);
   }
 
-  private decrypt(ownerId: string, voiceId: string, kind: 'source' | 'consent', encrypted: EncryptedSample): Buffer {
+  private decrypt(ownerId: string, voiceId: string, kind: SampleKind, encrypted: EncryptedSample): Buffer {
     try {
-      const decipher = createDecipheriv('aes-256-gcm', this.requireKey(), Buffer.from(encrypted.iv, 'base64'), { authTagLength: GCM_TAG_BYTES });
-      decipher.setAAD(Buffer.from(`voice-sample:v${STORE_VERSION}:${ownerHash(ownerId)}:${voiceId}:${kind}`, 'utf8'));
-      decipher.setAuthTag(Buffer.from(encrypted.tag, 'base64'));
-      const sample = Buffer.concat([decipher.update(Buffer.from(encrypted.data, 'base64')), decipher.final()]);
-      if (sample.length !== encrypted.bytes || createHash('sha256').update(sample).digest('hex') !== encrypted.sha256) {
-        throw new Error('sample integrity check failed');
-      }
-      return sample;
+      return openSample(this.requireKey(), ownerHash(ownerId), voiceId, kind, encrypted);
     } catch {
       throw new DesignedVoiceError(
         'samples_corrupt',

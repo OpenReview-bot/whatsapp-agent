@@ -23,6 +23,7 @@ import { FastDecisionRunner } from './ai/fast-decision/runner';
 import { REPLAY_FIXTURES, replayFastDecisions } from './ai/fast-decision/replay';
 import { contact } from './cli-contact-command';
 import { doctor } from './cli-doctor-command';
+import { rotateVoiceKeyCommand } from './cli-voice-samples-command';
 import {
   archiveCommand,
   backup,
@@ -355,7 +356,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'pilot-check', 'templates', 'simulate', 'pair', 'db', 'events']);
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'pilot-check', 'rotate-voice-key', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -435,6 +436,14 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       process.exitCode = 1;
     }
     break;
+  case 'rotate-voice-key':
+    try {
+      rotateVoiceKeyCommand(args);
+    } catch (error) {
+      console.error(`rotate-voice-key failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'pilot-check':
     try {
       await pilotCheckCommand(args);
@@ -498,6 +507,8 @@ Usage:
                                      Plan (or with --apply, run) moving this data directory into a registered account
   bun run cli pilot-check --out <folder> [--signoff "<name>"]
                                      Run the pilot gate and write its evidence; a sign-off counts only when all pass
+  bun run cli rotate-voice-key [--apply]
+                                     Re-encrypt retained voice samples from WA_VOICE_SAMPLE_KEY_PREVIOUS to WA_VOICE_SAMPLE_KEY
   bun run cli contact export <phone> [--out <file>]
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes
