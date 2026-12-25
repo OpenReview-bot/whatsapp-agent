@@ -14,6 +14,7 @@ import type { ModeratorAgent } from './moderator-agent';
 import type { TtsProvider } from './providers/speech';
 import { VoiceDeletionError } from './voice-synthesizer';
 import type { VoiceSampleStore } from './voice-sample-store';
+import { assertDonorStillConsented, verifyDonorForClone, type VoiceDonorVerifier, type VoiceDonorVerifierSlot } from './voice-donor-roster';
 
 /**
  * #258 slice 10: designed-voice lifecycle orchestration — the one path
@@ -39,6 +40,8 @@ export interface DesignedVoiceLifecycleDeps {
    * refuses typed and re-clone cannot load samples.
    */
   sampleStore?: VoiceSampleStore;
+  /** ADR-0003: roster check for donor voices linked to a team member; absent on hosts without a roster. */
+  donorVerifier?: VoiceDonorVerifier;
 }
 
 export interface DesignedVoiceSummary {
@@ -226,6 +229,8 @@ export interface CloneVoiceLifecycleDeps {
   sampleStore?: VoiceSampleStore;
   /** Store owner scope (the workspace settings scope). */
   ownerId: string;
+  /** ADR-0003: required when the attestation names a roster donor. */
+  donorVerifier?: VoiceDonorVerifier;
 }
 
 export interface CloneVoiceOutcome {
@@ -254,11 +259,17 @@ export async function cloneVoiceLifecycle(
   deps: CloneVoiceLifecycleDeps,
   name: string,
   samples: CloneVoiceSamples,
-  consent: CloneConsentAttestation | undefined,
+  requested: CloneConsentAttestation | undefined,
   now: Date = new Date(),
 ): Promise<CloneVoiceOutcome> {
-  assertCloneConsent(consent);
+  assertCloneConsent(requested);
   validateCloneSamples(samples);
+  // ADR-0003: callers name a roster member; only this gate stamps the
+  // verified provenance, so a caller-supplied `donorRoster` never survives.
+  const { donorRoster: _callerProvenance, donorRosterLink, ...attestation } = requested;
+  const consent: CloneConsentAttestation = donorRosterLink
+    ? { ...attestation, donorRosterLink, donorRoster: verifyDonorForClone(deps.donorVerifier, donorRosterLink, now) }
+    : attestation;
   if (consent.retainSamples === true && !deps.sampleStore?.available) {
     throw new DesignedVoiceError(
       'sample_store_unavailable',
@@ -324,6 +335,7 @@ export async function recloneDesignedVoiceLifecycle(
   if (state === 'deleted' || state === 'provider_delete_failed') {
     throw new DesignedVoiceError('voice_deleted', `Designed voice '${providerVoiceId}' is deleted; re-cloning is refused. Clone again from fresh samples.`);
   }
+  assertDonorStillConsented(deps.donorVerifier, profile.designed);
   const consent = cloneConsentFromRecord(profile.designed, options.by);
   if (!deps.sampleStore?.available) {
     throw new DesignedVoiceError(
@@ -406,7 +418,11 @@ export function eraseRetainedSamplesLifecycle(
  * wrap the TTS slot once so every caller (replies, broadcasts,
  * previews) is audited through the same path.
  */
-export function withDesignedVoiceUsageAudit(tts: TtsProvider, agent: Pick<ModeratorAgent, 'recordDesignedVoiceUse'>): TtsProvider {
+export function withDesignedVoiceUsageAudit(
+  tts: TtsProvider,
+  agent: Pick<ModeratorAgent, 'recordDesignedVoiceUse'>,
+  donorVerifier?: VoiceDonorVerifierSlot,
+): TtsProvider {
   return {
     id: tts.id,
     available: tts.available,
@@ -417,8 +433,10 @@ export function withDesignedVoiceUsageAudit(tts: TtsProvider, agent: Pick<Modera
     ...(tts.designedVoiceUnavailableReason !== undefined ? { designedVoiceUnavailableReason: tts.designedVoiceUnavailableReason } : {}),
     ...(tts.cloningUnavailableReason !== undefined ? { cloningUnavailableReason: tts.cloningUnavailableReason } : {}),
     async synthesizeVoice(text, voiceNameOverride, options) {
-      const audio = await tts.synthesizeVoice(text, voiceNameOverride, options);
       const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
+      // ADR-0003: a roster-linked donor voice speaks only while its donor's consent verifies.
+      assertDonorStillConsented(donorVerifier?.current, profile?.designed);
+      const audio = await tts.synthesizeVoice(text, voiceNameOverride, options);
       if (profile?.designed) {
         try { agent.recordDesignedVoiceUse(profile.designed.providerVoiceId); } catch { /* audit never breaks speech */ }
       }

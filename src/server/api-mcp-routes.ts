@@ -39,6 +39,7 @@ export function registerApiMcpRoutes(app: Hono, deps: ApiDependencies, context: 
     audioTranscriber: deps.audioTranscriber,
     voiceSynthesizer: deps.voiceSynthesizer,
     voiceSampleStore: deps.voiceSampleStore,
+    voiceDonorVerifier: deps.voiceDonorVerifier,
     voiceDesignPlanner: deps.voiceDesignPlanner,
     funnelEngine,
     sendIntents: currentDelivery(),

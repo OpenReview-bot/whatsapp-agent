@@ -237,3 +237,14 @@ test('a request naming a non-consented person is refused before any model call',
   expect(response.status).toBe(400);
   expect(calls).toBe(0);
 });
+
+test('voice-donor checks land in the consent audit with their own contexts (ADR-0003)', () => {
+  const { host, owner, project, folder } = provisionedHost();
+  const auth = authorization(host, folder);
+  const scope = { workspaceId: owner.workspaceId, projectId: project.id, ownerId: owner.actorId };
+  const { memberId } = consentMember(auth, host, project.id);
+  auth.verifyAssignees(scope, [memberId], host.database, 'draft_admission');
+  auth.verifyAssignees(scope, [memberId], host.database, 'voice_donor_clone');
+  auth.verifyAssignees(scope, [memberId], host.database, 'voice_donor_use');
+  expect(auth.consentAudit(scope).items.map(entry => entry.context)).toEqual(['draft_admission', 'voice_donor_clone', 'voice_donor_use']);
+});

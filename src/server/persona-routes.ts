@@ -9,11 +9,23 @@ import { TtsUnavailableError } from '../ai/providers/speech';
 import { VoiceCreationError } from '../ai/voice-synthesizer';
 import { cloneVoiceLifecycle, deleteDesignedVoiceLifecycle, eraseRetainedSamplesLifecycle, listDesignedVoices, recloneDesignedVoiceLifecycle, renameDesignedVoiceLifecycle, revokeDesignedVoiceLifecycle } from '../ai/designed-voice-lifecycle';
 import { decodeAssistantSettings, isVoiceProfile, replyDelayRangeError } from '../domain/assistant-settings';
-import { DesignedVoiceError, isDesignedVoiceId, syntheticAudioDisclosure, syntheticAudioDisclosureComment, CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES } from '../domain/designed-voices';
+import { DesignedVoiceError, isDesignedVoiceId, isVoiceDonorRosterLink, syntheticAudioDisclosure, syntheticAudioDisclosureComment, CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES } from '../domain/designed-voices';
 import type { ApiDependencies } from './api';
 import type { DashboardAuth } from './dashboard-auth';
 
-export type PersonaRouteDeps = Pick<ApiDependencies, 'moderatorAgent' | 'voiceDesignPlanner' | 'voiceSampleStore' | 'voiceSynthesizer'>;
+export type PersonaRouteDeps = Pick<ApiDependencies, 'moderatorAgent' | 'voiceDesignPlanner' | 'voiceDonorVerifier' | 'voiceSampleStore' | 'voiceSynthesizer'>;
+
+/** HTTP status for the clone and re-clone refusals that are not plain bad requests. */
+function designedVoiceErrorStatus(code: DesignedVoiceError['code'], fallback: 400): 400 | 409 | 413 | 422 | 503 {
+  switch (code) {
+    case 'sample_too_large': return 413;
+    case 'sample_store_unavailable':
+    case 'donor_roster_unavailable': return 503;
+    case 'donor_not_consented': return 422;
+    case 'donor_consent_lapsed': return 409;
+    default: return fallback;
+  }
+}
 
 /** #258 slice 13: strict base64 decode for cloning samples; WAV validation runs later. */
 function decodeCloneSampleBase64(value: unknown): Buffer | undefined {
@@ -137,11 +149,16 @@ export function registerPersonaRoutes(app: Hono, deps: PersonaRouteDeps, isVerif
     if (retentionDays !== undefined && typeof retentionDays !== 'number') {
       return c.json({error:'retentionDays must be a number of days (1-365)',code:'retention_consent_missing'},400);
     }
+    // ADR-0003: an optional roster link names the donor; it adds to the donor attestation above.
+    const donorRosterLink = 'donorRoster' in body ? body.donorRoster : undefined;
+    if (donorRosterLink !== undefined && !isVoiceDonorRosterLink(donorRosterLink)) {
+      return c.json({error:'donorRoster must carry workspaceId, projectId and memberId ids',code:'clone_consent_missing'},400);
+    }
     if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
     voicePreviewPending = true;
     try {
       const outcome = await cloneVoiceLifecycle(
-        { tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore, ownerId: deps.moderatorAgent.getSettingsScope() },
+        { tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore, ownerId: deps.moderatorAgent.getSettingsScope(), donorVerifier: deps.voiceDonorVerifier?.current },
         body.name.trim(),
         { sourceAudio, consentAudio },
         {
@@ -150,6 +167,7 @@ export function registerPersonaRoutes(app: Hono, deps: PersonaRouteDeps, isVerif
           ...(retainSamples ? { retainSamples: true as const } : {}),
           ...(retentionDays !== undefined ? { retentionDays } : {}),
           ...(retainSamples && sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+          ...(donorRosterLink ? { donorRosterLink } : {}),
         },
       );
       return c.json({
@@ -160,7 +178,7 @@ export function registerPersonaRoutes(app: Hono, deps: PersonaRouteDeps, isVerif
       },201);
     } catch (error) {
       if (error instanceof DesignedVoiceError) {
-        return c.json({error:error.message,code:error.code}, error.code === 'sample_too_large' ? 413 : error.code === 'sample_store_unavailable' ? 503 : 400);
+        return c.json({error:error.message,code:error.code}, designedVoiceErrorStatus(error.code, 400));
       }
       if (error instanceof VoiceCreationError && error.status === 429) {
         return c.json({error:'Google Cloud rejected voice cloning: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
@@ -262,14 +280,14 @@ export function registerPersonaRoutes(app: Hono, deps: PersonaRouteDeps, isVerif
     voicePreviewPending = true;
     try {
       const outcome = await recloneDesignedVoiceLifecycle(
-        { agent: deps.moderatorAgent, tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore },
+        { agent: deps.moderatorAgent, tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore, donorVerifier: deps.voiceDonorVerifier?.current },
         voiceId,
         { by: 'owner', ...(name ? { name: name.trim() } : {}), ...(consentAudio ? { consentAudio } : {}) },
       );
       return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
     } catch (error) {
       if (error instanceof DesignedVoiceError) {
-        return c.json({error:error.message,code:error.code}, error.code === 'unowned_voice' ? 404 : error.code === 'sample_store_unavailable' || error.code === 'clone_unsupported' ? 503 : 400);
+        return c.json({error:error.message,code:error.code}, error.code === 'unowned_voice' ? 404 : error.code === 'clone_unsupported' ? 503 : designedVoiceErrorStatus(error.code, 400));
       }
       if (error instanceof VoiceCreationError && error.status === 429) {
         return c.json({error:'Google Cloud rejected voice re-cloning: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);

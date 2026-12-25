@@ -75,6 +75,21 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
   this.db.run(`UPDATE tc_consent_check_audit SET owner_id=(
    SELECT owner_actor_id FROM tc_host_installation WHERE singleton=1) WHERE owner_id IS NULL`);
   this.db.run('CREATE INDEX IF NOT EXISTS tc_consent_check_audit_owner ON tc_consent_check_audit(workspace_id, project_id, owner_id, id)');
+  }},{version:4,name:'consent_check_audit_voice_donor_contexts',up:()=>{
+  // ADR-0003: roster-linked voice donors are checked at clone and at every
+  // use. SQLite cannot widen a CHECK in place, so the table is rebuilt with
+  // its rows, ids and indexes kept.
+  this.db.run(`CREATE TABLE tc_consent_check_audit_v4 (
+   id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, member_id TEXT NOT NULL,
+   verdict TEXT NOT NULL CHECK (verdict IN ('consented','refused')), reason TEXT,
+   context TEXT NOT NULL CHECK (context IN ('draft_admission','draft_release','owner_assignment','assignment_resolution','roster_read','voice_donor_clone','voice_donor_use')),
+   checked_at INTEGER NOT NULL, owner_id TEXT) STRICT`);
+  this.db.run(`INSERT INTO tc_consent_check_audit_v4(id,workspace_id,project_id,member_id,verdict,reason,context,checked_at,owner_id)
+   SELECT id,workspace_id,project_id,member_id,verdict,reason,context,checked_at,owner_id FROM tc_consent_check_audit`);
+  this.db.run('DROP TABLE tc_consent_check_audit');
+  this.db.run('ALTER TABLE tc_consent_check_audit_v4 RENAME TO tc_consent_check_audit');
+  this.db.run('CREATE INDEX IF NOT EXISTS tc_consent_check_audit_scope ON tc_consent_check_audit(workspace_id, project_id, id)');
+  this.db.run('CREATE INDEX IF NOT EXISTS tc_consent_check_audit_owner ON tc_consent_check_audit(workspace_id, project_id, owner_id, id)');
   }}]);
   this.directory=new ContactIdentityDirectory({dbPath:identityPath,verifyEvidence:claim=>{
    const active=this.activeIdentityProof;
@@ -202,6 +217,11 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
   if(db.inTransaction)this.insertConsentAudit(scope,verdicts,context);
   else sqliteTransaction(db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));
   return verdicts;
+ }
+ /** ADR-0003: checks a voice donor's roster consent in the dashboard owner's partition and audits the verdict. */
+ verifyVoiceDonor(link:{workspaceId:string;projectId:string;memberId:string},context:'voice_donor_clone'|'voice_donor_use'):AssigneeVerdict{
+  const scope={workspaceId:link.workspaceId,projectId:link.projectId,ownerId:this.owner.actorId};
+  return this.verifyAssignees(scope,[link.memberId],this.db,context)[0]??{memberId:link.memberId,consented:false,reason:'consent_unverified',consentGeneration:null};
  }
  recordConsentAudit(scope:ConsentedRosterScope,verdicts:readonly AssigneeVerdict[],context:ConsentCheckContext):void{
   if(scope.workspaceId!==this.owner.workspaceId||verdicts.length===0)return;

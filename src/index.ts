@@ -13,6 +13,7 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { DossierReextractionService } from './domain/dossier-reextract';
 import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
 import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
+import type { VoiceDonorVerifierSlot } from './ai/voice-donor-roster';
 import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { MemoryStore } from './domain/memory-store';
@@ -160,9 +161,11 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   // capability tools) records designed-voice usage through one wrapper;
   // the agent reference resolves lazily because the agent is built below.
   const moderatorAgentHolder: { agent?: ModeratorAgent } = {};
+  // ADR-0003: the roster is wired below; until then roster-linked donor voices refuse.
+  const voiceDonorVerifier: VoiceDonorVerifierSlot = {};
   const rawVoiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProviderFromEnv(process.env) : undefined;
   const voiceSynthesizer = rawVoiceSynthesizer
-    ? withDesignedVoiceUsageAudit(rawVoiceSynthesizer, { recordDesignedVoiceUse: (id) => moderatorAgentHolder.agent?.recordDesignedVoiceUse(id) })
+    ? withDesignedVoiceUsageAudit(rawVoiceSynthesizer, { recordDesignedVoiceUse: (id) => moderatorAgentHolder.agent?.recordDesignedVoiceUse(id) }, voiceDonorVerifier)
     : undefined;
   // #258 slice 14: encrypted voice-sample store for opt-in retention
   // and re-cloning. Without WA_VOICE_SAMPLE_KEY it stays unavailable
@@ -402,6 +405,8 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     get executiveTeamRoute() { return executiveTeamRoute; }, set executiveTeamRoute(value) { executiveTeamRoute = value; },
     ceoSettings, draftSlot
   });
+  const donorRoster = participantAuthorization;
+  if (donorRoster) voiceDonorVerifier.current = { verify: (link, context) => donorRoster.verifyVoiceDonor(link, context) };
 
   const { proactiveCoordinator, ownerAgenda, agendaTickTimer } = wireOwnerAgenda({
     options, dashboardToken, brandId, memoryStore, ceoSettings, transportMode, recipientDirectory,
@@ -422,7 +427,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     get whatsappClient() { return whatsappClient; }, historyBackfill, get labelSync() { return labelSync; },
     moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
     diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,
-    voiceSampleStore, llmProvider, transcriptionSlot, draftSlot, host,
+    voiceSampleStore, voiceDonorVerifier, llmProvider, transcriptionSlot, draftSlot, host,
     get participantAuthorization() { return participantAuthorization; }, funnelEngine, promptUsageLedger,
     budgetPolicies, budgetWorkspaceId, metaClient, dashboardToken,
     productionHost, productionReadScope, dualMemoryManager,

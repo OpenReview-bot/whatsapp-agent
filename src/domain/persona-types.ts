@@ -99,6 +99,21 @@ export interface ClonedVoiceProvenance {
   retainedAt?: string;
   /** Retention expiry; after this the store purges the samples. */
   retentionExpiresAt?: string;
+  /** ADR-0003: present only on donor clones that named a consented roster member. */
+  donorRoster?: VoiceDonorRosterProvenance;
+}
+
+/** ADR-0003: the roster member a donor clone names, scoped to one owner's project. */
+export interface VoiceDonorRosterLink {
+  workspaceId: string;
+  projectId: string;
+  memberId: string;
+}
+
+/** The link as verified at clone time; every later use must match `consentGeneration`. */
+export interface VoiceDonorRosterProvenance extends VoiceDonorRosterLink {
+  consentGeneration: number;
+  verifiedAt: string;
 }
 
 export interface VoiceProfile {

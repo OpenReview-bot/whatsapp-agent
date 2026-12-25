@@ -5,6 +5,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { AiUsageLedger } from '../ai/usage-ledger';
 import type { TtsProvider } from '../ai/providers/speech';
 import type { VoiceSampleStore } from '../ai/voice-sample-store';
+import type { VoiceDonorVerifierSlot } from '../ai/voice-donor-roster';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import type { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { StatusService } from '../agent/status-service';
@@ -52,6 +53,8 @@ export interface McpToolContext {
   voiceSynthesizer?: TtsProvider;
   /** #258 slice 14: encrypted voice-sample store for retention/re-clone. */
   voiceSampleStore?: VoiceSampleStore;
+  /** ADR-0003: roster check for donor voices linked to a team member. */
+  voiceDonorVerifier?: VoiceDonorVerifierSlot;
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   funnelEngine?: Pick<FableFunnelEngine, 'dispatch'> & Partial<Pick<FableFunnelEngine, 'registry' | 'getCircuitBreakerStats' | 'resetCircuitBreaker'>>;
   mcpClientManager?: McpClientManager;

@@ -93,8 +93,8 @@ describe('Team Coordinator module schema versions (#248)', () => {
     const host = new ProductionTeamCoordinatorHost(path);
     expect(new ProductionParticipantAuthorization(host, join(home, 'contact-identity.sqlite'), () => undefined))
       .toBeInstanceOf(ProductionParticipantAuthorization);
-    // Version 3 partitions the #258 slice-11 consent-check audit by owner (slice 12).
-    expect(readSchemaVersions(host.database)).toContainEqual({ store: 'team_coordinator.host.participants', version: 3 });
+    // Version 3 partitions the #258 slice-11 consent-check audit by owner (slice 12); version 4 adds the ADR-0003 voice-donor contexts.
+    expect(readSchemaVersions(host.database)).toContainEqual({ store: 'team_coordinator.host.participants', version: 4 });
     host.database.close();
   });
 });

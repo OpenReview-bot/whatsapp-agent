@@ -43,7 +43,11 @@ export type ConsentCheckContext =
   | 'draft_release'
   | 'owner_assignment'
   | 'assignment_resolution'
-  | 'roster_read';
+  | 'roster_read'
+  /** ADR-0003: a donor clone naming this member, checked before the provider call. */
+  | 'voice_donor_clone'
+  /** ADR-0003: each synthesis or re-clone with a roster-linked donor voice. */
+  | 'voice_donor_use';
 
 export interface ConsentAuditEntry {
   readonly memberId: string;
