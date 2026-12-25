@@ -44,13 +44,43 @@ const hasGoogleCloud = Boolean(liveEnv.GOOGLE_CLOUD_PROJECT?.trim() || liveEnv.G
 const runVertexVoiceLifecycle = liveEnv.LIVE_VERTEX_VOICES === '1' && hasGoogleCloud;
 const hasOpenAiCompatible = Boolean(
   liveEnv.OPENAI_COMPATIBLE_BASE_URL?.trim() &&
-  liveEnv.OPENAI_COMPATIBLE_MODEL?.trim() &&
+  (liveEnv.OPENAI_COMPATIBLE_MODEL?.trim() || liveEnv.LLM_MODEL?.trim()) &&
   liveEnv.OPENAI_COMPATIBLE_API_KEY?.trim(),
 );
 const hasClaude = Boolean(
   liveEnv.ANTHROPIC_API_KEY?.trim() &&
   (liveEnv.ANTHROPIC_MODEL?.trim() || liveEnv.LLM_MODEL?.trim()),
 );
+
+async function cleanupVoice(synth: VoiceSynthesizer, voiceId: string): Promise<void> {
+  console.info(`[live:google-voices] cleanup_start voiceId=${voiceId}`);
+  const deleteStart = Date.now();
+  try {
+    const deleted = await synth.deleteDesignedVoice(voiceId);
+    const deleteMs = Date.now() - deleteStart;
+    console.info(`[live:google-voices] cleanup=${deleted} voiceId=${voiceId} deleteMs=${deleteMs}`);
+  } catch (err) {
+    console.error(`[live:google-voices] cleanup_failed voiceId=${voiceId}`);
+    throw err;
+  }
+}
+
+async function withVertexEnv<T>(env: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
+  const prevProject = process.env.GOOGLE_CLOUD_PROJECT;
+  const prevAccount = process.env.GOOGLE_CLOUD_ACCOUNT;
+  const resolvedProject = env.GOOGLE_CLOUD_PROJECT?.trim() || env.GCP_PROJECT?.trim();
+  const resolvedAccount = env.GOOGLE_CLOUD_ACCOUNT?.trim();
+  if (resolvedProject) process.env.GOOGLE_CLOUD_PROJECT = resolvedProject;
+  if (resolvedAccount) process.env.GOOGLE_CLOUD_ACCOUNT = resolvedAccount;
+  try {
+    return await fn();
+  } finally {
+    if (prevProject === undefined) delete process.env.GOOGLE_CLOUD_PROJECT;
+    else process.env.GOOGLE_CLOUD_PROJECT = prevProject;
+    if (prevAccount === undefined) delete process.env.GOOGLE_CLOUD_ACCOUNT;
+    else process.env.GOOGLE_CLOUD_ACCOUNT = prevAccount;
+  }
+}
 
 describe('live provider verification (#718)', () => {
   it.skipIf(!(LIVE && (hasGeminiKey || hasGoogleCloud)))(
@@ -63,14 +93,16 @@ describe('live provider verification (#718)', () => {
         GEMINI_PROVIDER: mode,
       });
       const startedAt = Date.now();
-      const result = await provider.generate(
-        [{ role: 'user', parts: [{ type: 'text', text: 'Reply with the single word OK.' }] }],
-        {
-          model: liveEnv.GEMINI_MODEL?.trim() || provider.models.defaultModel,
-          maxOutputTokens: 16,
-          deadlineMs: 30_000,
-        },
-      );
+      const runGenerate = () =>
+        provider.generate(
+          [{ role: 'user', parts: [{ type: 'text', text: 'Reply with the single word OK.' }] }],
+          {
+            model: liveEnv.GEMINI_MODEL?.trim() || provider.models.defaultModel,
+            maxOutputTokens: 16,
+            deadlineMs: 30_000,
+          },
+        );
+      const result = mode === 'vertex' ? await withVertexEnv(liveEnv, runGenerate) : await runGenerate();
       const latencyMs = Date.now() - startedAt;
       console.info(`[live:gemini:${mode}] pass latencyMs=${latencyMs} chars=${result.text.length}`);
       expect(result.text.trim().length).toBeGreaterThan(0);
@@ -98,47 +130,44 @@ describe('live provider verification (#718)', () => {
       const voiceName = `wa-live-test-${Date.now()}`;
       let createdVoiceId: string | undefined;
 
-      try {
-        const createStart = Date.now();
-        const record = await synth.createDesignedVoice(
-          voiceName,
-          'A calm, neutral synthetic test voice for automated API round-trip verification.',
-          undefined,
-          { attested: true, createdBy: 'owner' },
-        );
-        createdVoiceId = record.providerVoiceId;
-        const createMs = Date.now() - createStart;
+      await withVertexEnv(liveEnv, async () => {
+        try {
+          const createStart = Date.now();
+          const record = await synth.createDesignedVoice(
+            voiceName,
+            'A calm, neutral synthetic test voice for automated API round-trip verification.',
+            undefined,
+            { attested: true, createdBy: 'owner' },
+          );
+          createdVoiceId = record.providerVoiceId;
+          const createMs = Date.now() - createStart;
 
-        const stateStart = Date.now();
-        const stateBefore = await synth.getDesignedVoiceState(createdVoiceId);
-        const stateMs = Date.now() - stateStart;
+          const stateStart = Date.now();
+          const stateBefore = await synth.getDesignedVoiceState(createdVoiceId);
+          const stateMs = Date.now() - stateStart;
 
-        const profile: VoiceProfile = {
-          id: `profile_${Date.now()}`,
-          name: voiceName,
-          voice: createdVoiceId,
-          model: 'gemini-3.8-flash-tts',
-          style: '',
-          enabled: true,
-          designed: record,
-        };
-        const synthStart = Date.now();
-        const audio = await synth.synthesizeVoice('مرحبا، هذا اختبار قصير.', profile);
-        const synthMs = Date.now() - synthStart;
+          const profile: VoiceProfile = {
+            id: `profile_${Date.now()}`,
+            name: voiceName,
+            voice: createdVoiceId,
+            model: 'gemini-3.8-flash-tts',
+            style: '',
+            enabled: true,
+            designed: record,
+          };
+          const synthStart = Date.now();
+          const audio = await synth.synthesizeVoice('مرحبا، هذا اختبار قصير.', profile);
+          const synthMs = Date.now() - synthStart;
 
-        console.info(
-          `[live:google-voices] createMs=${createMs} stateBefore=${stateBefore}(${stateMs}ms) synthBytes=${audio.byteLength}(${synthMs}ms)`,
-        );
-        expect(stateBefore).toBe('present');
-        expect(audio.byteLength).toBeGreaterThan(0);
-      } finally {
-        if (createdVoiceId) {
-          const deleteStart = Date.now();
-          const deleted = await synth.deleteDesignedVoice(createdVoiceId);
-          const deleteMs = Date.now() - deleteStart;
-          console.info(`[live:google-voices] cleanup=${deleted} deleteMs=${deleteMs}`);
+          console.info(
+            `[live:google-voices] createMs=${createMs} stateBefore=${stateBefore}(${stateMs}ms) synthBytes=${audio.byteLength}(${synthMs}ms)`,
+          );
+          expect(stateBefore).toBe('present');
+          expect(audio.byteLength).toBeGreaterThan(0);
+        } finally {
+          if (createdVoiceId) await cleanupVoice(synth, createdVoiceId);
         }
-      }
+      });
     },
     180_000,
   );
