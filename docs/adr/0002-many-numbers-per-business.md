@@ -1,0 +1,80 @@
+# ADR-0002: Many WhatsApp numbers per business
+
+- Status: Accepted (Decisions 1A and 2A recorded on #505, 2026-12-22)
+- Issue: #505
+- Evidence baseline: `main` after #893 (2026-12-24)
+
+## Context
+
+A business that runs several WhatsApp numbers (a sales line and a support line, or one number per
+branch) had to run separate deployments with no shared customer state. The original design
+questions on #505 were: session ownership per number, per-number persona and routing, contact
+identity across numbers, broadcast scoping, and failure isolation.
+
+What the code enforces today:
+
+- **One session per process.** `src/transport/session-ownership.ts` takes exclusive single-host
+  ownership of one session directory and fails closed on a network filesystem. Baileys runs one
+  socket, and the Meta Cloud client (`src/transport/meta-cloud-api.ts`) serves one
+  `phoneNumberId` and rejects webhooks for any other with `identity_mismatch`.
+- **One registered account per process.** Since #217 to #220, `src/accounts/account-binding.ts`
+  binds a process to exactly one active account from the registry
+  (`src/accounts/account-registry.ts`). Each account record carries its own `brandId`, transport,
+  number attribute, data directory and session directory, and a process can never open another
+  account's files. Requests carry a typed account scope (#219), and pairing uses per-account
+  leases and owner-approved grants (#218, #220).
+- **The customer's chat id is the customer.** Chat ids are the customer's own JID, which stays
+  the same whichever of the business's numbers the customer writes to.
+- **Transport health is per process.** The mute watchdog and the transport-health rows have no
+  notion of a second number.
+
+## Decision
+
+1. **One number serves one brand (1A).** The registered account is the number scope: `numberId`
+   is the account id, and its `brandId` names the business it serves. Persona, routing and reply
+   policy resolve in this order: number override, then brand default, then platform default.
+2. **One customer is one identity, scoped to the brand (2A).** Dossiers, CRM and sales history
+   stay keyed by the customer JID and are shared by every number of the same brand. Conversation
+   state (the 24-hour service window, unread counts, assignment, lifecycle status and delivery
+   receipts) belongs to one number: `(numberId, chatId)`.
+3. **One process per number, under a supervisor.** Many sockets in one process would share an
+   event loop and a watchdog with no isolation and buy nothing a supervisor does not. This also
+   matches how the product is sold: a managed setup run per customer.
+
+Non-goals: merging one customer's conversations on two numbers into one thread, sharing a 24-hour
+window across numbers, one number fronting several brands, and any change to how the moderator
+evaluates policy.
+
+## Consequences for the code
+
+- Process-per-account already gives each number its own conversation state, because each account
+  has its own data directory. Decision 2 therefore needs the brand-scoped stores to move out of the
+  account directory, and nothing needs a `number_id` column while numbers never share a store.
+- A shared brand store is the one place two processes write the same SQLite files. It stays on
+  one host (the session guard already refuses network filesystems), runs in WAL mode, and is the
+  only directory a process may open outside its own account directory. Its path is recorded in
+  the registry, so the isolation rule becomes "own account directory plus own brand directory".
+- A broadcast or template send names its sending account. Template approval, messaging limits
+  and quality rating belong to the number, so preflight refuses a template the sending number has
+  not had approved.
+
+## Phased plan
+
+Each phase ships on its own, and a single-number install sees no change in any of them.
+
+- **Phase 0, the number scope (done).** The account registry, per-account directories, typed
+  request scope and pairing grants landed in #217 to #220 (#772 to #778). The account id is the
+  number scope.
+- **Phase 1, brand-shared customer stores.** Add a brand directory to the registry, move the
+  brand-scoped stores (dossiers, CRM, sales, learning memory) into it with a journaled migration,
+  and keep conversation state in the account directory. A registry with one account per brand
+  behaves exactly as today.
+- **Phase 2, per-number persona and policy.** Resolve persona, routing, working hours and reply
+  policy as number override, then brand default, then platform default.
+- **Phase 3, number-scoped sends.** Broadcasts and template sends name their account; preflight
+  checks template approval and limits for that number.
+- **Phase 4, supervision.** A supervisor runs one process per active account, restarts it on
+  failure, and reports per-number health and alerts in the owner dashboard.
+
+Phases 2 to 4 depend on Phase 1 only where they read brand-scoped data. Implementation slices are
+filed from this plan when Phase 1 is scheduled.
