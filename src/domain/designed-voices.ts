@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isRecord } from './sqlite-values';
-import type { ClonedVoiceProvenance, DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceProfile } from './types';
+import type { ClonedVoiceProvenance, DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceDonorRosterLink, VoiceDonorRosterProvenance, VoiceProfile } from './types';
 
 /**
  * #258 slice 9: the stored designed-voice contract.
@@ -54,7 +54,13 @@ export type DesignedVoiceErrorCode =
   | 'samples_not_retained'
   | 'samples_expired'
   | 'samples_corrupt'
-  | 'sample_store_unavailable';
+  | 'sample_store_unavailable'
+  /** ADR-0003: the named roster member's consent does not verify at clone time. */
+  | 'donor_not_consented'
+  /** ADR-0003: a roster-linked donor voice whose roster consent no longer verifies. */
+  | 'donor_consent_lapsed'
+  /** ADR-0003: a roster link was requested or stored, but this host has no consented roster. */
+  | 'donor_roster_unavailable';
 
 export class DesignedVoiceError extends Error {
   readonly code: DesignedVoiceErrorCode;
@@ -107,10 +113,29 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
  * is invalid fail-closed, so the record can never overstate what the
  * encrypted store holds.
  */
+const ROSTER_ID_PATTERN = /^[\w:.-]{1,200}$/;
+
+/** ADR-0003: a roster link names ids only, never a person's name or number. */
+export function isVoiceDonorRosterLink(value: unknown): value is VoiceDonorRosterLink {
+  if (!isRecord(value)) return false;
+  return ['workspaceId', 'projectId', 'memberId'].every((key) => {
+    const field = value[key];
+    return typeof field === 'string' && ROSTER_ID_PATTERN.test(field);
+  });
+}
+
+function isVoiceDonorRosterProvenance(value: unknown): value is VoiceDonorRosterProvenance {
+  if (!isRecord(value) || !isVoiceDonorRosterLink(value)) return false;
+  if (!Object.keys(value).every((key) => ['workspaceId', 'projectId', 'memberId', 'consentGeneration', 'verifiedAt'].includes(key))) return false;
+  return typeof value.consentGeneration === 'number' && Number.isInteger(value.consentGeneration)
+    && value.consentGeneration > 0 && isIsoTimestamp(value.verifiedAt);
+}
+
 function isClonedVoiceProvenance(value: unknown): value is ClonedVoiceProvenance {
   if (!isRecord(value)) return false;
-  if (!Object.keys(value).every((key) => ['sampleOwnership', 'donorConsentAttested', 'sourceAudioSha256', 'consentAudioSha256', 'sourceAudioBytes', 'consentAudioBytes', 'sampleFormat', 'uploadedBy', 'uploadedAt', 'consentVerifiedByProvider', 'samplesRetained', 'retentionConsentAttested', 'donorRetentionConsentAttested', 'retainedAt', 'retentionExpiresAt'].includes(key))) return false;
+  if (!Object.keys(value).every((key) => ['sampleOwnership', 'donorConsentAttested', 'sourceAudioSha256', 'consentAudioSha256', 'sourceAudioBytes', 'consentAudioBytes', 'sampleFormat', 'uploadedBy', 'uploadedAt', 'consentVerifiedByProvider', 'samplesRetained', 'retentionConsentAttested', 'donorRetentionConsentAttested', 'retainedAt', 'retentionExpiresAt', 'donorRoster'].includes(key))) return false;
   if (value.sampleOwnership !== 'own_voice' && value.sampleOwnership !== 'consented_donor') return false;
+  if (value.donorRoster !== undefined && (value.sampleOwnership !== 'consented_donor' || !isVoiceDonorRosterProvenance(value.donorRoster))) return false;
   if (value.sampleOwnership === 'consented_donor' && value.donorConsentAttested !== true) return false;
   if (value.donorConsentAttested !== undefined && value.donorConsentAttested !== true) return false;
   if (typeof value.sourceAudioSha256 !== 'string' || !SHA256_HEX_PATTERN.test(value.sourceAudioSha256)) return false;
@@ -305,6 +330,10 @@ export interface CloneConsentAttestation {
   retentionDays?: number;
   /** Present (true) only for retained donor clones: the donor consented to retention. */
   donorRetentionConsentAttested?: true;
+  /** ADR-0003: the roster member a donor clone asks to be linked to; verified before the provider call. */
+  donorRosterLink?: VoiceDonorRosterLink;
+  /** ADR-0003: set only by the clone lifecycle after the roster verified the link. */
+  donorRoster?: VoiceDonorRosterProvenance;
 }
 
 /** #258 slice 14: bounded sample-retention window. */
@@ -343,6 +372,13 @@ export function assertCloneConsent(
     throw new DesignedVoiceError(
       'clone_consent_missing',
       'Cloning a donor\u2019s voice requires attesting that the donor consented to their voice being cloned; third-party samples without donor consent are refused.',
+    );
+  }
+  if (consent.donorRosterLink !== undefined
+    && (consent.sampleOwnership !== 'consented_donor' || !isVoiceDonorRosterLink(consent.donorRosterLink))) {
+    throw new DesignedVoiceError(
+      'clone_consent_missing',
+      'A roster link names the donor of a donor clone: send donorRoster (workspaceId, projectId, memberId) only with sampleOwnership consented_donor.',
     );
   }
   // #258 slice 14: retaining biometric samples is its own consent. A
@@ -484,6 +520,7 @@ export function buildClonedVoiceRecord(
       uploadedAt: stamp,
       consentVerifiedByProvider: true,
       samplesRetained: false,
+      ...(consent.sampleOwnership === 'consented_donor' && consent.donorRoster ? { donorRoster: { ...consent.donorRoster } } : {}),
     },
   };
 }
@@ -570,6 +607,7 @@ export function cloneConsentFromRecord(
     retainSamples: true,
     retentionDays: Math.min(CLONE_RETENTION_MAX_DAYS, retentionDays),
     ...(clone.sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+    ...(clone.donorRoster ? { donorRoster: { ...clone.donorRoster } } : {}),
   };
 }
 

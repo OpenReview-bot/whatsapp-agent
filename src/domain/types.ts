@@ -40,6 +40,8 @@ export type {
   RegisterCheckMode,
   RegisterFinding,
   RegisterFindingKind,
+  VoiceDonorRosterLink,
+  VoiceDonorRosterProvenance,
   VoiceProfile,
 } from './persona-types';
 
