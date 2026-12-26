@@ -21,7 +21,12 @@ export function rotateStoreKeyCommand(flags: string[], env: Record<string, strin
   }
   const apply = flags.includes('--apply');
   const store = new SalesOrdersStore();
-  const result = store.rotateStoreApiCredentialKeys({ previousKey, nextKey, dryRun: !apply });
+  let result;
+  try {
+    result = store.rotateStoreApiCredentialKeys({ previousKey, nextKey, dryRun: !apply });
+  } finally {
+    store.close();
+  }
   console.log(JSON.stringify(result, null, 2));
   if (result.unreadable.length > 0) {
     console.error(`${result.unreadable.length} connection(s) could not be opened with ${STORE_CREDENTIAL_PREVIOUS_KEY_ENV}; nothing was written. Check the previous key, then rerun.`);
