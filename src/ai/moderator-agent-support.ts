@@ -2,6 +2,7 @@ import {
   CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
   CALL_FALLBACK_DEFAULT_TEXT,
 } from '../domain/assistant-settings';
+import { DEFAULT_BUSINESS_HOURS_CONFIG } from '../domain/business-hours';
 import {
   VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS,
   VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS,
@@ -90,6 +91,8 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   callAutoReject: false,
   callFallbackText: CALL_FALLBACK_DEFAULT_TEXT,
   callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+  // #906: business-hours lane prefilled but disabled; enabling it is one switch in Persona settings.
+  businessHours: DEFAULT_BUSINESS_HOURS_CONFIG,
   // #508: no reply delay until the owner sets a range; presence-aware turn
   // taking (#496) is on, bounded, and only ever reads live typing state.
   replyDelayMinSeconds: 0,

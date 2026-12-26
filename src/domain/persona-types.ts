@@ -1,3 +1,4 @@
+import type { BusinessHoursConfig } from './business-hours';
 import type { BusinessLocationSource, ShareableContactCardSource } from './shareable-sources';
 import type { AcknowledgementPreference } from './types';
 
@@ -246,6 +247,12 @@ export interface ModeratorPersona {
   businessLocations?: BusinessLocationSource[];
   /** #622: owner-configured shareable contact cards the moderator may send, by id only. */
   shareableContactCards?: ShareableContactCardSource[];
+  /**
+   * #906: business-hours customer lane — out-of-hours notice and session
+   * greeting with reply buttons, evaluated in the owner's zone. Absent or
+   * enabled:false (the default) keeps today's behavior exactly.
+   */
+  businessHours?: BusinessHoursConfig;
 }
 
 export type PresenceMode = 'always_online' | 'online_when_replying';

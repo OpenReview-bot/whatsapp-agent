@@ -5,6 +5,7 @@
  */
 import { runInboundAutomations } from '../crm/inbound-automations';
 import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './automation-standdown';
+import { runBusinessHoursForBurst } from './business-hours-lane';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { FusedBurst } from '../domain/burst-accumulator';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
@@ -234,6 +235,36 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
         dispatched: automationSignal.dispatchedCount, failed: automationSignal.failedCount,
         unknown: automationSignal.unknownCount, rules: automationSignal.ruleIds.join(',')
       });
+    }
+
+    // #906: business-hours lane, after automations and before the
+    // moderator turn. A dispatched notice/greeting joins the automation
+    // signal so #415 holds the moderator's reply — never double-texted.
+    {
+      const sendIntents = deps.deferredServices.sendIntents;
+      const laneDispatch = sendIntents ? await runBusinessHoursForBurst(
+        {
+          persona: () => deps.moderatorAgent.getPersona(),
+          personaConfigured: () => deps.moderatorAgent.isPersonaConfigured(),
+          policyRevision: () => deps.moderatorAgent.getPolicy().version,
+          history: (chatId) => deps.memoryStore.getMessages(chatId, 50),
+          agentMode: (chatId) => deps.memoryStore.getChat(chatId)?.agentMode ?? 'autopilot',
+          sendText: (input) => sendIntents.sendText(input),
+          sendInteractive: (input) => sendIntents.sendInteractive(input),
+        },
+        {
+          chatId: fusedMsg.chatId,
+          messageId: fusedMsg.id,
+          messageTimestamp: fusedMsg.timestamp,
+          burstMessageIds: burst.messages.map((message) => message.id),
+          hasInteractiveSelection: Boolean(fusedMsg.interactiveSelection),
+          automationDisposition: automationSignal.disposition,
+        },
+      ) : undefined;
+      if (laneDispatch) {
+        automationSignal = summarizeAutomationDispatches([...automationSignal.dispatches, laneDispatch]);
+        deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+      }
     }
 
     try {
