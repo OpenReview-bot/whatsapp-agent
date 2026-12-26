@@ -352,6 +352,15 @@ export interface DurationAggregate {
   medianMs?: number;
 }
 
+export interface DailyConversationActivity {
+  readonly newConversations: number;
+  readonly answeredByAgent: number;
+  readonly answeredByOwner: number;
+  readonly awaitingFirstResponse: number;
+  readonly agentDurations: readonly number[];
+  readonly ownerDurations: readonly number[];
+}
+
 export interface ConversationMetrics {
   totalChats: number;
   statusCounts: Record<ConversationStatus, number>;

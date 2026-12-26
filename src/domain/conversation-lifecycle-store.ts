@@ -18,6 +18,7 @@ import type {
   ConversationLifecycleEventKind,
   ConversationMetrics,
   ConversationStatus,
+  DailyConversationActivity,
 } from './types';
 
 /** Runs fn atomically, joining the caller's transaction when one is already open. */
@@ -223,6 +224,41 @@ export class ConversationLifecycleStore {
     return this.db.query(
       'SELECT * FROM conversation_lifecycle_events WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?;',
     ).all(chatId, bounded).map(decodeLifecycleEvent);
+  }
+
+  /**
+   * #920: one local day of conversation activity, counted from the lifecycle columns. The range is
+   * half-open, so a message at local midnight belongs to exactly one day. Durations are returned
+   * raw; the caller takes the median.
+   */
+  dailyActivity(range: { startMs: number; endMs: number }): DailyConversationActivity {
+    const { startMs, endMs } = range;
+    const row = this.db.query<{
+      new_conversations: number | null; answered_by_agent: number | null; answered_by_owner: number | null; awaiting_first_response: number | null;
+    }, [number, number, number, number, number, number, number]>(`
+      SELECT
+        SUM(CASE WHEN first_inbound_at >= ? AND first_inbound_at < ? THEN 1 ELSE 0 END) AS new_conversations,
+        SUM(CASE WHEN first_response_at >= ? AND first_response_at < ?
+                  AND (first_human_response_at IS NULL OR first_human_response_at > first_response_at)
+                 THEN 1 ELSE 0 END) AS answered_by_agent,
+        SUM(CASE WHEN first_human_response_at >= ? AND first_human_response_at < ? THEN 1 ELSE 0 END) AS answered_by_owner,
+        SUM(CASE WHEN first_inbound_at < ? AND first_response_at IS NULL AND conversation_status != 'resolved'
+                 THEN 1 ELSE 0 END) AS awaiting_first_response
+      FROM chats;
+    `).get(startMs, endMs, startMs, endMs, startMs, endMs, endMs);
+    const durations = (column: 'first_response_at' | 'first_human_response_at'): number[] =>
+      this.db.query<{ d: number }, [number, number]>(`
+        SELECT (${column} - first_inbound_at) AS d FROM chats
+        WHERE ${column} >= ? AND ${column} < ? AND first_inbound_at IS NOT NULL AND ${column} >= first_inbound_at;
+      `).all(startMs, endMs).map((entry) => entry.d);
+    return {
+      newConversations: row?.new_conversations ?? 0,
+      answeredByAgent: row?.answered_by_agent ?? 0,
+      answeredByOwner: row?.answered_by_owner ?? 0,
+      awaitingFirstResponse: row?.awaiting_first_response ?? 0,
+      agentDurations: durations('first_response_at'),
+      ownerDurations: durations('first_human_response_at'),
+    };
   }
 
   getConversationMetrics(): ConversationMetrics {
