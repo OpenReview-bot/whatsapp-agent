@@ -1,14 +1,15 @@
 # Operator environment contract
 
-`.env.example` is the surface an operator works from when the product is installed for a customer. Every variable it publishes has to be named somewhere a human can read: `README.md` or any markdown file under `docs/`. This page is the rule; `tests/env-contract.test.ts` is the gate that runs with the normal suite.
+`.env.example` is the surface an operator works from when the product is installed for a customer. Every variable it publishes that the static consumption scan finds in `src/` or `ui/src/` has to be named somewhere a human can read: `README.md` or any markdown file under `docs/`. This page is the rule; `tests/env-contract.test.ts` is the gate that runs with the normal suite.
 
 ## What the check does
 
-`bun run env:contract` reads `.env.example`, collects every published name (an assignment line, whether active or commented out, because the template's commented entries are the optional knobs an operator turns on), and looks for each name as a whole word across the README and `docs/`.
+`bun run env:contract` reads `.env.example`, collects every published name (an assignment line, whether active or commented out, because the template's commented entries are the optional knobs an operator turns on), filters to names found by the static scan of `src/` and `ui/src/`, and looks for each name as a whole word across the README and `docs/`.
 
-- A name that appears in a document passes.
-- A name that appears nowhere fails.
-- Matching is by whole word, so a longer identifier never satisfies a shorter name.
+- A consumed published name that appears in a document passes.
+- A consumed published name that appears nowhere fails unless it is already recorded in the baseline.
+- Published names with no static reference in `src/` or `ui/src/` are reported as advice only and do not fail the gate.
+- Matching is by whole word (`[A-Za-z0-9_]`), so a longer identifier never satisfies a shorter name.
 - Variables the source reads but the template does not publish are internal and out of scope.
 - The check reads the code as text, so a name built at runtime is invisible to it. The retention module builds `WA_RETENTION_<TABLE>_DELETE_DAYS` and its siblings from the table name (`src/persistence/retention-policy.ts`), so those published entries are reported as advice, never as gaps.
 
@@ -16,7 +17,7 @@
 
 `docs/architecture/env-contract-baseline.json` records the published variables that are not documented yet. It may only shrink.
 
-- A new published variable that the code reads and no document names fails the check. Document it, or add it to the baseline in the same PR with the reason in the PR body.
+- A new published variable that the code reads and no document names fails the check. Document it before merging; `--update-baseline` refuses to add new gaps.
 - A baselined variable that becomes documented fails the check until it is removed from the baseline, so the baseline cannot go stale.
 - A baselined variable the template no longer publishes fails the check until the dead entry is removed.
 

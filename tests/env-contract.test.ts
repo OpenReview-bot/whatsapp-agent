@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   checkEnvContract,
   formatEnvContractReport,
@@ -17,7 +18,7 @@ import {
  * recorded in a baseline that may only shrink. A template entry no code reads is advice, not a gap.
  */
 
-const REPO_ROOT = new URL('..', import.meta.url).pathname;
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 function makeFixture(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'env-contract-'));
@@ -184,6 +185,27 @@ describe('contract report (#908)', () => {
     });
     try {
       expect(checkEnvContract(root).staleBaseline).toEqual(['REMOVED_OPTION']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects lowercase-prefixed or suffixed identifiers as whole-word matches', () => {
+    expect(isNamedInDocs('WA_ACCOUNT_ID', 'prefixWA_ACCOUNT_ID')).toBe(false);
+    expect(isNamedInDocs('WA_ACCOUNT_ID', 'WA_ACCOUNT_IDsuffix')).toBe(false);
+    expect(isNamedInDocs('WA_ACCOUNT_ID', 'Set WA_ACCOUNT_ID=main.')).toBe(true);
+  });
+
+  it('refuses --update-baseline when new undocumented gaps exist', () => {
+    const root = makeFixture({
+      '.env.example': 'NEW_KNOB=1\n',
+      'src/consumer.ts': 'export const k = process.env.NEW_KNOB;\n',
+      'docs/architecture/env-contract-baseline.json': JSON.stringify({ undocumented: [] }),
+    });
+    try {
+      const scriptPath = join(REPO_ROOT, 'scripts/env-contract.ts');
+      const run = Bun.spawnSync(['bun', scriptPath, '--update-baseline'], { cwd: root });
+      expect(run.exitCode).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

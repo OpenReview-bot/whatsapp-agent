@@ -67,7 +67,7 @@ export function parsePublishedNames(template: string): string[] {
 
 /** True when the text names this variable as a whole word, so a longer identifier cannot satisfy it. */
 export function isNamedInDocs(name: string, corpus: string): boolean {
-  return new RegExp(`(?<![A-Z0-9_])${name}(?![A-Z0-9_])`).test(corpus);
+  return new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(corpus);
 }
 
 function collectFiles(dir: string, accept: (file: string) => boolean, into: string[]): void {
@@ -166,8 +166,13 @@ function main(argv: string[]): number {
   const rootDir = process.cwd();
   const report = checkEnvContract(rootDir);
   if (argv.includes('--update-baseline')) {
-    writeBaseline(rootDir, report.undocumented);
-    console.log(`Recorded ${report.undocumented.length} gap(s) in ${ENV_CONTRACT_BASELINE_PATH}.`);
+    if (report.newGaps.length > 0) {
+      console.error(formatEnvContractReport(report));
+      console.error(`\nRefusing to update ${ENV_CONTRACT_BASELINE_PATH}: it may only shrink, never accept new gaps.`);
+      return 1;
+    }
+    writeBaseline(rootDir, report.recorded);
+    console.log(`Recorded ${report.recorded.length} gap(s) in ${ENV_CONTRACT_BASELINE_PATH}.`);
     return 0;
   }
   console.log(formatEnvContractReport(report));
