@@ -7,6 +7,8 @@ import { executeWithModelFallback } from './model-fallback';
 import { buildModeratorEnvelope } from './decision-envelope';
 import { buildFoldContext } from '../domain/context-fold-prompt';
 import { isIdentityQuestion, resolveDisclosurePolicy } from './disclosure-policy';
+import { greetingButtonRoute, resolveBusinessHoursConfig } from '../domain/business-hours';
+import { INTERACTIVE_SELECTION_INTENT } from '../domain/moderator-intents';
 import { describeError, logEvent } from '../observability/safe-log';
 import { resolveTurnPrompt, type TurnPrompt } from '../prompts/wiring';
 
@@ -250,6 +252,39 @@ export class ModeratorAgent extends ModeratorTurnPrompt {
     // #418: a matched tap is a deterministic selection, not a closing turn or
     // free text to classify; the acknowledgement lane must not swallow it.
     const tapSelection = message.interactiveSelection?.status === 'matched' ? message.interactiveSelection : undefined;
+
+    // #906: a greeting-button tap routes deterministically by its wire id —
+    // no model call decides where it goes. "Talk to the team" hands the
+    // chat to a person in code; "book" enters the booking lane with the
+    // button title as the request; a FAQ button keeps the confirmed-tap
+    // path below, where the selection already pins the intent.
+    const greetingRoute = tapSelection
+      ? greetingButtonRoute(tapSelection.selectedId, resolveBusinessHoursConfig(this.persona))
+      : undefined;
+    if (greetingRoute?.intent === 'human_handoff') {
+      const currentMode = this.memoryStore.getChat(message.chatId)?.agentMode ?? 'autopilot';
+      if (!options.dryRun && currentMode !== 'human') {
+        this.memoryStore.setChatMode(message.chatId, 'human');
+      }
+      logEvent('info', 'greeting_button_route', { intent: greetingRoute.intent });
+      return {
+        decision: {
+          action: 'human',
+          intent: INTERACTIVE_SELECTION_INTENT,
+          reasoning: 'Customer tapped the greeting button asking for the team; handed to a person deterministically, no model call',
+          confidence: 1,
+          simulatedDelayMs: 0,
+          interactiveSelection: tapSelection,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
+        },
+        shouldSendImmediately: false
+      };
+    }
+    if (greetingRoute?.intent === 'booking_request') {
+      logEvent('info', 'greeting_button_route', { intent: greetingRoute.intent });
+      const booking = await this.bookingTurn(message, greetingRoute.title, agentMode, Boolean(options.dryRun));
+      if (booking) return booking;
+    }
 
     // #333: thanks, "تمام", "ثواني وهرد عليك" or a friendly emoji answered in code, with no model call.
     const acknowledgement = tapSelection ? undefined : this.acknowledgementTurn(message, inboundText, agentMode, Boolean(options.dryRun), turnPrompt);

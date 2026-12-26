@@ -4,6 +4,7 @@ import { VERIFICATION_MAX_NEGATIVE_TTL_DAYS, VERIFICATION_MAX_POSITIVE_TTL_DAYS 
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
 import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
+import { isBusinessHoursConfig } from './business-hours';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 import { isCalibratedGateIntents, isCalibratedGateTargetErrorRate } from './calibrated-gate';
 
@@ -118,6 +119,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'outboundLowReplyMinSample': return numeric(v,1,10000) && Number.isInteger(v);
       case 'businessLocations': return validateBusinessLocations(v).ok;
       case 'shareableContactCards': return validateShareableContactCards(v).ok;
+      case 'businessHours': return isBusinessHoursConfig(v);
       default: return false;
     }
   });
