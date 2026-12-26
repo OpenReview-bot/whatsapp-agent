@@ -14,9 +14,9 @@
     {
       "id": "full",
       "permits": "readOnly off, no allowlist (standalone-managed)",
-      "count": 248,
-      "toolListJsonBytes": 155149,
-      "estimatedTokens": 38757,
+      "count": 253,
+      "toolListJsonBytes": 158924,
+      "estimatedTokens": 39701,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
@@ -265,15 +265,20 @@
         "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_list_appointments",
         "whatsapp_offer_booking_slots",
-        "whatsapp_list_booking_offers"
+        "whatsapp_list_booking_offers",
+        "whatsapp_list_integration_drafts",
+        "whatsapp_get_integration_draft",
+        "whatsapp_list_published_integration_tools",
+        "whatsapp_list_accounts",
+        "whatsapp_resolve_account"
       ]
     },
     {
       "id": "read-only",
       "permits": "readOnly on, no allowlist (standalone-none)",
-      "count": 115,
-      "toolListJsonBytes": 59761,
-      "estimatedTokens": 14934,
+      "count": 120,
+      "toolListJsonBytes": 62595,
+      "estimatedTokens": 15643,
       "names": [
         "whatsapp_list_chats",
         "whatsapp_get_messages",
@@ -389,7 +394,12 @@
         "whatsapp_get_agenda_message_settings",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_appointments",
-        "whatsapp_list_booking_offers"
+        "whatsapp_list_booking_offers",
+        "whatsapp_list_integration_drafts",
+        "whatsapp_get_integration_draft",
+        "whatsapp_list_published_integration_tools",
+        "whatsapp_list_accounts",
+        "whatsapp_resolve_account"
       ]
     },
     {
@@ -480,13 +490,13 @@
   "topToolsBySchemaBytes": [
     {
       "name": "whatsapp_update_persona_settings",
-      "bytes": 2824,
-      "estimatedTokens": 706
+      "bytes": 3305,
+      "estimatedTokens": 827
     },
     {
       "name": "whatsapp_clone_voice",
-      "bytes": 2482,
-      "estimatedTokens": 619
+      "bytes": 2942,
+      "estimatedTokens": 734
     },
     {
       "name": "whatsapp_search_messages",
@@ -539,19 +549,19 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 1,
           "bytesTransferred": 6213,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 1,
           "bytesTransferred": 9491,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 1,
@@ -561,7 +571,7 @@
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -573,19 +583,19 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 5,
           "bytesTransferred": 21581,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 3,
           "bytesTransferred": 24039,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 2,
@@ -595,7 +605,7 @@
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -608,29 +618,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 16,
-          "bytesTransferred": 51043,
-          "pagesTotal": 50
+          "bytesTransferred": 52064,
+          "pagesTotal": 51
         },
         "10": {
           "calls": 8,
-          "bytesTransferred": 51043,
-          "pagesTotal": 25
+          "bytesTransferred": 52064,
+          "pagesTotal": 26
         },
         "20": {
           "calls": 4,
-          "bytesTransferred": 51043,
+          "bytesTransferred": 52064,
           "pagesTotal": 13
         },
         "50": {
           "calls": 2,
-          "bytesTransferred": 60200,
-          "pagesTotal": 5
+          "bytesTransferred": 61221,
+          "pagesTotal": 6
         }
       }
     },
@@ -643,19 +653,19 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 8,
           "bytesTransferred": 28483,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 4,
           "bytesTransferred": 28483,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 2,
@@ -665,7 +675,7 @@
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -677,29 +687,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 27,
-          "bytesTransferred": 79895,
-          "pagesTotal": 50
+          "bytesTransferred": 80916,
+          "pagesTotal": 51
         },
         "10": {
           "calls": 14,
-          "bytesTransferred": 82970,
-          "pagesTotal": 25
+          "bytesTransferred": 83991,
+          "pagesTotal": 26
         },
         "20": {
           "calls": 7,
-          "bytesTransferred": 82970,
+          "bytesTransferred": 83991,
           "pagesTotal": 13
         },
         "50": {
           "calls": 3,
-          "bytesTransferred": 86793,
-          "pagesTotal": 5
+          "bytesTransferred": 87814,
+          "pagesTotal": 6
         }
       }
     },
@@ -712,19 +722,19 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 7,
           "bytesTransferred": 26481,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 4,
           "bytesTransferred": 28483,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 2,
@@ -734,7 +744,7 @@
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -747,19 +757,19 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 3,
           "bytesTransferred": 14167,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 2,
           "bytesTransferred": 19175,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 1,
@@ -769,7 +779,7 @@
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -782,29 +792,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 19,
-          "bytesTransferred": 58075,
-          "pagesTotal": 50
+          "bytesTransferred": 59096,
+          "pagesTotal": 51
         },
         "10": {
           "calls": 10,
-          "bytesTransferred": 60200,
-          "pagesTotal": 25
+          "bytesTransferred": 61221,
+          "pagesTotal": 26
         },
         "20": {
           "calls": 5,
-          "bytesTransferred": 60200,
+          "bytesTransferred": 61221,
           "pagesTotal": 13
         },
         "50": {
           "calls": 2,
-          "bytesTransferred": 60200,
-          "pagesTotal": 5
+          "bytesTransferred": 61221,
+          "pagesTotal": 6
         }
       }
     },
@@ -817,29 +827,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 21,
-          "bytesTransferred": 62281,
-          "pagesTotal": 50
+          "bytesTransferred": 63302,
+          "pagesTotal": 51
         },
         "10": {
           "calls": 11,
-          "bytesTransferred": 69577,
-          "pagesTotal": 25
+          "bytesTransferred": 70598,
+          "pagesTotal": 26
         },
         "20": {
           "calls": 6,
-          "bytesTransferred": 73015,
+          "bytesTransferred": 74036,
           "pagesTotal": 13
         },
         "50": {
           "calls": 3,
-          "bytesTransferred": 86793,
-          "pagesTotal": 5
+          "bytesTransferred": 87814,
+          "pagesTotal": 6
         }
       }
     },
@@ -852,29 +862,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 10,
           "bytesTransferred": 32361,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 5,
           "bytesTransferred": 32361,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 3,
-          "bytesTransferred": 41712,
+          "bytesTransferred": 42733,
           "pagesTotal": 13
         },
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -889,19 +899,19 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 5,
           "bytesTransferred": 21581,
-          "pagesTotal": 50
+          "pagesTotal": 51
         },
         "10": {
           "calls": 3,
           "bytesTransferred": 24039,
-          "pagesTotal": 25
+          "pagesTotal": 26
         },
         "20": {
           "calls": 2,
@@ -911,7 +921,7 @@
         "50": {
           "calls": 1,
           "bytesTransferred": 32361,
-          "pagesTotal": 5
+          "pagesTotal": 6
         }
       }
     },
@@ -924,29 +934,29 @@
       ],
       "fullMode": {
         "calls": 1,
-        "bytesTransferred": 155149,
-        "estimatedTokens": 38757
+        "bytesTransferred": 158924,
+        "estimatedTokens": 39701
       },
       "paging": {
         "5": {
           "calls": 27,
-          "bytesTransferred": 79895,
-          "pagesTotal": 50
+          "bytesTransferred": 80916,
+          "pagesTotal": 51
         },
         "10": {
           "calls": 14,
-          "bytesTransferred": 82970,
-          "pagesTotal": 25
+          "bytesTransferred": 83991,
+          "pagesTotal": 26
         },
         "20": {
           "calls": 7,
-          "bytesTransferred": 82970,
+          "bytesTransferred": 83991,
           "pagesTotal": 13
         },
         "50": {
           "calls": 3,
-          "bytesTransferred": 86793,
-          "pagesTotal": 5
+          "bytesTransferred": 87814,
+          "pagesTotal": 6
         }
       }
     }
@@ -954,18 +964,18 @@
   "cursorBenchmark": {
     "contract": "#206 decision 4A: opaque HMAC cursors bound to the session scope, MCP_TOOLS_PAGE_SIZE, off by default",
     "fullModeParity": {
-      "unpagedBytes": 155149,
-      "recordedBaselineBytes": 155149,
+      "unpagedBytes": 158924,
+      "recordedBaselineBytes": 158924,
       "identical": true
     },
     "arms": [
       {
         "arm": "full",
         "pageSize": 5,
-        "visibleTools": 248,
-        "pages": 50,
+        "visibleTools": 253,
+        "pages": 51,
         "firstPageBytes": 6365,
-        "fullWalkBytes": 162478,
+        "fullWalkBytes": 166403,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -977,30 +987,30 @@
         },
         "latency": {
           "perPage": {
-            "samples": 1000,
-            "minMs": 0.055,
-            "p50Ms": 0.1,
-            "p95Ms": 0.24,
-            "maxMs": 7.627,
-            "meanMs": 0.143
+            "samples": 1020,
+            "minMs": 0.095,
+            "p50Ms": 0.185,
+            "p95Ms": 0.4,
+            "maxMs": 28.678,
+            "meanMs": 0.285
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 3.44,
-            "p50Ms": 6.288,
-            "p95Ms": 12.796,
-            "maxMs": 12.796,
-            "meanMs": 7.149
+            "minMs": 5.633,
+            "p50Ms": 10.649,
+            "p95Ms": 48.127,
+            "maxMs": 48.127,
+            "meanMs": 14.576
           }
         }
       },
       {
         "arm": "full",
         "pageSize": 10,
-        "visibleTools": 248,
-        "pages": 25,
+        "visibleTools": 253,
+        "pages": 26,
         "firstPageBytes": 9650,
-        "fullWalkBytes": 158740,
+        "fullWalkBytes": 162665,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1012,30 +1022,30 @@
         },
         "latency": {
           "perPage": {
-            "samples": 500,
-            "minMs": 0.055,
-            "p50Ms": 0.07,
-            "p95Ms": 0.141,
-            "maxMs": 1.623,
-            "meanMs": 0.096
+            "samples": 520,
+            "minMs": 0.084,
+            "p50Ms": 0.118,
+            "p95Ms": 0.232,
+            "maxMs": 6.551,
+            "meanMs": 0.163
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 1.671,
-            "p50Ms": 2.009,
-            "p95Ms": 3.909,
-            "maxMs": 3.909,
-            "meanMs": 2.413
+            "minMs": 2.905,
+            "p50Ms": 3.955,
+            "p95Ms": 11.726,
+            "maxMs": 11.726,
+            "meanMs": 4.234
           }
         }
       },
       {
         "arm": "full",
         "pageSize": 20,
-        "visibleTools": 248,
+        "visibleTools": 253,
         "pages": 13,
         "firstPageBytes": 19344,
-        "fullWalkBytes": 156945,
+        "fullWalkBytes": 160720,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1048,134 +1058,29 @@
         "latency": {
           "perPage": {
             "samples": 260,
-            "minMs": 0.056,
-            "p50Ms": 0.081,
-            "p95Ms": 0.155,
-            "maxMs": 3.106,
-            "meanMs": 0.12
+            "minMs": 0.1,
+            "p50Ms": 0.153,
+            "p95Ms": 0.298,
+            "maxMs": 10.706,
+            "meanMs": 0.237
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 1.032,
-            "p50Ms": 1.16,
-            "p95Ms": 4.475,
-            "maxMs": 4.475,
-            "meanMs": 1.564
+            "minMs": 1.673,
+            "p50Ms": 2.104,
+            "p95Ms": 13.932,
+            "maxMs": 13.932,
+            "meanMs": 3.078
           }
         }
       },
       {
         "arm": "full",
         "pageSize": 50,
-        "visibleTools": 248,
-        "pages": 5,
-        "firstPageBytes": 32560,
-        "fullWalkBytes": 155748,
-        "safety": {
-          "pagesCoverVisibleSetInOrder": true,
-          "noDuplicateAcrossPages": true,
-          "neverWidensScope": true,
-          "worstCaseCallsBounded": true,
-          "forgedCursorRejected": true,
-          "foreignServerCursorRejected": true,
-          "hiddenCallDeniedLikeUnknown": true
-        },
-        "latency": {
-          "perPage": {
-            "samples": 100,
-            "minMs": 0.096,
-            "p50Ms": 0.119,
-            "p95Ms": 0.233,
-            "maxMs": 1.746,
-            "meanMs": 0.164
-          },
-          "fullWalk": {
-            "samples": 20,
-            "minMs": 0.515,
-            "p50Ms": 0.611,
-            "p95Ms": 2.697,
-            "maxMs": 2.697,
-            "meanMs": 0.823
-          }
-        }
-      },
-      {
-        "arm": "read-only",
-        "pageSize": 5,
-        "visibleTools": 115,
-        "pages": 23,
-        "firstPageBytes": 6449,
-        "fullWalkBytes": 63040,
-        "safety": {
-          "pagesCoverVisibleSetInOrder": true,
-          "noDuplicateAcrossPages": true,
-          "neverWidensScope": true,
-          "worstCaseCallsBounded": true,
-          "forgedCursorRejected": true,
-          "foreignServerCursorRejected": true,
-          "hiddenCallDeniedLikeUnknown": true
-        },
-        "latency": {
-          "perPage": {
-            "samples": 460,
-            "minMs": 0.036,
-            "p50Ms": 0.044,
-            "p95Ms": 0.104,
-            "maxMs": 1.87,
-            "meanMs": 0.063
-          },
-          "fullWalk": {
-            "samples": 20,
-            "minMs": 1.033,
-            "p50Ms": 1.128,
-            "p95Ms": 3.345,
-            "maxMs": 3.345,
-            "meanMs": 1.449
-          }
-        }
-      },
-      {
-        "arm": "read-only",
-        "pageSize": 10,
-        "visibleTools": 115,
-        "pages": 12,
-        "firstPageBytes": 9545,
-        "fullWalkBytes": 61402,
-        "safety": {
-          "pagesCoverVisibleSetInOrder": true,
-          "noDuplicateAcrossPages": true,
-          "neverWidensScope": true,
-          "worstCaseCallsBounded": true,
-          "forgedCursorRejected": true,
-          "foreignServerCursorRejected": true,
-          "hiddenCallDeniedLikeUnknown": true
-        },
-        "latency": {
-          "perPage": {
-            "samples": 240,
-            "minMs": 0.036,
-            "p50Ms": 0.048,
-            "p95Ms": 0.102,
-            "maxMs": 2.048,
-            "meanMs": 0.073
-          },
-          "fullWalk": {
-            "samples": 20,
-            "minMs": 0.555,
-            "p50Ms": 0.653,
-            "p95Ms": 2.833,
-            "maxMs": 2.833,
-            "meanMs": 0.882
-          }
-        }
-      },
-      {
-        "arm": "read-only",
-        "pageSize": 20,
-        "visibleTools": 115,
+        "visibleTools": 253,
         "pages": 6,
-        "firstPageBytes": 12932,
-        "fullWalkBytes": 60507,
+        "firstPageBytes": 32560,
+        "fullWalkBytes": 159673,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1188,29 +1093,134 @@
         "latency": {
           "perPage": {
             "samples": 120,
-            "minMs": 0.046,
-            "p50Ms": 0.057,
-            "p95Ms": 0.121,
-            "maxMs": 1.73,
-            "meanMs": 0.091
+            "minMs": 0.096,
+            "p50Ms": 0.304,
+            "p95Ms": 0.611,
+            "maxMs": 22.785,
+            "meanMs": 0.519
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.308,
-            "p50Ms": 0.4,
-            "p95Ms": 2.25,
-            "maxMs": 2.25,
-            "meanMs": 0.55
+            "minMs": 1.022,
+            "p50Ms": 1.819,
+            "p95Ms": 23.808,
+            "maxMs": 23.808,
+            "meanMs": 3.114
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 5,
+        "visibleTools": 120,
+        "pages": 24,
+        "firstPageBytes": 6449,
+        "fullWalkBytes": 66024,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 480,
+            "minMs": 0.061,
+            "p50Ms": 0.075,
+            "p95Ms": 0.146,
+            "maxMs": 2.078,
+            "meanMs": 0.099
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 1.67,
+            "p50Ms": 1.997,
+            "p95Ms": 4.354,
+            "maxMs": 4.354,
+            "meanMs": 2.389
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 10,
+        "visibleTools": 120,
+        "pages": 12,
+        "firstPageBytes": 9545,
+        "fullWalkBytes": 64236,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 240,
+            "minMs": 0.068,
+            "p50Ms": 0.082,
+            "p95Ms": 0.123,
+            "maxMs": 1.844,
+            "meanMs": 0.103
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.936,
+            "p50Ms": 1.007,
+            "p95Ms": 2.791,
+            "maxMs": 2.791,
+            "meanMs": 1.235
+          }
+        }
+      },
+      {
+        "arm": "read-only",
+        "pageSize": 20,
+        "visibleTools": 120,
+        "pages": 6,
+        "firstPageBytes": 12932,
+        "fullWalkBytes": 63341,
+        "safety": {
+          "pagesCoverVisibleSetInOrder": true,
+          "noDuplicateAcrossPages": true,
+          "neverWidensScope": true,
+          "worstCaseCallsBounded": true,
+          "forgedCursorRejected": true,
+          "foreignServerCursorRejected": true,
+          "hiddenCallDeniedLikeUnknown": true
+        },
+        "latency": {
+          "perPage": {
+            "samples": 120,
+            "minMs": 0.082,
+            "p50Ms": 0.106,
+            "p95Ms": 0.2,
+            "maxMs": 1.906,
+            "meanMs": 0.139
+          },
+          "fullWalk": {
+            "samples": 20,
+            "minMs": 0.574,
+            "p50Ms": 0.646,
+            "p95Ms": 2.852,
+            "maxMs": 2.852,
+            "meanMs": 0.837
           }
         }
       },
       {
         "arm": "read-only",
         "pageSize": 50,
-        "visibleTools": 115,
+        "visibleTools": 120,
         "pages": 3,
-        "firstPageBytes": 25040,
-        "fullWalkBytes": 60060,
+        "firstPageBytes": 25120,
+        "fullWalkBytes": 62894,
         "safety": {
           "pagesCoverVisibleSetInOrder": true,
           "noDuplicateAcrossPages": true,
@@ -1223,19 +1233,19 @@
         "latency": {
           "perPage": {
             "samples": 60,
-            "minMs": 0.047,
-            "p50Ms": 0.079,
-            "p95Ms": 0.167,
-            "maxMs": 1.788,
-            "meanMs": 0.114
+            "minMs": 0.087,
+            "p50Ms": 0.153,
+            "p95Ms": 0.301,
+            "maxMs": 4.363,
+            "meanMs": 0.229
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.187,
-            "p50Ms": 0.249,
-            "p95Ms": 2.07,
-            "maxMs": 2.07,
-            "meanMs": 0.343
+            "minMs": 0.371,
+            "p50Ms": 0.442,
+            "p95Ms": 4.939,
+            "maxMs": 4.939,
+            "meanMs": 0.687
           }
         }
       },
@@ -1258,19 +1268,19 @@
         "latency": {
           "perPage": {
             "samples": 40,
-            "minMs": 0.025,
-            "p50Ms": 0.035,
-            "p95Ms": 0.205,
-            "maxMs": 1.948,
-            "meanMs": 0.095
+            "minMs": 0.043,
+            "p50Ms": 0.062,
+            "p95Ms": 0.195,
+            "maxMs": 2.087,
+            "meanMs": 0.126
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.058,
-            "p50Ms": 0.07,
-            "p95Ms": 2.064,
-            "maxMs": 2.064,
-            "meanMs": 0.191
+            "minMs": 0.099,
+            "p50Ms": 0.133,
+            "p95Ms": 2.262,
+            "maxMs": 2.262,
+            "meanMs": 0.253
           }
         }
       },
@@ -1293,19 +1303,19 @@
         "latency": {
           "perPage": {
             "samples": 20,
-            "minMs": 0.027,
-            "p50Ms": 0.031,
-            "p95Ms": 0.108,
-            "maxMs": 0.108,
-            "meanMs": 0.039
+            "minMs": 0.053,
+            "p50Ms": 0.057,
+            "p95Ms": 0.095,
+            "maxMs": 0.095,
+            "meanMs": 0.061
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.027,
-            "p50Ms": 0.031,
-            "p95Ms": 0.108,
-            "maxMs": 0.108,
-            "meanMs": 0.039
+            "minMs": 0.053,
+            "p50Ms": 0.058,
+            "p95Ms": 0.096,
+            "maxMs": 0.096,
+            "meanMs": 0.061
           }
         }
       },
@@ -1328,19 +1338,19 @@
         "latency": {
           "perPage": {
             "samples": 20,
-            "minMs": 0.027,
-            "p50Ms": 0.036,
-            "p95Ms": 0.083,
-            "maxMs": 0.083,
-            "meanMs": 0.041
+            "minMs": 0.057,
+            "p50Ms": 0.069,
+            "p95Ms": 0.106,
+            "maxMs": 0.106,
+            "meanMs": 0.072
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.027,
-            "p50Ms": 0.036,
-            "p95Ms": 0.084,
-            "maxMs": 0.084,
-            "meanMs": 0.041
+            "minMs": 0.057,
+            "p50Ms": 0.069,
+            "p95Ms": 0.106,
+            "maxMs": 0.106,
+            "meanMs": 0.072
           }
         }
       },
@@ -1363,19 +1373,19 @@
         "latency": {
           "perPage": {
             "samples": 20,
-            "minMs": 0.031,
-            "p50Ms": 0.037,
-            "p95Ms": 0.092,
-            "maxMs": 0.092,
-            "meanMs": 0.044
+            "minMs": 0.054,
+            "p50Ms": 0.061,
+            "p95Ms": 0.1,
+            "maxMs": 0.1,
+            "meanMs": 0.065
           },
           "fullWalk": {
             "samples": 20,
-            "minMs": 0.031,
-            "p50Ms": 0.037,
-            "p95Ms": 0.093,
-            "maxMs": 0.093,
-            "meanMs": 0.044
+            "minMs": 0.055,
+            "p50Ms": 0.061,
+            "p95Ms": 0.1,
+            "maxMs": 0.1,
+            "meanMs": 0.065
           }
         }
       }
@@ -1389,7 +1399,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1422,7 +1432,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1456,28 +1466,28 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
           "5": {
             "calls": 16,
-            "bytesTransferred": 53505,
+            "bytesTransferred": 54526,
             "reachable": true
           },
           "10": {
             "calls": 8,
-            "bytesTransferred": 52315,
+            "bytesTransferred": 53336,
             "reachable": true
           },
           "20": {
             "calls": 4,
-            "bytesTransferred": 51719,
+            "bytesTransferred": 52740,
             "reachable": true
           },
           "50": {
             "calls": 2,
-            "bytesTransferred": 60599,
+            "bytesTransferred": 61620,
             "reachable": true
           }
         }
@@ -1490,7 +1500,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1523,28 +1533,28 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
           "5": {
             "calls": 27,
-            "bytesTransferred": 84059,
+            "bytesTransferred": 85080,
             "reachable": true
           },
           "10": {
             "calls": 14,
-            "bytesTransferred": 85201,
+            "bytesTransferred": 86222,
             "reachable": true
           },
           "20": {
             "calls": 7,
-            "bytesTransferred": 84156,
+            "bytesTransferred": 85177,
             "reachable": true
           },
           "50": {
             "calls": 3,
-            "bytesTransferred": 87392,
+            "bytesTransferred": 88413,
             "reachable": true
           }
         }
@@ -1557,7 +1567,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1591,7 +1601,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1625,28 +1635,28 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
           "5": {
             "calls": 19,
-            "bytesTransferred": 60999,
+            "bytesTransferred": 62020,
             "reachable": true
           },
           "10": {
             "calls": 10,
-            "bytesTransferred": 61791,
+            "bytesTransferred": 62812,
             "reachable": true
           },
           "20": {
             "calls": 5,
-            "bytesTransferred": 61046,
+            "bytesTransferred": 62067,
             "reachable": true
           },
           "50": {
             "calls": 2,
-            "bytesTransferred": 60599,
+            "bytesTransferred": 61620,
             "reachable": true
           }
         }
@@ -1659,28 +1669,28 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
           "5": {
             "calls": 21,
-            "bytesTransferred": 65515,
+            "bytesTransferred": 66536,
             "reachable": true
           },
           "10": {
             "calls": 11,
-            "bytesTransferred": 71328,
+            "bytesTransferred": 72349,
             "reachable": true
           },
           "20": {
             "calls": 6,
-            "bytesTransferred": 74031,
+            "bytesTransferred": 75052,
             "reachable": true
           },
           "50": {
             "calls": 3,
-            "bytesTransferred": 87392,
+            "bytesTransferred": 88413,
             "reachable": true
           }
         }
@@ -1693,7 +1703,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1709,7 +1719,7 @@
           },
           "20": {
             "calls": 3,
-            "bytesTransferred": 42219,
+            "bytesTransferred": 43240,
             "reachable": true
           },
           "50": {
@@ -1729,7 +1739,7 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
@@ -1763,28 +1773,28 @@
         ],
         "fullMode": {
           "calls": 1,
-          "bytesTransferred": 155149,
+          "bytesTransferred": 158924,
           "reachable": true
         },
         "paged": {
           "5": {
             "calls": 27,
-            "bytesTransferred": 84059,
+            "bytesTransferred": 85080,
             "reachable": true
           },
           "10": {
             "calls": 14,
-            "bytesTransferred": 85201,
+            "bytesTransferred": 86222,
             "reachable": true
           },
           "20": {
             "calls": 7,
-            "bytesTransferred": 84156,
+            "bytesTransferred": 85177,
             "reachable": true
           },
           "50": {
             "calls": 3,
-            "bytesTransferred": 87392,
+            "bytesTransferred": 88413,
             "reachable": true
           }
         }
@@ -1804,19 +1814,19 @@
     "decision": "Keep MCP_TOOLS_PAGE_SIZE unset by default. The protocol-side clauses pass, but the bar requires live-model task success at least equal to full mode, and that is unproven, so the bar is not met."
   },
   "inventory": {
-    "fileBytes": 540193,
-    "contractCount": 249,
-    "contractSchemaBytesTotal": 155693,
+    "fileBytes": 550838,
+    "contractCount": 254,
+    "contractSchemaBytesTotal": 159463,
     "modes": [
       {
         "id": "standalone-managed",
-        "count": 248,
-        "toolListJsonBytes": 155149
+        "count": 253,
+        "toolListJsonBytes": 158924
       },
       {
         "id": "standalone-none",
-        "count": 115,
-        "toolListJsonBytes": 59761
+        "count": 120,
+        "toolListJsonBytes": 62595
       },
       {
         "id": "g04-scoped-reader",
@@ -1825,23 +1835,23 @@
       },
       {
         "id": "full-baileys",
-        "count": 249,
-        "toolListJsonBytes": 155953
+        "count": 254,
+        "toolListJsonBytes": 159728
       },
       {
         "id": "full-meta-cloud",
-        "count": 249,
-        "toolListJsonBytes": 155953
+        "count": 254,
+        "toolListJsonBytes": 159728
       },
       {
         "id": "core-minimal-baileys",
-        "count": 248,
-        "toolListJsonBytes": 155149
+        "count": 253,
+        "toolListJsonBytes": 158924
       },
       {
         "id": "core-minimal-meta-cloud",
-        "count": 248,
-        "toolListJsonBytes": 155149
+        "count": 253,
+        "toolListJsonBytes": 158924
       }
     ]
   },
@@ -1853,26 +1863,26 @@
   "latency": {
     "toolsList": {
       "samples": 100,
-      "minMs": 0.307,
-      "p50Ms": 0.412,
-      "p95Ms": 1.569,
-      "maxMs": 2.016,
-      "meanMs": 0.521
+      "minMs": 0.452,
+      "p50Ms": 0.516,
+      "p95Ms": 1.662,
+      "maxMs": 1.983,
+      "meanMs": 0.655
     },
     "describeCapabilitiesAllPresent": {
       "samples": 20,
       "minMs": 0,
-      "p50Ms": 0,
-      "p95Ms": 0.002,
-      "maxMs": 0.002,
-      "meanMs": 0.001
+      "p50Ms": 0.001,
+      "p95Ms": 0.019,
+      "maxMs": 0.019,
+      "meanMs": 0.002
     },
     "describeCapabilitiesNonePresent": {
       "samples": 20,
-      "minMs": 0,
-      "p50Ms": 0,
-      "p95Ms": 0.001,
-      "maxMs": 0.001,
+      "minMs": 0.001,
+      "p50Ms": 0.001,
+      "p95Ms": 0.002,
+      "maxMs": 0.002,
       "meanMs": 0.001
     }
   }
