@@ -17,6 +17,7 @@ import type {
   ConversationLifecycleEvent,
   ConversationMetrics,
   ConversationStatus,
+  DailyConversationActivity,
   GroupPolicy,
 } from './types';
 
@@ -312,6 +313,10 @@ export abstract class SqliteStoreChats extends SqliteStoreCore {
 
   getConversationMetrics(): ConversationMetrics {
     return this.conversationLifecycleStore.getConversationMetrics();
+  }
+
+  getDailyConversationActivity(range: { startMs: number; endMs: number }): DailyConversationActivity {
+    return this.conversationLifecycleStore.dailyActivity(range);
   }
 
   setChatMode(id: string, mode: AgentMode) {

@@ -11,6 +11,7 @@ import type {
   ChatListPage,
   ConversationLifecycleEvent,
   ConversationMetrics,
+  DailyConversationActivity,
   ConversationStatus,
   GroupPolicy,
   ChatMessage,
@@ -224,6 +225,10 @@ export class MemoryStoreCore {
 
   getConversationMetrics(): ConversationMetrics {
     return this.sqlite.getConversationMetrics();
+  }
+
+  getDailyConversationActivity(range: { startMs: number; endMs: number }): DailyConversationActivity {
+    return this.sqlite.getDailyConversationActivity(range);
   }
 
   loadAssistantSettings(scope: string): unknown { return this.assistantSettings.load(scope); }
