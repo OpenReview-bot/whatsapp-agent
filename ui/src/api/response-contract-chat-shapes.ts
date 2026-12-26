@@ -336,6 +336,14 @@ export const persona = fields({
   calibratedGateIntents: optional(strings), calibratedGateTargetErrorRate: optionalNumber,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
+  businessHours: optional(fields({
+    enabled: boolean, timeZone: string, startHour: number, endHour: number,
+    days: array(number), outOfHoursText: string, greetingEnabled: boolean, greetingText: string,
+    greetingButtons: array(fields({
+      id: string, title: string, intent: oneOf('general_faq', 'booking_request', 'human_handoff'),
+    })),
+    sessionWindowMinutes: number,
+  })),
   linkPreviews: optional(boolean),
   replyDelayMinSeconds: optionalNumber, replyDelayMaxSeconds: optionalNumber,
   presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')),

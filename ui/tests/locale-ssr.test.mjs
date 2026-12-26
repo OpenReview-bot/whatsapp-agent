@@ -250,8 +250,10 @@ await test('Models & providers is directly accessible with existing controls', (
     assert.match(html, /Voice notes/);
     assert.match(html, /Jev fast decisions/);
     assert.match(html, /Loading calibration/);
-    // Primary model, voice notes, fast decisions, calibration (#297), number health (#257), verification (#493), response controls, calls.
-    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,8);
+    // Primary model, voice notes, fast decisions, calibration (#297), number health (#257), verification (#493), response controls, calls, business hours (#906).
+    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,9);
+    assert.match(html, /Business hours/);
+    assert.match(html, /Enable business hours/);
     assert.match(html, /Number health &amp; outbound budget|Number health & outbound budget/);
     assert.match(html, /Enable outbound budget/);
     assert.match(html, /Incoming calls/);

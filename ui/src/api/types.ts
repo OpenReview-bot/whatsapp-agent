@@ -702,6 +702,8 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  /** #906: business-hours lane; absent or disabled keeps today's behavior. */
+  businessHours?: BusinessHoursConfig;
   linkPreviews?: boolean;
   /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
   replyDelayMinSeconds?: number;
@@ -845,6 +847,26 @@ export interface DisclosurePolicy {
   mode: 'off' | 'first_message' | 'always_signature';
   text: string;
   identityQuestion: 'answer_honestly' | 'handoff_to_human';
+}
+
+/** #906: business-hours customer lane config; mirrors src/domain/business-hours.ts. */
+export interface GreetingButton {
+  id: string;
+  title: string;
+  intent: 'general_faq' | 'booking_request' | 'human_handoff';
+}
+
+export interface BusinessHoursConfig {
+  enabled: boolean;
+  timeZone: string;
+  startHour: number;
+  endHour: number;
+  days: number[];
+  outOfHoursText: string;
+  greetingEnabled: boolean;
+  greetingText: string;
+  greetingButtons: GreetingButton[];
+  sessionWindowMinutes: number;
 }
 
 export interface PolicyConfig {
