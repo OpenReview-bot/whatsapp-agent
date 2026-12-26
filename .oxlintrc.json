@@ -80,6 +80,7 @@
         "src/cli-contact-command.ts",
         "src/cli-doctor-command.ts",
         "src/cli-operations-command.ts",
+        "src/cli-store-key-command.ts",
         "src/cli-voice-samples-command.ts",
         "src/mcp/cli.ts",
         "src/evaluation-lab/cli.ts",

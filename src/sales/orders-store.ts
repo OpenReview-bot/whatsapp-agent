@@ -12,6 +12,7 @@ import { isRecord } from '../mcp/records';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { sqliteTransaction } from '../domain/sqlite-values';
+import { rotateStoreCredentialKey, type StoreKeyRotationResult } from './store-key-rotation';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import {
   CAPTURED_PAYMENT_EVENT, PAYMENT_PREVIEW_LIMIT, PAYMENT_PREVIEW_WINDOW_MS,
@@ -281,6 +282,11 @@ export class SalesOrdersStore {
     const res = this.db.query('UPDATE store_connections SET api_store_id=?, api_token_sealed=? WHERE brand_id=? AND provider=?')
       .run(storeId, sealedToken, brandId.trim(), provider.trim().toLowerCase());
     return res.changes === 1;
+  }
+
+  /** #914: re-seal every stored store token from one key to another; see store-key-rotation.ts. */
+  rotateStoreApiCredentialKeys(input: { previousKey: Buffer; nextKey: Buffer; dryRun: boolean }): StoreKeyRotationResult {
+    return rotateStoreCredentialKey({ db: this.db, ...input });
   }
 
   clearStoreApiCredentials(brandId: string, provider: string): boolean {
