@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { explainDraftHold } from '../src/domain/draft-hold-explanation';
+import type { DraftHoldGuard } from '../src/domain/draft-hold-explanation';
 import type { AgentDraft } from '../src/domain/types';
 
 // #946: a pending draft can be stopped by any of several guards, but only the two hold kinds
@@ -155,7 +156,7 @@ describe('explainDraftHold', () => {
   });
 
   it('names the deterministic draft creators', () => {
-    const cases: Array<[string, string]> = [
+    const cases: Array<[string, DraftHoldGuard]> = [
       ['proactive_draft', 'proactive_draft'],
       ['predictive_score', 'predictive_score'],
       ['acknowledgement_rule', 'acknowledgement_rule'],
@@ -197,7 +198,9 @@ describe('guard coverage', () => {
     const found = new Set<string>();
     for (const file of files) {
       const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-      for (const match of source.matchAll(/gate:\s*\{[^}]*?reason:\s*'([a-z_]+)'/gs)) found.add(match[1]!);
+      for (const match of source.matchAll(/gate:\s*\{[^}]*?reason:\s*'([a-z_]+)'/gs)) {
+        if (match[1]) found.add(match[1]);
+      }
     }
     expect(found.size).toBeGreaterThan(5);
     const unnamed = [...found].filter((reason) => explainDraftHold(draft({ gate: { action: 'draft', reason } })).guard === 'unknown');
@@ -206,7 +209,8 @@ describe('guard coverage', () => {
 
   it('names every hold outcome the permission engine can hand to a draft, and leaves allowed reads alone', () => {
     const source = readFileSync(new URL('../src/domain/permission-engine.ts', import.meta.url), 'utf8');
-    const reasons = new Set([...source.matchAll(/reason:\s*'([a-z_+]+)'/g)].map((match) => match[1]!));
+    const reasons = new Set<string>();
+    for (const match of source.matchAll(/reason:\s*'([a-z_+]+)'/g)) if (match[1]) reasons.add(match[1]);
     expect(reasons.size).toBeGreaterThan(5);
     // Reasons that decide an allowed read or send never hold a draft.
     const notHolds = new Set([
