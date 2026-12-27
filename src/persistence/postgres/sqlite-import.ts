@@ -52,6 +52,7 @@ import {
   isPreLiveShareSource,
   isPreMediaDescriptorSource,
   isPreMessageDeliverySource,
+  isPreNoticeSource,
   isPreOptoutSource,
   isPreOutboundBudgetSource,
   isPrePaymentSource,
@@ -241,6 +242,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (INTEGRATION_VERIFICATION_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationVerificationSource(db)) return;
   if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
   if (AUTO_ASSIGNMENT_TABLES.has(spec.table) && existing.size === 0 && isPreAutoAssignmentSource(db)) return;
+  if ((spec.table === 'operator_notices' || spec.table === 'operator_notice_recipients') && existing.size === 0 && isPreNoticeSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a
