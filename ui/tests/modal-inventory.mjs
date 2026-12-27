@@ -107,6 +107,7 @@ export const MODAL_INVENTORY = [
       'components/CrmHubPage.tsx',
       'components/GroupMetadataCard.tsx',
       'components/IntegrationsPage.tsx',
+      'components/McpConnectionsPanel.tsx',
       'components/team-coordinator/CeoCommandPanel.tsx',
       'components/team-coordinator/CeoRemindersPanel.tsx',
       'components/team-coordinator/DecisionQueue.tsx',
@@ -157,6 +158,19 @@ export const MODAL_INVENTORY = [
     dismiss: 'tool-dialog',
     trigger: 'Settings actions that need confirmation (confirmation state)',
     notes: 'Single ConfirmAction instance driven by confirmation state; contract inherited from confirm-action.'
+  },
+  {
+    id: 'mcp-connector-dialog',
+    surface: 'Integrations',
+    component: 'McpConnectorDialog',
+    module: 'components/McpConnectorDialog.tsx',
+    kind: 'tool-dialog',
+    ssr: 'render',
+    heading: { en: 'Connect MCP or Tool', ar: 'ربط MCP أو أداة جديدة' },
+    closeLabel: { en: 'Close', ar: 'إغلاق' },
+    dismiss: 'tool-dialog',
+    trigger: 'Connect tool / MCP button inside McpConnectionsPanel',
+    notes: 'Renders ToolDialog over preset/credential form; contract inherited from tool-dialog.'
   },
   {
     id: 'chat-manage-dialog',

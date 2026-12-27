@@ -7,6 +7,7 @@ import {
 } from '../api/integrations';
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
+import { McpConnectionsPanel } from './McpConnectionsPanel';
 
 /**
  * #224: integration authoring. A draft moves through fixed stages: imported, risk reviewed, sandbox
@@ -329,6 +330,7 @@ export function IntegrationsPage({ onClose }: { onClose?: () => void }) {
   const current = state.revision === revision ? state : null;
   const [selected, setSelected] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [activeTab, setActiveTab] = useState<'mcp' | 'manifests'>('mcp');
   const refresh = useCallback(() => setRevision(n => n + 1), []);
 
   useEffect(() => {
@@ -353,7 +355,29 @@ export function IntegrationsPage({ onClose }: { onClose?: () => void }) {
       </div>
       {onClose && <button type="button" onClick={onClose}>{tr('العودة للدردشات', 'Back to chats')}</button>}
     </header>
-    {current?.phase === 'denied' || current?.phase === 'unavailable' ? <IntegrationsNotice phase={current.phase} onRetry={refresh} />
+    <div role="tablist" aria-label={tr('أقسام التكاملات', 'Integration sections')} className="flex flex-wrap gap-2 border-b border-[var(--border)] pb-2">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'mcp'}
+        onClick={() => setActiveTab('mcp')}
+        className={`rounded-md px-3 py-1.5 text-sm font-medium ${activeTab === 'mcp' ? 'bg-[#0f766e] text-white' : 'hover:bg-black/5'}`}
+      >
+        {tr('اتصالات MCP والأدوات', 'MCP Connections')}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'manifests'}
+        onClick={() => setActiveTab('manifests')}
+        className={`rounded-md px-3 py-1.5 text-sm font-medium ${activeTab === 'manifests' ? 'bg-[#0f766e] text-white' : 'hover:bg-black/5'}`}
+      >
+        {tr('مسودات HTTP Manifest', 'HTTP Manifests')}
+      </button>
+    </div>
+    {activeTab === 'mcp' ? (
+      <McpConnectionsPanel />
+    ) : current?.phase === 'denied' || current?.phase === 'unavailable' ? <IntegrationsNotice phase={current.phase} onRetry={refresh} />
       : !current?.items ? <output className="block">{tr('جارٍ التحميل…', 'Loading…')}</output>
       : <div className="grid gap-4 md:grid-cols-[minmax(14rem,1fr)_3fr]">
         <nav aria-label={tr('المسودات', 'Drafts')} className="flex flex-col gap-2">

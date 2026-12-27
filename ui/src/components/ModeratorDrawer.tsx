@@ -8,6 +8,7 @@ import { RuleTraceNote } from './RuleTraceNote';
 import { ClaimGateNote } from './ClaimGateNote';
 import { useLocale } from '../locale-context';
 import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
+import { ChatMcpToolsControl } from './ChatMcpToolsControl';
 import { MINUTE, confidenceLabel, contactLabel, waitedLabel, type ModeratorDrawerContacts } from './moderator-drawer-labels';
 import { DossierRecordRow, ReplyBubbles } from './ModeratorDrawerParts';
 
@@ -568,6 +569,7 @@ export function ModeratorDrawer({
             ))}
           </section>
         )}
+      <ChatMcpToolsControl chatId={selectedChatId} />
     </>
   );
 
