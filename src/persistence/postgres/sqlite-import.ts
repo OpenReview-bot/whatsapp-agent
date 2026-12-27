@@ -33,6 +33,7 @@ import {
   isPreChatwootSource,
   isPreClaimBackfillSource,
   isPreClaimGateTraceSource,
+  isPreConversationNotesSource,
   isPreDossierProvenanceSource,
   isPreDraftOutcomeSource,
   isPreEditDeleteSource,
@@ -161,7 +162,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_media_stage: ['byte_size','created_at','expires_at'],
   chatwoot_sync_audit: ['created_at'],
   chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
-  live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at']
+  live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
+  conversation_notes: ['created_at','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -221,6 +223,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if ((spec.table === 'chatwoot_media_stage' || spec.table === 'chatwoot_sync_audit') && existing.size === 0 && isPreChatwootDepthSource(db)) return;
   if (spec.table === 'chatwoot_live_sessions' && existing.size === 0 && isPreChatwootLiveSource(db)) return;
   if (spec.table === 'live_share_sessions' && existing.size === 0 && isPreLiveShareSource(db)) return;
+  if (spec.table === 'conversation_notes' && existing.size === 0 && isPreConversationNotesSource(db)) return;
   if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
   if (REMINDER_TABLES.has(spec.table) && existing.size === 0 && isPreReminderSource(db)) return;
   if (spec.table === 'agenda_reminder_optout_events' && existing.size === 0 && isPreOptoutSource(db)) return;

@@ -648,6 +648,29 @@
 .saas-shell .wa-message-context li.is-anchor { background:var(--fy-soft); border-radius:4px; padding:2px 6px; }
 .saas-shell .wa-message-context-sender { font-weight:600; }
 .saas-shell .wa-message-context time { color:var(--fy-readable-muted); font-variant-numeric:tabular-nums; }
+
+/* #905: internal operator notes panel. Flat unboxed rows, never sent to customer or model. */
+.wa-app .saas-shell .wa-internal-notes { display:flex; flex-direction:column; gap:8px; padding:10px 14px; border-block-end:1px solid var(--border); background:var(--bg-surface); color:var(--fy-text); font-size:12px; max-height:280px; overflow-y:auto; }
+.wa-app .saas-shell .wa-internal-notes-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.wa-app .saas-shell .wa-internal-notes-title { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.wa-app .saas-shell .wa-internal-notes-title strong { font-size:12px; }
+.wa-app .saas-shell .wa-internal-notes-privacy { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--fy-readable-muted); }
+.wa-app .saas-shell .wa-internal-notes-form { display:flex; align-items:flex-end; gap:8px; }
+.wa-app .saas-shell .wa-internal-notes-form textarea,
+.wa-app .saas-shell .wa-internal-note-edit textarea { flex:1; min-width:0; padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:var(--bg-surface); color:var(--fy-text); font-size:12px; line-height:1.45; resize:vertical; }
+.wa-app .saas-shell .wa-internal-notes-btn { display:inline-flex; align-items:center; gap:4px; min-height:32px; padding:4px 10px; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--fy-text); font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer; }
+.wa-app .saas-shell .wa-internal-notes-btn.is-primary { background:var(--fy-soft); }
+.wa-app .saas-shell .wa-internal-notes-btn:disabled { opacity:0.6; cursor:default; }
+.wa-app .saas-shell .wa-internal-notes-status { display:flex; align-items:center; gap:8px; margin:0; font-size:12px; color:var(--fy-readable-muted); }
+.wa-app .saas-shell .wa-internal-notes-list { list-style:none; margin:0; padding:0; }
+.wa-app .saas-shell .wa-internal-note-row { padding:8px 0; border-block-end:1px solid var(--border); }
+.wa-app .saas-shell .wa-internal-note-row:last-child { border-block-end:0; }
+.wa-app .saas-shell .wa-internal-note-body { margin:0; font-size:12px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-internal-note-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block-start:4px; font-size:11px; color:var(--fy-readable-muted); font-variant-numeric:tabular-nums; }
+.wa-app .saas-shell .wa-internal-note-actions { display:inline-flex; align-items:center; gap:4px; margin-inline-start:auto; }
+.wa-app .saas-shell .wa-internal-note-edit { display:flex; flex-direction:column; gap:6px; }
+.wa-app .saas-shell .wa-internal-note-icon-btn { display:inline-flex; align-items:center; gap:4px; min-height:26px; padding:2px 6px; border:1px solid var(--border); border-radius:4px; background:transparent; color:var(--fy-readable-muted); font-size:11px; cursor:pointer; }
+.wa-app .saas-shell .wa-internal-note-icon-btn:hover { background:var(--muted); color:var(--fy-text); }
 .saas-shell .wa-message-context-more { color:var(--fy-readable-muted); }
 .saas-shell .wa-message-search-more { width:100%; min-height:40px; margin-block-start:8px; font-size:13px; font-weight:600; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--fy-text); cursor:pointer; }
 .saas-shell .wa-message-search-more:hover { background:var(--muted); }

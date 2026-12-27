@@ -211,6 +211,9 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['id','chat_id','anchor_message_id','state','caption','duration_seconds','started_at','expires_at','ended_at','end_reason',
       'last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude',
       'last_sent_at','last_update_at','source_kind','source_id','created_at','updated_at'], ['id']),
+  // #905: operator internal conversation notes (strictly internal; never prompted or sent).
+  table('main', 'conversation_notes',
+    ['id','chat_id','author_id','body','created_at','updated_at'], ['id']),
   // #461: the appointment agenda migrates with the main store so bookings,
   // waitlist offers, and calendar mirror state survive the cutover. The
   // blocked_* columns are generated on both sides and never copied.

@@ -163,6 +163,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   learning_reflections: { kind: 'contact', columns: cols('chat_id') },
   // #419: lifecycle audit rows about one conversation (status, assignment, response times).
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
+  // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
+  conversation_notes: { kind: 'contact', columns: cols('chat_id') },
   // #500: call log rows name the calling contact (chat id + raw caller jid).
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.

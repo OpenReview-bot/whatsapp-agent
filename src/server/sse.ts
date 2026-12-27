@@ -20,6 +20,8 @@ export type SSEEventType =
   | 'new_draft'
   | 'draft_updated'
   | 'chat_updated'
+  // #905: metadata-only internal-note change signal (never carries note text).
+  | 'chat_note_updated'
   | 'message_reaction'
   | 'inbound_archive_alert'
   | 'dossier_updated'

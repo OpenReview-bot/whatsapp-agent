@@ -383,6 +383,9 @@ export const funnelTargetResult = fields({
   data: optional(unknownElement), error: optionalString, cancelled: optional(boolean),
 });
 export const contactMemory = fields({ id: string, content: string, created_at: number });
+export const conversationNote = fields({
+  id: string, chatId: string, authorId: string, body: string, createdAt: number, updatedAt: number,
+});
 export const conversationFold = fields({
   id: string, chatId: string, tier: oneOf(1, 2, 3), topic: string, summary: string,
   startMessageId: string, endMessageId: string, directMessageIds: strings, sourceFoldIds: strings,
