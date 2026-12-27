@@ -12,6 +12,24 @@ Host it on your own infrastructure. Bring your own AI model. Decide what the ass
 [![License](https://img.shields.io/badge/license-MPL--2.0-047857)](LICENSE)
 [![Runtime](https://img.shields.io/badge/runtime-Bun-18181B)](https://bun.sh)
 
+<p>
+  <a href="https://codespaces.new/imMamdouhaboammar/whatsapp-agent?quickstart=1"><img src="https://github.com/codespaces/badge.svg" height="28" alt="Open in GitHub Codespaces"></a>
+  <a href="https://render.com/deploy?repo=https://github.com/imMamdouhaboammar/whatsapp-agent"><img src="https://render.com/images/deploy-to-render-button.svg" height="28" alt="Deploy to Render"></a>
+  <a href="https://app.koyeb.com/deploy?type=git&repository=https%3A%2F%2Fgithub.com%2FimMamdouhaboammar%2Fwhatsapp-agent&name=fable-whatsapp-agent&builder=dockerfile&ports=3000;http;/&env=HOST%3D0.0.0.0&env=PORT%3D3000&env=DATA_DIR%3D%2Fapp%2Fdata&env=WHATSAPP_TRANSPORT%3Dbaileys&env=LLM_PROVIDER%3Dgemini&env=GEMINI_PROVIDER%3Dapi_key&env=AGENT_TRUSTED_PROXY%3Dtrue"><img src="https://www.koyeb.com/static/images/deploy/button.svg" height="28" alt="Deploy to Koyeb"></a>
+  <a href="DEPLOYMENT.md#deploy-on-coolify"><img src="https://img.shields.io/badge/Coolify-Docker_Compose-6B21A8?style=for-the-badge&logo=coolify&logoColor=white" height="28" alt="Deploy on Coolify"></a>
+  <a href="DEPLOYMENT.md#deploy-on-dokploy"><img src="https://img.shields.io/badge/Dokploy-Blueprint-0EA5E9?style=for-the-badge&logo=docker&logoColor=white" height="28" alt="Deploy on Dokploy"></a>
+  <a href="https://immamdouhaboammar.github.io/whatsapp-agent"><img src="https://img.shields.io/badge/Live_Docs-GitHub_Pages-047857?style=for-the-badge&logo=githubpages&logoColor=white" height="28" alt="Live Docs / Site"></a>
+</p>
+
+<p>
+  <a href="https://deepwiki.com/imMamdouhaboammar/whatsapp-agent"><img src="https://img.shields.io/badge/DeepWiki-Architecture-111827?style=for-the-badge&logo=bookstack&logoColor=white" height="28" alt="DeepWiki"></a>
+  <a href="https://gitdiagram.com/immamdouhaboammar/whatsapp-agent"><img src="https://img.shields.io/badge/GitDiagram-Code_Map-1D4ED8?style=for-the-badge&logo=diagram&logoColor=white" height="28" alt="GitDiagram"></a>
+  <a href="https://gitmcp.io/imMamdouhaboammar/whatsapp-agent"><img src="https://img.shields.io/badge/GitMCP-Connect_Agent-047857?style=for-the-badge&logo=modelcontextprotocol&logoColor=white" height="28" alt="GitMCP"></a>
+  <a href="https://gitingest.com/imMamdouhaboammar/whatsapp-agent"><img src="https://img.shields.io/badge/Gitingest-LLM_Digest-7C3AED?style=for-the-badge&logo=markdown&logoColor=white" height="28" alt="Gitingest"></a>
+  <a href="https://uithub.com/imMamdouhaboammar/whatsapp-agent?accept=application%2Fjson&maxTokens=50000"><img src="https://img.shields.io/badge/uithub-JSON_50k-0F766E?style=for-the-badge&logo=json&logoColor=white" height="28" alt="uithub JSON 50k"></a>
+  <a href="cursor://anysphere.cursor-deeplink/mcp/install?name=whatsapp-agent-docs&config=eyJ1cmwiOiJodHRwczovL2dpdG1jcC5pby9pbU1hbWRvdWhhYm9hbW1hci93aGF0c2FwcC1hZ2VudCJ9"><img src="https://img.shields.io/badge/Cursor-Add_Docs_MCP-000000?style=for-the-badge&logo=cursor&logoColor=white" height="28" alt="Add Docs MCP to Cursor"></a>
+</p>
+
 **[Quick start](#quick-start) · [Capabilities](#core-capabilities) · [MCP](#mcp-server-integration) · [Architecture](#architecture) · [Documentation](#documentation)**
 
 </div>
