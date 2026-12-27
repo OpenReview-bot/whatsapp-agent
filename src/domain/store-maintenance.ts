@@ -40,6 +40,7 @@ const READ_ONLY_TABLES = new Set([
   'crm_tags',
   'crm_contact_tags',
   'crm_automations',
+  'crm_custom_fields',
 ]);
 
 /** One COUNT(*) AS c query, read as a number. */

@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(89);
+    expect(SQLITE_TABLES).toHaveLength(92);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(89);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(92);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
+      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'crm_custom_field_events', 'crm_custom_field_values', 'crm_custom_fields', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -1062,6 +1062,61 @@ test('offline import carries label links so label identity survives cutover (#50
     expect(links[0]?.label_id).toBe('7');
     expect(links[0]?.tag_name).toBe('VIP');
     expect(links[0]?.brand_id).toBe('shop-1');
+  });
+});
+
+test('offline import carries custom fields, values and events so typed contact data survives cutover (#924)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.run(
+      "INSERT INTO crm_custom_fields(id, brand_id, key, label, type, help_text, required, options_json, position, archived_at, created_at, updated_at) VALUES('field-1', 'shop-1', 'plate', 'Plate', 'text', NULL, 1, '[]', 0, NULL, 1700000000000, 1700000000000)",
+    );
+    historical.run(
+      "INSERT INTO crm_custom_field_values(brand_id, chat_id, field_id, value_json, updated_at) VALUES('shop-1', '201001112233@s.whatsapp.net', 'field-1', '\"ABC-1\"', 1700000000000)",
+    );
+    historical.run(
+      "INSERT INTO crm_custom_field_events(id, brand_id, chat_id, field_id, field_key, before_json, after_json, actor, created_at) VALUES('event-1', 'shop-1', '201001112233@s.whatsapp.net', 'field-1', 'plate', 'null', '\"ABC-1\"', 'owner', 1700000000000)",
+    );
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const fields = pg.tables.get('crm_custom_fields') ?? [];
+    expect(fields).toHaveLength(1);
+    expect(fields[0]?.key).toBe('plate');
+    expect(fields[0]?.brand_id).toBe('shop-1');
+    const values = pg.tables.get('crm_custom_field_values') ?? [];
+    expect(values).toHaveLength(1);
+    expect(values[0]?.value_json).toBe('"ABC-1"');
+    const events = pg.tables.get('crm_custom_field_events') ?? [];
+    expect(events).toHaveLength(1);
+    expect(events[0]?.field_key).toBe('plate');
   });
 });
 

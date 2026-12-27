@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 42;
+const VERSION = 45;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -53,6 +53,7 @@ const INTEGRATION_DRAFTS_SQL = readFileSync(new URL('./migrations/038_integratio
 const INTEGRATION_VERIFICATIONS_SQL = readFileSync(new URL('./migrations/039_integration_verifications.sql', import.meta.url), 'utf8');
 const INTEGRATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/040_integration_lifecycle.sql', import.meta.url), 'utf8');
 const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversation_notes.sql', import.meta.url), 'utf8');
+const CUSTOM_FIELDS_SQL = readFileSync(new URL('./migrations/045_custom_fields.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -113,6 +114,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(INTEGRATION_LIFECYCLE_SQL),
     ...getMigrationStatements(CONVERSATION_NOTES_SQL),
     ...getMigrationStatements(AUTO_ASSIGNMENT_SQL),
+    ...getMigrationStatements(CUSTOM_FIELDS_SQL),
   ];
 }
 
@@ -386,6 +388,14 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(42)) {
       for (const stmt of getMigrationStatements(AUTO_ASSIGNMENT_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [42, Date.now()]);
+      applied = true;
+    }
+    // Version 45 adds owner-defined custom contact fields (issue #924); 43 is
+    // claimed by open PRs #941/#966 and 44 by sibling PR #940, so this lands
+    // after them without a numbering collision (per-version check).
+    if (!versions.includes(45)) {
+      for (const stmt of getMigrationStatements(CUSTOM_FIELDS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [45, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };
