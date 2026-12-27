@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: fable-whatsapp-agent
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    disk:
+      name: fable-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 3000
+      - key: DATA_DIR
+        value: /app/data
+      - key: WHATSAPP_TRANSPORT
+        value: baileys
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_PROVIDER
+        value: api_key
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AGENT_DASHBOARD_TOKEN
+        generateValue: true
+      - key: AGENT_TRUSTED_PROXY
+        value: "true"
+      - key: AGENT_ALLOWED_ORIGINS
+        sync: false
