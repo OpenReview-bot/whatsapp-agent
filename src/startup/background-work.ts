@@ -5,6 +5,7 @@ import type { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
 import type { WebhookReplayService } from '../domain/webhook-archive';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { MetaCloudApi } from '../transport/meta-cloud-api';
+import { InboundWebhookWorker } from '../webhooks/outbound-worker';
 import { describeError, logEvent } from '../observability/safe-log';
 import type { FableWhatsAppAgentOptions } from '../startup/agent-options';
 
@@ -83,7 +84,16 @@ export function startBackgroundWork(deps: StartBackgroundWorkDeps) {
   };
 
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
+  let inboundWebhookWorker: InboundWebhookWorker | undefined;
   if (deps.options.autoConnect) {
+    inboundWebhookWorker = new InboundWebhookWorker({
+      store: deps.memoryStore.getInboundWebhookStore(),
+      memoryStore: deps.memoryStore,
+      getDelivery: () => deps.sendIntents,
+      whatsappClient: deps.whatsappClient,
+      isConnected: () => Boolean(deps.metaClient || deps.whatsappClient?.getState().state === 'connected'),
+    });
+    inboundWebhookWorker.start();
     // Crash-between-ack recovery: rows accepted before a restart replay now.
     void deps.webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_boot_replay_failed', { error: describeError(error) }));
     deliveryRetryTimer = setInterval(() => {
@@ -95,5 +105,11 @@ export function startBackgroundWork(deps: StartBackgroundWorkDeps) {
     deliveryRetryTimer.unref();
     if (deps.whatsappClient) void deps.whatsappClient.start();
   }
-  return { stopWebhookDrain, stopChatwootDrain, deliveryRetryTimer, proactiveAbort };
+  const stopAllWebhookWork = async () => {
+    await Promise.allSettled([
+      stopWebhookDrain(),
+      inboundWebhookWorker?.stop(),
+    ]);
+  };
+  return { stopWebhookDrain: stopAllWebhookWork, stopChatwootDrain, deliveryRetryTimer, proactiveAbort };
 }
