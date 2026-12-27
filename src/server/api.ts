@@ -87,6 +87,7 @@ import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
+import { registerExternalMcpRoutes } from './external-mcp-routes';
 import { registerAccountRoutes } from '../accounts/routes';
 import { registerAccountScope } from '../accounts/request-scope';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
@@ -500,12 +501,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   registerConversationNotesRoutes(app, deps);
 
-  app.get('/api/mcp/external', (c) => {
-    return c.json({
-      servers: deps.mcpClientManager?.getHealthReport() ?? [],
-      tools: deps.mcpClientManager?.listAvailableTools() ?? []
-    });
-  });
+  registerExternalMcpRoutes(app, deps, { isVerifiedDashboardOwner });
 
   registerDraftRoutes(app, deps, { getDelivery });
 
