@@ -31,6 +31,7 @@ import type {
   SystemStatus,
   ContactDossier,
   OutboundHealth,
+  OperatingLimits,
   VerificationDecisionView,
   VerificationStats,
 } from './types';
@@ -325,6 +326,12 @@ export const apiCore = {
   async getOutboundHealth(): Promise<{ outbound: OutboundHealth }> {
     const res = await fetch(`${BASE_URL}/outbound/health`, { cache: 'no-store' });
     return handleResponse(res, 'Failed to fetch outbound health', responseContracts.outboundHealth);
+  },
+
+  /** #948: the limits in force - send budget, autopilot reply cap, budget policies - with what is left. */
+  async getOperatingLimits(): Promise<OperatingLimits> {
+    const res = await fetch(`${BASE_URL}/owner/limits`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch the operating limits', responseContracts.operatingLimits);
   },
 
   async pauseOutbound(): Promise<{ outbound: OutboundHealth }> {

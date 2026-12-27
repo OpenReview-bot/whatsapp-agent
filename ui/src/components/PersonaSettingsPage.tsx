@@ -28,6 +28,7 @@ import { FastDecisionPanel } from './FastDecisionPanel';
 import { PromptVersionsPanel } from './PromptVersionsPanel';
 import { CalibrationPanel } from './CalibrationPanel';
 import { OutboundHealthPanel } from './OutboundHealthPanel';
+import { OperatingLimitsPanel } from './OperatingLimitsPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
 import { PersonaCallLog, PersonaVerificationLog } from './PersonaActivityLogs';
 import { BusinessHoursSettings } from './BusinessHoursSettings';
@@ -440,6 +441,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   </section>
                   <BusinessHoursSettings businessHours={businessHours} onChange={setBusinessHours} />
                   <OutboundHealthPanel persona={persona} setField={setField} />
+                  <OperatingLimitsPanel />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحقق من أرقام واتساب', 'WhatsApp number verification')}</h2><p>{tr('نتأكد إن الرقم مسجل على واتساب قبل أول رسالة أو حملة أو استيراد، عشان منضيعش حصص على أرقام مش مسجلة. لو الفحص نفسه فشل، الرسالة بتتبعت عادي.', 'Check a number is registered on WhatsApp before the first send, a broadcast, or an import, so quota is not wasted on unregistered numbers. If the check itself fails, sends proceed.')}</p></div></div>
                     <div className="wa-ps-section-body">
