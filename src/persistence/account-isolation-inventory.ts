@@ -454,4 +454,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'inbound-event-webhooks',
+    category: 'worker',
+    ownerPaths: ['src/webhooks/inbound-webhook-store.ts', 'src/webhooks/outbound-worker.ts'],
+    scopeKey: 'Inbound commerce webhook endpoints, encrypted HMAC secrets, and the persistent outbound event queue run per process data directory.',
+    migrationRisk: 'medium',
+    migrationNote: 'Multiplexing needs per-account store directories or an account column on webhook_endpoints and outbound_event_queue so proactive sends dispatch only through the owning account transport.',
+    proof: 'partial',
+    negativeTest: null,
+  },
 ];

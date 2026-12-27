@@ -64,6 +64,7 @@ whose denial is exercised by a test.
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
 | external-mcp-connections | store | partial | medium | blocked |
+| inbound-event-webhooks | worker | partial | medium | blocked |
 
 ## Per-scope detail
 

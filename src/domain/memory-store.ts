@@ -363,6 +363,10 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getMcpConnectionStore();
   }
 
+  getInboundWebhookStore() {
+    return this.sqlite.getInboundWebhookStore();
+  }
+
   getIdempotencyReceipts() {
     return this.sqlite.getIdempotencyReceipts();
   }

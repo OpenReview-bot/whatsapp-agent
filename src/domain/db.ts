@@ -29,6 +29,7 @@ import type { MetaTemplateStore } from './meta-template-lifecycle';
 import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import type { McpConnectionStore } from '../mcp/mcp-connection-store';
+import type { InboundWebhookStore } from '../webhooks/inbound-webhook-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
 import type { CallLogStore } from './call-log-store';
 import type { ConversationNotesStore } from './conversation-notes-store';
@@ -203,6 +204,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
   /** Persistent owner-managed external MCP connections, sealed secrets, and chat tool overrides. */
   getMcpConnectionStore(): McpConnectionStore {
     return this.mcpConnectionStore;
+  }
+
+  /** Persistent inbound commerce webhook endpoints and anti-ban outbound trigger queue. */
+  getInboundWebhookStore(): InboundWebhookStore {
+    return this.inboundWebhookStore;
   }
 
   /** #456: Jev fast-decision observations + lifecycle state. */

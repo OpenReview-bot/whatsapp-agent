@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 42;
+const VERSION = 43;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -54,6 +54,7 @@ const INTEGRATION_VERIFICATIONS_SQL = readFileSync(new URL('./migrations/039_int
 const INTEGRATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/040_integration_lifecycle.sql', import.meta.url), 'utf8');
 const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversation_notes.sql', import.meta.url), 'utf8');
 const EXTERNAL_MCP_SQL = readFileSync(new URL('./migrations/042_external_mcp_connections.sql', import.meta.url), 'utf8');
+const INBOUND_WEBHOOKS_SQL = readFileSync(new URL('./migrations/043_inbound_event_webhooks.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -113,6 +114,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(INTEGRATION_LIFECYCLE_SQL),
     ...getMigrationStatements(CONVERSATION_NOTES_SQL),
     ...getMigrationStatements(EXTERNAL_MCP_SQL),
+    ...getMigrationStatements(INBOUND_WEBHOOKS_SQL),
   ];
 }
 
@@ -171,6 +173,7 @@ const VERSIONED_MIGRATIONS: ReadonlyArray<{ version: number; sql: string; marksA
   { version: 40, sql: INTEGRATION_LIFECYCLE_SQL },
   { version: 41, sql: CONVERSATION_NOTES_SQL },
   { version: 42, sql: EXTERNAL_MCP_SQL },
+  { version: 43, sql: INBOUND_WEBHOOKS_SQL },
 ];
 
 export async function migratePostgres(client: PgClient): Promise<{ applied: boolean; version: number }> {
