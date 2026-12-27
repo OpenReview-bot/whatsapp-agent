@@ -15,7 +15,7 @@ import {
   Trash2,
   Bot,
 } from 'lucide-react';
-import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import type { BusinessHoursConfig, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
 import { SUPPORTED_MODELS_FALLBACK } from '../api/model-options';
 import { api } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -30,6 +30,7 @@ import { CalibrationPanel } from './CalibrationPanel';
 import { OutboundHealthPanel } from './OutboundHealthPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
 import { PersonaCallLog, PersonaVerificationLog } from './PersonaActivityLogs';
+import { BusinessHoursSettings } from './BusinessHoursSettings';
 import { PersonaDataPanel } from './PersonaDataPanel';
 import {
   usePersonaWorkspaceActivity,
@@ -204,6 +205,18 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   // WA-AUDIT-10 (#251): owner-chosen introduction; the never-claim-human guardrail is fixed.
   const disclosure: DisclosurePolicy = { mode: 'off', text: '', identityQuestion: 'answer_honestly', ...persona.disclosure };
   const setDisclosure = (patch: Partial<DisclosurePolicy>) => setField('disclosure', { ...disclosure, ...patch });
+  // #906: business-hours lane; mirrors DEFAULT_BUSINESS_HOURS_CONFIG (disabled until the owner opts in).
+  const businessHours: BusinessHoursConfig = persona.businessHours ?? {
+    enabled: false, timeZone: 'Africa/Cairo', startHour: 9, endHour: 17, days: [0, 1, 2, 3, 4],
+    outOfHoursText: '', greetingEnabled: true, greetingText: '',
+    greetingButtons: [
+      { id: 'prices', title: 'الأسعار والمنتجات', intent: 'general_faq' },
+      { id: 'booking', title: 'حجز موعد', intent: 'booking_request' },
+      { id: 'human', title: 'التحدث مع الفريق', intent: 'human_handoff' },
+    ],
+    sessionWindowMinutes: 1440,
+  };
+  const setBusinessHours = (patch: Partial<BusinessHoursConfig>) => setField('businessHours', { ...businessHours, ...patch });
 
   const navigate = (section: SettingsSection) => {
     if (section === active || voiceDesignBusy) return;
@@ -425,6 +438,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <PersonaCallLog workspace={workspace} />
                     </div>
                   </section>
+                  <BusinessHoursSettings businessHours={businessHours} onChange={setBusinessHours} />
                   <OutboundHealthPanel persona={persona} setField={setField} />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحقق من أرقام واتساب', 'WhatsApp number verification')}</h2><p>{tr('نتأكد إن الرقم مسجل على واتساب قبل أول رسالة أو حملة أو استيراد، عشان منضيعش حصص على أرقام مش مسجلة. لو الفحص نفسه فشل، الرسالة بتتبعت عادي.', 'Check a number is registered on WhatsApp before the first send, a broadcast, or an import, so quota is not wasted on unregistered numbers. If the check itself fails, sends proceed.')}</p></div></div>
