@@ -1,39 +1,76 @@
-import { readFileSync } from 'node:fs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ResourceListChangedNotificationSchema,
+  ToolListChangedNotificationSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CircuitBreaker } from '../funnel/circuit-breaker';
 import { describeError, logEvent, redactSensitiveText } from '../observability/safe-log';
 import {
-  checkOutboundUrl,
   checkOutboundUrlDeliverable,
   reportSsrfBlock,
   type DnsLookup,
-  type SsrfBlockReason
 } from '../security/ssrf-guard';
-import { buildSpawnEnv } from '../spawn-env';
-import { isRecord } from './records';
+import { createBuiltinConnectorClient } from './builtin-commerce-connectors';
+import {
+  buildMcpTransport,
+  completeMcpOAuthCallback,
+  createDefaultSdkClient,
+  formatToolNotAvailable,
+  interpolateEnvPlaceholders,
+  loadStaticMcpServers,
+  raceWithTimeout,
+  resolveServerEnvPlaceholders,
+  runTestServerConfig,
+  scrubSensitiveRecord,
+  startMcpOAuthFlow,
+} from './mcp-client-helpers';
+import type { UpsertMcpConnectionInput } from './mcp-connection-store';
+import {
+  buildNamespacedName,
+  buildReadResourceTool,
+  classifyToolRisk,
+  computeReconnectDelayMs,
+  listAllResources,
+  listAllTools,
+  READ_RESOURCE_RAW_TOOL_NAME,
+} from './mcp-discovery-helpers';
 import { createMcpGuardedFetch, hostOfUrl } from './mcp-guarded-fetch';
 import {
-  type DiscoveredMcpTool,
-  type McpClientLike,
-  type McpClientManagerOptions,
-  type McpClientsConfig,
-  type McpServerConfig,
-  type McpServerHealth,
-  type McpToolCallResult,
-  type McpToolPolicyOverride,
-  type McpToolRisk,
-  isServerConfig,
-} from './mcp-client-types';
-export type {
+  McpOAuthRedirectRequiredError,
+  McpStoreOAuthProvider,
+} from './mcp-oauth-provider';
+import {
+  capToolResult,
+  DEFAULT_TOOL_OUTPUT_MAX_BYTES,
+  MIN_TOOL_OUTPUT_MAX_BYTES,
+  withoutContent,
+} from './mcp-output-cap';
+import type {
+  DiscoveredMcpResource,
   DiscoveredMcpTool,
+  McpChatToolOverride,
   McpClientLike,
   McpClientManagerOptions,
   McpClientsConfig,
+  McpConnectionStoreLike,
+  McpResourceReadResult,
+  McpServerConfig,
+  McpServerHealth,
+  McpToolCallResult,
+  McpToolPolicyOverride,
+} from './mcp-client-types';
+
+export type {
+  DiscoveredMcpResource,
+  DiscoveredMcpTool,
+  McpAuthMode,
+  McpChatToolOverride,
+  McpClientLike,
+  McpClientManagerOptions,
+  McpClientsConfig,
+  McpConnectionStoreLike,
+  McpResourceReadResult,
   McpServerConfig,
   McpServerHealth,
   McpToolCallResult,
@@ -43,248 +80,31 @@ export type {
 } from './mcp-client-types';
 export { createMcpGuardedFetch } from './mcp-guarded-fetch';
 export type { McpGuardedFetchOptions } from './mcp-guarded-fetch';
-
-const MCP_URL_REASON_MESSAGES: Partial<Record<SsrfBlockReason, string>> = {
-  invalid_url: 'is not a valid URL',
-  scheme_not_allowed: 'must use http(s)',
-  credentials_not_allowed: 'must not contain credentials',
-  metadata_literal: 'must not target cloud metadata or link-local addresses'
-};
+export { interpolateEnvPlaceholders, scrubSensitiveRecord };
 
 const DEFAULT_CONFIG_PATH = './config/mcp-clients.json';
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
-const DEFAULT_TOOL_TIMEOUT_MS = 15_000;
-/** Smallest cap that still fits the truncation marker plus some content. */
-const MIN_TOOL_OUTPUT_MAX_BYTES = 1_024;
-const DEFAULT_TOOL_OUTPUT_MAX_BYTES = 65_536;
-const SENSITIVE_KEY_RE = /(token|secret|key|auth|password|bearer|cookie|credential)/i;
-
-/**
- * Redacts sensitive values from headers/env objects before logging.
- */
-export function scrubSensitiveRecord(record?: Record<string, string>): Record<string, string> | undefined {
-  if (!record) return undefined;
-  const scrubbed: Record<string, string> = {};
-  for (const [k, v] of Object.entries(record)) {
-    scrubbed[k] = SENSITIVE_KEY_RE.test(k) ? '[REDACTED]' : v;
-  }
-  return scrubbed;
-}
-
-/**
- * Interpolates `${ENV_VAR}` placeholders using the provided environment map.
- */
-export function interpolateEnvPlaceholders(
-  value: string,
-  env: Readonly<Record<string, string | undefined>>
-): string {
-  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, key: string) => env[key] ?? '');
-}
-
-function resolveServerEnvPlaceholders(
-  server: McpServerConfig,
-  env: Readonly<Record<string, string | undefined>>
-): McpServerConfig {
-  const resolveRecord = (rec?: Record<string, string>) => {
-    if (!rec) return undefined;
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(rec)) {
-      out[k] = interpolateEnvPlaceholders(v, env);
-    }
-    return out;
-  };
-  return {
-    ...server,
-    url: server.url ? interpolateEnvPlaceholders(server.url, env) : undefined,
-    command: server.command ? interpolateEnvPlaceholders(server.command, env) : undefined,
-    args: server.args?.map((a) => interpolateEnvPlaceholders(a, env)),
-    headers: resolveRecord(server.headers),
-    env: resolveRecord(server.env)
-  };
-}
+const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
+const KEEP_ALIVE_PING_TIMEOUT_MS = 5_000;
+const MAX_KEEP_ALIVE_CONCURRENCY = 4;
 
 interface ServerConnection {
   config: McpServerConfig;
   client?: McpClientLike;
   transport?: Transport;
   status: McpServerHealth['status'];
+  authStatus: NonNullable<McpServerHealth['authStatus']>;
   tools: DiscoveredMcpTool[];
+  resources: DiscoveredMcpResource[];
   breaker: CircuitBreaker;
   lastError?: string;
-}
-
-function classifyToolRisk(
-  server: McpServerConfig,
-  rawName: string,
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
-): { risk: McpToolRisk; requiresHumanApproval: boolean; customerLaneScope?: McpToolPolicyOverride['customerLaneScope'] } {
-  const override = server.tools?.[rawName];
-  const customerLaneScope = override?.customerLaneScope;
-  // #440: fail closed. A mutating tool needs human approval unless this server's config names it
-  // and opts out; a read-only tool does not need approval unless the config says so.
-  const approvalFor = (risk: McpToolRisk): boolean => override?.requiresHumanApproval ?? risk === 'mutating';
-
-  if (override?.risk === 'readOnly' || override?.risk === 'mutating') {
-    return { risk: override.risk, requiresHumanApproval: approvalFor(override.risk), customerLaneScope };
-  }
-
-  // Fail-closed: destructiveHint always wins over readOnlyHint.
-  if (annotations?.destructiveHint === true) {
-    return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
-  }
-  if (annotations?.readOnlyHint === true) {
-    return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
-  }
-  if (server.defaultRisk === 'readOnly') {
-    return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
-  }
-  return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
-}
-
-function buildNamespacedName(serverName: string, rawToolName: string): string {
-  const cleanServer = serverName.trim().replace(/[^A-Za-z0-9_-]/g, '_');
-  const cleanTool = rawToolName.trim().replace(/[^A-Za-z0-9_-]/g, '_');
-  return `${cleanServer}__${cleanTool}`;
-}
-
-// --- Tool output cap (#222) -------------------------------------------
-// External tool output flows into model context; an unbounded payload
-// is a context-exhaustion and injection surface. The cap applies to
-// the serialized content. Text blocks truncate at a UTF-8-safe
-// boundary; non-text blocks (base64 media) are omitted whole, never
-// partially emitted; a marker block states what was cut.
-
-function serializedBytes(value: unknown): number {
-  const serialized = JSON.stringify(value) ?? '';
-  return Buffer.byteLength(serialized);
-}
-
-function truncateTextToBytes(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return '';
-  const encoded = new TextEncoder().encode(text);
-  if (encoded.byteLength <= maxBytes) return text;
-  let decoded = new TextDecoder().decode(encoded.subarray(0, maxBytes));
-  // A mid-codepoint cut decodes with a replacement char; drop trailing
-  // chars until the re-encoded size fits (bounded, a few iterations).
-  while (decoded.length > 0 && Buffer.byteLength(decoded) > maxBytes) {
-    decoded = decoded.slice(0, -1);
-  }
-  return decoded;
-}
-
-interface CappedContent {
-  content: unknown;
-  truncated: boolean;
-  outputBytes: number;
-}
-
-function capToolContent(content: unknown, maxBytes: number): CappedContent {
-  const outputBytes = serializedBytes(content);
-  if (outputBytes <= maxBytes) return { content, truncated: false, outputBytes };
-
-  const marker = (shownBytes: number, omittedBlocks: number) => ({
-    type: 'text',
-    text: `[MCP tool output truncated: showing ${shownBytes} of ${outputBytes} bytes; ${omittedBlocks} content block(s) omitted]`
-  });
-  // Reserve room for the marker block plus array punctuation.
-  const markerReserve = serializedBytes(marker(outputBytes, 999)) + 2;
-  const budget = Math.max(2, maxBytes - markerReserve);
-
-  const blocks: unknown[] = Array.isArray(content) ? content : [{ type: 'text', text: JSON.stringify(content) ?? '' }];
-  const capped: unknown[] = [];
-  let usedBytes = 2; // "[]"
-  let omittedBlocks = 0;
-  for (const block of blocks) {
-    const blockBytes = serializedBytes(block) + 1; // comma
-    if (usedBytes + blockBytes <= budget) {
-      capped.push(block);
-      usedBytes += blockBytes;
-      continue;
-    }
-    if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') {
-      const overhead = serializedBytes({ ...block, text: '' }) + 1;
-      const textBudget = budget - usedBytes - overhead;
-      if (textBudget > 0) {
-        const truncatedBlock = { ...block, text: truncateTextToBytes(block.text, textBudget) };
-        capped.push(truncatedBlock);
-        usedBytes += serializedBytes(truncatedBlock) + 1;
-        continue;
-      }
-    }
-    omittedBlocks += 1;
-  }
-
-  capped.push(marker(usedBytes, omittedBlocks));
-  // Digit growth in the marker can still push past the cap; shrink the
-  // last text block (or drop blocks) until the serialized form fits.
-  while (serializedBytes(capped) > maxBytes && capped.length > 1) {
-    const lastTextIndex = capped.findLastIndex((b, i) => i < capped.length - 1 && isRecord(b) && b.type === 'text' && typeof b.text === 'string' && b.text.length > 0);
-    if (lastTextIndex === -1) {
-      capped.splice(capped.length - 2, 1);
-      omittedBlocks += 1;
-      capped[capped.length - 1] = marker(usedBytes, omittedBlocks);
-      continue;
-    }
-    const block = capped[lastTextIndex];
-    if (!isRecord(block) || typeof block.text !== 'string') continue;
-    const excess = serializedBytes(capped) - maxBytes;
-    const shrunk = truncateTextToBytes(block.text, Math.max(0, Buffer.byteLength(block.text) - excess - 8));
-    capped[lastTextIndex] = { ...block, text: shrunk };
-  }
-  return { content: capped, truncated: true, outputBytes };
-}
-
-/** The capped result minus `content`, which the call result already carries at the top level. */
-function withoutContent(rawResult: unknown): unknown {
-  if (!isRecord(rawResult)) return rawResult;
-  const rest: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(rawResult)) if (key !== 'content') rest[key] = value;
-  return rest;
-}
-
-/** Result keys the agent reads; everything else (`_meta`, extension fields) is optional. */
-const RESULT_CORE_KEYS = new Set(['content', 'structuredContent', 'isError']);
-
-function capToolResult(rawResult: unknown, maxBytes: number): { content: unknown; rawResult: unknown; truncated: boolean; outputBytes: number } {
-  const rawContent = isRecord(rawResult) ? (rawResult.content ?? rawResult) : rawResult;
-  const capped = capToolContent(rawContent, maxBytes);
-  if (!isRecord(rawResult)) {
-    return { content: capped.content, rawResult: capped.truncated ? capped.content : rawResult, truncated: capped.truncated, outputBytes: capped.outputBytes };
-  }
-  const outputBytes = serializedBytes(rawResult);
-  let truncated = capped.truncated;
-  let content = capped.content;
-  let nextRaw: Record<string, unknown> = { ...rawResult, content };
-  if (rawResult.structuredContent !== undefined && serializedBytes(rawResult.structuredContent) > maxBytes) {
-    nextRaw.structuredContent = {
-      truncated: true,
-      note: 'structuredContent exceeded the MCP tool output cap and was omitted',
-      outputBytes: serializedBytes(rawResult.structuredContent)
-    };
-    truncated = true;
-  }
-  // The bound covers the whole returned result, not only `content`: oversized `_meta` or
-  // extension fields would otherwise ride along uncapped.
-  if (serializedBytes(nextRaw) > maxBytes) {
-    const dropped = Object.keys(nextRaw).filter((key) => !RESULT_CORE_KEYS.has(key));
-    const kept: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(nextRaw)) if (RESULT_CORE_KEYS.has(key)) kept[key] = value;
-    if (dropped.length > 0) {
-      kept['_meta'] = { truncated: true, note: 'result metadata exceeded the MCP tool output cap and was omitted' };
-    }
-    const alreadyNoted = isRecord(kept.structuredContent) && kept.structuredContent.truncated === true;
-    if (serializedBytes(kept) > maxBytes && kept.structuredContent !== undefined && !alreadyNoted) {
-      kept.structuredContent = { truncated: true, note: 'structuredContent was omitted to fit the MCP tool output cap' };
-    }
-    const envelopeBytes = serializedBytes({ ...kept, content: [] });
-    if (serializedBytes(kept) > maxBytes) {
-      content = capToolContent(rawContent, Math.max(MIN_TOOL_OUTPUT_MAX_BYTES / 2, maxBytes - envelopeBytes)).content;
-      kept.content = content;
-    }
-    nextRaw = kept;
-    truncated = true;
-  }
-  return { content, rawResult: nextRaw, truncated, outputBytes: truncated ? Math.max(outputBytes, capped.outputBytes) : capped.outputBytes };
+  lastConnectedAt?: number;
+  lastPingAt?: number;
+  reconnectAttempts: number;
+  nextReconnectAt?: number;
+  reconnectTimer?: ReturnType<typeof setTimeout>;
+  connectingPromise?: Promise<void>;
+  isExplicitlyClosed: boolean;
 }
 
 export class McpClientManager {
@@ -294,361 +114,518 @@ export class McpClientManager {
   private readonly defaultTimeoutMs: number;
   private readonly defaultConnectTimeoutMs: number;
   private readonly env: Readonly<Record<string, string | undefined>>;
-  private readonly clientFactory: (server: McpServerConfig) => McpClientLike;
+  private readonly customClientFactory?: (server: McpServerConfig) => McpClientLike;
   private readonly transportFactory?: (server: McpServerConfig) => Transport;
   private readonly dnsLookupImpl?: DnsLookup;
   private readonly guardedFetch: typeof fetch;
   private readonly toolOutputMaxBytes: number;
+  private readonly store?: McpConnectionStoreLike;
+  private readonly publicBaseUrl?: string;
+  private readonly keepAliveIntervalMs: number;
+  private readonly onStateChange?: () => void;
   private readonly log: (level: 'info' | 'warn' | 'error', message: string) => void;
-
   private readonly connections = new Map<string, ServerConnection>();
   private readonly toolIndex = new Map<string, DiscoveredMcpTool>();
+  private keepAliveTimer?: ReturnType<typeof setInterval>;
   private initialized = false;
+  private isShuttingDown = false;
 
   constructor(options: McpClientManagerOptions = {}) {
     this.env = options.env ?? process.env;
     this.configPath = options.configPath ?? this.env.MCP_CLIENT_CONFIG_PATH ?? DEFAULT_CONFIG_PATH;
     this.explicitConfig = options.config;
     this.brandId = options.brandId ?? this.env.AGENT_AUTOPILOT_BRAND_ID;
-    this.defaultTimeoutMs =
-      options.defaultTimeoutMs ?? (Number(this.env.MCP_TOOL_TIMEOUT_MS) || DEFAULT_TOOL_TIMEOUT_MS);
+    this.defaultTimeoutMs = options.defaultTimeoutMs ?? (Number(this.env.MCP_TOOL_TIMEOUT_MS) || DEFAULT_TOOL_TIMEOUT_MS);
     this.defaultConnectTimeoutMs = options.defaultConnectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
-    this.clientFactory =
-      options.clientFactory ??
-      (() => {
-        const client = new Client({ name: 'fable-whatsapp-agent-client', version: '1.3.0' }, { capabilities: {} });
-        return {
-          connect: (transport) => client.connect(transport),
-          listTools: () => client.listTools(),
-          callTool: async (params) => CallToolResultSchema.parse(await client.callTool(params)),
-          close: () => client.close()
-        };
-      });
+    this.customClientFactory = options.clientFactory;
     this.transportFactory = options.transportFactory;
     this.dnsLookupImpl = options.dnsLookupImpl;
     this.guardedFetch = createMcpGuardedFetch({ dnsLookupImpl: options.dnsLookupImpl, senderImpl: options.senderImpl });
     const envCap = Number(this.env.MCP_TOOL_OUTPUT_MAX_BYTES);
     const requestedCap = options.toolOutputMaxBytes ?? (Number.isInteger(envCap) && envCap > 0 ? envCap : DEFAULT_TOOL_OUTPUT_MAX_BYTES);
-    // Below the floor the truncation marker alone would not fit, so the cap could not hold.
     this.toolOutputMaxBytes = Math.max(MIN_TOOL_OUTPUT_MAX_BYTES, requestedCap);
-    this.log =
-      options.log ??
-      ((level, msg) => {
-        logEvent(level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'info', 'mcp_client_manager', { detail: redactSensitiveText(msg) });
-      });
+    this.store = options.store;
+    this.publicBaseUrl = options.publicBaseUrl ?? this.env.PUBLIC_BASE_URL ?? this.env.APP_BASE_URL;
+    this.keepAliveIntervalMs = options.keepAliveIntervalMs ?? 0;
+    this.onStateChange = options.onStateChange;
+    this.log = options.log ?? ((level, msg) => {
+      logEvent(level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'info', 'mcp_client_manager', { detail: redactSensitiveText(msg) });
+    });
   }
 
-  private loadConfig(): McpClientsConfig {
-    if (this.explicitConfig) return this.explicitConfig;
-    if (!this.configPath?.trim()) return { servers: [] };
-
-    try {
-      const raw = readFileSync(this.configPath, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      if (!isRecord(parsed) || !Array.isArray(parsed.servers)) {
-        this.log('warn', `[McpClientManager] Invalid MCP config at ${this.configPath}: missing servers array`);
-        return { servers: [] };
-      }
-      const entries: unknown[] = parsed.servers;
-      const servers = entries.filter(isServerConfig);
-      if (servers.length !== entries.length) {
-        this.log('warn', '[McpClientManager] Ignoring invalid MCP server entries');
-      }
-      return { servers };
-    } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
-        return { servers: [] };
-      }
-      this.log('warn', `[McpClientManager] Failed to load MCP config (${this.configPath}): ${describeError(err)}`);
-      return { servers: [] };
-    }
+  private emitStateChange(): void {
+    try { this.onStateChange?.(); } catch (err) { this.log('warn', `state listener error: ${describeError(err)}`); }
   }
 
   private isBrandAllowed(server: McpServerConfig, activeBrandId?: string): boolean {
     if (!server.brandId) return true;
-    const effectiveBrand = activeBrandId ?? this.brandId;
-    return Boolean(effectiveBrand && server.brandId === effectiveBrand);
+    const effective = activeBrandId ?? this.brandId;
+    return Boolean(effective && server.brandId === effective);
   }
 
-  private createTransport(server: McpServerConfig): Transport {
-    if (this.transportFactory) return this.transportFactory(server);
+  private buildOAuthProvider(server: McpServerConfig): McpStoreOAuthProvider | undefined {
+    if (server.authMode !== 'oauth2' || !server.id || !this.store) return undefined;
+    const base = (this.publicBaseUrl?.trim() || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+    const redirectUrl = server.oauthRedirectUrl?.trim() || `${base}/api/mcp/external/oauth/callback`;
+    return new McpStoreOAuthProvider({ serverId: server.id, serverName: server.name, redirectUrl, store: this.store });
+  }
 
-    if (server.transport === 'stdio') {
-      if (!server.command) {
-        throw new Error(`stdio MCP server '${server.name}' requires 'command'`);
+  private createClient(server: McpServerConfig): McpClientLike {
+    if (this.customClientFactory) return this.customClientFactory(server);
+    if (server.transport === 'builtin') return createBuiltinConnectorClient(server, this.guardedFetch, this.dnsLookupImpl);
+    return createDefaultSdkClient();
+  }
+
+  private createTransport(server: McpServerConfig, authProvider?: McpStoreOAuthProvider): Transport {
+    return buildMcpTransport({
+      server, env: this.env, guardedFetch: this.guardedFetch, transportFactory: this.transportFactory, authProvider,
+    });
+  }
+
+  private clearReconnectTimer(conn: ServerConnection): void {
+    if (conn.reconnectTimer) clearTimeout(conn.reconnectTimer);
+    conn.reconnectTimer = undefined;
+    conn.nextReconnectAt = undefined;
+  }
+
+  private dropServerTools(serverName: string): void {
+    for (const [key, tool] of this.toolIndex.entries()) {
+      if (tool.serverName === serverName) this.toolIndex.delete(key);
+    }
+  }
+
+  private async discoverCatalog(conn: ServerConnection, client: McpClientLike): Promise<void> {
+    const listedTools = await listAllTools(client);
+    const tools: DiscoveredMcpTool[] = listedTools.map((t) => {
+      const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(conn.config, t.name, t.annotations);
+      return {
+        namespacedName: buildNamespacedName(conn.config.name, t.name),
+        serverName: conn.config.name,
+        rawToolName: t.name,
+        description: t.description?.trim() || `External MCP tool ${t.name} from ${conn.config.name}`,
+        inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
+        risk, requiresHumanApproval, customerLaneScope,
+      };
+    });
+    const resources = await listAllResources(client, conn.config).catch(() => []);
+    this.dropServerTools(conn.config.name);
+    if (resources.length > 0 && !tools.some((t) => t.rawToolName === READ_RESOURCE_RAW_TOOL_NAME)) {
+      tools.push(buildReadResourceTool(conn.config, resources));
+    }
+    conn.tools = tools;
+    conn.resources = resources;
+    for (const tool of tools) this.toolIndex.set(tool.namespacedName, tool);
+  }
+
+  private scheduleReconnect(conn: ServerConnection): void {
+    if (this.isShuttingDown || conn.isExplicitlyClosed || conn.config.enabled === false) return;
+    if (conn.status === 'needs_oauth' || conn.reconnectTimer) return;
+    const delayMs = computeReconnectDelayMs(conn.reconnectAttempts);
+    conn.reconnectAttempts += 1;
+    conn.nextReconnectAt = Date.now() + delayMs;
+    conn.status = 'reconnecting';
+    conn.reconnectTimer = setTimeout(() => {
+      conn.reconnectTimer = undefined;
+      conn.nextReconnectAt = undefined;
+      if (!this.isShuttingDown && !conn.isExplicitlyClosed) void this.connectEntry(conn);
+    }, delayMs);
+    conn.reconnectTimer.unref?.();
+    this.emitStateChange();
+  }
+
+  private connectEntry(conn: ServerConnection): Promise<void> {
+    if (conn.connectingPromise) return conn.connectingPromise;
+    const run = this.performConnect(conn).finally(() => { conn.connectingPromise = undefined; });
+    conn.connectingPromise = run;
+    return run;
+  }
+
+  private async performConnect(conn: ServerConnection): Promise<void> {
+    const server = conn.config;
+    this.clearReconnectTimer(conn);
+    if (server.enabled === false || !this.isBrandAllowed(server)) { conn.status = 'disabled'; return; }
+    conn.isExplicitlyClosed = false;
+    conn.status = conn.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
+    const connectTimeout = server.connectTimeoutMs ?? this.defaultConnectTimeoutMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (server.transport !== 'stdio' && server.transport !== 'builtin' && !this.transportFactory) {
+        const deliverable = await checkOutboundUrlDeliverable(server.url ?? '', {
+          blockMode: 'metadata-only', allowHttp: true, lookupImpl: this.dnsLookupImpl,
+        });
+        if (!deliverable.ok) {
+          reportSsrfBlock('mcp-client', deliverable.reason, hostOfUrl(server.url ?? ''));
+          throw new Error(`MCP server '${server.name}' URL blocked by SSRF guard: ${deliverable.message}`);
+        }
       }
-      // #441: a stdio server is third-party code; it gets the safe baseline
-      // plus only its explicitly configured env (placeholders already
-      // resolved), never the agent's full process environment and secrets.
-      const env = buildSpawnEnv(this.env, { set: server.env });
-      return new StdioClientTransport({
-        command: server.command,
-        args: server.args,
-        env,
-        cwd: server.cwd
+      const client = this.createClient(server);
+      const transport = this.createTransport(server, this.buildOAuthProvider(server));
+      conn.client = client;
+      conn.transport = transport;
+      Object.assign(transport, {
+        onclose: () => {
+          if (!conn.isExplicitlyClosed && !this.isShuttingDown && conn.status === 'connected') {
+            conn.client = undefined;
+            this.scheduleReconnect(conn);
+          }
+        },
+        onerror: (err: Error) => { conn.lastError = describeError(err); },
       });
+      await Promise.race([
+        (async () => {
+          await client.connect(transport);
+          if (transport instanceof StreamableHTTPClientTransport && transport.sessionId && server.id && this.store) {
+            this.store.updateSessionResume(server.id, transport.sessionId);
+          }
+          await this.discoverCatalog(conn, client);
+          client.setNotificationHandler?.(ToolListChangedNotificationSchema, () => {
+            if (conn.client === client) void this.refreshServer(server.name);
+          });
+          client.setNotificationHandler?.(ResourceListChangedNotificationSchema, () => {
+            if (conn.client === client) void this.refreshServer(server.name);
+          });
+          conn.status = 'connected';
+          conn.authStatus = 'ready';
+          conn.lastError = undefined;
+          conn.lastConnectedAt = Date.now();
+          conn.reconnectAttempts = 0;
+        })(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(`Connection timed out after ${connectTimeout}ms`)), connectTimeout);
+        }),
+      ]);
+      this.emitStateChange();
+    } catch (err) {
+      if (err instanceof McpOAuthRedirectRequiredError) {
+        conn.status = 'needs_oauth';
+        conn.authStatus = 'needs_oauth';
+        conn.lastError = 'OAuth authorization required';
+      } else {
+        conn.status = 'error';
+        conn.lastError = describeError(err);
+        this.log('warn', `[McpClientManager] External MCP server '${server.name}' unavailable (${conn.lastError}); continuing without its tools`);
+        if (this.store && server.source === 'owner' && conn.reconnectAttempts < 6) this.scheduleReconnect(conn);
+      }
+      try { await conn.client?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
+      conn.client = undefined;
+      conn.transport = undefined;
+      this.emitStateChange();
+    } finally {
+      if (timer) clearTimeout(timer);
     }
+  }
 
-    if (!server.url) {
-      throw new Error(`${server.transport} MCP server '${server.name}' requires 'url'`);
-    }
-    // #222: MCP server URLs are operator configuration and local servers
-    // are legitimate, so the SSRF guard runs metadata-only — private and
-    // loopback destinations stay allowed, cloud-metadata and link-local
-    // destinations never are. The DNS deliverability stage runs in
-    // initialize() before connect and again per request in the guarded
-    // fetch.
-    const urlCheck = checkOutboundUrl(server.url, { blockMode: 'metadata-only', allowHttp: true });
-    if (!urlCheck.ok) {
-      throw new Error(`MCP server '${server.name}' URL ${MCP_URL_REASON_MESSAGES[urlCheck.reason] ?? 'is not allowed'}`);
-    }
-    const parsedUrl = new URL(urlCheck.url);
-    const requestInit = { ...(server.headers ? { headers: server.headers } : {}), redirect: 'error' as const };
+  private getOrCreateEntry(rawServer: McpServerConfig): ServerConnection {
+    const server = resolveServerEnvPlaceholders(rawServer, this.env);
+    const existing = this.connections.get(server.name);
+    if (existing) { existing.config = server; return existing; }
+    const conn: ServerConnection = {
+      config: server, status: 'disconnected',
+      authStatus: server.authMode === 'oauth2' ? 'needs_oauth' : 'ready',
+      tools: [], resources: [],
+      breaker: new CircuitBreaker({ targetId: `mcp:${server.name}`, failureThreshold: 3, cooldownMs: 30_000 }),
+      reconnectAttempts: 0, isExplicitlyClosed: false,
+    };
+    this.connections.set(server.name, conn);
+    return conn;
+  }
 
-    if (server.transport === 'sse') {
-      return new SSEClientTransport(parsedUrl, { requestInit, fetch: this.guardedFetch });
+  async runKeepAliveTick(): Promise<void> {
+    if (this.isShuttingDown) return;
+    const active = [...this.connections.values()].filter((c) => c.status === 'connected' && c.client !== undefined);
+    for (let i = 0; i < active.length; i += MAX_KEEP_ALIVE_CONCURRENCY) {
+      await Promise.allSettled(active.slice(i, i + MAX_KEEP_ALIVE_CONCURRENCY).map(async (conn) => {
+        const client = conn.client;
+        if (!client?.ping) return;
+        try {
+          await client.ping({ timeout: KEEP_ALIVE_PING_TIMEOUT_MS });
+          conn.lastPingAt = Date.now();
+        } catch (err) {
+          conn.lastError = `Keep-alive ping failed: ${describeError(err)}`;
+          try { await client.close(); } catch (closeErr) { this.log('warn', `keep-alive close error: ${describeError(closeErr)}`); }
+          conn.client = undefined;
+          this.scheduleReconnect(conn);
+        }
+      }));
     }
-
-    return new StreamableHTTPClientTransport(parsedUrl, { requestInit, fetch: this.guardedFetch });
   }
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
+    const combined: McpServerConfig[] = [...loadStaticMcpServers(this.explicitConfig, this.configPath, this.log)];
+    if (this.store) {
+      for (const saved of this.store.listConnections()) combined.push(this.store.toServerConfig(saved));
+    }
+    if (combined.length > 0) {
+      await Promise.allSettled(combined.filter((s) => s?.name?.trim()).map((s) => this.connectEntry(this.getOrCreateEntry(s))));
+    }
+    if (!this.keepAliveTimer && this.keepAliveIntervalMs > 0) {
+      this.keepAliveTimer = setInterval(() => void this.runKeepAliveTick(), this.keepAliveIntervalMs);
+      this.keepAliveTimer.unref?.();
+    }
+  }
 
-    const config = this.loadConfig();
-    if (config.servers.length === 0) return;
+  private async ensureConnected(conn: ServerConnection): Promise<void> {
+    if (conn.status === 'connected' && conn.client) return;
+    if (conn.isExplicitlyClosed || conn.config.enabled === false || conn.status === 'needs_oauth') return;
+    if (conn.breaker.getState() === 'OPEN') return;
+    await this.connectEntry(conn);
+  }
 
-    await Promise.allSettled(
-      config.servers.map(async (rawServer) => {
-        if (!rawServer?.name?.trim()) return;
-        const server = resolveServerEnvPlaceholders(rawServer, this.env);
-        const conn: ServerConnection = {
-          config: server,
-          status: 'disconnected',
-          tools: [],
-          breaker: new CircuitBreaker({
-            targetId: `mcp:${server.name}`,
-            failureThreshold: 3,
-            cooldownMs: 30_000
-          })
-        };
-        this.connections.set(server.name, conn);
+  private findEntryByIdOrName(idOrName: string): ServerConnection | undefined {
+    const direct = this.connections.get(idOrName);
+    if (direct) return direct;
+    return [...this.connections.values()].find((conn) => conn.config.id === idOrName);
+  }
 
-        if (server.enabled === false || !this.isBrandAllowed(server)) {
-          conn.status = 'disabled';
-          return;
-        }
+  async upsertServer(input: UpsertMcpConnectionInput) {
+    if (!this.store) throw new Error('MCP connection store is not configured');
+    const previous = input.id ? this.findEntryByIdOrName(input.id) : undefined;
+    const saved = this.store.upsertConnection(input);
+    if (previous && previous.config.name !== saved.name) {
+      await this.disconnectServer(previous.config.name);
+      this.connections.delete(previous.config.name);
+      this.dropServerTools(previous.config.name);
+    }
+    const conn = this.getOrCreateEntry(this.store.toServerConfig(saved));
+    await this.disconnectServer(conn.config.name);
+    conn.isExplicitlyClosed = false;
+    conn.reconnectAttempts = 0;
+    await this.connectEntry(conn);
+    return { summary: this.store.toSafeSummary(saved), health: this.buildHealthEntry(conn) };
+  }
 
-        const connectTimeout = server.connectTimeoutMs ?? this.defaultConnectTimeoutMs;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          // #222: fail fast on undeliverable or metadata-bound HTTP/SSE
-          // endpoints so server health reports the SSRF verdict at
-          // startup, not on the first tool call. Skipped when a test
-          // transport factory owns the wire.
-          if (server.transport !== 'stdio' && !this.transportFactory) {
-            const deliverable = await checkOutboundUrlDeliverable(server.url ?? '', {
-              blockMode: 'metadata-only',
-              allowHttp: true,
-              lookupImpl: this.dnsLookupImpl
-            });
-            if (!deliverable.ok) {
-              reportSsrfBlock('mcp-client', deliverable.reason, hostOfUrl(server.url ?? ''));
-              throw new Error(`MCP server '${server.name}' URL blocked by SSRF guard: ${deliverable.message}`);
-            }
-          }
-          const client = this.clientFactory(server);
-          const transport = this.createTransport(server);
-          conn.client = client;
-          conn.transport = transport;
+  async removeServer(idOrName: string): Promise<boolean> {
+    const conn = this.findEntryByIdOrName(idOrName);
+    if (conn) {
+      await this.disconnectServer(conn.config.name);
+      this.connections.delete(conn.config.name);
+      this.dropServerTools(conn.config.name);
+    }
+    const deleted = this.store ? this.store.deleteConnection(idOrName) : Boolean(conn);
+    if (deleted) this.emitStateChange();
+    return deleted;
+  }
 
-          await Promise.race([
-            (async () => {
-              await client.connect(transport);
-              const listed = await client.listTools();
-              const discovered: DiscoveredMcpTool[] = (listed?.tools ?? []).map((t) => {
-                const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(server, t.name, t.annotations);
-                const namespacedName = buildNamespacedName(server.name, t.name);
-                return {
-                  namespacedName,
-                  serverName: server.name,
-                  rawToolName: t.name,
-                  description: t.description?.trim() || `External MCP tool ${t.name} from ${server.name}`,
-                  inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
-                  risk,
-                  requiresHumanApproval,
-                  customerLaneScope
-                };
-              });
-              conn.tools = discovered;
-              for (const tool of discovered) {
-                this.toolIndex.set(tool.namespacedName, tool);
-              }
-              conn.status = 'connected';
-            })(),
-            new Promise<never>((_resolve, reject) => {
-              timer = setTimeout(() => reject(new Error(`Connection timed out after ${connectTimeout}ms`)), connectTimeout);
-            })
-          ]);
-        } catch (err) {
-          conn.status = 'error';
-          conn.lastError = describeError(err);
-          this.log(
-            'warn',
-            `[McpClientManager] External MCP server '${server.name}' unavailable (${conn.lastError}); continuing without its tools`
-          );
-          try {
-            await conn.client?.close();
-          } catch {
-            // Best-effort cleanup on failed connect
-          }
-          conn.client = undefined;
-        } finally {
-          if (timer) clearTimeout(timer);
-        }
-      })
-    );
+  async disconnectServer(idOrName: string): Promise<boolean> {
+    const conn = this.findEntryByIdOrName(idOrName);
+    if (!conn) return false;
+    conn.isExplicitlyClosed = true;
+    this.clearReconnectTimer(conn);
+    try {
+      await Promise.race([conn.client?.close() ?? Promise.resolve(), new Promise<void>((resolve) => setTimeout(resolve, 2_000))]);
+    } catch (err) { this.log('warn', `disconnect close error: ${describeError(err)}`); }
+    conn.client = undefined;
+    conn.transport = undefined;
+    conn.status = 'disconnected';
+    this.dropServerTools(conn.config.name);
+    conn.tools = [];
+    conn.resources = [];
+    this.emitStateChange();
+    return true;
+  }
+
+  async reconnectServer(idOrName: string): Promise<McpServerHealth | undefined> {
+    const conn = this.findEntryByIdOrName(idOrName);
+    if (!conn) return undefined;
+    await this.disconnectServer(conn.config.name);
+    conn.isExplicitlyClosed = false;
+    conn.reconnectAttempts = 0;
+    await this.connectEntry(conn);
+    return this.buildHealthEntry(conn);
+  }
+
+  async refreshServer(idOrName: string): Promise<boolean> {
+    const conn = this.findEntryByIdOrName(idOrName);
+    if (!conn?.client || conn.status !== 'connected') return false;
+    try {
+      await this.discoverCatalog(conn, conn.client);
+      this.emitStateChange();
+      return true;
+    } catch (err) { conn.lastError = describeError(err); return false; }
+  }
+
+  async updateToolPolicy(idOrName: string, rawToolName: string, policy: McpToolPolicyOverride): Promise<boolean> {
+    const conn = this.findEntryByIdOrName(idOrName);
+    if (!conn) return false;
+    if (this.store && conn.config.id) this.store.updateToolPolicy(conn.config.id, rawToolName, policy);
+    const nextTools: Record<string, McpToolPolicyOverride> = conn.config.tools ? { ...conn.config.tools } : {};
+    nextTools[rawToolName] = policy;
+    conn.config = { ...conn.config, tools: nextTools };
+    if (conn.client && conn.status === 'connected') await this.discoverCatalog(conn, conn.client);
+    this.emitStateChange();
+    return true;
+  }
+
+  testServerConfig(rawServer: McpServerConfig) {
+    return runTestServerConfig({
+      rawServer, env: this.env, defaultConnectTimeoutMs: this.defaultConnectTimeoutMs,
+      hasCustomTransportFactory: Boolean(this.transportFactory), dnsLookupImpl: this.dnsLookupImpl,
+      createClient: (s) => this.createClient(s), createTransport: (s) => this.createTransport(s),
+    });
+  }
+
+  async startOAuthFlow(idOrName: string): Promise<{ authorizeUrl: string }> {
+    const conn = this.findEntryByIdOrName(idOrName);
+    if (!conn) throw new Error(`MCP server '${idOrName}' not found`);
+    return startMcpOAuthFlow({
+      store: this.store,
+      serverId: conn.config.id,
+      serverName: conn.config.name,
+      config: conn.config,
+      authProvider: this.buildOAuthProvider(conn.config),
+      createClient: (s) => this.createClient(s),
+      createTransport: (s, ap) => this.createTransport(s, ap),
+    });
+  }
+
+  async completeOAuthCallback(state: string, code: string) {
+    const { serverId, serverCfg } = await completeMcpOAuthCallback({
+      store: this.store,
+      env: this.env,
+      state,
+      code,
+      buildOAuthProvider: (s) => this.buildOAuthProvider(s),
+      createTransport: (s, ap) => this.createTransport(s, ap),
+    });
+    const conn = this.getOrCreateEntry(serverCfg);
+    conn.isExplicitlyClosed = false;
+    conn.reconnectAttempts = 0;
+    await this.connectEntry(conn);
+    return { serverId, serverName: conn.config.name, health: this.buildHealthEntry(conn) };
   }
 
   listAvailableTools(brandId?: string): DiscoveredMcpTool[] {
-    const tools: DiscoveredMcpTool[] = [];
-    for (const conn of this.connections.values()) {
-      if (conn.status !== 'connected') continue;
-      if (!this.isBrandAllowed(conn.config, brandId)) continue;
-      tools.push(...conn.tools);
-    }
-    return tools;
+    return [...this.connections.values()].filter((c) => c.status === 'connected' && this.isBrandAllowed(c.config, brandId)).flatMap((c) => c.tools);
+  }
+
+  listAvailableResources(brandId?: string): DiscoveredMcpResource[] {
+    return [...this.connections.values()].filter((c) => c.status === 'connected' && this.isBrandAllowed(c.config, brandId)).flatMap((c) => c.resources);
   }
 
   getTool(namespacedName: string, brandId?: string): DiscoveredMcpTool | undefined {
-    const tool = this.toolIndex.get(namespacedName);
+    const tool = this.toolIndex.get(namespacedName)
+      ?? (namespacedName.startsWith('ext__') ? this.toolIndex.get(namespacedName.slice(5)) : undefined);
     if (!tool) return undefined;
     const conn = this.connections.get(tool.serverName);
-    if (!conn || conn.status !== 'connected') return undefined;
-    if (!this.isBrandAllowed(conn.config, brandId)) return undefined;
-    return tool;
+    return conn && conn.status === 'connected' && this.isBrandAllowed(conn.config, brandId) ? tool : undefined;
+  }
+
+  async readResource(serverName: string, uri: string, options: { timeoutMs?: number; brandId?: string; approvalSatisfied?: boolean } = {}): Promise<McpResourceReadResult> {
+    const start = performance.now();
+    const conn = this.findEntryByIdOrName(serverName);
+    if (!conn || !this.isBrandAllowed(conn.config, options.brandId)) {
+      return { ok: false, contents: null, error: `MCP server '${serverName}' is not available`, durationMs: Math.round(performance.now() - start) };
+    }
+    await this.ensureConnected(conn);
+    const client = conn.client;
+    if (!client || conn.status !== 'connected' || typeof client.readResource !== 'function') {
+      return { ok: false, contents: null, error: `MCP server '${serverName}' does not support resources or is disconnected`, durationMs: Math.round(performance.now() - start) };
+    }
+    if (conn.config.tools?.[READ_RESOURCE_RAW_TOOL_NAME]?.requiresHumanApproval && options.approvalSatisfied !== true) {
+      return { ok: false, contents: null, error: `Reading resources from '${serverName}' requires human approval`, durationMs: Math.round(performance.now() - start) };
+    }
+    const timeoutMs = options.timeoutMs ?? conn.config.timeoutMs ?? this.defaultTimeoutMs;
+    try {
+      const raw = await conn.breaker.execute(() => {
+        if (!client.readResource) return Promise.reject(new Error('Resource reading not supported'));
+        return raceWithTimeout(client.readResource({ uri }), timeoutMs, `MCP readResource timed out after ${timeoutMs}ms`);
+      });
+      const capped = capToolResult(raw, this.toolOutputMaxBytes);
+      return {
+        ok: true, contents: capped.content,
+        ...(capped.truncated ? { truncated: true, outputBytes: capped.outputBytes, outputCapBytes: this.toolOutputMaxBytes } : {}),
+        durationMs: Math.round(performance.now() - start),
+      };
+    } catch (err) {
+      return { ok: false, contents: null, error: describeError(err), durationMs: Math.round(performance.now() - start) };
+    }
   }
 
   async callTool(
-    namespacedName: string,
-    args: Record<string, unknown> = {},
-    // #439: customerChatId marks a customer-lane call; external reads are approval-gated
-    // before execution there, so this only documents the lane for callers.
-    // #222: approvalSatisfied asserts an upstream approval gate already
-    // authorized this call (permission-engine execute decision, an
-    // approved draft, or an explicit owner assertion). Without it, a
-    // tool flagged requiresHumanApproval refuses here — defense in
-    // depth behind the upstream gates.
-    options: { timeoutMs?: number; signal?: AbortSignal; brandId?: string; customerChatId?: string; approvalSatisfied?: boolean } = {}
+    namespacedName: string, args: Record<string, unknown> = {},
+    options: { timeoutMs?: number; signal?: AbortSignal; brandId?: string; customerChatId?: string; approvalSatisfied?: boolean } = {},
   ): Promise<McpToolCallResult> {
     const start = performance.now();
-    const tool = this.getTool(namespacedName, options.brandId);
+    let tool = this.getTool(namespacedName, options.brandId);
     if (!tool) {
-      return {
-        ok: false,
-        content: null,
-        error: `External MCP tool '${namespacedName}' is not available`,
-        durationMs: Math.round(performance.now() - start)
-      };
+      const lookupKey = namespacedName.startsWith('ext__') ? namespacedName.slice(5) : namespacedName;
+      const indexedTool = this.toolIndex.get(namespacedName) ?? this.toolIndex.get(lookupKey);
+      const maybeConn = indexedTool ? this.connections.get(indexedTool.serverName) : undefined;
+      if (maybeConn && this.isBrandAllowed(maybeConn.config, options.brandId)) {
+        await this.ensureConnected(maybeConn);
+        tool = this.getTool(namespacedName, options.brandId);
+      }
     }
-
+    if (!tool) return { ok: false, content: null, error: formatToolNotAvailable(namespacedName), durationMs: Math.round(performance.now() - start) };
     const conn = this.connections.get(tool.serverName);
-    if (!conn?.client || conn.status !== 'connected') {
-      return {
-        ok: false,
-        content: null,
-        error: `External MCP server '${tool.serverName}' is not connected`,
-        durationMs: Math.round(performance.now() - start)
-      };
+    if (!conn || !this.isBrandAllowed(conn.config, options.brandId)) {
+      return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
     }
-
-    // #222: approval defense-in-depth. A policy hold is not a server
-    // failure, so it returns before the breaker and never trips it.
     if (tool.requiresHumanApproval && options.approvalSatisfied !== true) {
-      return {
-        ok: false,
-        content: null,
-        error: `External MCP tool '${namespacedName}' requires human approval before execution`,
-        durationMs: Math.round(performance.now() - start)
-      };
+      return { ok: false, content: null, error: `External MCP tool '${namespacedName}' requires human approval before execution`, durationMs: Math.round(performance.now() - start) };
     }
-
+    await this.ensureConnected(conn);
+    if (!conn.client || conn.status !== 'connected') {
+      return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
+    }
+    if (tool.rawToolName === READ_RESOURCE_RAW_TOOL_NAME && typeof args.uri === 'string') {
+      const res = await this.readResource(tool.serverName, args.uri, options);
+      const out: McpToolCallResult = { ok: res.ok, content: res.contents, error: res.error, durationMs: res.durationMs };
+      if (res.truncated) { out.truncated = true; out.outputBytes = res.outputBytes; out.outputCapBytes = res.outputCapBytes; }
+      return out;
+    }
     const timeoutMs = options.timeoutMs ?? conn.config.timeoutMs ?? this.defaultTimeoutMs;
     const client = conn.client;
-
     try {
       const rawResult = await conn.breaker.execute(async () => {
-        if (options.signal?.aborted) {
-          throw new Error('MCP tool execution aborted');
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            client.callTool({ name: tool.rawToolName, arguments: args }),
-            new Promise<never>((_resolve, reject) => {
-              timer = setTimeout(() => reject(new Error(`MCP tool '${namespacedName}' timed out after ${timeoutMs}ms`)), timeoutMs);
-            })
-          ]);
-        } finally {
-          if (timer) clearTimeout(timer);
-        }
+        if (options.signal?.aborted) throw new Error('MCP tool execution aborted');
+        return raceWithTimeout(
+          client.callTool({ name: tool.rawToolName, arguments: args }),
+          timeoutMs,
+          `MCP tool '${namespacedName}' timed out after ${timeoutMs}ms`,
+        );
       });
-
       const isError = Boolean(rawResult?.isError);
       const capped = capToolResult(rawResult, this.toolOutputMaxBytes);
       return {
-        ok: !isError,
-        isError,
-        content: capped.content,
-        // `content` is returned once, at the top level: repeating it inside rawResult would serialize
-        // it twice and push the response the MCP host receives past the cap.
-        rawResult: withoutContent(capped.rawResult),
+        ok: !isError, isError, content: capped.content, rawResult: withoutContent(capped.rawResult),
         ...(capped.truncated ? { truncated: true, outputBytes: capped.outputBytes, outputCapBytes: this.toolOutputMaxBytes } : {}),
         error: isError ? `Tool '${namespacedName}' returned an error response` : undefined,
-        durationMs: Math.round(performance.now() - start)
+        durationMs: Math.round(performance.now() - start),
       };
     } catch (err) {
-      return {
-        ok: false,
-        content: null,
-        error: err instanceof Error ? err.message : describeError(err),
-        durationMs: Math.round(performance.now() - start)
-      };
+      return { ok: false, content: null, error: err instanceof Error ? err.message : describeError(err), durationMs: Math.round(performance.now() - start) };
     }
   }
 
-  getHealthReport(): McpServerHealth[] {
-    const report: McpServerHealth[] = [];
-    for (const conn of this.connections.values()) {
-      report.push({
-        name: conn.config.name,
-        transport: conn.config.transport,
-        status: conn.status,
-        toolCount: conn.tools.length,
-        circuitState: conn.breaker.getState(),
-        lastError: conn.lastError
-      });
-    }
-    return report;
+  getChatToolOverrides(chatId: string): McpChatToolOverride[] { return this.store?.getChatToolOverrides(chatId) ?? []; }
+  setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[] { return this.store ? this.store.setChatToolOverrides(chatId, overrides) : []; }
+  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] { return this.store ? this.store.consumeOnceToolOverrides(chatId, executedToolNames) : []; }
+  getStoredConnection(idOrName: string) { return this.store?.getConnection(idOrName); }
+  toServerConfigFromStored(conn: Parameters<McpConnectionStoreLike['toServerConfig']>[0]) { return this.store ? this.store.toServerConfig(conn) : undefined; }
+  listStoredConnectionSummaries() { const store = this.store; return store ? store.listConnections().map((c) => store.toSafeSummary(c)) : []; }
+  private buildHealthEntry(conn: ServerConnection): McpServerHealth {
+    return { id: conn.config.id, name: conn.config.name, presetId: conn.config.presetId, source: conn.config.source, transport: conn.config.transport, authMode: conn.config.authMode, approvalPolicy: conn.config.approvalPolicy ?? 'write_only', authStatus: conn.authStatus, status: conn.status, toolCount: conn.tools.length, resourceCount: conn.resources.length, circuitState: conn.breaker.getState(), lastError: conn.lastError, lastConnectedAt: conn.lastConnectedAt, lastPingAt: conn.lastPingAt, reconnectAttempts: conn.reconnectAttempts, nextReconnectAt: conn.nextReconnectAt };
+  }
+  getHealthReport(): McpServerHealth[] { return [...this.connections.values()].map((conn) => this.buildHealthEntry(conn)); }
+
+  private async executeCloseAll(): Promise<void> {
+    await Promise.allSettled([...this.connections.values()].map(async (conn) => {
+      conn.isExplicitlyClosed = true;
+      this.clearReconnectTimer(conn);
+      if (!conn.client) { if (conn.status === 'reconnecting' || conn.status === 'connecting') conn.status = 'disconnected'; return; }
+      try { await Promise.race([conn.client.close(), new Promise<void>((resolve) => setTimeout(resolve, 2_000))]); }
+      catch (err) { this.log('warn', `shutdown close error: ${describeError(err)}`); }
+      finally { conn.client = undefined; conn.transport = undefined; conn.status = 'disconnected'; }
+    }));
   }
 
   async shutdown(): Promise<void> {
-    const closing = Array.from(this.connections.values()).map(async (conn) => {
-      if (!conn.client) return;
-      try {
-        await Promise.race([
-          conn.client.close(),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000))
-        ]);
-      } catch {
-        // Ignore close errors during shutdown
-      } finally {
-        conn.client = undefined;
-        conn.status = 'disconnected';
-      }
-    });
-    await Promise.allSettled(closing);
+    this.isShuttingDown = true;
+    if (this.keepAliveTimer) { clearInterval(this.keepAliveTimer); this.keepAliveTimer = undefined; }
+    await this.executeCloseAll();
     this.toolIndex.clear();
   }
 }

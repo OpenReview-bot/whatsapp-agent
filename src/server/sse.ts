@@ -33,6 +33,7 @@ export type SSEEventType =
   | 'template_status_updated'
   | 'template_quality_updated'
   | 'retention_sweep'
+  | 'mcp_updated'
   | 'security_alert'
   | 'transport_alert'
   | 'proactive_updated'

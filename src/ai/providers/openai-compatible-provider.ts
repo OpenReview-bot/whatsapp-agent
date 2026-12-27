@@ -178,7 +178,14 @@ export function toOpenAiChatRequest(
         parameters: sanitizeToolParametersForOpenAi(tool.parameters),
       },
     }));
-    body.tool_choice = 'auto';
+    if (options.toolChoice?.mode === 'any') {
+      const allowed = options.toolChoice.allowedToolNames ?? [];
+      body.tool_choice = allowed.length === 1
+        ? { type: 'function', function: { name: allowed[0] } }
+        : 'required';
+    } else {
+      body.tool_choice = 'auto';
+    }
   }
   if (options.responseSchema) {
     body.response_format = {

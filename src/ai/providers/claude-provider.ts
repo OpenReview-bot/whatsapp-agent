@@ -288,7 +288,14 @@ export function toClaudeMessagesRequest(
       ? { type: 'auto' }
       : { type: 'tool', name: STRUCTURED_RESPONSE_TOOL };
   } else if (tools.length > 0) {
-    body.tool_choice = { type: 'auto' };
+    if (options.toolChoice?.mode === 'any') {
+      const allowed = options.toolChoice.allowedToolNames ?? [];
+      body.tool_choice = allowed.length === 1
+        ? { type: 'tool', name: allowed[0] }
+        : { type: 'any' };
+    } else {
+      body.tool_choice = { type: 'auto' };
+    }
   }
   if (tools.length > 0) body.tools = tools;
   return body;

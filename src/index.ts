@@ -70,6 +70,15 @@ import { wireExecutiveTeam } from './startup/executive-team';
 import { wireLearningStack } from './startup/learning-stack';
 import { wireAttributionAndCapabilities } from './startup/attribution-capabilities';
 
+function buildMcpClientManager(brandId: string, memoryStore: MemoryStore, sse: SSEBroadcaster): McpClientManager {
+  return new McpClientManager({
+    brandId,
+    store: memoryStore.getMcpConnectionStore(),
+    keepAliveIntervalMs: 45_000,
+    onStateChange: () => sse.broadcast('mcp_updated', { updatedAt: Date.now() }),
+  });
+}
+
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
   resolveRuntimeDatastore();
@@ -200,7 +209,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     options, dataDir, memoryStore, runtimeProfile, meteredProvider, capabilities, emitCatalog
   });
 
-  const mcpClientManager = new McpClientManager({ brandId: learningBrandId });
+  const mcpClientManager = buildMcpClientManager(learningBrandId, memoryStore, sse);
   await mcpClientManager.initialize();
 
 

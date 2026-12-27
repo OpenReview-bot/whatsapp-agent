@@ -13,6 +13,7 @@ import type { RoutingDecision } from './model-router';
 import { incumbentSentimentHandoff } from './fast-decision/tasks';
 import type { DiscoveredMcpTool } from '../mcp/client-manager';
 import { executeLlmToolLoop } from '../mcp/llm-tool-adapter';
+import { formatMcpRetrievalGuidance, resolveMaxInjectedTools, selectTurnMcpToolsAndResources } from '../mcp/tool-retriever';
 import { describeError, logEvent } from '../observability/safe-log';
 import { isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
 import { isModeratorDecision, parseModeratorDecision } from './moderator-decision';
@@ -32,10 +33,33 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
     const { agentMode, flywheelTurnStartedAt, history, inboundText, prompt, ruleSelection, systemInstruction, temporalEnvelope, turnBudget, turnPrompt, turnRules } = turn;
     let parsedDecision: AgentDecision;
 
-    const mcpTools = agentMode !== 'human' && this.mcpClientManager
+    const allMcpTools = agentMode !== 'human' && this.mcpClientManager
       // #439: external reads the owner classified excluded never reach a customer turn.
       ? this.mcpClientManager.listAvailableTools(this.brandId).filter((t) => t.customerLaneScope !== 'excluded')
       : [];
+    const allMcpResources = agentMode !== 'human' && this.mcpClientManager
+      ? this.mcpClientManager.listAvailableResources(this.brandId).filter((r) => r.customerLaneScope !== 'excluded')
+      : [];
+    const chatToolOverrides = agentMode !== 'human' && this.mcpClientManager
+      ? this.mcpClientManager.getChatToolOverrides(message.chatId)
+      : [];
+    const smartSelection = selectTurnMcpToolsAndResources({
+      queryText: inboundText,
+      allTools: allMcpTools,
+      allResources: allMcpResources,
+      pinnedToolNames: chatToolOverrides.map((o) => o.namespacedName),
+      maxTools: resolveMaxInjectedTools(),
+      maxResources: 6,
+    });
+    const mcpTools = smartSelection.selectedTools;
+    const forcedToolNames = chatToolOverrides
+      .filter((o) => o.mode === 'once' || o.mode === 'always')
+      .map((o) => o.namespacedName);
+    const mcpGuidance = formatMcpRetrievalGuidance({
+      forcedOverrides: chatToolOverrides,
+      relevantResources: smartSelection.relevantResources,
+    });
+    const promptWithMcpGuidance = mcpGuidance ? `${prompt}\n\n${mcpGuidance}` : prompt;
     // #439: this is a customer-triggered turn, so the model only sees reads proven
     // chat-scoped, public-catalog, or approval-gated. Brand-global and unclassified
     // reads are excluded from the customer-lane manifest entirely.
@@ -299,7 +323,7 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
             }
           },
           tools: externalTools,
-          messages: [userTextMessage(prompt)],
+          messages: [userTextMessage(promptWithMcpGuidance)],
           agentMode,
           generateOptions: {
             temperature: this.persona.temperature,
@@ -311,8 +335,16 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
           dryRun: options.dryRun,
           brandId: this.brandId,
           customerChatId: message.chatId,
+          forcedToolNames,
+          discoverableTools: smartSelection.hiddenTools,
           acceptFinalText: isModeratorDecision
         });
+        if (!options.dryRun && this.mcpClientManager && chatToolOverrides.some((o) => o.mode === 'once')) {
+          const calledNames = loopResult.toolTrace
+            .filter((entry) => entry.decision === 'execute')
+            .map((entry) => entry.namespacedName);
+          this.mcpClientManager.consumeOnceToolOverrides(message.chatId, calledNames);
+        }
         turnUsage = loopResult.usage;
         turnActiveModel = loopResult.activeModel;
 
