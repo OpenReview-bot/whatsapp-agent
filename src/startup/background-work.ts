@@ -6,6 +6,7 @@ import type { WebhookReplayService } from '../domain/webhook-archive';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { MetaCloudApi } from '../transport/meta-cloud-api';
 import { describeError, logEvent } from '../observability/safe-log';
+import { raiseWebhookNotice, resolveWebhookNotice } from '../observability/notices';
 import type { FableWhatsAppAgentOptions } from '../startup/agent-options';
 
 /** Values startBackgroundWork reads from createFableWhatsAppAgent. */
@@ -36,15 +37,30 @@ export function startBackgroundWork(deps: StartBackgroundWorkDeps) {
   const crmWebhookStore = deps.memoryStore.getCrmStore();
   // #453: log sink here; registerCrmRoutes composes the live SSE broadcast
   // onto these sinks (mirroring transport_alert) when it owns the stream.
-  crmWebhookStore.onWebhookAlert = (alert) =>
+  // #925: the first notice-center producer — webhook alerts also land in
+  // the owner's deduped inbox (metadata only), resolved on recovery.
+  const noticeStore = deps.memoryStore.getNoticeStore();
+  crmWebhookStore.onWebhookAlert = (alert) => {
     logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
-  crmWebhookStore.onWebhookAlertResolved = (alert) =>
+    try { raiseWebhookNotice(noticeStore, alert); } catch (error) {
+      logEvent('warn', 'notice_raise_failed', { error: describeError(error) });
+    }
+  };
+  crmWebhookStore.onWebhookAlertResolved = (alert) => {
     logEvent('info', 'crm_webhook_alert_resolved', { endpointId: alert.endpointId, kind: alert.kind });
+    try { resolveWebhookNotice(noticeStore, alert); } catch (error) {
+      logEvent('warn', 'notice_resolve_failed', { error: describeError(error) });
+    }
+  };
   crmWebhookStore.onWebhookAlertAcknowledged = (alert) =>
     logEvent('info', 'crm_webhook_alert_acknowledged', { endpointId: alert.endpointId, kind: alert.kind });
   let webhookDrain: Promise<void> | undefined;
   let webhookDrainStopping = false;
   const drainWebhooks = () => {
+    // #925: throttled notice lifecycle sweep rides the same 30s cadence.
+    try { noticeStore.sweepIfDue(); } catch (error) {
+      logEvent('warn', 'notice_sweep_failed', { error: describeError(error) });
+    }
     if (webhookDrain || webhookDrainStopping) return;
     webhookDrain = crmWebhookStore
       .drainDueWebhookDeliveries({ shouldContinue: () => !webhookDrainStopping })
