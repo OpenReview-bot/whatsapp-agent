@@ -28,6 +28,7 @@ import type { StatusStore } from './status-store';
 import type { MetaTemplateStore } from './meta-template-lifecycle';
 import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
+import type { McpConnectionStore } from '../mcp/mcp-connection-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
 import type { CallLogStore } from './call-log-store';
 import type { ConversationNotesStore } from './conversation-notes-store';
@@ -197,6 +198,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
   /** #504: Chatwoot bridge state on the shared connection (durable-sink atomicity). */
   getChatwootStore(): ChatwootStore {
     return this.chatwootStore;
+  }
+
+  /** Persistent owner-managed external MCP connections, sealed secrets, and chat tool overrides. */
+  getMcpConnectionStore(): McpConnectionStore {
+    return this.mcpConnectionStore;
   }
 
   /** #456: Jev fast-decision observations + lifecycle state. */

@@ -24,6 +24,8 @@ import { StatusStore } from './status-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
+import { McpConnectionStore } from '../mcp/mcp-connection-store';
+import { resolveMcpSecretBox } from '../mcp/mcp-secret-box';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
 import { GroupStore } from './group-store';
@@ -99,6 +101,7 @@ export abstract class SqliteStoreCore {
   protected metaTemplateStore: MetaTemplateStore;
   protected crmStore: CrmStore;
   protected chatwootStore: ChatwootStore;
+  protected mcpConnectionStore: McpConnectionStore;
   protected fastDecisionStore: FastDecisionStore;
   protected decisionEnvelopeStore: DecisionEnvelopeStore;
   protected usageLedger: AiUsageLedger;
@@ -159,6 +162,8 @@ export abstract class SqliteStoreCore {
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.chatwootStore = new ChatwootStore(this.db, options.brandId);
+      const mcpVaultDir = this.dbPath === ':memory:' ? undefined : dirname(this.dbPath);
+      this.mcpConnectionStore = new McpConnectionStore(this.db, resolveMcpSecretBox({ dataDir: mcpVaultDir }));
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.decisionEnvelopeStore = new DecisionEnvelopeStore(this.db);
       this.usageLedger = new AiUsageLedger(undefined, { db: this.db });

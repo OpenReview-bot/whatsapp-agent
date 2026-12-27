@@ -359,6 +359,10 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getChatwootStore();
   }
 
+  getMcpConnectionStore() {
+    return this.sqlite.getMcpConnectionStore();
+  }
+
   getIdempotencyReceipts() {
     return this.sqlite.getIdempotencyReceipts();
   }

@@ -444,4 +444,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'external-mcp-connections',
+    category: 'store',
+    ownerPaths: ['src/mcp/mcp-connection-store.ts', 'src/mcp/mcp-store-helpers.ts'],
+    scopeKey: 'External MCP server configs, AES-256-GCM sealed credentials/OAuth tokens, and per-chat tool overrides live inside the single process data directory.',
+    migrationRisk: 'medium',
+    migrationNote: 'Multiplexing needs per-account store directories or an account column on mcp_connections, mcp_oauth_state, and mcp_chat_tool_overrides so external credentials never cross accounts.',
+    proof: 'partial',
+    negativeTest: null,
+  },
 ];

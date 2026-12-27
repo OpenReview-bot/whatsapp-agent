@@ -9,6 +9,7 @@ import {
   AGENDA_TABLES,
   ALLOWED_TABLES,
   BOOKING_OFFERS_TABLES,
+  EXTERNAL_MCP_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
@@ -44,6 +45,7 @@ import {
   isPreHistoryCoverageSource,
   isPreIntegrationDraftSource,
   isPreIntegrationLifecycleSource,
+  isPreExternalMcpSource,
   isPreIntegrationVerificationSource,
   isPreLabelLinkSource,
   isPreLifecycleSource,
@@ -163,7 +165,10 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_sync_audit: ['created_at'],
   chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
   live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
-  conversation_notes: ['created_at','updated_at']
+  conversation_notes: ['created_at','updated_at'],
+  mcp_connections: ['enabled','timeout_ms','connect_timeout_ms','created_at','updated_at'],
+  mcp_oauth_state: ['updated_at'],
+  mcp_chat_tool_overrides: ['updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -214,6 +219,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'media_descriptors' && existing.size === 0 && isPreMediaDescriptorSource(db)) return;
   if (spec.table === 'dossier_fact_audit' && existing.size === 0 && isPreDossierProvenanceSource(db)) return;
   if (spec.table === 'history_coverage' && existing.size === 0 && isPreHistoryCoverageSource(db)) return;
+  if (EXTERNAL_MCP_TABLES.has(spec.table) && existing.size === 0 && isPreExternalMcpSource(db)) return;
   if (spec.table.startsWith('outbound_') && existing.size === 0 && isPreOutboundBudgetSource(db)) return;
   if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;
   if ((spec.table === 'status_posts' || spec.table === 'status_post_views') && existing.size === 0 && isPreStatusSource(db)) return;

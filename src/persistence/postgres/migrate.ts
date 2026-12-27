@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 41;
+const VERSION = 42;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -53,6 +53,7 @@ const INTEGRATION_DRAFTS_SQL = readFileSync(new URL('./migrations/038_integratio
 const INTEGRATION_VERIFICATIONS_SQL = readFileSync(new URL('./migrations/039_integration_verifications.sql', import.meta.url), 'utf8');
 const INTEGRATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/040_integration_lifecycle.sql', import.meta.url), 'utf8');
 const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversation_notes.sql', import.meta.url), 'utf8');
+const EXTERNAL_MCP_SQL = readFileSync(new URL('./migrations/042_external_mcp_connections.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -111,6 +112,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(INTEGRATION_VERIFICATIONS_SQL),
     ...getMigrationStatements(INTEGRATION_LIFECYCLE_SQL),
     ...getMigrationStatements(CONVERSATION_NOTES_SQL),
+    ...getMigrationStatements(EXTERNAL_MCP_SQL),
   ];
 }
 
@@ -126,6 +128,50 @@ export function createPgClient(url: string): PgClient {
     close: () => sql.close()
   };
 }
+
+const VERSIONED_MIGRATIONS: ReadonlyArray<{ version: number; sql: string; marksApplied?: boolean }> = [
+  { version: 2, sql: LEARNING_SQL },
+  { version: 3, sql: WEBHOOK_ARCHIVE_SQL },
+  { version: 4, sql: IDEMPOTENCY_SQL },
+  { version: 5, sql: TRANSPORT_HEALTH_SQL },
+  { version: 6, sql: CONVERSATION_LIFECYCLE_SQL },
+  { version: 7, sql: CALL_LOG_SQL },
+  { version: 8, sql: RULE_TRACES_SQL },
+  { version: 9, sql: MESSAGE_EDIT_DELETE_SQL },
+  { version: 10, sql: CHAT_LIST_DISCOVERY_SQL },
+  { version: 11, sql: GROUP_ADMIN_SQL },
+  { version: 12, sql: GROUP_ADMIN_ACTIONS_SQL },
+  { version: 13, sql: GROUP_JOIN_REQUESTS_SQL },
+  { version: 14, sql: GROUP_JOIN_POLICIES_SQL },
+  { version: 15, sql: DRAFT_OUTCOMES_SQL },
+  { version: 16, sql: RULE_WINDOWS_SQL },
+  { version: 17, sql: CLAIM_GATE_TRACES_SQL },
+  { version: 18, sql: CLAIM_BACKFILL_RUNS_SQL },
+  { version: 19, sql: MESSAGE_SEARCH_SQL },
+  { version: 20, sql: SENDER_INDEX_SQL },
+  { version: 21, sql: MEDIA_DESCRIPTORS_SQL },
+  { version: 22, sql: DOSSIER_PROVENANCE_SQL },
+  { version: 23, sql: HISTORY_COVERAGE_SQL },
+  { version: 24, sql: OUTBOUND_BUDGET_SQL },
+  { version: 25, sql: WHATSAPP_VERIFICATION_SQL },
+  { version: 26, sql: STATUS_POSTS_SQL },
+  { version: 27, sql: POLLS_SQL },
+  { version: 28, sql: LABEL_LINKS_SQL },
+  { version: 29, sql: CHATWOOT_BRIDGE_SQL },
+  { version: 30, sql: CHATWOOT_DEPTH_SQL, marksApplied: false },
+  { version: 31, sql: CHATWOOT_FINAL_SQL },
+  { version: 32, sql: SHAREABLE_SOURCES_SQL },
+  { version: 33, sql: LIVE_LOCATION_SQL, marksApplied: false },
+  { version: 34, sql: LIVE_SHARE_SESSIONS_SQL },
+  { version: 35, sql: AGENDA_SQL },
+  { version: 36, sql: AGENDA_PUBLIC_BOOKING_SQL },
+  { version: 37, sql: BOOKING_OFFERS_SQL },
+  { version: 38, sql: INTEGRATION_DRAFTS_SQL },
+  { version: 39, sql: INTEGRATION_VERIFICATIONS_SQL },
+  { version: 40, sql: INTEGRATION_LIFECYCLE_SQL },
+  { version: 41, sql: CONVERSATION_NOTES_SQL },
+  { version: 42, sql: EXTERNAL_MCP_SQL },
+];
 
 export async function migratePostgres(client: PgClient): Promise<{ applied: boolean; version: number }> {
   return client.begin(async tx => {
@@ -144,241 +190,14 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [1, Date.now()]);
       applied = true;
     }
-    // Version 2 adds the learning tables used by PostgresLearningStore.
-    if (!versions.includes(2)) {
-      for (const stmt of getMigrationStatements(LEARNING_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [2, Date.now()]);
-      applied = true;
-    }
-    // Version 3 adds the durable raw inbound archive (issue #450).
-    if (!versions.includes(3)) {
-      for (const stmt of getMigrationStatements(WEBHOOK_ARCHIVE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [3, Date.now()]);
-      applied = true;
-    }
-    if (!versions.includes(4)) {
-      for (const stmt of getMigrationStatements(IDEMPOTENCY_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [4, Date.now()]);
-      applied = true;
-    }
-    if (!versions.includes(5)) {
-      for (const stmt of getMigrationStatements(TRANSPORT_HEALTH_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [5, Date.now()]);
-      applied = true;
-    }
-    if (!versions.includes(6)) {
-      for (const stmt of getMigrationStatements(CONVERSATION_LIFECYCLE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [6, Date.now()]);
-      applied = true;
-    }
-    // Version 7 adds the inbound call log (issue #500).
-    if (!versions.includes(7)) {
-      for (const stmt of getMigrationStatements(CALL_LOG_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [7, Date.now()]);
-      applied = true;
-    }
-    // Version 8 adds the per-turn rule traces (issue #321).
-    if (!versions.includes(8)) {
-      for (const stmt of getMigrationStatements(RULE_TRACES_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [8, Date.now()]);
-      applied = true;
-    }
-    // Version 9 adds message edit/delete awareness (issue #495).
-    if (!versions.includes(9)) {
-      for (const stmt of getMigrationStatements(MESSAGE_EDIT_DELETE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [9, Date.now()]);
-      applied = true;
-    }
-    // Version 10 adds chat-list discovery keys (issue #585).
-    if (!versions.includes(10)) {
-      for (const stmt of getMigrationStatements(CHAT_LIST_DISCOVERY_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [10, Date.now()]);
-      applied = true;
-    }
-    // Version 11 adds group metadata + invite lifecycle (issue #501 slice 1).
-    if (!versions.includes(11)) {
-      for (const stmt of getMigrationStatements(GROUP_ADMIN_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [11, Date.now()]);
-      applied = true;
-    }
-    // Version 12 adds the group-admin action audit + confirmations (#501 slice 2).
-    if (!versions.includes(12)) {
-      for (const stmt of getMigrationStatements(GROUP_ADMIN_ACTIONS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [12, Date.now()]);
-      applied = true;
-    }
-    // Version 13 adds the group join-request queue (#501 slice 3).
-    if (!versions.includes(13)) {
-      for (const stmt of getMigrationStatements(GROUP_JOIN_REQUESTS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
-      applied = true;
-    }
-    // Version 14 adds join-request auto-approve/reject policies (#501 slice 4).
-    if (!versions.includes(14)) {
-      for (const stmt of getMigrationStatements(GROUP_JOIN_POLICIES_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [14, Date.now()]);
-      applied = true;
-    }
-    // Version 15 adds the draft outcome labels (issue #297; renumbered from 11 at integration).
-    if (!versions.includes(15)) {
-      for (const stmt of getMigrationStatements(DRAFT_OUTCOMES_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [15, Date.now()]);
-      applied = true;
-    }
-    // Version 16 adds the continuous rule windows (issue #321).
-    if (!versions.includes(16)) {
-      for (const stmt of getMigrationStatements(RULE_WINDOWS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [16, Date.now()]);
-      applied = true;
-    }
-
-    // Version 17 adds the per-turn claim-gate traces (issue #320).
-    if (!versions.includes(17)) {
-      for (const stmt of getMigrationStatements(CLAIM_GATE_TRACES_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [17, Date.now()]);
-      applied = true;
-    }
-    // Version 18 adds the claim-gate backfill run ledger (issue #320).
-    if (!versions.includes(18)) {
-      for (const stmt of getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [18, Date.now()]);
-      applied = true;
-    }
-    // Version 19 adds Arabic-normalized message search (issue #578).
-    if (!versions.includes(19)) {
-      for (const stmt of getMigrationStatements(MESSAGE_SEARCH_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [19, Date.now()]);
-      applied = true;
-    }
-    // Version 20 adds the sender index for contact-centric retrieval (issue #582).
-    if (!versions.includes(20)) {
-      for (const stmt of getMigrationStatements(SENDER_INDEX_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [20, Date.now()]);
-      applied = true;
-    }
-    // Version 21 adds the durable media descriptors (issue #579).
-    if (!versions.includes(21)) {
-      for (const stmt of getMigrationStatements(MEDIA_DESCRIPTORS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [21, Date.now()]);
-      applied = true;
-    }
-    // Version 22 adds dossier fact provenance (issue #625).
-    if (!versions.includes(22)) {
-      for (const stmt of getMigrationStatements(DOSSIER_PROVENANCE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [22, Date.now()]);
-      applied = true;
-    }
-    // Version 23 adds the history coverage watermark (issue #580).
-    if (!versions.includes(23)) {
-      for (const stmt of getMigrationStatements(HISTORY_COVERAGE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [23, Date.now()]);
-      applied = true;
-    }
-    // Version 24 adds the outbound budget tables (issue #257).
-    if (!versions.includes(24)) {
-      for (const stmt of getMigrationStatements(OUTBOUND_BUDGET_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [24, Date.now()]);
-      applied = true;
-    }
-    // Version 25 adds the onWhatsApp verification cache (issue #493).
-    if (!versions.includes(25)) {
-      for (const stmt of getMigrationStatements(WHATSAPP_VERIFICATION_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [25, Date.now()]);
-      applied = true;
-    }
-    // Version 26 adds WhatsApp Status posts and their view receipts (#499).
-    if (!versions.includes(26)) {
-      for (const stmt of getMigrationStatements(STATUS_POSTS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [26, Date.now()]);
-      applied = true;
-    }
-    // Version 27 adds native polls and their votes (issue #497).
-    if (!versions.includes(27)) {
-      for (const stmt of getMigrationStatements(POLLS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [27, Date.now()]);
-      applied = true;
-    }
-    // Version 28 adds the WhatsApp label to CRM tag links (issue #502).
-    if (!versions.includes(28)) {
-      for (const stmt of getMigrationStatements(LABEL_LINKS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [28, Date.now()]);
-      applied = true;
-    }
-    // Version 29 adds the Chatwoot bridge tables (issue #504).
-    if (!versions.includes(29)) {
-      for (const stmt of getMigrationStatements(CHATWOOT_BRIDGE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [29, Date.now()]);
-      applied = true;
-    }
-    // Version 30 adds the Chatwoot depth tables/columns (issue #504).
-    if (!versions.includes(30)) {
-      for (const stmt of getMigrationStatements(CHATWOOT_DEPTH_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [30, Date.now()]);
-    }
-    // Version 31 adds the Chatwoot final columns (issue #504).
-    if (!versions.includes(31)) {
-      for (const stmt of getMigrationStatements(CHATWOOT_FINAL_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [31, Date.now()]);
-      applied = true;
-    }
-    // Version 32 adds shareable-source columns (issue #622).
-    if (!versions.includes(32)) {
-      for (const stmt of getMigrationStatements(SHAREABLE_SOURCES_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [32, Date.now()]);
-      applied = true;
-    }
-    // Version 33 adds live-location state (issue #504).
-    if (!versions.includes(33)) {
-      for (const stmt of getMigrationStatements(LIVE_LOCATION_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [33, Date.now()]);
-    }
-    // Version 34 adds owner live-share sessions (issue #504 remainder).
-    if (!versions.includes(34)) {
-      for (const stmt of getMigrationStatements(LIVE_SHARE_SESSIONS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [34, Date.now()]);
-      applied = true;
-    }
-    // Version 35 adds the appointment agenda tables (issue #461).
-    if (!versions.includes(35)) {
-      for (const stmt of getMigrationStatements(AGENDA_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [35, Date.now()]);
-      applied = true;
-    }
-    // Version 36 adds public booking pages and visitor bookings (issue #461).
-    if (!versions.includes(36)) {
-      for (const stmt of getMigrationStatements(AGENDA_PUBLIC_BOOKING_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [36, Date.now()]);
-      applied = true;
-    }
-    // Version 37 adds the in-chat booking offers (issue #461 booking lane; renumbered from 12 at integration).
-    if (!versions.includes(37)) {
-      for (const stmt of getMigrationStatements(BOOKING_OFFERS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [37, Date.now()]);
-      applied = true;
-    }
-    // Version 38 adds imported integration manifest drafts (issue #221 slice 2).
-    if (!versions.includes(38)) {
-      for (const stmt of getMigrationStatements(INTEGRATION_DRAFTS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [38, Date.now()]);
-      applied = true;
-    }
-    // Version 39 adds sandbox verification runs of integration drafts (issue #222).
-    if (!versions.includes(39)) {
-      for (const stmt of getMigrationStatements(INTEGRATION_VERIFICATIONS_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [39, Date.now()]);
-      applied = true;
-    }
-    // Version 40 adds approval, activation and revocation of integration revisions (issue #223).
-    if (!versions.includes(40)) {
-      for (const stmt of getMigrationStatements(INTEGRATION_LIFECYCLE_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [40, Date.now()]);
-      applied = true;
-    }
-    // Version 41 adds operator internal conversation notes (issue #905).
-    if (!versions.includes(41)) {
-      for (const stmt of getMigrationStatements(CONVERSATION_NOTES_SQL)) await tx.unsafe(stmt);
-      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [41, Date.now()]);
-      applied = true;
+    for (const migration of VERSIONED_MIGRATIONS) {
+      if (versions.includes(migration.version)) continue;
+      for (const stmt of getMigrationStatements(migration.sql)) await tx.unsafe(stmt);
+      await tx.unsafe(
+        'INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)',
+        [migration.version, Date.now()],
+      );
+      if (migration.marksApplied !== false) applied = true;
     }
     return { applied, version: VERSION };
   });
