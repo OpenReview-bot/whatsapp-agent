@@ -1,0 +1,24 @@
+[variables]
+main_domain = "${domain}"
+dashboard_token = "${password:64}"
+
+[config]
+env = [
+  "HOST=0.0.0.0",
+  "PORT=3000",
+  "DATA_DIR=/app/data",
+  "WHATSAPP_TRANSPORT=baileys",
+  "LLM_PROVIDER=gemini",
+  "GEMINI_PROVIDER=api_key",
+  "GEMINI_API_KEY=",
+  "AGENT_DASHBOARD_TOKEN=${dashboard_token}",
+  "AGENT_TRUSTED_PROXY=true",
+  "AGENT_ALLOWED_ORIGINS=https://${main_domain}",
+  "AGENT_ALLOWED_HOSTS=${main_domain}",
+  "REDIS_URL=redis://redis:6379"
+]
+
+[[config.domains]]
+serviceName = "fable"
+port = 3000
+host = "${main_domain}"
