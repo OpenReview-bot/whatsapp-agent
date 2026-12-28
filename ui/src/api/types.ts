@@ -298,6 +298,22 @@ export interface PendingToolCall {
   proposedFollowUp?: string;
 }
 
+export interface OperatingLimits {
+  asOf: number;
+  sends: null | {
+    perMinute: number; usedMinute: number; remainingMinute: number;
+    perHour: number; usedHour: number; remainingHour: number;
+    perDay: number; usedDay: number; remainingDay: number;
+    paused: boolean; pauseReason?: string; heldCount: number;
+  };
+  autopilotReplyCap: { cap: number | null; chatsAtCap: Array<{ chatId: string; used: number | null; cap: number; expiresAt?: number }> };
+  budgets: Array<{
+    scopeType: string; scopeId: string; windowKind: string;
+    limitMicroUsd: number; spentMicroUsd: number; remainingMicroUsd: number | null;
+    status: string; resetsAt: number;
+  }>;
+}
+
 export type DraftHoldGuard =
   | 'autopilot_reply_cap'
   | 'automation_standdown'
