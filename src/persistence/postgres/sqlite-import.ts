@@ -8,6 +8,7 @@ import { openReadOnlyDatabase } from '../sqlite/datastore';
 import {
   AGENDA_TABLES,
   ALLOWED_TABLES,
+  AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
@@ -26,6 +27,7 @@ import {
   SOURCE_ALIASES,
   assertSourceTables,
   isPreAgendaSource,
+  isPreAutoAssignmentSource,
   isPreBookingOffersSource,
   isPreCallLogSource,
   isPreChatwootDepthSource,
@@ -163,7 +165,10 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_sync_audit: ['created_at'],
   chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
   live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
-  conversation_notes: ['created_at','updated_at']
+  conversation_notes: ['created_at','updated_at'],
+  assignment_settings: ['updated_at'],
+  assignment_roster_state: ['last_assigned_at','opted_out','updated_at'],
+  assignment_queue_tickets: ['created_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -235,6 +240,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (INTEGRATION_DRAFT_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationDraftSource(db)) return;
   if (INTEGRATION_VERIFICATION_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationVerificationSource(db)) return;
   if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
+  if (AUTO_ASSIGNMENT_TABLES.has(spec.table) && existing.size === 0 && isPreAutoAssignmentSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a

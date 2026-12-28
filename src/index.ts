@@ -326,7 +326,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     get voiceTransportReady() { return voiceTransportReady; }, options, recipientDirectory, dataDir,
     dossierReextraction, brandId, get proactiveScheduler() { return proactiveScheduler; },
     get recordAttribution() { return recordAttribution; }, get chatwootBridge() { return chatwootBridge; },
-    diagnostics
+    diagnostics, ceoSettings
   });
 
   const { linkPreviewResolver, handlePollVote, runPollAutomationActions } = wirePollAutomation({

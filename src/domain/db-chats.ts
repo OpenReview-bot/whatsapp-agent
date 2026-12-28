@@ -1,3 +1,4 @@
+import type { AssignmentStore } from './assignment-store';
 import {
   buildChatExcerpt,
   buildChatSearchText,
@@ -317,6 +318,11 @@ export abstract class SqliteStoreChats extends SqliteStoreCore {
 
   getDailyConversationActivity(range: { startMs: number; endMs: number }): DailyConversationActivity {
     return this.conversationLifecycleStore.dailyActivity(range);
+  }
+
+  /** #902: auto-assignment strategy settings, roster availability state, and blind pick-next queue. */
+  getAssignmentStore(): AssignmentStore {
+    return this.assignmentStore;
   }
 
   setChatMode(id: string, mode: AgentMode) {

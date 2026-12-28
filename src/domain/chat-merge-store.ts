@@ -39,7 +39,8 @@ export class ChatMergeStore {
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['conversation_notes', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
-        ['conversation_lifecycle_events', 'chat_id'], ['conversation_notes', 'chat_id'], ['message_edits', 'chat_id'],
+        ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
+        ['assignment_queue_tickets', 'chat_id'],
         ['rule_traces', 'chat_id'], ['claim_gate_traces', 'chat_id'],
         ['media_descriptors', 'chat_id'],
       ];
