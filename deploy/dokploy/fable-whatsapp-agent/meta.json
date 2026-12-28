@@ -1,0 +1,13 @@
+{
+  "id": "fable-whatsapp-agent",
+  "name": "Fable WhatsApp AI Agent",
+  "version": "1.12.0",
+  "description": "Self-hosted open-source AI agent for WhatsApp customer conversations, sales, CRM, voice notes, and team follow-up powered by Gemini, Claude, or OpenAI-compatible providers.",
+  "logo": "fable-whatsapp-agent.svg",
+  "links": {
+    "github": "https://github.com/imMamdouhaboammar/whatsapp-agent",
+    "website": "https://immamdouhaboammar.github.io/whatsapp-agent",
+    "docs": "https://github.com/imMamdouhaboammar/whatsapp-agent/blob/main/DEPLOYMENT.md"
+  },
+  "tags": ["ai", "whatsapp", "crm", "mcp", "automation"]
+}

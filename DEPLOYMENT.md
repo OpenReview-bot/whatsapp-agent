@@ -73,3 +73,45 @@ Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsap
    - `AGENT_DASHBOARD_TOKEN`: Random secret (`>= 24` chars, e.g. `openssl rand -hex 32`) required because `HOST=0.0.0.0`.
    - `HOST=0.0.0.0`, `PORT=3000`, `DATA_DIR=/app/data`.
 4. **Reverse Proxy**: RepoCloud's HTTPS proxy forwards `X-Forwarded-Proto` and `X-Forwarded-Host`. Set `AGENT_TRUSTED_PROXY=true` so the server honors them for `Secure` `HttpOnly` `SameSite=Strict` session cookies and same-origin requests; forwarded headers are ignored without it. The API pins the `Host` header to loopback and configured hosts — add the public domain to `AGENT_ALLOWED_ORIGINS` (or `AGENT_ALLOWED_HOSTS`) or requests under that hostname are rejected with 403.
+
+## One-Click Render Deployment (`render.yaml`)
+
+`render.yaml` defines a single Docker `web` service (`fable-whatsapp-agent`) built from the root `Dockerfile`, with `healthCheckPath: /health` and a persistent disk mounted at `/app/data` (`DATA_DIR=/app/data`).
+
+- **Persistent disk caveat**: Baileys maintains a stateful WebSocket session and SQLite WAL files under `DATA_DIR`. Keep the persistent disk attached (paid Render plan required for disks) so credentials and local database state survive restarts and redeploys; ephemeral filesystems lose paired WhatsApp sessions on restart.
+- **Deploy-time prompts**: Provide `GEMINI_API_KEY` and set `AGENT_ALLOWED_ORIGINS` to your deployed `https://<service>.onrender.com` origin (so Host pinning accepts requests behind Render's proxy). `AGENT_DASHBOARD_TOKEN` is auto-generated via `generateValue: true`.
+
+## GitHub Codespaces (`.devcontainer/devcontainer.json`)
+
+Opening the repository in GitHub Codespaces installs Bun `1.4.4` (matching `.bun-version`) and Node.js 22, runs frozen installs for root and `ui/`, builds the cockpit UI, creates `.env` from `.env.example` with `HOST=0.0.0.0` and `PORT=3000`, and forwards port `3000` labeled `Fable Cockpit`.
+
+Once attached, set `GEMINI_API_KEY` (or another `LLM_PROVIDER`) in `.env`, test locally with `bun run cli simulate "السلام عليكم، المنتج متوفر وبكام؟"`, or launch the cockpit with `bun run start`.
+
+## Additional Docker & Volumes Hosting Options
+
+| Platform | One-click README button | Persistent storage | Notes |
+| --- | --- | --- | --- |
+| [Koyeb](https://www.koyeb.com/docs/build-and-deploy/deploy-to-koyeb-button) | Yes (URL button in `README.md`) | Koyeb Volumes | No repo config file required. On deploy, set `GEMINI_API_KEY`, a random `AGENT_DASHBOARD_TOKEN` (`>= 24` chars), `AGENT_ALLOWED_ORIGINS` (your `https://...koyeb.app` URL), and mount a volume at `/app/data`. |
+| [Zeabur](https://zeabur.com/docs/en-US/get-started/migration/fly-io) | Via template | Zeabur Volumes | Auto-detects `Dockerfile`; supports attaching Volumes and Redis with HTTPS. Requires creating a template in Zeabur before adding a README deploy button. |
+| [Fly.io](https://docs.fly.io/blueprints/working-with-docker) | CLI (`fly.toml`) | Fly Volumes | Runs the Docker image as a micro-VM; mount a Fly Volume at `/app/data` and configure `GET /health` in `fly.toml`. |
+| [Sealos](https://github.com/labring/sealos) | Via app template | Persistent volumes | Kubernetes-based UI with templates for Redis, PostgreSQL, and S3 in the same workspace. |
+| [Easypanel](https://easypanel.io/) / CapRover | VPS dashboard | Host volumes | Lightweight GUI alternatives to Coolify/Dokploy for running `docker-compose.yml` on your own VPS. |
+
+## Deploy on Coolify
+
+Use [`deploy/coolify/docker-compose.yml`](deploy/coolify/docker-compose.yml) with Coolify v4 Compose Magic Variables:
+
+1. In Coolify, select **+ New** → **Docker Compose Empty**.
+2. Paste the contents of [`deploy/coolify/docker-compose.yml`](deploy/coolify/docker-compose.yml).
+3. Coolify automatically generates the HTTPS URL (`SERVICE_URL_FABLE_3000`), a 64-char `AGENT_DASHBOARD_TOKEN` (`SERVICE_PASSWORD_64_TOKEN`), and Host pinning values (`AGENT_ALLOWED_ORIGINS`, `AGENT_ALLOWED_HOSTS`).
+4. Set `GEMINI_API_KEY` (or switch `LLM_PROVIDER`) in the service environment variables and click **Deploy**.
+5. Persistent data (SQLite WAL and Baileys session files) is stored in the `fable-data` volume mounted at `/app/data`.
+
+## Deploy on Dokploy
+
+The blueprint in [`deploy/dokploy/fable-whatsapp-agent/`](deploy/dokploy/fable-whatsapp-agent/) matches the `Dokploy/templates` structure (`docker-compose.yml`, `template.toml`, `meta.json`, and SVG logo):
+
+1. In Dokploy, create a **Compose** service connected to this GitHub repository and set the Compose path to `deploy/dokploy/fable-whatsapp-agent/docker-compose.yml` (or import the blueprint folder).
+2. Configure the domain pointing to service `fable` on port `3000` (exposed internally without host port bindings).
+3. Set `GEMINI_API_KEY`, a random `AGENT_DASHBOARD_TOKEN` (`>= 24` chars), `AGENT_ALLOWED_ORIGINS=https://<your-domain>`, `AGENT_ALLOWED_HOSTS=<your-domain>`, and `AGENT_TRUSTED_PROXY=true`.
+4. Click **Deploy**; persistent state lives in the `fable-data` (`/app/data`) and `redis-data` (`/data`) volumes.
