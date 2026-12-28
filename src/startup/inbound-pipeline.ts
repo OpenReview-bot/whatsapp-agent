@@ -5,6 +5,7 @@ import type { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { DossierReextractionService } from '../domain/dossier-reextract';
 import { applyReplyCorrection } from '../domain/reply-correction';
+import { withDraftHold } from '../domain/draft-hold-explanation';
 import { createBurstReplyHandler } from '../agent/burst-reply-handler';
 import { createInboundMessageHandler } from '../agent/inbound-message-handler';
 import { BurstAccumulator } from '../domain/burst-accumulator';
@@ -215,7 +216,7 @@ export function wireInboundPipeline(deps: WireInboundPipelineDeps) {
         },
         saveDraft: (draft) => {
           memoryStore.saveDraft(draft);
-          sse.broadcast('new_draft', draft);
+          sse.broadcast('new_draft', withDraftHold(draft));
         },
         language: () => moderatorAgent.getPersona().language,
         now: () => Date.now(),

@@ -112,13 +112,15 @@ export function explainDraftHold(draft: Pick<AgentDraft, 'hold' | 'gate' | 'clai
 
   if (reason === 'planner_preview_required') return { guard: 'planner_preview', facts: {} };
 
-  const unverified = draft.claimGate?.unverified.length ?? draft.gate?.features?.claimGateUnverified ?? 0;
-  if (unverified > 0 || draft.gate?.features?.claimGateHeld) {
+  // The gate writes its features even when it did not apply (gate.action 'human' or 'ignore').
+  const applied = draft.gate?.action !== 'human' && draft.gate?.action !== 'ignore';
+  const unverified = applied ? (draft.claimGate?.unverified.length ?? draft.gate?.features?.claimGateUnverified ?? 0) : 0;
+  if (applied && (unverified > 0 || draft.gate?.features?.claimGateHeld)) {
     return { guard: 'claim_gate', facts: { unverifiedCount: unverified } };
   }
 
   const matchedRuleId = draft.gate?.matchedRuleId ?? undefined;
-  if (draft.gate?.features?.checksHeld) {
+  if (applied && draft.gate?.features?.checksHeld) {
     return { guard: 'rule_checks', facts: matchedRuleId ? { matchedRuleId } : {} };
   }
 
@@ -145,4 +147,11 @@ export function explainDraftHold(draft: Pick<AgentDraft, 'hold' | 'gate' | 'clai
 
   // Honest answer for a draft written by a build that knew a reason this one does not.
   return { guard: 'unknown', facts: {} };
+}
+
+/** Attaches the single `heldBy` explanation without mutating the draft. */
+export function withDraftHold<T extends Pick<AgentDraft, 'hold' | 'gate' | 'claimGate' | 'toolCall' | 'confidence'>>(
+  draft: T,
+): T & { heldBy: DraftHoldExplanation } {
+  return Object.assign({}, draft, { heldBy: explainDraftHold(draft) });
 }

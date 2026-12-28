@@ -7,7 +7,7 @@ import type { Hono } from 'hono';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
-import { explainDraftHold } from '../domain/draft-hold-explanation';
+import { withDraftHold } from '../domain/draft-hold-explanation';
 import type { SendIntentService } from '../domain/send-intent-service';
 import { grantTrifectaApproval, isTrifectaDraft } from '../mcp/trifecta-guard';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
@@ -28,7 +28,7 @@ export function registerDraftRoutes(app: Hono, deps: DraftRouteDeps, context: Dr
   // #946: each pending draft carries the guard that held it, so the owner panel can name the
   // reason for every holding path and not only the two that record a hold object.
   app.get('/api/drafts', (c) => {
-    const drafts = deps.memoryStore.getPendingDrafts().map((draft) => Object.assign({}, draft, { heldBy: explainDraftHold(draft) }));
+    const drafts = deps.memoryStore.getPendingDrafts().map(withDraftHold);
     return c.json({ drafts });
   });
 

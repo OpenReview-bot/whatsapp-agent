@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { explainDraftHold } from '../src/domain/draft-hold-explanation';
+import { explainDraftHold, withDraftHold } from '../src/domain/draft-hold-explanation';
 import type { DraftHoldGuard } from '../src/domain/draft-hold-explanation';
 import type { AgentDraft } from '../src/domain/types';
 
@@ -178,6 +178,58 @@ describe('explainDraftHold', () => {
   it('answers unknown for a draft with no gate and no hold', () => {
     expect(explainDraftHold(draft()).guard).toBe('unknown');
   });
+
+  it('ignores claimGate and checksHeld features when the gate action is human or ignore', () => {
+    const humanLow = explainDraftHold(draft({
+      confidence: 0.4,
+      gate: {
+        action: 'human',
+        reason: 'low_confidence',
+        minConfidence: 0.7,
+        features: { claimGateHeld: true, claimGateUnverified: 2, checksHeld: true },
+      },
+    }));
+    expect(humanLow).toEqual({ guard: 'low_confidence', facts: { confidence: 0.4, minConfidence: 0.7 } });
+
+    const ignoreDraft = explainDraftHold(draft({
+      gate: {
+        action: 'ignore',
+        reason: 'rule_denied',
+        matchedRuleId: 'r1',
+        features: { claimGateHeld: true, claimGateUnverified: 1, checksHeld: true },
+      },
+    }));
+    expect(ignoreDraft).toEqual({ guard: 'rule_denied', facts: { matchedRuleId: 'r1' } });
+
+    const appliedClaim = explainDraftHold(draft({
+      gate: {
+        action: 'draft',
+        reason: 'low_confidence',
+        features: { claimGateHeld: true, claimGateUnverified: 2 },
+      },
+    }));
+    expect(appliedClaim).toEqual({ guard: 'claim_gate', facts: { unverifiedCount: 2 } });
+
+    const appliedChecks = explainDraftHold(draft({
+      gate: {
+        action: 'draft',
+        reason: 'low_confidence',
+        matchedRuleId: 'r2',
+        features: { checksHeld: true },
+      },
+    }));
+    expect(appliedChecks).toEqual({ guard: 'rule_checks', facts: { matchedRuleId: 'r2' } });
+  });
+
+  it('withDraftHold attaches heldBy without mutating the source draft', () => {
+    const source = draft({
+      confidence: 0.3,
+      gate: { action: 'draft', reason: 'low_confidence', minConfidence: 0.75 },
+    });
+    const enriched = withDraftHold(source);
+    expect(enriched.heldBy).toEqual({ guard: 'low_confidence', facts: { confidence: 0.3, minConfidence: 0.75 } });
+    expect('heldBy' in source).toBe(false);
+  });
 });
 
 describe('guard coverage', () => {
@@ -198,8 +250,11 @@ describe('guard coverage', () => {
     const found = new Set<string>();
     for (const file of files) {
       const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-      for (const match of source.matchAll(/gate:\s*\{[^}]*?reason:\s*'([a-z_]+)'/gs)) {
-        if (match[1]) found.add(match[1]);
+      for (const block of source.matchAll(/gate:\s*\{[^}]*?reason:\s*([^,}]+)/gs)) {
+        const expr = block[1] ?? '';
+        for (const literal of expr.matchAll(/'([a-z_+]+)'/g)) {
+          if (literal[1]) found.add(literal[1]);
+        }
       }
     }
     expect(found.size).toBeGreaterThan(5);
@@ -210,7 +265,12 @@ describe('guard coverage', () => {
   it('names every hold outcome the permission engine can hand to a draft, and leaves allowed reads alone', () => {
     const source = readFileSync(new URL('../src/domain/permission-engine.ts', import.meta.url), 'utf8');
     const reasons = new Set<string>();
-    for (const match of source.matchAll(/reason:\s*'([a-z_+]+)'/g)) if (match[1]) reasons.add(match[1]);
+    for (const block of source.matchAll(/reason:\s*([^,}]+)/g)) {
+      const expr = block[1] ?? '';
+      for (const literal of expr.matchAll(/'([a-z_+]+)'/g)) {
+        if (literal[1]) reasons.add(literal[1]);
+      }
+    }
     expect(reasons.size).toBeGreaterThan(5);
     // Reasons that decide an allowed read or send never hold a draft.
     const notHolds = new Set([
