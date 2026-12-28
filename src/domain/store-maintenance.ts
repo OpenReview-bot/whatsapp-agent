@@ -123,6 +123,7 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_notes WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM assignment_queue_tickets WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
@@ -183,6 +184,7 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM conversation_folds').run();
       this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       this.db.prepare('DELETE FROM conversation_notes').run();
+      this.db.prepare('DELETE FROM assignment_queue_tickets').run();
       const chatRes = this.db.prepare('DELETE FROM chats').run();
       result = { deletedChats: chatRes.changes, deletedMessages: msgRes.changes };
     });

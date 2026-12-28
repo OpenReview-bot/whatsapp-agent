@@ -165,6 +165,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
   conversation_notes: { kind: 'contact', columns: cols('chat_id') },
+  // #902: auto-assignment strategy settings, roster rotation/opt-out state, and blind queue tickets.
+  assignment_settings: none('Workspace assignment strategy setting; no contact identifiers'),
+  assignment_roster_state: none('Roster rotation timestamps and opt-out flags; no contact identifiers'),
+  assignment_queue_tickets: { kind: 'contact', columns: cols('chat_id') },
   // #500: call log rows name the calling contact (chat id + raw caller jid).
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.

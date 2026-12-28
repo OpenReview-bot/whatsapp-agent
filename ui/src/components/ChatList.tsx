@@ -3,6 +3,7 @@ import { MessageCircle, Search, Users } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
 import { api, ApiError } from '../api/client';
 import { MessageSearchPanel } from './MessageSearchPanel';
+import { AssignmentQueuePanel } from './AssignmentQueuePanel';
 import type { ChatSummary } from '../api/types';
 import { useLocale } from '../locale-context';
 
@@ -10,7 +11,7 @@ interface ChatListProps {
   chats: ChatSummary[];
   selectedChatId?: string;
   pendingDraftChatIds: string[];
-  onSelectChat: (chatId: string) => void;
+  onSelectChat: (chatId: string, chat?: ChatSummary) => void;
 }
 
 type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
@@ -18,7 +19,7 @@ type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
 export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingDraftChatIds, onSelectChat }: ChatListProps) {
   const { tr } = useLocale();
   // #578: the inbox column hosts both the chat list and global message search.
-  const [mode, setMode] = useState<'chats' | 'messages'>('chats');
+  const [mode, setMode] = useState<'chats' | 'messages' | 'queue'>('chats');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
   // #501 slice 2: create-group form state.
@@ -160,10 +161,18 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
           >
             {tr('بحث الرسائل', 'Message search')}
           </button>
+          <button
+            type="button"
+            className={'wa-filter ' + (mode === 'queue' ? 'is-active' : '')}
+            aria-pressed={mode === 'queue'}
+            onClick={() => setMode('queue')}
+          >
+            {tr('الطابور', 'Queue')}
+          </button>
         </fieldset>
         {mode === 'messages' ? (
           <MessageSearchPanel chats={chats} onSelectChat={onSelectChat} />
-        ) : (
+        ) : mode === 'queue' ? null : (
           <>
         <label className="wa-search">
           <Search size={19} aria-hidden="true" />
@@ -203,6 +212,12 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
           </>
         )}
       </div>
+
+      {mode === 'queue' && (
+        <div className="wa-chat-list">
+          <AssignmentQueuePanel onClaimed={(chatId, claimedChat) => { setMode('chats'); onSelectChat(chatId, claimedChat); }} />
+        </div>
+      )}
 
       {mode === 'chats' && (
       <div className="wa-chat-list">

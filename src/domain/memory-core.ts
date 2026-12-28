@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path';
+import type { AssignmentStore } from './assignment-store';
 import { AssistantSettingsStore } from './assistant-settings-store';
 import { SqliteStore } from './db';
 import type { DraftOutcome } from './send-ledger';
@@ -229,6 +230,11 @@ export class MemoryStoreCore {
 
   getDailyConversationActivity(range: { startMs: number; endMs: number }): DailyConversationActivity {
     return this.sqlite.getDailyConversationActivity(range);
+  }
+
+  /** #902: auto-assignment strategy settings, roster availability state, and blind pick-next queue. */
+  getAssignmentStore(): AssignmentStore {
+    return this.sqlite.getAssignmentStore();
   }
 
   loadAssistantSettings(scope: string): unknown { return this.assistantSettings.load(scope); }
