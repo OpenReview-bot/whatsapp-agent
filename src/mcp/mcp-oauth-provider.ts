@@ -9,7 +9,7 @@
  *   via `McpConnectionStore` with per-server AAD.
  * - `state()` produces a CSPRNG nonce verified with `crypto.timingSafeEqual` on callback.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
   OAuthClientInformationMixed,
@@ -28,8 +28,9 @@ export class McpOAuthRedirectRequiredError extends Error {
 
 export function timingSafeStateMatch(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
-  const a = createHash('sha256').update(provided).digest();
-  const b = createHash('sha256').update(expected).digest();
+  const key = randomBytes(32);
+  const a = createHmac('sha256', key).update(provided).digest();
+  const b = createHmac('sha256', key).update(expected).digest();
   return timingSafeEqual(a, b);
 }
 

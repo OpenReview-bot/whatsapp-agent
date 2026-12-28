@@ -165,7 +165,8 @@ export class McpClientManager {
 
   private buildOAuthProvider(server: McpServerConfig): McpStoreOAuthProvider | undefined {
     if (server.authMode !== 'oauth2' || !server.id || !this.store) return undefined;
-    const base = (this.publicBaseUrl?.trim() || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+    let base = this.publicBaseUrl?.trim() || 'http://127.0.0.1:3000';
+    while (base.endsWith('/')) base = base.slice(0, -1);
     const redirectUrl = server.oauthRedirectUrl?.trim() || `${base}/api/mcp/external/oauth/callback`;
     return new McpStoreOAuthProvider({ serverId: server.id, serverName: server.name, redirectUrl, store: this.store });
   }
