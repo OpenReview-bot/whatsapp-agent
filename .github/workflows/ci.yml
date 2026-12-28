@@ -7,10 +7,15 @@ name: CI & Quality Gate
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
     name: Run Unit, Integration & UI Quality Gates
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,7 +28,16 @@ jobs:
           bun-version-file: .bun-version
 
       - name: Install System Media Utilities
-        run: sudo apt-get update && sudo apt-get install -y webp ffmpeg
+        timeout-minutes: 3
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          if command -v cwebp >/dev/null 2>&1 && command -v ffmpeg >/dev/null 2>&1; then
+            echo "cwebp and ffmpeg already installed"
+            exit 0
+          fi
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 install -y --no-install-recommends webp ffmpeg
 
       - name: Install Dependencies
         run: |
@@ -67,6 +81,7 @@ jobs:
   static-checks:
     name: Typecheck and Lint (blocking)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +103,7 @@ jobs:
   qlty:
     name: Qlty Code Quality Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,6 +119,7 @@ jobs:
   trufflehog:
     name: TruffleHog Secret Scanning
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

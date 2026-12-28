@@ -18,6 +18,7 @@ jobs:
   anti-suppression-guard:
     name: Anti-Suppression Check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,6 +48,7 @@ jobs:
   ts-bun-gate:
     name: TypeScript, Oxlint & UI Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +57,16 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Install system media utilities
-        run: sudo apt-get update && sudo apt-get install -y webp ffmpeg
+        timeout-minutes: 3
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          if command -v cwebp >/dev/null 2>&1 && command -v ffmpeg >/dev/null 2>&1; then
+            echo "cwebp and ffmpeg already installed"
+            exit 0
+          fi
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 install -y --no-install-recommends webp ffmpeg
       - name: Install frozen dependencies
         env:
           LEFTHOOK: "0"
@@ -83,6 +94,7 @@ jobs:
   python-gate:
     name: Python Worker Lint & Type Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,6 +114,7 @@ jobs:
   infra-gate:
     name: Starlark, Dockerfile & Compose Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
