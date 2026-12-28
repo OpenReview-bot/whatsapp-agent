@@ -3,6 +3,7 @@ import { isSqlRow, readSqlRow } from './sql-values';
 import { DATA_FILES, type DataFileSpec } from '../sqlite/data-files';
 import {
   AGENDA_TABLES,
+  AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
@@ -325,6 +326,12 @@ export function isPreIntegrationVerificationSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'integrations.manifest_drafts' AND version >= 2").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreAutoAssignmentSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.assignment'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreIntegrationLifecycleSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
@@ -384,6 +391,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (INTEGRATION_DRAFT_TABLES.has(expected) && !found.has(expected) && isPreIntegrationDraftSource(db)) continue;
     if (INTEGRATION_VERIFICATION_TABLES.has(expected) && !found.has(expected) && isPreIntegrationVerificationSource(db)) continue;
     if (INTEGRATION_LIFECYCLE_TABLES.has(expected) && !found.has(expected) && isPreIntegrationLifecycleSource(db)) continue;
+    if (AUTO_ASSIGNMENT_TABLES.has(expected) && !found.has(expected) && isPreAutoAssignmentSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

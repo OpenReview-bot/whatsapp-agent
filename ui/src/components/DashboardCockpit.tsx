@@ -433,7 +433,12 @@ export function DashboardCockpit() {
   const pendingDraftChatIds = drafts.filter((draft) => draft.status === 'pending').map((draft) => draft.chatId);
   usePendingApprovalsTitle(pendingDraftChatIds.length);
 
-  const selectChat = (chatId: string) => {
+  const selectChat = (chatId: string, claimedChat?: ChatSummary) => {
+    if (claimedChat) {
+      setChats((prev) => (prev.some((c) => c.id === claimedChat.id)
+        ? prev.map((c) => (c.id === claimedChat.id ? claimedChat : c))
+        : [claimedChat, ...prev]));
+    }
     setSelectedChatId(chatId);
     setMobileView('chat');
     setInspectorView('assistant');

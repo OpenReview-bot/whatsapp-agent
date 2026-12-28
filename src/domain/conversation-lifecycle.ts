@@ -35,10 +35,10 @@ export const OWNER_ASSIGNEE = 'owner';
 
 /**
  * Roster member ids are team-coordinator UUIDs (isTeamCoordinatorId in
- * src/agent/team-coordinator/contracts.ts); the same shape is accepted here so an
- * assignment always names the owner or a roster-shaped member id.
+ * src/agent/team-coordinator/contracts.ts) or executive roster phone ids (`member_<digits>`);
+ * the same shape is accepted here so an assignment always names the owner or a roster member.
  */
-const ROSTER_MEMBER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ROSTER_MEMBER_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|member_\d{6,20})$/;
 
 export function isValidAssignee(value: unknown): value is string {
   return value === OWNER_ASSIGNEE || (typeof value === 'string' && ROSTER_MEMBER_ID_RE.test(value));

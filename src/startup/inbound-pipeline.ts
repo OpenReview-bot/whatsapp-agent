@@ -35,6 +35,7 @@ import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 import type { FableWhatsAppAgentOptions } from '../startup/agent-options';
 import type { MetaCloudApi } from '../transport/meta-cloud-api';
 import type { CtwaAttribution } from '../crm/compliance-guard';
+import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 
 /** Values wireInboundPipeline reads from createFableWhatsAppAgent. */
 export interface WireInboundPipelineDeps {
@@ -53,6 +54,7 @@ export interface WireInboundPipelineDeps {
   metaClient: MetaCloudApi | undefined;
   voiceTransportReady: boolean;
   options: FableWhatsAppAgentOptions;
+  ceoSettings?: CeoExecutiveSettingsStore;
   recipientDirectory: ContactIdentityDirectory | undefined;
   dataDir: string;
   dossierReextraction: DossierReextractionService;
@@ -103,6 +105,30 @@ export function wireInboundPipeline(deps: WireInboundPipelineDeps) {
       get whatsappClient() { return deps.whatsappClient; },
       get metaClient() { return deps.metaClient; },
       get voiceTransportReady() { return deps.voiceTransportReady; },
+      onHandoffDraftCreated: (chatId) => {
+        try {
+          const assignStore = memoryStore.getAssignmentStore();
+          if (assignStore.getStrategy() === 'manual') return;
+          const roster = deps.ceoSettings?.listRoster(false) ?? [];
+          const states = assignStore.getMemberStates();
+          const zone = deps.ceoSettings?.getSettings().timeZone;
+          const outcome = assignStore.autoAssignConversation(chatId, {
+            candidates: roster.map((m) => ({
+              id: m.id,
+              workStartHour: m.workStartHour,
+              workEndHour: m.workEndHour,
+              active: m.active,
+              optedOut: states.get(m.id)?.optedOut ?? false,
+            })),
+            timeZone: typeof zone === 'string' && zone.trim() ? zone.trim() : null,
+          });
+          if (outcome.ok && outcome.assigned) {
+            sse.broadcast('chat_updated', { chatId, assignee: outcome.assignee });
+          }
+        } catch (err) {
+          logEvent('warn', 'handoff_auto_assign_failed', { chat: hashChatId(chatId), error: describeError(err) });
+        }
+      },
     }),
   });
 

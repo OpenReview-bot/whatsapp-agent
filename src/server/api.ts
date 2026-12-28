@@ -18,6 +18,7 @@ import { registerChatMemoryRoutes } from './chat-memory-routes';
 import { registerPollLiveRoutes } from './poll-live-routes';
 import { registerShareableSourceRoutes } from './shareable-source-routes';
 import { registerDraftRoutes } from './draft-routes';
+import { registerAssignmentRoutes } from './assignment-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
 import { registerConversationNotesRoutes } from './conversation-notes-routes';
 import { registerApiMcpRoutes } from './api-mcp-routes';
@@ -497,6 +498,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerOperationRoutes(app, deps, { getDelivery, supersedeHeldDraftsAfterHumanSend });
 
   registerChatAdminRoutes(app, deps, { idempotency, ownerScope, getDelivery });
+  registerAssignmentRoutes(app, deps);
 
   registerConversationNotesRoutes(app, deps);
 
