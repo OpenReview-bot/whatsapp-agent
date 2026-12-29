@@ -62,6 +62,7 @@ import { clearComposerDraft, useComposerDraft } from '../lib/composer-drafts';
 import { ChatManageDialog } from './ChatManageDialog';
 import { ConversationNotesPanel } from './ConversationNotesPanel';
 import { ContactAgreementsPanel } from './ContactAgreementsPanel';
+import { DeliverablesPanel } from './DeliverablesPanel';
 import { QuickRepliesPanel } from './QuickRepliesPanel';
 import { ChatMessageRow } from './ChatMessageRow';
 
@@ -509,7 +510,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       </header>
 
       {chat.isGroup && <GroupMetadataCard key={chat.id} groupId={chat.id} />}
-      {showNotes && <><ConversationNotesPanel key={chat.id} chatId={chat.id} onClose={() => setShowNotes(false)} />{!chat.isGroup && <ContactAgreementsPanel key={`agreements-${chat.id}`} chatId={chat.id} />}</>}
+      {showNotes && <><ConversationNotesPanel key={chat.id} chatId={chat.id} onClose={() => setShowNotes(false)} />{!chat.isGroup && <><ContactAgreementsPanel key={`agreements-${chat.id}`} chatId={chat.id} /><DeliverablesPanel key={`deliverables-${chat.id}`} chatId={chat.id} /></>}</>}
       {ruleWindows.length > 0 && (
         <div className="wa-rule-windows" role="note" aria-label={tr('قواعد مكملة شغالة في المحادثة دي', 'Continuous rules active in this chat')}>
           <strong>{tr('قواعد مكملة شغالة', 'Active continuous rules')}</strong>
