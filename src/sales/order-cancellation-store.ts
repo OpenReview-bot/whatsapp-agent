@@ -94,13 +94,16 @@ export class OrderCancellationStore {
     return rows.map(mapRow);
   }
 
-  /** The owner's decision on a pending request; a decided request keeps its first decision. */
-  resolve(input: { brandId: string; id: string; decision: 'approved' | 'rejected'; actor: string; now?: number }): CancellationRequest | null {
+  /**
+   * The owner's decision on a pending request; a decided request keeps its first decision.
+   * decidedNow tells this call's decision apart from a repeat of an earlier one.
+   */
+  resolve(input: { brandId: string; id: string; decision: 'approved' | 'rejected'; actor: string; now?: number }): (CancellationRequest & { decidedNow: boolean }) | null {
     return sqliteTransaction(this.db, 'immediate', () => {
-      this.db.query(`UPDATE sales_order_cancellation_requests SET state=?, resolved_at=?, resolved_by=?
+      const { changes } = this.db.query(`UPDATE sales_order_cancellation_requests SET state=?, resolved_at=?, resolved_by=?
         WHERE brand_id=? AND id=? AND state='pending'`).run(input.decision, input.now ?? Date.now(), input.actor.slice(0, 128), input.brandId, input.id);
       const row = this.db.query<Row, [string, string]>('SELECT * FROM sales_order_cancellation_requests WHERE brand_id=? AND id=? LIMIT 1').get(input.brandId, input.id);
-      return row ? mapRow(row) : null;
+      return row ? { ...mapRow(row), decidedNow: changes === 1 } : null;
     });
   }
 
