@@ -54,6 +54,7 @@ services:
       - WHATSAPP_DEFAULT_CALLING_CODE=${WHATSAPP_DEFAULT_CALLING_CODE:-20}
       - WHATSAPP_TRANSPORT=${WHATSAPP_TRANSPORT:-baileys}
       - WA_UPGRADE_SNAPSHOT=${WA_UPGRADE_SNAPSHOT:-0}
+      - WA_MEDIA_BURST_COALESCING=${WA_MEDIA_BURST_COALESCING:-0}
     volumes:
       # Named volume: initialized with the image's bun:bun ownership so the
       # non-root runtime user can always write, and survives rebuilds.

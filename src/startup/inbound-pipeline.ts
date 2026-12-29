@@ -8,7 +8,7 @@ import { applyReplyCorrection } from '../domain/reply-correction';
 import { withDraftHold } from '../domain/draft-hold-explanation';
 import { createBurstReplyHandler } from '../agent/burst-reply-handler';
 import { createInboundMessageHandler } from '../agent/inbound-message-handler';
-import { BurstAccumulator } from '../domain/burst-accumulator';
+import { BurstAccumulator, mediaBurstHoldMs } from '../domain/burst-accumulator';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
 import { PresenceTracker } from '../domain/presence-tracker';
 import type { MemoryStore } from '../domain/memory-store';
@@ -88,6 +88,7 @@ export function wireInboundPipeline(deps: WireInboundPipelineDeps) {
     windowMs: 2000,
     maxBurstMessages: 6,
     typingProbe: customerTyping,
+    mediaHoldMs: mediaBurstHoldMs(process.env),
     onBurst: createBurstReplyHandler({
       transportMode,
       sse,

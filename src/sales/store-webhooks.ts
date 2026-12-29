@@ -100,9 +100,12 @@ function parseGenericOrder(order: Record<string, unknown>, provider: string, eve
   const totalRaw = order.total_cents ?? order.totalCents ?? order.total ?? order.amount;
   const totalKey = order.total_cents !== undefined ? 'total_cents' : order.totalCents !== undefined ? 'totalCents' : 'total';
   const statusHint = asText(order.status ?? order.payment_status) ?? eventType.split(/[./]/).pop();
+  // #943: Shopify's order_number/name and Nuvemshop's number are what the customer sees.
+  const orderNumber = asText(order.order_number ?? order.number ?? order.name)?.replace(/^#/, '');
   return {
     provider,
     externalId,
+    ...(orderNumber && orderNumber !== externalId ? { orderNumber } : {}),
     status: mapOrderStatus(statusHint),
     totalCents: parseFeedPriceToCents(totalRaw, totalKey) ?? 0,
     currency: asText(order.currency) ?? 'EGP',
@@ -349,6 +352,16 @@ const ORDER_STATUS_PATTERNS: RegExp[] = [
   /\bstatus\s+of\s+my\s+order\b/i,
 ];
 
+// #943: an order number a customer writes in a status question: "#1001", "order 1001", "طلب 1001".
+const NAMED_ORDER_NUMBER = /(?:#|\b(?:order|no\.?|number)\s*#?|(?:طلب|الطلب|أوردر|اوردر|الأوردر|الاوردر|رقم)\s*#?)\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})/iu;
+
+/** The order number named in a status question, without its # sign; undefined when none is named. */
+export function namedOrderNumber(text: string): string | undefined {
+  const match = NAMED_ORDER_NUMBER.exec(text);
+  const value = match?.[1];
+  return value && /\d/.test(value) ? value : undefined;
+}
+
 /** True when the customer is asking where their store order stands. */
 export function detectOrderStatusIntent(text: string): boolean {
   const normalized = text.trim();
@@ -370,7 +383,7 @@ const STATUS_WORDING: Record<SalesOrderStatus, { ar: string; en: string }> = {
 export function orderStatusReply(order: SalesOrder, dialect: SalesDialect): string {
   const wording = STATUS_WORDING[order.status];
   if (dialect === 'en') {
-    return `Your order ${order.externalId} is ${wording.en}. Total: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. Anything else I can help with?`;
+    return `Your order ${order.orderNumber ?? order.externalId} is ${wording.en}. Total: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. Anything else I can help with?`;
   }
-  return `طلبك رقم ${order.externalId} ${wording.ar}. الإجمالي: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. تحب أساعدك في حاجة تانية؟`;
+  return `طلبك رقم ${order.orderNumber ?? order.externalId} ${wording.ar}. الإجمالي: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. تحب أساعدك في حاجة تانية؟`;
 }
