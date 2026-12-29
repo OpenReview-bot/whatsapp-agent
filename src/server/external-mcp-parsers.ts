@@ -104,6 +104,8 @@ export function mergePatchInput(existing: StoredMcpConnection, patch: unknown): 
     ? parseApprovalPolicy(patch.approvalPolicy)
     : existing.approvalPolicy;
   if (!nextApproval) return { error: 'approvalPolicy must be always_ask, write_only, or auto_approve' };
+  const toolPolicies = patch.toolPolicies === undefined ? undefined : parseToolPolicyMap(patch.toolPolicies);
+  if (toolPolicies && 'error' in toolPolicies) return toolPolicies;
 
   return {
     id: existing.id,
@@ -123,7 +125,19 @@ export function mergePatchInput(existing: StoredMcpConnection, patch: unknown): 
     connectTimeoutMs: typeof patch.connectTimeoutMs === 'number' && Number.isFinite(patch.connectTimeoutMs) ? Math.min(30_000, Math.max(1_000, Math.floor(patch.connectTimeoutMs))) : existing.connectTimeoutMs,
     secrets: parseSecrets(patch.secrets),
     replaceSecrets: patch.replaceSecrets === true,
+    toolPolicies: toolPolicies?.policies,
   };
+}
+
+/** A PATCH replaces the whole per-tool map, so one bad entry fails the request instead of being dropped. */
+function parseToolPolicyMap(value: unknown): { policies: NonNullable<UpsertMcpConnectionInput['toolPolicies']> } | { error: string } {
+  if (!isRecord(value)) return { error: 'toolPolicies must be an object of per-tool policies' };
+  const policies: NonNullable<UpsertMcpConnectionInput['toolPolicies']> = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (!isToolPolicy(val)) return { error: `Invalid toolPolicies entry for '${key}'` };
+    policies[key] = val;
+  }
+  return { policies };
 }
 
 export function buildTestConfig(data: unknown): McpServerConfig | { error: string } {
