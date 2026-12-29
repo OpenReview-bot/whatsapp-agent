@@ -45,6 +45,7 @@ import { DraftStore } from './draft-store';
 import { HistoryCoverageStore } from './history-coverage-store';
 import { AssignmentStore } from './assignment-store';
 import { ConversationLifecycleStore } from './conversation-lifecycle-store';
+import { ContactAgreementsStore } from './contact-agreements-store';
 import { ConversationNotesStore } from './conversation-notes-store';
 import { ConversationSlaStore } from './conversation-sla-store';
 import { GroupAntiForwardStore } from './group-anti-forward-store';
@@ -135,6 +136,7 @@ export abstract class SqliteStoreCore {
   protected assignmentStore: AssignmentStore;
   protected conversationLifecycleStore: ConversationLifecycleStore;
   protected conversationNotesStore: ConversationNotesStore;
+  protected contactAgreementsStore: ContactAgreementsStore;
   protected conversationSlaStore: ConversationSlaStore;
   protected groupAntiForwardStore: GroupAntiForwardStore;
   protected messageCorrectionStore: MessageCorrectionStore;
@@ -211,6 +213,7 @@ export abstract class SqliteStoreCore {
       );
       this.conversationLifecycleStore = new ConversationLifecycleStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationNotesStore = new ConversationNotesStore(this.db, (chatId) => this.getChat(chatId));
+      this.contactAgreementsStore = new ContactAgreementsStore(this.db, (chatId) => this.getChat(chatId));
       this.groupAntiForwardStore = new GroupAntiForwardStore(this.db);
       this.assignmentStore = new AssignmentStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationSlaStore = new ConversationSlaStore(this.db);

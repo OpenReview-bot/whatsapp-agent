@@ -35,6 +35,7 @@ import type { InboundWebhookStore } from '../webhooks/inbound-webhook-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
 import type { SettingsAuditStore } from '../observability/settings-audit-store';
 import type { CallLogStore } from './call-log-store';
+import type { ContactAgreementsStore } from './contact-agreements-store';
 import type { ConversationNotesStore } from './conversation-notes-store';
 import type { GroupAntiForwardStore } from './group-anti-forward-store';
 import type { GroupStore } from './group-store';
@@ -261,6 +262,10 @@ export class SqliteStore extends SqliteStoreRetrieval {
   /** #905: operator internal notes on conversations (never injected into prompts or sends). */
   getConversationNotesStore(): ConversationNotesStore {
     return this.conversationNotesStore;
+  }
+
+  getContactAgreementsStore(): ContactAgreementsStore {
+    return this.contactAgreementsStore;
   }
 
   /** #961: durable group anti-forward owner-review flags. */
