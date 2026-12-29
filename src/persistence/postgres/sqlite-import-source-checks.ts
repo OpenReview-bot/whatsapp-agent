@@ -8,6 +8,7 @@ import {
   CONVERSATION_SLA_TABLES,
   META_FLOW_TABLES,
   EXTERNAL_MCP_TABLES,
+  INBOUND_WEBHOOK_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
@@ -358,6 +359,12 @@ export function isPreExternalMcpSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'mcp.connections'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreInboundWebhookSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'inbound_event_webhooks'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreSettingsAuditSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
@@ -412,6 +419,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'media_descriptors' && !found.has(expected) && isPreMediaDescriptorSource(db)) continue;
     if (expected === 'dossier_fact_audit' && !found.has(expected) && isPreDossierProvenanceSource(db)) continue;
     if (expected === 'history_coverage' && !found.has(expected) && isPreHistoryCoverageSource(db)) continue;
+    if (INBOUND_WEBHOOK_TABLES.has(expected) && !found.has(expected) && isPreInboundWebhookSource(db)) continue;
     if (EXTERNAL_MCP_TABLES.has(expected) && !found.has(expected) && isPreExternalMcpSource(db)) continue;
     if (expected.startsWith('outbound_') && !found.has(expected) && isPreOutboundBudgetSource(db)) continue;
     if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;

@@ -162,10 +162,12 @@ ${commitmentsList}${staleNote}\n`;
       hasQuotedReply: Boolean(message.quotedMessage || message.replyToId)
     });
 
-    // Fetch contact explicit memories only when retrieval is warranted
+    // Fetch contact explicit memories when retrieval is warranted, and always
+    // preserve active proactive event context notes (e.g. COD confirmation replies).
+    const allContactMemories = this.memoryStore.getContactMemories('default', message.chatId);
     const explicitMemories = retrievalPlan.shouldRetrieve
-      ? this.memoryStore.getContactMemories('default', message.chatId)
-      : [];
+      ? allContactMemories
+      : allContactMemories.filter((item) => item.content.startsWith('[SYSTEM EVENT CONTEXT]'));
     const memoryContext = formatMemoriesForPrompt(explicitMemories);
     const memoryPrompt = memoryContext ? `\n📌 ${memoryContext}\n` : '';
 

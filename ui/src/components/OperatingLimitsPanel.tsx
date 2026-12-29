@@ -59,7 +59,9 @@ export function OperatingLimitsView({ limits, now }: { limits: OperatingLimits; 
         </>
       )}
       <h4>{tr('حدود الميزانية', 'Budget policies')}</h4>
-      {limits.budgets.length === 0 ? (
+      {limits.budgets === null ? (
+        <p className="wa-ps-call-empty">{tr('حدود الميزانية مش متاحة في التشغيل ده.', 'Budget limits are not available in this runtime.')}</p>
+      ) : limits.budgets.length === 0 ? (
         <p className="wa-ps-call-empty">{tr('مفيش حدود ميزانية متظبطة.', 'No budget policies are set.')}</p>
       ) : (
         <ul className="wa-ps-call-list">
