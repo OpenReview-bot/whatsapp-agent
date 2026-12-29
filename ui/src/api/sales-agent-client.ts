@@ -135,7 +135,7 @@ export interface StoreEventCountsDto {
 }
 
 export interface OrderTimelineEntryDto {
-  kind: 'order_created' | 'payment_confirmed' | 'store_event' | 'order_updated';
+  kind: 'order_created' | 'payment_confirmed' | 'store_event' | 'order_updated' | 'cancellation_requested' | 'cancellation_approved' | 'cancellation_rejected';
   at: number;
   eventType?: string;
   status?: string;
