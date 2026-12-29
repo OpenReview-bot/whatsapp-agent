@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { MemoryStore } from '../domain/memory-store';
 import { createBackup, restoreBackup, verifyBackup } from './backup';
+import { mainStoreSchemaVersions } from './upgrade-snapshot';
 import { dataFileSpec } from './sqlite/data-files';
 import { openReadOnlyDatabase } from './sqlite/datastore';
 import { readSchemaVersions, type SchemaVersion } from './sqlite/migrations';
@@ -35,6 +36,12 @@ export interface StoreMigrationCheck {
   toVersion: number;
   /** The versions this run applied to the copy, in order. */
   appliedVersions: number[];
+  /** Version gaps after the upgrade; the runner never fills a gap it skipped. */
+  gaps: number[];
+}
+
+/** What the upgrade did to the main database file as a whole; every store shares this file. */
+export interface DatabaseMigrationCheck {
   tablesAdded: string[];
   columnsAdded: { table: string; columns: string[] }[];
   rowsBefore: Record<string, number>;
@@ -43,15 +50,16 @@ export interface StoreMigrationCheck {
   lostRows: string[];
   /** `ok`, or the integrity_check result when it is not ok. */
   integrity: string;
-  /** Version gaps after the upgrade; the runner never fills a gap it skipped. */
-  gaps: number[];
 }
 
 export interface MigrateCheckReport {
   ok: boolean;
   dataDir: string;
-  copyDir: string;
+  /** The copy's directory while it still exists (`--keep`); absent once it was removed. */
+  copyDir?: string;
   stores: StoreMigrationCheck[];
+  /** Absent when the directory could not be copied and checked. */
+  database?: DatabaseMigrationCheck;
   problems: string[];
 }
 
@@ -69,24 +77,13 @@ function integrity(db: Database): string {
   return row?.integrity_check ?? 'unknown';
 }
 
-/** The versions the code in this build supports, read from a store built empty. */
-function supportedVersions(): SchemaVersion[] {
-  const dir = mkdtempSync(join(tmpdir(), 'migrate-check-supported-'));
-  try {
-    new MemoryStore({ dataDir: dir }).close();
-    const db = openReadOnlyDatabase(join(dir, dataFileSpec('main').file));
-    try {
-      return readSchemaVersions(db);
-    } finally {
-      db.close();
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 function versionsOf(versions: readonly SchemaVersion[], store: string): number {
   return Math.max(0, ...versions.filter((entry) => entry.store === store).map((entry) => entry.version));
+}
+
+/** The copy is reported only when it outlives the check: kept on request, or built in a caller's directory. */
+function keptCopy(options: MigrateCheckOptions, workDir: string): { copyDir?: string } {
+  return options.keep || options.workDir !== undefined ? { copyDir: workDir } : {};
 }
 
 export async function runMigrateCheck(options: MigrateCheckOptions): Promise<MigrateCheckReport> {
@@ -97,7 +94,7 @@ export async function runMigrateCheck(options: MigrateCheckOptions): Promise<Mig
   try {
     createBackup({ dataDir: options.dataDir, outDir: archiveDir, appVersion: 'migrate-check' });
     verifyBackup(archiveDir);
-    restoreBackup({ archiveDir, dataDir: copyDir, supportedVersions });
+    restoreBackup({ archiveDir, dataDir: copyDir, supportedVersions: mainStoreSchemaVersions });
 
     const mainFile = join(copyDir, dataFileSpec('main').file);
     const before = openReadOnlyDatabase(mainFile);
@@ -136,47 +133,45 @@ export async function runMigrateCheck(options: MigrateCheckOptions): Promise<Mig
     const stores = [...new Set([...beforeVersions, ...afterVersions].map((entry) => entry.store))].toSorted();
     const checks: StoreMigrationCheck[] = stores.map((store) => {
       const fromVersion = versionsOf(beforeVersions, store);
-      const toVersion = versionsOf(afterVersions, store);
-      const appliedVersions = afterVersions
-        .filter((entry) => entry.store === store && entry.version > fromVersion)
-        .map((entry) => entry.version)
-        .toSorted((a, b) => a - b);
-      const tablesAdded = Object.keys(afterSnapshot.tables).filter((table) => !(table in beforeSnapshot.tables));
-      const columnsAdded: { table: string; columns: string[] }[] = [];
-      for (const [table, columns] of Object.entries(afterSnapshot.tables)) {
-        const previous = beforeSnapshot.tables[table];
-        if (!previous) continue;
-        const added = columns.filter((column) => !previous.includes(column));
-        if (added.length > 0) columnsAdded.push({ table, columns: added });
-      }
-      const lostRows = Object.keys(rowsBefore).filter((table) => (rowsBefore[table] ?? 0) > (rowsAfter[table] ?? 0));
-      const gaps = gapsByStore[store] ?? [];
       return {
         store,
         fromVersion,
-        toVersion,
-        appliedVersions,
-        tablesAdded,
-        columnsAdded,
-        rowsBefore,
-        rowsAfter,
-        lostRows,
-        integrity: integrityResult,
-        gaps,
+        toVersion: versionsOf(afterVersions, store),
+        appliedVersions: afterVersions
+          .filter((entry) => entry.store === store && entry.version > fromVersion)
+          .map((entry) => entry.version)
+          .toSorted((a, b) => a - b),
+        gaps: gapsByStore[store] ?? [],
       };
     });
 
-    for (const check of checks) {
-      if (check.lostRows.length > 0) problems.push(`${check.store}: rows lost in ${check.lostRows.join(', ')}`);
-      if (check.gaps.length > 0) problems.push(`${check.store}: version gaps ${check.gaps.join(', ')}`);
-      if (check.integrity !== 'ok') problems.push(`${check.store}: integrity_check ${check.integrity}`);
+    const columnsAdded: { table: string; columns: string[] }[] = [];
+    for (const [table, columns] of Object.entries(afterSnapshot.tables)) {
+      const previous = beforeSnapshot.tables[table];
+      if (!previous) continue;
+      const added = columns.filter((column) => !previous.includes(column));
+      if (added.length > 0) columnsAdded.push({ table, columns: added });
     }
+    const database: DatabaseMigrationCheck = {
+      tablesAdded: Object.keys(afterSnapshot.tables).filter((table) => !(table in beforeSnapshot.tables)),
+      columnsAdded,
+      rowsBefore,
+      rowsAfter,
+      lostRows: Object.keys(rowsBefore).filter((table) => (rowsBefore[table] ?? 0) > (rowsAfter[table] ?? 0)),
+      integrity: integrityResult,
+    };
 
-    return { ok: problems.length === 0, dataDir: options.dataDir, copyDir: workDir, stores: checks, problems };
+    for (const check of checks) {
+      if (check.gaps.length > 0) problems.push(`${check.store}: version gaps ${check.gaps.join(', ')}`);
+    }
+    if (database.lostRows.length > 0) problems.push(`rows lost in ${database.lostRows.join(', ')}`);
+    if (database.integrity !== 'ok') problems.push(`integrity_check ${database.integrity}`);
+
+    return { ok: problems.length === 0, dataDir: options.dataDir, ...keptCopy(options, workDir), stores: checks, database, problems };
   } catch (error) {
     // A directory that cannot even be copied and restored is a finding, not a crash.
     problems.push(error instanceof Error ? error.message : String(error));
-    return { ok: false, dataDir: options.dataDir, copyDir: workDir, stores: [], problems };
+    return { ok: false, dataDir: options.dataDir, ...keptCopy(options, workDir), stores: [], problems };
   } finally {
     if (!options.keep && options.workDir === undefined) rmSync(workDir, { recursive: true, force: true });
   }
@@ -186,12 +181,15 @@ export function formatMigrateCheck(report: MigrateCheckReport): string {
   const lines = [`migrate-check ${report.ok ? 'OK' : 'PROBLEMS'} for ${report.dataDir}`];
   for (const store of report.stores) {
     lines.push(`  ${store.store}: v${store.fromVersion} -> v${store.toVersion}${store.appliedVersions.length > 0 ? ` (applied ${store.appliedVersions.join(', ')})` : ' (nothing pending)'}`);
-    if (store.tablesAdded.length > 0) lines.push(`    tables added: ${store.tablesAdded.join(', ')}`);
-    for (const { table, columns } of store.columnsAdded) lines.push(`    ${table}: columns added ${columns.join(', ')}`);
-    const lost = store.lostRows.length > 0 ? `, rows lost in ${store.lostRows.join(', ')}` : ', no rows lost';
-    lines.push(`    integrity ${store.integrity}${lost}`);
+  }
+  const database = report.database;
+  if (database) {
+    if (database.tablesAdded.length > 0) lines.push(`  tables added: ${database.tablesAdded.join(', ')}`);
+    for (const { table, columns } of database.columnsAdded) lines.push(`  ${table}: columns added ${columns.join(', ')}`);
+    const lost = database.lostRows.length > 0 ? `, rows lost in ${database.lostRows.join(', ')}` : ', no rows lost';
+    lines.push(`  integrity ${database.integrity}${lost}`);
   }
   for (const problem of report.problems) lines.push(`  problem: ${problem}`);
-  lines.push(report.copyDir === report.dataDir ? '' : `  copy: ${report.copyDir}`);
-  return lines.filter((line) => line !== '').join('\n');
+  if (report.copyDir) lines.push(`  copy kept at: ${report.copyDir}`);
+  return lines.join('\n');
 }

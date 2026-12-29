@@ -44,9 +44,10 @@ COPY src/ ./src/
 COPY --from=ui-builder /app/ui/dist ./ui/dist
 
 # Ensure data directory exists with write permissions and assign ownership to bun user
-RUN mkdir -p /app/data && chown -R bun:bun /app
+# /app/upgrade-snapshots holds the WA_UPGRADE_SNAPSHOT snapshots (#952) beside the data directory.
+RUN mkdir -p /app/data /app/upgrade-snapshots && chown -R bun:bun /app
 
-VOLUME ["/app/data"]
+VOLUME ["/app/data", "/app/upgrade-snapshots"]
 
 EXPOSE 3000
 
