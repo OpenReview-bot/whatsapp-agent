@@ -14,6 +14,18 @@ describe('chat tool overrides change one entry at a time', () => {
     s.consumeOnceToolOverrides(CHAT, ['a__one']);
     const saved = s.editChatToolOverrides(CHAT, (current) => [...current, { namespacedName: 'b__two', mode: 'always' }]);
     expect(saved.map((o) => o.namespacedName)).toEqual(['b__two']);
+    expect(saved[0]?.armId).toBeString();
+  });
+
+  test('consuming a turn snapshot leaves an override the owner armed again meanwhile', () => {
+    const s = store();
+    s.setChatToolOverrides(CHAT, [{ namespacedName: 'a__one', mode: 'once' }]);
+    const snapshot = new Map(s.getChatToolOverrides(CHAT).map((o) => [o.namespacedName, o.armId] as const));
+    s.editChatToolOverrides(CHAT, () => []);
+    s.editChatToolOverrides(CHAT, () => [{ namespacedName: 'a__one', mode: 'once' }]);
+    expect(s.consumeOnceToolOverrides(CHAT, ['a__one'], snapshot).map((o) => o.namespacedName)).toEqual(['a__one']);
+    const current = new Map(s.getChatToolOverrides(CHAT).map((o) => [o.namespacedName, o.armId] as const));
+    expect(s.consumeOnceToolOverrides(CHAT, ['a__one'], current)).toEqual([]);
   });
 
   test('the update payload is either one upsert or one removal', () => {

@@ -536,7 +536,7 @@ export class McpConnectionStore {
       if (clean.length >= 20) break;
       const namespacedName = item.namespacedName.trim();
       if (!namespacedName) continue;
-      const entry: McpChatToolOverride = { namespacedName, mode: item.mode };
+      const entry: McpChatToolOverride = { namespacedName, mode: item.mode, armId: item.armId ?? randomUUID() };
       const trimmedNote = item.note?.trim();
       if (trimmedNote) entry.note = trimmedNote.slice(0, 300);
       clean.push(entry);
@@ -556,11 +556,18 @@ export class McpConnectionStore {
     return clean;
   }
 
-  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] {
+  /**
+   * Remove the `once` overrides whose tools ran. With armIds (the turn's snapshot), only the exact
+   * armed instance goes: an override the owner removed and armed again meanwhile stays.
+   */
+  consumeOnceToolOverrides(
+    chatId: string, executedToolNames: readonly string[], armIds?: ReadonlyMap<string, string | undefined>,
+  ): McpChatToolOverride[] {
     if (executedToolNames.length === 0) return this.getChatToolOverrides(chatId);
     const executed = new Set(executedToolNames);
-    return this.editChatToolOverrides(chatId, (current) =>
-      current.filter((item) => !(item.mode === 'once' && executed.has(item.namespacedName))));
+    const used = (item: McpChatToolOverride): boolean => item.mode === 'once' && executed.has(item.namespacedName)
+      && (!armIds?.has(item.namespacedName) || armIds.get(item.namespacedName) === item.armId);
+    return this.editChatToolOverrides(chatId, (current) => current.filter((item) => !used(item)));
   }
 
   /**

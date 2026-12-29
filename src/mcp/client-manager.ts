@@ -594,7 +594,7 @@ export class McpClientManager {
 
   getChatToolOverrides(chatId: string): McpChatToolOverride[] { return this.store?.getChatToolOverrides(chatId) ?? []; }
   setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[] { return this.store ? this.store.setChatToolOverrides(chatId, overrides) : []; }
-  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] { return this.store ? this.store.consumeOnceToolOverrides(chatId, executedToolNames) : []; }
+  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[], armIds?: ReadonlyMap<string, string | undefined>): McpChatToolOverride[] { return this.store ? this.store.consumeOnceToolOverrides(chatId, executedToolNames, armIds) : []; }
   updateChatToolOverride(chatId: string, update: ChatToolOverrideUpdate): McpChatToolOverride[] { return this.store?.editChatToolOverrides(chatId, (current) => applyChatToolOverrideUpdate(current, update)) ?? []; }
   getStoredConnection(idOrName: string) { return this.store?.getConnection(idOrName); }
   toServerConfigFromStored(conn: Parameters<McpConnectionStoreLike['toServerConfig']>[0]) { return this.store ? this.store.toServerConfig(conn) : undefined; }

@@ -90,7 +90,7 @@ describe('McpSecretBox & McpConnectionStore persistence', () => {
       { namespacedName: 'notion__search', mode: 'always' },
     ]);
     const remaining = store.consumeOnceToolOverrides('123@s.whatsapp.net', ['salla__get_order']);
-    expect(remaining).toEqual([{ namespacedName: 'notion__search', mode: 'always' }]);
+    expect(remaining).toMatchObject([{ namespacedName: 'notion__search', mode: 'always' }]);
     db.close();
   });
 

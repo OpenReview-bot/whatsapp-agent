@@ -52,6 +52,8 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
       maxResources: 6,
     });
     const mcpTools = smartSelection.selectedTools;
+    // The exact `once` instances this turn saw, so a re-armed copy is never consumed by this turn.
+    const onceArmIds = new Map(chatToolOverrides.filter((o) => o.mode === 'once').map((o) => [o.namespacedName, o.armId] as const));
     const forcedToolNames = chatToolOverrides
       .filter((o) => o.mode === 'once' || o.mode === 'always')
       .map((o) => o.namespacedName);
@@ -341,7 +343,7 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
           // A `once` override is used up the moment its tool reaches the server, not when the loop
           // returns, so a later provider failure cannot run the same forced call again next turn.
           onToolDispatched: !options.dryRun && this.mcpClientManager && chatToolOverrides.some((o) => o.mode === 'once')
-            ? (name) => this.mcpClientManager?.consumeOnceToolOverrides(message.chatId, [name])
+            ? (name) => this.mcpClientManager?.consumeOnceToolOverrides(message.chatId, [name], onceArmIds)
             : undefined,
         });
         turnUsage = loopResult.usage;

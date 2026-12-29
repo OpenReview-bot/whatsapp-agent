@@ -22,6 +22,8 @@ export interface McpChatToolOverride {
   namespacedName: string;
   mode: 'once' | 'always' | 'prefer';
   note?: string;
+  /** Set by the store each time the override is armed, so consuming it never hits a re-armed copy. */
+  armId?: string;
 }
 
 export interface McpToolPolicyOverride {
@@ -223,7 +225,7 @@ export interface McpConnectionStoreLike {
   clearOAuthState(serverId: string): void;
   getChatToolOverrides(chatId: string): McpChatToolOverride[];
   setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[];
-  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[];
+  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[], armIds?: ReadonlyMap<string, string | undefined>): McpChatToolOverride[];
   editChatToolOverrides(chatId: string, change: (current: McpChatToolOverride[]) => McpChatToolOverride[]): McpChatToolOverride[];
 }
 
