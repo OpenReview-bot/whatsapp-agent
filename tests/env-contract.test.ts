@@ -212,6 +212,29 @@ describe('contract report (#908)', () => {
   });
 });
 
+describe('strict mode with no baseline (#918)', () => {
+  it('fails on a published, code-read name that no document mentions when the baseline file is absent', () => {
+    const root = makeFixture({
+      '.env.example': 'A_PUBLISHED=1\nC_UNDOCUMENTED=3\n',
+      'src/consumer.ts': 'export const a = process.env.A_PUBLISHED ?? process.env.C_UNDOCUMENTED;\n',
+      'docs/page.md': 'A_PUBLISHED is described here.',
+    });
+    try {
+      const report = checkEnvContract(root);
+      expect(report.recorded).toEqual([]);
+      expect(report.newGaps).toEqual(['C_UNDOCUMENTED']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('the repository passes with no baseline file at all', () => {
+    const report = checkEnvContract(REPO_ROOT);
+    expect(report.recorded).toEqual([]);
+    expect(report.newGaps).toEqual([]);
+  });
+});
+
 describe('repository gate (#908)', () => {
   it('every published variable the code reads is documented or recorded in the baseline', () => {
     const report = checkEnvContract(REPO_ROOT);

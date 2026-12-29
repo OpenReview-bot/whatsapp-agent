@@ -211,6 +211,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['id','chat_id','anchor_message_id','state','caption','duration_seconds','started_at','expires_at','ended_at','end_reason',
       'last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude',
       'last_sent_at','last_update_at','source_kind','source_id','created_at','updated_at'], ['id']),
+  // #905: operator internal conversation notes (strictly internal; never prompted or sent).
+  table('main', 'conversation_notes',
+    ['id','chat_id','author_id','body','created_at','updated_at'], ['id']),
+  // #902: auto-assignment strategies, roster rotation/opt-out state, and blind pick-next queue tickets.
+  table('main', 'assignment_settings', ['scope','strategy','updated_at'], ['scope']),
+  table('main', 'assignment_roster_state', ['member_id','last_assigned_at','opted_out','updated_at'], ['member_id']),
+  table('main', 'assignment_queue_tickets', ['chat_id','ticket_id','created_at'], ['chat_id']),
   // #461: the appointment agenda migrates with the main store so bookings,
   // waitlist offers, and calendar mirror state survive the cutover. The
   // blocked_* columns are generated on both sides and never copied.
@@ -369,6 +376,11 @@ export const PAYMENT_TABLES = new Set([
 // v2, so a v1 source without them is pre-public-waitlist, not damaged.
 export const PUBLIC_WAITLIST_TABLES = new Set([
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
+]);
+// #902: auto-assignment tables arrived with memory.assignment v1, so an older
+// source without them is pre-auto-assignment, not damaged.
+export const AUTO_ASSIGNMENT_TABLES = new Set([
+  'assignment_settings', 'assignment_roster_state', 'assignment_queue_tickets',
 ]);
 
 /** Every SQL identifier the import writes must come from SQLITE_TABLES. */

@@ -3,6 +3,7 @@ import { isSqlRow, readSqlRow } from './sql-values';
 import { DATA_FILES, type DataFileSpec } from '../sqlite/data-files';
 import {
   AGENDA_TABLES,
+  AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
@@ -244,6 +245,16 @@ export function isPreLiveShareSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 24;
 }
+export function isPreConversationNotesSource(db: Database): boolean {
+  // Operator internal notes arrive with memory.core version 26; an earlier
+  // recorded version without the table is a pre-notes source, not damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 26;
+}
 export function isPreAgendaSource(db: Database): boolean {
   // The agenda tables exist only after the owner agenda first ran; a source
   // with no agenda.* schema version record predates it, while a recorded
@@ -316,6 +327,12 @@ export function isPreIntegrationVerificationSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'integrations.manifest_drafts' AND version >= 2").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreAutoAssignmentSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.assignment'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreIntegrationLifecycleSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
@@ -369,6 +386,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if ((expected === 'chatwoot_media_stage' || expected === 'chatwoot_sync_audit') && !found.has(expected) && isPreChatwootDepthSource(db)) continue;
     if (expected === 'chatwoot_live_sessions' && !found.has(expected) && isPreChatwootLiveSource(db)) continue;
     if (expected === 'live_share_sessions' && !found.has(expected) && isPreLiveShareSource(db)) continue;
+    if (expected === 'conversation_notes' && !found.has(expected) && isPreConversationNotesSource(db)) continue;
     if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
     if (REMINDER_TABLES.has(expected) && !found.has(expected) && isPreReminderSource(db)) continue;
     if (expected === 'agenda_reminder_optout_events' && !found.has(expected) && isPreOptoutSource(db)) continue;
@@ -381,6 +399,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (INTEGRATION_VERIFICATION_TABLES.has(expected) && !found.has(expected) && isPreIntegrationVerificationSource(db)) continue;
     if (INTEGRATION_LIFECYCLE_TABLES.has(expected) && !found.has(expected) && isPreIntegrationLifecycleSource(db)) continue;
     if (SETTINGS_AUDIT_TABLES.has(expected) && !found.has(expected) && isPreSettingsAuditSource(db)) continue;
+    if (AUTO_ASSIGNMENT_TABLES.has(expected) && !found.has(expected) && isPreAutoAssignmentSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

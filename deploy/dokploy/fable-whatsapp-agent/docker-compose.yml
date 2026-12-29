@@ -1,0 +1,48 @@
+services:
+  fable:
+    image: ghcr.io/immamdouhaboammar/whatsapp-agent:latest
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose:
+      - "3000"
+    environment:
+      - NODE_ENV=production
+      - HOST=${HOST:-0.0.0.0}
+      - PORT=${PORT:-3000}
+      - DATA_DIR=${DATA_DIR:-/app/data}
+      - WHATSAPP_TRANSPORT=${WHATSAPP_TRANSPORT:-baileys}
+      - LLM_PROVIDER=${LLM_PROVIDER:-gemini}
+      - GEMINI_PROVIDER=${GEMINI_PROVIDER:-api_key}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - AGENT_DASHBOARD_TOKEN=${AGENT_DASHBOARD_TOKEN}
+      - AGENT_TRUSTED_PROXY=${AGENT_TRUSTED_PROXY:-true}
+      - AGENT_ALLOWED_ORIGINS=${AGENT_ALLOWED_ORIGINS}
+      - AGENT_ALLOWED_HOSTS=${AGENT_ALLOWED_HOSTS}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+    volumes:
+      - fable-data:/app/data
+    healthcheck:
+      test: [CMD, bun, -e, "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 128mb, --maxmemory-policy, allkeys-lru]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  fable-data:
+  redis-data:

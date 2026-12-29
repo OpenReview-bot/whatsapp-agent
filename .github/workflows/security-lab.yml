@@ -29,7 +29,7 @@ jobs:
         with:
           bun-version-file: .bun-version
 
-      - uses: actions/setup-node@c51defed3c66206641406608e98ae1bd1e8d327f # v4
+      - uses: actions/setup-node@ebcb37d84df9ac7f6d8499870d7b519060d3c7f1 # v4
         with:
           node-version: 22
 
