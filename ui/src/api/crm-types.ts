@@ -217,3 +217,39 @@ export interface CrmOverviewDto {
   /** #419: conversation lifecycle counts and first-response aggregates. */
   conversations?: ConversationMetrics;
 }
+
+/** #924 owner-defined custom contact fields. */
+export type CustomFieldTypeDto = 'text' | 'number' | 'date' | 'option' | 'boolean';
+
+export interface CustomFieldDto {
+  id: string;
+  key: string;
+  label: string;
+  type: CustomFieldTypeDto;
+  helpText?: string;
+  required: boolean;
+  options: string[];
+  position: number;
+  archivedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type CustomFieldValueDto = string | number | boolean | null;
+
+export interface ContactCustomFieldValueDto {
+  field: CustomFieldDto;
+  value: CustomFieldValueDto;
+  updatedAt?: number;
+}
+
+export interface CustomFieldEventDto {
+  id: string;
+  fieldId: string;
+  fieldKey: string;
+  chatId: string;
+  before: CustomFieldValueDto;
+  after: CustomFieldValueDto;
+  actor: string;
+  createdAt: number;
+}

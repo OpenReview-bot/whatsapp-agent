@@ -30,7 +30,7 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001 to 037, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001 to 041, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
     expect(first).toEqual({ applied: true, version: 50 });
@@ -79,6 +79,9 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     expect(await table(db, 'status_posts')).toBe(true);
     expect(await table(db, 'status_post_views')).toBe(true);
     expect(await table(db, 'crm_label_links')).toBe(true);
+    expect(await table(db, 'crm_custom_fields')).toBe(true);
+    expect(await table(db, 'crm_custom_field_values')).toBe(true);
+    expect(await table(db, 'crm_custom_field_events')).toBe(true);
     expect(await table(db, 'chatwoot_mappings')).toBe(true);
     expect(await table(db, 'chatwoot_outbox')).toBe(true);
     expect(await table(db, 'chatwoot_inbound')).toBe(true);

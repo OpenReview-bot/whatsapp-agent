@@ -36,6 +36,7 @@ export type { CrmRoutesDeps } from './crm-route-support';
 const alertSseWired = new WeakSet<CrmStore>();
 
 import { registerCrmContactRoutes } from './crm-contact-routes';
+import { registerCrmCustomFieldRoutes } from './crm-custom-field-routes';
 import { registerCrmV1Routes } from './crm-v1-routes';
 
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
@@ -125,6 +126,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   });
 
   registerCrmContactRoutes(app, deps, retrieval);
+  registerCrmCustomFieldRoutes(app, deps);
 
   // --- Tags ---
   app.get('/api/crm/tags', (c) => {

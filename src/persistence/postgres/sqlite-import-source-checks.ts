@@ -209,6 +209,16 @@ export function isPreLabelLinkSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 4;
 }
+export function isPreCustomFieldSource(db: Database): boolean {
+  // A source the #924 app never opened records crm below version 5 (or has
+  // no version record at all); version 5 without the tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'crm'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 5;
+}
 export function isPreChatwootSource(db: Database): boolean {
   // A source the #504 app never opened has neither the bridge tables nor a
   // chatwoot schema version record; a recorded chatwoot version without the
@@ -408,6 +418,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if ((expected === 'status_posts' || expected === 'status_post_views') && !found.has(expected) && isPreStatusSource(db)) continue;
     if ((expected === 'polls' || expected === 'poll_votes') && !found.has(expected) && isPrePollSource(db)) continue;
     if (expected === 'crm_label_links' && !found.has(expected) && isPreLabelLinkSource(db)) continue;
+    if (expected.startsWith('crm_custom_field') && !found.has(expected) && isPreCustomFieldSource(db)) continue;
     if (expected.startsWith('chatwoot_') && !found.has(expected) && isPreChatwootSource(db)) continue;
     if ((expected === 'chatwoot_media_stage' || expected === 'chatwoot_sync_audit') && !found.has(expected) && isPreChatwootDepthSource(db)) continue;
     if (expected === 'chatwoot_live_sessions' && !found.has(expected) && isPreChatwootLiveSource(db)) continue;

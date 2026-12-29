@@ -186,6 +186,15 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // rename snapshots survive the cutover instead of re-linking by name.
   table('main', 'crm_label_links',
     ['label_id','tag_id','label_name','tag_name','updated_at'], ['label_id'], true),
+  // #924: custom field definitions, values and before/after events migrate
+  // with the main store so typed contact data and its history survive.
+  table('main', 'crm_custom_fields',
+    ['id','key','label','type','help_text','required','options_json','position','archived_at','created_at','updated_at'],
+    ['id'], true),
+  table('main', 'crm_custom_field_values',
+    ['chat_id','field_id','value_json','updated_at'], ['chat_id','field_id'], true),
+  table('main', 'crm_custom_field_events',
+    ['id','chat_id','field_id','field_key','before_json','after_json','actor','created_at'], ['id'], true),
   // #504: Chatwoot bridge state migrates with the main store so identity
   // mappings, pending mirror deliveries, and reply-back dedupe survive
   // the cutover instead of re-mirroring history into duplicate conversations.
