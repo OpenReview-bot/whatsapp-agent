@@ -94,6 +94,34 @@ describe('preUpgradeSnapshot', () => {
     expect(snapshotsOf(dataDir)).toHaveLength(0);
   });
 
+  it('takes no snapshot for a directory that carries only the stores it has opened', () => {
+    // #976: a bare store build creates 32 of the 49 stores this build knows; the other 17 have
+    // never been opened here, which is absent, not behind.
+    const parent = scratch();
+    const dataDir = join(parent, 'data');
+    mkdirSync(dataDir);
+    new MemoryStore({ dataDir }).close();
+    const recorded = recordedSchemaVersions(dataDir);
+    expect(recorded.length).toBeGreaterThan(0);
+    const result = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' } });
+    expect(result.reason).toBe('nothing_pending');
+    expect(result.taken).toBe(false);
+    expect(snapshotsOf(dataDir)).toHaveLength(0);
+  });
+
+  it('still snapshots a store the directory carries that is behind', () => {
+    const parent = scratch();
+    const dataDir = join(parent, 'data');
+    mkdirSync(dataDir);
+    new MemoryStore({ dataDir }).close();
+    const recorded = recordedSchemaVersions(dataDir);
+    const [behind] = recorded;
+    if (!behind) throw new Error('the directory recorded no stores');
+    const supported = recorded.map((entry) => (entry.store === behind.store ? { store: entry.store, version: entry.version + 1 } : entry));
+    const result = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' }, supportedVersions: () => supported });
+    expect(result.taken).toBe(true);
+  });
+
   it('does nothing at all with the flag off', () => {
     const { dir } = olderDirectory();
     const result = preUpgradeSnapshot({ dataDir: dir, env: {} });
