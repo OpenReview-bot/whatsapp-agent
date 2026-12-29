@@ -138,6 +138,8 @@ export const DATA_DIRECTORIES = {
   assistantConfig: { dir: 'assistant-config', holds: 'the assistant persona and policy' },
   // #579: lazily downloaded media bytes, content-hash keyed; descriptors in the main database own their lifecycle.
   mediaCache: { dir: 'media-cache', holds: 'cached WhatsApp media bytes fetched on demand, named by content hash' },
+  // #929: the rows a portable restore changed, as they were, so the owner can undo it; erasing a contact clears them.
+  restoreSnapshots: { dir: 'restore-snapshots', holds: 'the rows a portable restore changed, as they were, so the restore can be undone' },
 } as const;
 
 /**

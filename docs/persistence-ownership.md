@@ -53,7 +53,9 @@ only that file exists, and refuses to start when both names exist.
 | `rsi-ledger.sqlite` | `src/domain/rsi-ledger.ts` | self-improvement transitions and weights |
 
 State that is not SQLite: `session/` (the WhatsApp session keys; whoever has them can use the
-number), `learning/` (workbook and notebook), `assistant-config/` (persona and policy) and
+number), `learning/` (workbook and notebook), `assistant-config/` (persona and policy),
+`restore-snapshots/` (the rows a portable restore changed, as they were, so it can be undone;
+the three newest are kept, owner-only, and erasing a contact clears them) and
 `fable-patch-snapshots.json` (saved settings snapshots) and `mcp-vault.key` (the key that
 seals saved MCP connector credentials; a backup carries it and a restore keeps it owner-only). The
 session lease (`session/.wa-session-owner/lease.sqlite`) is a lock, not data.
