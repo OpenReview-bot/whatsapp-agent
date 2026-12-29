@@ -77,7 +77,9 @@ export function wireAttributionAndCapabilities(deps: WireAttributionAndCapabilit
     // #497: the polls.results tool reads the durable poll store.
     pollResults: (chatId, pollMessageId) => memoryStore.getPollStore().getResults(chatId, pollMessageId),
     pollList: (chatId, limit) => memoryStore.getPollStore().listPolls(chatId, limit),
-    tts: voiceSynthesizer
+    tts: voiceSynthesizer,
+    // #944: cancellation asks raise an owner notice in the notice center.
+    notices: memoryStore.getNoticeStore()
   });
   // #463: keep the conversion ledger current for the brand this runtime captures attribution
   // for, then deliver what is due. Each platform's sender exists only when the owner's
