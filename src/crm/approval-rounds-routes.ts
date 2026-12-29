@@ -27,6 +27,13 @@ export interface ApprovalRoundsRoutesDeps {
 
 /** The pending draft that carries a round's request. */
 export const approvalDraftId = (deliverable: Pick<Deliverable, 'id' | 'round'>): string => `draft_approval_${deliverable.id}_${deliverable.round}`;
+/** The draft that carries the one satisfaction question for an approved deliverable. */
+export const satisfactionDraftId = (deliverable: Pick<Deliverable, 'id'>): string => `draft_satisfaction_${deliverable.id}`;
+
+export function satisfactionQuestionText(title: string, dialect: SalesDialect): string {
+  if (dialect === 'en') return `How happy are you with "${title}"? Reply with a number from 0 to 10.`;
+  return `قد إيه انت راضي عن "${title}"؟ ابعت رقم من 0 لـ 10.`;
+}
 
 const BASE = '/api/brands/:brandId/deliverables';
 const validBrand = (id: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(id);
@@ -119,6 +126,33 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
       throw error;
     }
     return c.json({ deliverable: withChanges(deps, brandId, deliverable), drafted: true });
+  });
+
+  // The one satisfaction question, only after approval and only once.
+  app.post(`${BASE}/:id/satisfaction-request`, (c) => {
+    const brandId = c.req.param('brandId');
+    const drafts = deps.drafts;
+    if (!drafts) return c.json({ error: 'Drafts are not available in this runtime' }, 503);
+    const deliverable = deps.rounds.get(brandId, c.req.param('id'));
+    if (!deliverable) return c.json({ error: 'Deliverable not found' }, 404);
+    if (deliverable.status !== 'approved') return c.json({ error: 'not_approved' }, 409);
+    if (deliverable.satisfaction !== undefined) return c.json({ error: 'already_rated' }, 409);
+    const existing = drafts.getDraft(satisfactionDraftId(deliverable));
+    if (existing && existing.status !== 'rejected' && existing.status !== 'expired') return c.json({ error: 'already_asked' }, 409);
+    drafts.saveDraft({
+      id: satisfactionDraftId(deliverable),
+      chatId: deliverable.chatId,
+      incomingMessageId: `satisfaction_${deliverable.id}`,
+      incomingText: '[Satisfaction question]',
+      proposedReply: satisfactionQuestionText(deliverable.title, deps.dialect?.(brandId) ?? 'ar-EG'),
+      reasoning: `The owner asked the client to rate "${deliverable.title}" after approving it.`,
+      confidence: 1,
+      createdAt: Date.now(),
+      status: 'pending',
+      intent: 'crm_satisfaction_question',
+      gate: { action: 'draft', reason: 'satisfaction_question', features: { deterministic: true } },
+    });
+    return c.json({ drafted: true });
   });
 
   app.post(`${BASE}/:id/cancel`, (c) => {
