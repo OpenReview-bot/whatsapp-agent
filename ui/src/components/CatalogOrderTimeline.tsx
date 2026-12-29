@@ -1,4 +1,5 @@
 import type { OrderTimelineDto } from '../api/client';
+import { useState } from 'react';
 import { useLocale } from '../locale-context';
 import { lifecycleStep, ORDER_LIFECYCLE } from './catalog-sync-helpers';
 
@@ -11,13 +12,25 @@ function cancellationLabel(kind: OrderTimelineDto['entries'][number]['kind'], tr
 }
 
 /** One store order's lifecycle steps and event timeline, shown under the order in CatalogSyncPanel. Split out for #270. */
-export function CatalogOrderTimeline({ timeline, statusLabel, formatTime }: {
+export function CatalogOrderTimeline({ timeline, statusLabel, formatTime, loadAddress }: {
   timeline: OrderTimelineDto;
+  /** #945: reads the delivery address of an order taken in the chat, on the owner's click. */
+  loadAddress?: () => Promise<string>;
   statusLabel: (status: string) => string;
   formatTime: (at?: number) => string;
 }) {
   const { tr } = useLocale();
+  const [address, setAddress] = useState<string | null>(null);
+  const [addressError, setAddressError] = useState(false);
+  const showAddress = async () => {
+    if (!loadAddress) return;
+    setAddressError(false);
+    try { setAddress(await loadAddress()); } catch { setAddressError(true); }
+  };
   return <div>
+    {timeline.order.provider === 'whatsapp' && loadAddress && (address === null
+      ? <p><button className="bb-button" type="button" onClick={() => void showAddress()}>{tr('اعرض عنوان التوصيل', 'Show delivery address')}</button>{addressError && <span className="bb-error" role="alert"> {tr('تعذّر تحميل العنوان', 'Could not load the address')}</span>}</p>
+      : <p dir="auto"><strong>{tr('عنوان التوصيل', 'Delivery address')}:</strong> {address}</p>)}
     <ol className="cs-steps" aria-label={tr('مراحل الطلب', 'Order stages')}>
       {ORDER_LIFECYCLE.map((step, index) => (
         <li key={step} data-state={lifecycleStep(timeline.order.status) >= index ? 'done' : 'todo'}>{statusLabel(step)}</li>
