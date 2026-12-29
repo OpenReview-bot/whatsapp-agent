@@ -53,6 +53,7 @@ import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
 import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
 import { DeliveryZonesStore } from '../sales/delivery-zones-store';
 import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
+import { registerChatOrderAddressRoute } from '../sales/chat-order-address-route';
 import { TimeRulesStore } from '../crm/time-rules-store';
 import { registerTimeRulesRoutes } from '../crm/time-rules-routes';
 import { deliveryQuotesEnabled, registerDeliveryQuoteTool } from '../sales/delivery-quote-tool';
@@ -436,5 +437,6 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  registerSalesCancellationRoutes(app,{requests:capabilities.cancellationRequests,orders:capabilities.salesOrders,drafts,
   dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});
  registerDeliveryZonesRoutes(app,{zones:capabilities.deliveryZones});
+ registerChatOrderAddressRoute(app,{orders:capabilities.salesOrders,captures:capabilities.chatOrderCaptures});
  registerTimeRulesRoutes(app,{store:capabilities.timeRules,brandId:'default',settingsAudit});
 }
