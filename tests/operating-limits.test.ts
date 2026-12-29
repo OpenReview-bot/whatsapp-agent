@@ -102,10 +102,17 @@ describe('buildOperatingLimits', () => {
         budget({ policy: { scopeType: 'agent', scopeId: 'moderator', windowKind: 'monthly', limitMicroUsd: 9_000_000, warnPercent: 80, hardStopEnabled: false, isActive: true }, status: 'over_limit_warn_only', spentMicroUsd: 9_500_000, remainingMicroUsd: null }),
       ],
     });
-    expect(limits.budgets.map((entry) => [entry.scopeType, entry.status, entry.remainingMicroUsd])).toEqual([
+    expect(limits.budgets?.map((entry) => [entry.scopeType, entry.status, entry.remainingMicroUsd])).toEqual([
       ['workspace', 'exhausted', 0],
       ['agent', 'over_limit_warn_only', null],
     ]);
+  });
+
+  it('keeps "cannot read budget standing" apart from "no policies"', () => {
+    const unknown = buildOperatingLimits({ asOf: 100, sends: null, cap: null, drafts: [], budgets: null });
+    const none = buildOperatingLimits({ asOf: 100, sends: null, cap: null, drafts: [], budgets: [] });
+    expect(unknown.budgets).toBeNull();
+    expect(none.budgets).toEqual([]);
   });
 
   it('degrades honestly when a source is not wired', () => {
