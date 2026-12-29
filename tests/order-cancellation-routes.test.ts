@@ -5,6 +5,7 @@ import { OrderCancellationStore } from '../src/sales/order-cancellation-store';
 import { SalesOrdersStore } from '../src/sales/orders-store';
 import { registerSalesCancellationRoutes } from '../src/sales/sales-cancellation-routes';
 import { registerDashboardAuth } from '../src/server/dashboard-auth';
+import type { AgentDraft } from '../src/domain/types';
 
 const BRAND = 'default';
 const CHAT = '201000000046@s.whatsapp.net';
@@ -37,6 +38,29 @@ describe('cancellation request routes (#944)', () => {
     expect((await app.request(`/api/brands/${BRAND}/sales/cancellation-requests/ocr_missing/approve`, { method: 'POST', headers: owner })).status).toBe(404);
     expect((await app.request(`/api/brands/${BRAND}/sales/cancellation-requests?state=done`, { headers: owner })).status).toBe(400);
     expect(orders.getOrder(BRAND, order.id)?.status).toBe('paid');
+    orders.close(); requests.close();
+  });
+
+  it('drafts the decision reply for the owner to send, once, in the brand dialect', async () => {
+    const orders = new SalesOrdersStore({ dbPath: ':memory:' });
+    const requests = new OrderCancellationStore({ dbPath: ':memory:' });
+    const { order } = orders.upsertOrder(BRAND, { provider: 'shopify', externalId: '1002', status: 'pending', totalCents: 9000, currency: 'EGP', items: [] });
+    const { request } = requests.request({ brandId: BRAND, orderId: order.id, chatId: CHAT, refundNeeded: false });
+    const drafts: AgentDraft[] = [];
+    const app = new Hono();
+    registerDashboardAuth(app, OWNER_TOKEN);
+    registerSalesCancellationRoutes(app, { requests, orders, drafts: { saveDraft: (draft) => { drafts.push(draft); } }, dialect: () => 'en' });
+
+    const first = await json(await app.request(`/api/brands/${BRAND}/sales/cancellation-requests/${request.id}/reject`, { method: 'POST', headers: owner }));
+    expect(first.replyDrafted).toBe(true);
+    expect(first.request).not.toHaveProperty('decidedNow');
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({ chatId: CHAT, status: 'pending', intent: 'sales_order_cancellation_decision' });
+    expect(drafts[0]?.proposedReply).toContain("couldn't cancel order 1002");
+
+    const repeat = await json(await app.request(`/api/brands/${BRAND}/sales/cancellation-requests/${request.id}/reject`, { method: 'POST', headers: owner }));
+    expect(repeat.replyDrafted).toBe(false);
+    expect(drafts).toHaveLength(1);
     orders.close(); requests.close();
   });
 });
