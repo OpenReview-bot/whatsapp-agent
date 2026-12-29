@@ -6,6 +6,7 @@ import {
   AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
   CONVERSATION_SLA_TABLES,
+  META_FLOW_TABLES,
   EXTERNAL_MCP_TABLES,
   INBOUND_WEBHOOK_TABLES,
   INTEGRATION_DRAFT_TABLES,
@@ -378,6 +379,12 @@ export function isPreCallLogSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'calls.log'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreMetaFlowSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.meta-flows'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreConversationSlaSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
@@ -397,6 +404,7 @@ export function assertSourceTables(db: Database, filename: string): void {
   for (const expected of known) {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (CONVERSATION_SLA_TABLES.has(expected) && !found.has(expected) && isPreConversationSlaSource(db)) continue;
+    if (META_FLOW_TABLES.has(expected) && !found.has(expected) && isPreMetaFlowSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;

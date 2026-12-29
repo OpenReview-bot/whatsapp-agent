@@ -359,7 +359,17 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #903: unified append-only audit diffs for settings and operator resources.
   table('main', 'settings_audit_log',
     ['id','created_at','actor','resource_type','resource_id','action','diffs_json','summary'],
-    ['id'])
+    ['id']),
+  // #900: WhatsApp Flows definitions, sync bookkeeping, and submission receipts.
+  table('main', 'meta_flows',
+    ['flow_id','name','status','provider_status','categories_json','validation_errors_json','entry_screen',
+      'screens_json','structure_valid','structure_errors_json','target_record','field_map_json',
+      'last_synced_at','missing_since'], ['flow_id'], true),
+  table('main', 'meta_flow_sync_state',
+    ['id','last_sync_at','last_sync_complete','flow_count','last_error','last_error_at'], ['id'], true),
+  table('main', 'meta_flow_submissions',
+    ['id','chat_id','native_message_id','flow_id','flow_token_hash','target_record','target_id',
+      'field_keys_json','field_count','dropped_fields','status','reason','received_at'], ['id'], true)
 ];
 
 export const AGENDA_TABLES = new Set([
@@ -368,6 +378,9 @@ export const AGENDA_TABLES = new Set([
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
   'agenda_message_settings', 'agenda_outbound', 'agenda_booking_offers',
 ]);
+// #900: a source opened before WhatsApp Flows has neither these tables nor a
+// memory.meta-flows version; that is not damage.
+export const META_FLOW_TABLES = new Set(['meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions']);
 export const CONVERSATION_SLA_TABLES = new Set([
   'conversation_sla_settings', 'conversation_sla_state', 'conversation_sla_notifications',
 ]);
