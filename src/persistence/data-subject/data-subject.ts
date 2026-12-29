@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { clearRestoreSnapshots } from '../portable-restore';
 import { basename, dirname, join, relative } from 'node:path';
 import { SessionOwnership } from '../../transport/session-ownership';
 import { DataDirectoryUse } from '../data-directory-use';
@@ -636,6 +637,8 @@ function erase(dataDir: string, phone: string, now: number, hooks: { beforeFile?
   tally.notebooks += notebooks.length;
   for (const name of sessionFiles) rmSync(join(dataDir, DATA_DIRECTORIES.session.dir, name), { force: true });
   tally.sessionFiles += sessionFiles.length;
+  // #929: a restore snapshot can hold the contact's rows as they were, so it can't outlive the erasure.
+  clearRestoreSnapshots(dataDir);
   auditProgress(dataDir, audit.id, tally, 'started');
   for (const plan of directory) {
     hooks.beforeFile?.(plan.file.name);
