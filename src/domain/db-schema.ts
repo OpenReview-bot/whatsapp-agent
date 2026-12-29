@@ -4,6 +4,7 @@ import { buildChatSearchText, chatNameSortKey } from './chat-list-query';
 import { LEGACY_EXECUTIVE_DRAFT_IDS, optionalText, textColumn } from './db-decoders';
 import { ensureDraftOutcomesSchema } from './draft-outcomes';
 import { createConversationNotesTable } from './conversation-notes-store';
+import { createGroupAntiForwardTable } from './group-anti-forward-store';
 import { createLiveShareSessionsTable } from './live-share-store';
 import { createMediaDescriptorTable } from './media-descriptor-store';
 import { messageSearchBody } from './message-search';
@@ -350,6 +351,11 @@ export function migrateMemoryCore(database: Database): void {
     // #905: operator internal notes on a conversation. Strictly internal (never in prompts or sends).
     { version: 26, name: 'conversation_notes', up: (db) => {
       createConversationNotesTable(db);
+    } },
+    // #961: group anti-forward owner-review flags (metadata only, deduped
+    // per message). Renumber behind sibling lanes if they land first.
+    { version: 27, name: 'group_anti_forward_flags', up: (db) => {
+      createGroupAntiForwardTable(db);
     } },
   ]);
 }

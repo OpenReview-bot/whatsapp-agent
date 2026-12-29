@@ -31,6 +31,7 @@ import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
 import type { CallLogStore } from './call-log-store';
 import type { ConversationNotesStore } from './conversation-notes-store';
+import type { GroupAntiForwardStore } from './group-anti-forward-store';
 import type { GroupStore } from './group-store';
 import type { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import type { PollStore } from './poll-store';
@@ -231,6 +232,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
   /** #905: operator internal notes on conversations (never injected into prompts or sends). */
   getConversationNotesStore(): ConversationNotesStore {
     return this.conversationNotesStore;
+  }
+
+  /** #961: durable group anti-forward owner-review flags. */
+  getGroupAntiForwardStore(): GroupAntiForwardStore {
+    return this.groupAntiForwardStore;
   }
 
   /** #501: durable group metadata + invite lifecycle store. */
