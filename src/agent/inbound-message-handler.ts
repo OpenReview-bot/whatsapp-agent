@@ -75,6 +75,8 @@ export interface InboundMessageHandlerDeps {
     message: ChatMessage; historical: boolean; sender?: string;
   }) => void;
   readonly proactiveScheduler: ProactiveEngagementScheduler | undefined;
+  /** #931: reads a client's reply to an owner's approval request or satisfaction question. */
+  readonly approvalReplies?: { onInbound(input: { chatId: string; text: string; now: number }): boolean };
   readonly whatsappClient: WhatsAppSocketClient | undefined;
   readonly inboundOwner: string;
   readonly recordAttribution: (event: {
@@ -163,6 +165,14 @@ export function createInboundMessageHandler(deps: InboundMessageHandlerDeps) {
       deps.deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
       // #493: a live inbound message proves the number is registered.
       deps.deferredServices.verification?.recordInbound(msg.chatId);
+      if (msg.text) {
+        try {
+          deps.approvalReplies?.onInbound({ chatId: msg.chatId, text: msg.text, now: Number.isFinite(msg.timestamp) && msg.timestamp > 0 ? msg.timestamp : Date.now() });
+        } catch (error) {
+          // The message itself still goes through; a missed reading is logged, never hidden.
+          logEvent('error', 'approval_reply_not_read', { error: error instanceof Error ? error.name : 'unknown' });
+        }
+      }
     }
 
     if (!msg.isFromMe && !fromWhatsAppService && deps.recipientDirectory && deps.brandId) {
