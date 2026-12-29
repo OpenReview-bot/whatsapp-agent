@@ -15,7 +15,8 @@ import {
   Trash2,
   Bot,
 } from 'lucide-react';
-import type { BusinessHoursConfig, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import type { BusinessHoursConfig, DisclosurePolicy, GroupAntiForwardConfig, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import { DEFAULT_BUSINESS_HOURS_UI } from './business-hours-default';
 import { SUPPORTED_MODELS_FALLBACK } from '../api/model-options';
 import { api } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -32,6 +33,7 @@ import { OperatingLimitsPanel } from './OperatingLimitsPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
 import { PersonaCallLog, PersonaVerificationLog } from './PersonaActivityLogs';
 import { BusinessHoursSettings } from './BusinessHoursSettings';
+import { GroupAntiForwardSettings } from './GroupAntiForwardSettings';
 import { PersonaDataPanel } from './PersonaDataPanel';
 import {
   usePersonaWorkspaceActivity,
@@ -206,18 +208,12 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   // WA-AUDIT-10 (#251): owner-chosen introduction; the never-claim-human guardrail is fixed.
   const disclosure: DisclosurePolicy = { mode: 'off', text: '', identityQuestion: 'answer_honestly', ...persona.disclosure };
   const setDisclosure = (patch: Partial<DisclosurePolicy>) => setField('disclosure', { ...disclosure, ...patch });
-  // #906: business-hours lane; mirrors DEFAULT_BUSINESS_HOURS_CONFIG (disabled until the owner opts in).
-  const businessHours: BusinessHoursConfig = persona.businessHours ?? {
-    enabled: false, timeZone: 'Africa/Cairo', startHour: 9, endHour: 17, days: [0, 1, 2, 3, 4],
-    outOfHoursText: '', greetingEnabled: true, greetingText: '',
-    greetingButtons: [
-      { id: 'prices', title: 'الأسعار والمنتجات', intent: 'general_faq' },
-      { id: 'booking', title: 'حجز موعد', intent: 'booking_request' },
-      { id: 'human', title: 'التحدث مع الفريق', intent: 'human_handoff' },
-    ],
-    sessionWindowMinutes: 1440,
-  };
+  const businessHours: BusinessHoursConfig = persona.businessHours ?? DEFAULT_BUSINESS_HOURS_UI;
   const setBusinessHours = (patch: Partial<BusinessHoursConfig>) => setField('businessHours', { ...businessHours, ...patch });
+  // #961: anti-forward guard; mirrors DEFAULT_GROUP_ANTI_FORWARD_CONFIG (disabled, no groups).
+  const groupAntiForward: GroupAntiForwardConfig = persona.groupAntiForward ?? { enabled: false, groups: [] };
+  const setGroupAntiForward = (patch: Partial<GroupAntiForwardConfig>) =>
+    setField('groupAntiForward', { ...groupAntiForward, ...patch });
 
   const navigate = (section: SettingsSection) => {
     if (section === active || voiceDesignBusy) return;
@@ -440,6 +436,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     </div>
                   </section>
                   <BusinessHoursSettings businessHours={businessHours} onChange={setBusinessHours} />
+                  <GroupAntiForwardSettings config={groupAntiForward} onChange={setGroupAntiForward} />
                   <OutboundHealthPanel persona={persona} setField={setField} />
                   <OperatingLimitsPanel />
                   <section className="wa-ps-card">

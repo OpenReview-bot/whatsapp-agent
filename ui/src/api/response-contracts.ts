@@ -414,6 +414,36 @@ export const responseContracts = {
       status: string, resetsAt: number,
     })),
   }),
+  // #961: group anti-forward owner-review flags (metadata only).
+  groupAntiForwardFlags: fields({
+    flags: array(fields({
+      id: string, chatId: string, messageId: string, sender: string,
+      mode: oneOf('flag', 'sales-guard'),
+      reason: oneOf('forwarded_newsletter', 'sales_signals'),
+      signals: array(oneOf('price', 'cta', 'urgency', 'contact')),
+      newsletterJid: optionalString, newsletterName: optionalString,
+      serverMessageId: optionalNumber,
+      status: oneOf('open', 'resolved'),
+      resolution: optional(oneOf('dismissed', 'exempted_sender', 'exempted_channel')),
+      resolvedBy: optionalString, resolvedAt: optionalNumber,
+      createdAt: number,
+    })),
+    openCount: number,
+  }),
+  groupAntiForwardFlagResolved: fields({
+    flag: fields({
+      id: string, chatId: string, messageId: string, sender: string,
+      mode: oneOf('flag', 'sales-guard'),
+      reason: oneOf('forwarded_newsletter', 'sales_signals'),
+      signals: array(oneOf('price', 'cta', 'urgency', 'contact')),
+      newsletterJid: optionalString, newsletterName: optionalString,
+      serverMessageId: optionalNumber,
+      status: oneOf('open', 'resolved'),
+      resolution: optional(oneOf('dismissed', 'exempted_sender', 'exempted_channel')),
+      resolvedBy: optionalString, resolvedAt: optionalNumber,
+      createdAt: number,
+    }),
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

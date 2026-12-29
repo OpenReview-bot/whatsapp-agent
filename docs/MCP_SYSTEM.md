@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 254 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 256 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -22,7 +22,7 @@ Outbound connections to operator-configured external MCP servers pass four bound
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (101 tools)
+### Core Messaging, Connection & System (103 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -68,6 +68,8 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_group_join_request_decide` | Approve or reject pending join requests for a WhatsApp group. Requires this number to be a group admin. Per-request outcomes are honest: ok, failed with the transport status (the request stays pending), or refused with a reason (not pending, already a participant, opted out — approvals only; rejecting sends nothing and stays allowed — self, or a decision already in flight). Every attempt is audited. | **groupId***, **action***, **participants*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_group_join_policy_get` | Read a WhatsApp group's join-request auto-policy: enabled flag, auto-approve mode (none/allowlist/all), denylist rejection, allowlist and denylist JIDs, approved request methods, hourly auto-decision cap, approval delay, and the policy revision. Policies are OFF by default; a group with no saved policy reads as disabled. Requires this number to be a group admin. | **groupId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_group_join_policy_update` | Save a WhatsApp group's join-request auto-policy (admin-only). Auto decisions run on queue ingestion (poll and join-request events) and immediately on save: denylisted requesters auto-reject first, opted-out requesters are never auto-approved, and every auto decision rides the same generation-fenced claim as a manual decision. Fields left out keep their saved values; a patch that changes nothing, lists a JID on both lists, or exceeds bounds (200 list entries, 1-120 auto decisions/hour, delay up to 24h) is refused. Returns the saved policy with its new revision plus how many pending requests it decided on save. | **groupId***, enabled, autoApprove, autoRejectDenylist, allowlist, denylist, approveMethods, maxAutoDecisionsPerHour, autoApproveDelayMs | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_group_anti_forward_flags` | List group anti-forward owner-review flags (#961): forwarded-newsletter posts flagged in opted-in groups, metadata only (provenance, mode, sales-signal classes; never message text). Flag-only v1: nothing was deleted, muted, or sent. Configure via `whatsapp_update_persona_settings` `groupAntiForward`; off by default. | status, groupId, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_group_anti_forward_flag_resolve` | Resolve one group anti-forward flag (#961) after owner review: dismissed, exempted_sender, or exempted_channel. Records the verdict only; the exemption itself is a `groupAntiForward` settings patch. Idempotent. | **flagId***, **resolution*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_chats` | Discover WhatsApp chats by name/phone/JID query with keyset cursor pagination and sort (last_active, name, unread); each row carries lifecycle state, a CRM contact summary (name, stage, tags) when one exists, and a bounded last-message excerpt framed as untrusted data. Name-sort cursors stay stable under new messages; activity/unread cursors are best-effort under reordering. Restart pagination when changing sort or filters. | query, sortBy, cursor, limit, includeLastMessage, isGroup, tag, stage, unreadOnly, status, assignee, unassigned, needsAttention | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_quick_replies` | List saved quick-reply snippets with shortcuts and usage counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_shareable_sources` | List the owner-configured business locations and contact cards that may be shared (ids and labels only). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -371,9 +373,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (119 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (120 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (28 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_offer_booking_slots`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
-- **mutate** (107 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **mutate** (108 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

@@ -344,6 +344,13 @@ export const persona = fields({
     })),
     sessionWindowMinutes: number,
   })),
+  groupAntiForward: optional(fields({
+    enabled: boolean,
+    groups: array(fields({
+      groupId: string, mode: oneOf('flag', 'sales-guard'),
+      exemptSenders: strings, exemptChannels: strings,
+    })),
+  })),
   linkPreviews: optional(boolean),
   replyDelayMinSeconds: optionalNumber, replyDelayMaxSeconds: optionalNumber,
   presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')),

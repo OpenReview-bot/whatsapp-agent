@@ -21,6 +21,7 @@ import { registerDraftRoutes } from './draft-routes';
 import { registerAssignmentRoutes } from './assignment-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
 import { registerConversationNotesRoutes } from './conversation-notes-routes';
+import { registerGroupAntiForwardRoutes } from './group-anti-forward-routes';
 import { registerApiMcpRoutes } from './api-mcp-routes';
 import { registerChatListRoutes } from './chat-list-routes';
 import { registerConnectionStatusRoutes } from './connection-status-routes';
@@ -501,6 +502,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerAssignmentRoutes(app, deps);
 
   registerConversationNotesRoutes(app, deps);
+  registerGroupAntiForwardRoutes(app, deps);
 
   app.get('/api/mcp/external', (c) => {
     return c.json({
