@@ -32,7 +32,37 @@ const PROXY_PASS = ['proxy', 'secret', '494'].join('-');
 
 const trackedSockets = new Map<Server, Set<Socket>>();
 
-function listen(server: Server): Promise<number> {
+/**
+ * Dual-stack '::' when the host has IPv6, so IPv4 and IPv6 (socks5 local resolution may pick ::1
+ * for localhost) both reach the target. A host without IPv6 refuses '::' (Bun throws, Node emits
+ * EAFNOSUPPORT); there localhost is 127.0.0.1 only, so an IPv4 bind reaches every client.
+ */
+const listenHost: Promise<string> = new Promise((resolve) => {
+  const probe = createServer();
+  probe.once('error', () => resolve('127.0.0.1'));
+  try {
+    probe.listen(0, '::', () => probe.close(() => resolve('::')));
+  } catch {
+    resolve('127.0.0.1');
+  }
+});
+
+async function withoutAmbientNoProxy<T>(run: () => Promise<T>): Promise<T> {
+  const saved = { NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy };
+  delete process.env.NO_PROXY;
+  delete process.env.no_proxy;
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+async function listen(server: Server): Promise<number> {
+  const host = await listenHost;
   const sockets = new Set<Socket>();
   trackedSockets.set(server, sockets);
   server.on('connection', (socket: Socket) => {
@@ -40,9 +70,7 @@ function listen(server: Server): Promise<number> {
     socket.on('close', () => sockets.delete(socket));
   });
   return new Promise((resolve) => {
-    // Dual-stack bind so IPv4 and IPv6 (socks5 local resolution may pick
-    // ::1 for localhost) both reach the target.
-    server.listen(0, '::', () => {
+    server.listen(0, host, () => {
       const address = server.address();
       resolve(typeof address === 'object' && address ? address.port : 0);
     });
@@ -590,11 +618,13 @@ describe('egress proxy agent wiring (#494)', () => {
       const agent = createEgressProxyAgent(config);
       // 127.0.0.2, not 127.0.0.1: Bun fetch bypasses proxies for
       // loopback names (production media hosts are public, so the
-      // proxy applies there exactly as it does here).
-      const res = await fetch(`http://127.0.0.2:${targetPort}/media`, {
+      // proxy applies there exactly as it does here). Bun also honors an
+      // ambient NO_PROXY even with an explicit proxy, and a runner that
+      // lists 127.0.0.0/8 there would send this request direct.
+      const res = await withoutAmbientNoProxy(() => fetch(`http://127.0.0.2:${targetPort}/media`, {
         ...egressProxyFetchOptions(agent, config),
         signal: AbortSignal.timeout(10_000),
-      });
+      }));
       expect(await res.text()).toBe('fetched-via-proxy');
       expect(proxy.connects).toEqual([`127.0.0.2:${targetPort}`]);
     } finally {
