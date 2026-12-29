@@ -63,6 +63,8 @@ export interface StoredMcpConnection {
   hasSecrets: boolean;
   secretKeys: string[];
   secrets: McpConnectionSecrets;
+  /** Set when the stored credentials could not be decrypted (wrong or rotated vault key). */
+  secretsUnreadable?: true;
   createdAt: number;
   updatedAt: number;
 }
@@ -265,8 +267,35 @@ export class McpConnectionStore {
       hasSecrets: secretKeys.length > 0,
       secretKeys,
       secrets,
+      ...(decryptFailed ? { secretsUnreadable: true as const } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+    };
+  }
+
+  /**
+   * The sealed credentials and enabled flag to write for an update. When the stored credentials
+   * cannot be decrypted, an edit that does not replace them keeps the ciphertext and the stored
+   * enabled flag as they are, so restoring the right vault key recovers them. Merging new values
+   * into credentials nobody can read is refused.
+   */
+  private sealedForUpdate(
+    id: string, existing: StoredMcpConnection | undefined, input: UpsertMcpConnectionInput,
+  ): { sealedSecrets: string | null; storedEnabled?: boolean } {
+    if (existing?.secretsUnreadable && !input.replaceSecrets) {
+      if (input.secrets && collectSecretKeys(input.secrets).length > 0) {
+        throw new Error('Stored MCP credentials cannot be decrypted; replace them instead of merging');
+      }
+      const raw = this.db.query<{ sealed_secrets: string | null; enabled: number }, [string]>(
+        'SELECT sealed_secrets, enabled FROM mcp_connections WHERE id = ?;',
+      ).get(existing.id);
+      return { sealedSecrets: raw?.sealed_secrets ?? null, storedEnabled: raw ? raw.enabled !== 0 : undefined };
+    }
+    const finalSecrets = mergeConnectionSecrets(existing?.secrets, input.secrets, input.replaceSecrets);
+    return {
+      sealedSecrets: collectSecretKeys(finalSecrets).length > 0
+        ? sealSecretJson(this.secretBox, `${id}:secrets`, finalSecrets)
+        : null,
     };
   }
 
@@ -291,15 +320,12 @@ export class McpConnectionStore {
     const id = existing?.id ?? input.id?.trim() ?? `mcp_${randomUUID()}`;
     const now = Date.now();
     const createdAt = existing?.createdAt ?? now;
-    const finalSecrets = mergeConnectionSecrets(existing?.secrets, input.secrets, input.replaceSecrets);
-    const sealedSecrets = collectSecretKeys(finalSecrets).length > 0
-      ? sealSecretJson(this.secretBox, `${id}:secrets`, finalSecrets)
-      : null;
+    const { sealedSecrets, storedEnabled } = this.sealedForUpdate(id, existing, input);
 
     const toolPolicies = input.toolPolicies ?? existing?.toolPolicies ?? {};
     const authMode = input.authMode ?? existing?.authMode ?? 'none';
     const approvalPolicy = input.approvalPolicy ?? existing?.approvalPolicy ?? 'write_only';
-    const enabled = input.enabled ?? existing?.enabled ?? true;
+    const enabled = input.enabled ?? storedEnabled ?? existing?.enabled ?? true;
     const defaultRisk = input.defaultRisk ?? existing?.defaultRisk ?? 'mutating';
 
     this.db.run(
