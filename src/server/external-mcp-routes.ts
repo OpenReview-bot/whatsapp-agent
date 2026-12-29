@@ -277,7 +277,10 @@ export function registerExternalMcpRoutes(
         name: completed.serverName,
         status: completed.health.status,
       });
-      return c.html(oauthCallbackHtml(true, 'Authorization succeeded and the MCP connection is now active. You can close this tab.'));
+      // Authorization can succeed while the connection itself still fails or waits for a retry.
+      return completed.health.status === 'connected'
+        ? c.html(oauthCallbackHtml(true, 'Authorization succeeded and the MCP connection is now active. You can close this tab.'))
+        : c.html(oauthCallbackHtml(true, 'Authorization succeeded, but the connection is not up yet. Check its status in Integrations.'));
     } catch {
       return c.html(oauthCallbackHtml(false, 'Authorization could not be completed. Verify the state and retry from Integrations.'), 400);
     }

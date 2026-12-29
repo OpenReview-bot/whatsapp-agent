@@ -44,6 +44,13 @@ function makeTestApp(isOwner: boolean) {
   return { app, manager, db };
 }
 
+function oauthHealth(status: 'connected' | 'error') {
+  return {
+    name: 'docs', transport: 'streamable-http' as const, authMode: 'oauth2' as const, approvalPolicy: 'write_only' as const,
+    authStatus: 'ready' as const, status, toolCount: 0, resourceCount: 0, circuitState: 'CLOSED' as const, reconnectAttempts: 0,
+  };
+}
+
 describe('External MCP REST routes', () => {
   test('denies unauthenticated mutations and preset reads with 401 OWNER_AUTH_REQUIRED', async () => {
     const { app, manager, db } = makeTestApp(false);
@@ -158,6 +165,20 @@ describe('External MCP REST routes', () => {
 
     const hubDel = await app.request(`/api/mcp-servers/${encodeURIComponent(zapId)}`, { method: 'DELETE' });
     expect(hubDel.status).toBe(200);
+    await manager.shutdown();
+    db.close();
+  });
+
+  test('the OAuth callback page says when the connection is not up yet', async () => {
+    const { app, manager, db } = makeTestApp(true);
+    await manager.initialize();
+    let next: 'connected' | 'error' = 'error';
+    manager.completeOAuthCallback = async () => ({ serverId: 'mcp_1', serverName: 'docs', health: oauthHealth(next) });
+    const pending = await (await app.request('/api/mcp/external/oauth/callback?state=s&code=c')).text();
+    expect(pending).toContain('not up yet');
+    next = 'connected';
+    const active = await (await app.request('/api/mcp/external/oauth/callback?state=s&code=c')).text();
+    expect(active).toContain('now active');
     await manager.shutdown();
     db.close();
   });
