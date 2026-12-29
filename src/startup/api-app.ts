@@ -37,6 +37,7 @@ import { resolveFlywheelSettings } from '../flywheel/types';
 import { planVoiceDesign } from '../ai/voice-design-planner';
 import { planFablePatch } from '../ai/fable-patch-planner';
 import type { SSEBroadcaster } from '../server/sse';
+import { announcingDrafts } from '../server/announcing-drafts';
 import type { CatalogEmission, CatalogSource } from '../domain/event-catalog';
 import type { HistoryBackfillService } from '../domain/history-backfill';
 import type { GroupAdminService } from '../agent/group-admin-service';
@@ -397,7 +398,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '',
     brandId,
     typeof memoryStore?.getSettingsAuditStore === 'function' ? memoryStore.getSettingsAuditStore() : undefined,
-    memoryStore,
+    memoryStore ? announcingDrafts(memoryStore, sse) : undefined,
   );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
   // #929: the owner's secret-free export and its guarded, undoable restore.

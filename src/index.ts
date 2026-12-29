@@ -71,6 +71,7 @@ import { wireExecutiveTeam } from './startup/executive-team';
 import { wireLearningStack } from './startup/learning-stack';
 import { wireAttributionAndCapabilities } from './startup/attribution-capabilities';
 import { createApprovalReplyReader } from './crm/approval-reply-reader';
+import { announcingDrafts } from './server/announcing-drafts';
 
 function buildMcpClientManager(brandId: string, memoryStore: MemoryStore, sse: SSEBroadcaster): McpClientManager {
   return new McpClientManager({
@@ -343,7 +344,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     get voiceTransportReady() { return voiceTransportReady; }, options, recipientDirectory, dataDir,
     dossierReextraction, brandId, get proactiveScheduler() { return proactiveScheduler; },
     approvalReplies: createApprovalReplyReader({
-      rounds: capabilities.approvalRounds, drafts: memoryStore, notices: memoryStore.getNoticeStore(), brandId: brandId ?? 'default',
+      rounds: capabilities.approvalRounds, drafts: announcingDrafts(memoryStore, sse), notices: memoryStore.getNoticeStore(), brandId: brandId ?? 'default',
       dialect: (brand) => capabilities.salesPipeline.getConfig(brand).dialect,
     }),
     get recordAttribution() { return recordAttribution; }, get chatwootBridge() { return chatwootBridge; },
