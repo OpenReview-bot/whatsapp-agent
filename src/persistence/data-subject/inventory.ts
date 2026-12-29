@@ -165,6 +165,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
   conversation_notes: { kind: 'contact', columns: cols('chat_id') },
+  // #961: anti-forward flags name the group and the flagged sender (metadata only).
+  group_anti_forward_flags: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #902: auto-assignment strategy settings, roster rotation/opt-out state, and blind queue tickets.
   assignment_settings: none('Workspace assignment strategy setting; no contact identifiers'),
   assignment_roster_state: none('Roster rotation timestamps and opt-out flags; no contact identifiers'),

@@ -232,6 +232,10 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #905: operator internal conversation notes (strictly internal; never prompted or sent).
   table('main', 'conversation_notes',
     ['id','chat_id','author_id','body','created_at','updated_at'], ['id']),
+  // #961: group anti-forward owner-review flags (metadata only).
+  table('main', 'group_anti_forward_flags',
+    ['id','chat_id','message_id','sender','mode','reason','signals_json','newsletter_jid',
+      'newsletter_name','server_message_id','status','resolution','resolved_by','resolved_at','created_at'], ['id']),
   // #902: auto-assignment strategies, roster rotation/opt-out state, and blind pick-next queue tickets.
   table('main', 'assignment_settings', ['scope','strategy','updated_at'], ['scope']),
   table('main', 'assignment_roster_state', ['member_id','last_assigned_at','opted_out','updated_at'], ['member_id']),

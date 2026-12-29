@@ -805,6 +805,8 @@ export interface ModeratorPersona {
   callFallbackCooldownMinutes?: number;
   /** #906: business-hours lane; absent or disabled keeps today's behavior. */
   businessHours?: BusinessHoursConfig;
+  /** #961: group anti-forward guard (flag-only); absent or disabled keeps today's behavior. */
+  groupAntiForward?: GroupAntiForwardConfig;
   linkPreviews?: boolean;
   /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
   replyDelayMinSeconds?: number;
@@ -968,6 +970,40 @@ export interface BusinessHoursConfig {
   greetingText: string;
   greetingButtons: GreetingButton[];
   sessionWindowMinutes: number;
+}
+
+
+
+/** #961: group anti-forward guard config; mirrors src/domain/group-anti-forward.ts. */
+export interface GroupAntiForwardRule {
+  groupId: string;
+  mode: 'flag' | 'sales-guard';
+  exemptSenders: string[];
+  exemptChannels: string[];
+}
+
+export interface GroupAntiForwardConfig {
+  enabled: boolean;
+  groups: GroupAntiForwardRule[];
+}
+
+/** #961: one owner-review flag; metadata only, never message text. */
+export interface GroupAntiForwardFlag {
+  id: string;
+  chatId: string;
+  messageId: string;
+  sender: string;
+  mode: 'flag' | 'sales-guard';
+  reason: 'forwarded_newsletter' | 'sales_signals';
+  signals: Array<'price' | 'cta' | 'urgency' | 'contact'>;
+  newsletterJid?: string;
+  newsletterName?: string;
+  serverMessageId?: number;
+  status: 'open' | 'resolved';
+  resolution?: 'dismissed' | 'exempted_sender' | 'exempted_channel';
+  resolvedBy?: string;
+  resolvedAt?: number;
+  createdAt: number;
 }
 
 export interface PolicyConfig {

@@ -20,6 +20,7 @@ import {
   hasBaileysLegacyTapShape, parseBaileysInteractiveTap, type InteractiveSelection
 } from '../domain/interactive-message';
 import { extractBaileysMediaDescriptor } from './baileys-media';
+import { extractForwardedNewsletterProvenance } from '../domain/group-anti-forward';
 import { mapWhatsAppMessageStatus } from './baileys-receipts';
 import type {
   BaileysParseOutcome,
@@ -444,6 +445,13 @@ export class BaileysInboundParser {
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(interactiveSelection ? { interactiveSelection } : {}),
+      // #961: forwarded-newsletter provenance, bounded walk over the raw
+      // payload (wrappers included, quoted subtree excluded). Absent field
+      // stays absent: ordinary forwards carry no signal.
+      ...(() => {
+        const provenance = extractForwardedNewsletterProvenance(rawMessage);
+        return provenance ? { forwardedNewsletter: provenance } : {};
+      })(),
       ...(mentionsMe ? { mentionsMe } : {}),
       ...(quotesMe ? { quotesMe } : {}),
       ...(inboundLocation ? { location: inboundLocation } : {}),

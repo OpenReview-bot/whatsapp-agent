@@ -394,6 +394,11 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getConversationNotesStore();
   }
 
+  /** #961: durable group anti-forward owner-review flags. */
+  getGroupAntiForwardStore() {
+    return this.sqlite.getGroupAntiForwardStore();
+  }
+
   /** #501: durable group metadata + invite lifecycle store. */
   getGroupStore() {
     return this.sqlite.getGroupStore();
