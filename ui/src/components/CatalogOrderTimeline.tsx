@@ -2,6 +2,14 @@ import type { OrderTimelineDto } from '../api/client';
 import { useLocale } from '../locale-context';
 import { lifecycleStep, ORDER_LIFECYCLE } from './catalog-sync-helpers';
 
+// #944: the customer's cancellation request and the owner's decision, beside the store's own events.
+function cancellationLabel(kind: OrderTimelineDto['entries'][number]['kind'], tr: (ar: string, en: string) => string): string | undefined {
+  if (kind === 'cancellation_requested') return tr('العميل طلب إلغاء الطلب', 'Customer asked to cancel');
+  if (kind === 'cancellation_approved') return tr('تمت الموافقة على الإلغاء', 'Cancellation approved');
+  if (kind === 'cancellation_rejected') return tr('تم رفض الإلغاء', 'Cancellation declined');
+  return undefined;
+}
+
 /** One store order's lifecycle steps and event timeline, shown under the order in CatalogSyncPanel. Split out for #270. */
 export function CatalogOrderTimeline({ timeline, statusLabel, formatTime }: {
   timeline: OrderTimelineDto;
@@ -25,7 +33,7 @@ export function CatalogOrderTimeline({ timeline, statusLabel, formatTime }: {
               ? tr('تأكد الدفع', 'Payment confirmed')
               : entry.kind === 'order_updated'
                 ? tr('حُدّث الطلب', 'Order updated')
-                : <><span dir="ltr">{entry.eventType}</span> · {entry.status}</>}
+                : cancellationLabel(entry.kind, tr) ?? <><span dir="ltr">{entry.eventType}</span> · {entry.status}</>}
           {entry.error ? <> · <span dir="auto">{entry.error}</span></> : null}
         </li>
       ))}

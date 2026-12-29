@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import { sqliteTransaction } from '../domain/sqlite-values';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import type { OrderTimeline, OrderTimelineEntry } from './types';
 
 /**
  * #944: one cancellation request per order, kept beside the orders in the pipeline file under its
@@ -111,4 +112,17 @@ export class OrderCancellationStore {
   close(): void {
     this.db.close();
   }
+}
+
+/**
+ * #944: a request's place in its order's timeline: when the customer asked and, once decided, what
+ * the owner chose. Merged into the store's own entries in time order.
+ */
+export function withCancellationEntries(timeline: OrderTimeline, request: CancellationRequest | null): OrderTimeline {
+  if (!request) return timeline;
+  const entries: OrderTimelineEntry[] = [...timeline.entries, { kind: 'cancellation_requested', at: request.createdAt }];
+  if (request.state !== 'pending' && request.resolvedAt !== undefined) {
+    entries.push({ kind: request.state === 'approved' ? 'cancellation_approved' : 'cancellation_rejected', at: request.resolvedAt });
+  }
+  return { ...timeline, entries: entries.toSorted((a, b) => a.at - b.at) };
 }

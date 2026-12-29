@@ -403,6 +403,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
   orders:capabilities.salesOrders,
+  cancellations:capabilities.cancellationRequests,
   settingsAudit,
   storeCredentialKey:resolveStoreCredentialKey(process.env),
   proposals: proposalBrand && validBrand(proposalBrand) ? {

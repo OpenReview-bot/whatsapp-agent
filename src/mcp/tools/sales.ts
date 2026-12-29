@@ -1,4 +1,5 @@
 import { parseDeliveryEstimate } from '../../sales/delivery-estimate';
+import { withCancellationEntries } from '../../sales/order-cancellation-store';
 import {
   isRecurringPeriod,
   isSalesDialect,
@@ -551,8 +552,9 @@ export const salesTools: McpToolDefinition[] = [
       const caps = requireService(ctx.capabilities, 'Capabilities engine');
       const brandId = resolveBrandId(args.brandId);
       const orderId = requiredString(args.orderId, 'orderId').trim();
-      const timeline = caps.salesOrders.orderTimeline(brandId, orderId);
-      if (!timeline) throw new Error('Order not found');
+      const found = caps.salesOrders.orderTimeline(brandId, orderId);
+      if (!found) throw new Error('Order not found');
+      const timeline = withCancellationEntries(found, caps.cancellationRequests.forOrder(brandId, orderId));
       return {
         status: timeline.order.status,
         parked: timeline.order.parked,
