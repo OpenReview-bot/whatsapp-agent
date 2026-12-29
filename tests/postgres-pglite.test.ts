@@ -79,6 +79,9 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     expect(await table(db, 'status_posts')).toBe(true);
     expect(await table(db, 'status_post_views')).toBe(true);
     expect(await table(db, 'crm_label_links')).toBe(true);
+    expect(await table(db, 'crm_custom_fields')).toBe(true);
+    expect(await table(db, 'crm_custom_field_values')).toBe(true);
+    expect(await table(db, 'crm_custom_field_events')).toBe(true);
     expect(await table(db, 'chatwoot_mappings')).toBe(true);
     expect(await table(db, 'chatwoot_outbox')).toBe(true);
     expect(await table(db, 'chatwoot_inbound')).toBe(true);

@@ -301,6 +301,11 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_tags: none('tag names'),
   // #502: label↔tag link rows hold label ids, tag ids, and names — no chat id.
   crm_label_links: none('WhatsApp label to CRM tag links; label and tag names, no chat id'),
+  // #924: definitions are owner configuration; values and their
+  // before/after events are contact data and erase with the contact.
+  crm_custom_fields: none('custom field definitions; labels and options, no chat id'),
+  crm_custom_field_values: { kind: 'contact', columns: cols('chat_id') },
+  crm_custom_field_events: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   // #925: operator notices hold metadata only (phone-like text refused at write);

@@ -163,6 +163,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_meta_templates': { tier: 'read' },
   'whatsapp_list_public_booking_pages': { tier: 'read' },
   'whatsapp_list_public_waitlist': { tier: 'read' },
+  'whatsapp_get_contact_custom_fields': { tier: 'read' },
+  'whatsapp_list_custom_fields': { tier: 'read' },
   'whatsapp_list_quick_replies': { tier: 'read' },
   'whatsapp_list_shareable_sources': { tier: 'read' },
   'whatsapp_list_reminder_deliveries': { tier: 'read' },

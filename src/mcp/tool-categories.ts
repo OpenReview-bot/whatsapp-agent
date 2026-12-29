@@ -69,7 +69,8 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   ],
   crm: [
     'whatsapp_create_automation', 'whatsapp_create_tag', 'whatsapp_delete_automation', 'whatsapp_delete_tag',
-    'whatsapp_get_crm_overview', 'whatsapp_list_automations', 'whatsapp_list_crm_contacts',
+    'whatsapp_get_contact_custom_fields', 'whatsapp_get_crm_overview', 'whatsapp_list_automations',
+    'whatsapp_list_crm_contacts', 'whatsapp_list_custom_fields',
     'whatsapp_list_tags', 'whatsapp_manage_contact_tags', 'whatsapp_rename_tag', 'whatsapp_toggle_automation',
     'whatsapp_update_contact_stage',
   ],
