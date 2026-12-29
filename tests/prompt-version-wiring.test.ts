@@ -541,7 +541,7 @@ describe('#459 wiring: campaign and platform drafts get semantic replay', () => 
       const agent = new SalesAgent({
         model: llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }),
         catalog, pipeline,
-        orders: { latestOrderForChat: () => order },
+        orders: { latestOrderForChat: () => order, orderForChatByExternalId: () => null },
       });
       const result = await agent.handleTurn({
         brandId: SCOPE,

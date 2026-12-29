@@ -24,6 +24,10 @@ const optionalCents = (v: unknown): v is number | undefined =>
   v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
 const optionalEpoch = optionalCents;
 
+// #943: a store order number as a customer types it: letters, digits, dot, dash, underscore.
+const ORDER_NUMBER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const normalizeOrderNumber = (value: string): string => value.trim().replace(/^#/, '');
+
 export interface RegisterSalesToolsDeps {
   registry: ToolRegistry;
   brandId: string;
@@ -308,18 +312,23 @@ export function registerSalesTools({
       customerLane: 'chat_scoped',
       scopeToChat: (input, chatId) => ({ ...(isRecord(input) ? input : {}), chatId }),
       scope: 'sales:read',
-      description: 'Look up the latest store order for the customer in this conversation',
-      parameters: { type: 'OBJECT', properties: {} },
-      validate: (v): v is { chatId?: string } => isRecord(v),
-      execute: async (_input, ctx) => {
+      description: 'Look up a store order for the customer in this conversation: the latest one, or the one with the order number they gave',
+      parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING', description: 'The order number the customer gave, without the # sign' } } },
+      validate: (v): v is { chatId?: string; orderId?: string } =>
+        isRecord(v) && (v.orderId === undefined || (typeof v.orderId === 'string' && ORDER_NUMBER.test(normalizeOrderNumber(v.orderId)))),
+      execute: async (input, ctx) => {
         const chatId = ctx.customerChatId ?? workflowContact(brandId, ctx.workflowId);
         if (!chatId) return { found: false, reason: 'unknown_contact' };
-        const order = orders.latestOrderForChat(brandId, chatId);
+        // #943: the number only picks among this chat's own orders; the chat comes from the turn.
+        const order = input.orderId === undefined
+          ? orders.latestOrderForChat(brandId, chatId)
+          : orders.orderForChatByExternalId(brandId, chatId, normalizeOrderNumber(input.orderId));
         if (!order) return { found: false, reason: 'no_orders' };
         return {
           found: true,
           order: {
             externalId: order.externalId,
+            ...(order.orderNumber ? { orderNumber: order.orderNumber } : {}),
             provider: order.provider,
             status: order.status,
             totalCents: order.totalCents,
