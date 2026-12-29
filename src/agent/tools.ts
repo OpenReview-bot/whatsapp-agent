@@ -6,6 +6,7 @@ import { dirname } from 'node:path';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
+import { ActorScopeRefusal, actorRefusal, customerActor, logActorRefusal, type ActorToolAuthMode, type TurnActor } from './turn-actor';
 
 export type ToolResult = {status:'confirmed'|'uncertain';output?:unknown;reason?:string;receiptId?:string};
 /**
@@ -43,6 +44,11 @@ export interface ToolInvocation {
   brandId:string; toolName:string;workflowId:string;idempotencyKey:string;input:unknown;
   /** #439: set on customer-triggered turns; read tools are scoped to this chat. */
   customerChatId?:string;
+  /**
+   * #960: who this call acts for, minted by the trusted caller. A customerChatId alone means a
+   * customer actor. With neither, the call is a legacy owner-side call and runs as before.
+   */
+  actor?:TurnActor;
 }
 export const CUSTOMER_LANE_REFUSAL = 'Customer lane scope refusal';
 const FOREIGN_ID_KEYS = new Set(['chatId','chat_id','contactId','contact_id','scopeId','scope_id','recipientChatId','customerChatId']);
@@ -147,7 +153,7 @@ export class ActionJournal {
 }
 export class ToolRegistry {
   private tools=new Map<string,Map<string,RegisteredTool>>();
-  constructor(private readonly journal:ActionJournal){}
+  constructor(private readonly journal:ActionJournal,private readonly actorAuth:ActorToolAuthMode='report'){}
   register<T>(brandId:string,tool:ToolDefinition<T>) {
     if(!brandId || !tool.name || !tool.scope || !['read','write'].includes(tool.kind)) throw new Error('Invalid tool declaration');
     // #439: a chat_scoped read without its binder could not be scoped, so it cannot register.
@@ -198,10 +204,21 @@ export class ToolRegistry {
     }
     return input;
   }
+  /** #960: the actor gate, before any read scoping or write claim. */
+  private checkActor(tool:RegisteredTool,invocation:ToolInvocation):void {
+    if(this.actorAuth==='off')return;
+    const actor=invocation.actor ?? (invocation.customerChatId ? customerActor(invocation.customerChatId) : undefined);
+    if(!actor)return;
+    const code=actorRefusal(actor,tool,invocation.customerChatId);
+    if(!code)return;
+    logActorRefusal(this.actorAuth,actor,tool.name,code);
+    if(this.actorAuth==='enforce')throw new ActorScopeRefusal(code,tool.name);
+  }
   async run(invocation:ToolInvocation):Promise<ToolResult> {
     const tool=this.tools.get(invocation.brandId)?.get(invocation.toolName);
     if(!tool) throw new Error('Tool not authorized for brand');
     if(tool.parameters && !conforms(invocation.input,tool.parameters)) throw new Error('Invalid tool manifest arguments');
+    this.checkActor(tool,invocation);
     // #439: customer-triggered turns scope every read to the current chat before execution.
     const input=invocation.customerChatId && tool.kind==='read'
       ? this.scopeCustomerLaneRead(tool,invocation.input,invocation.customerChatId)
