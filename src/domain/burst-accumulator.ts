@@ -85,6 +85,8 @@ export class BurstAccumulator {
   private buffers = new Map<string, ChatMessage[]>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private typingDeferredMs = new Map<string, number>();
+  /** #959: when a media-only burst must flush, set by its first message and never pushed back. */
+  private mediaHoldDeadlines = new Map<string, number>();
   private inFlight = new Map<Promise<void>, string>();
   private intakeStopped = false;
 
@@ -132,23 +134,37 @@ export class BurstAccumulator {
    * clears or the deferral cap is spent; a fresh message resets the budget
    * through the normal debounce path.
    */
-  private armTimer(chatId: string): void {
-    const buffered = this.buffers.get(chatId) ?? [];
-    const waitMs = this.mediaHoldMs > this.windowMs && buffered.length > 0 && buffered.every(isUncaptionedMedia)
-      ? this.mediaHoldMs : this.windowMs;
+  private armTimer(chatId: string, typingRetry = false): void {
     const timer = setTimeout(() => {
       this.timers.delete(chatId);
       const deferred = this.typingDeferredMs.get(chatId) ?? 0;
       if (this.typingProbe?.(chatId) && deferred < this.maxTypingDeferMs &&
           (this.buffers.get(chatId)?.length ?? 0) > 0) {
         this.typingDeferredMs.set(chatId, deferred + this.windowMs);
-        this.armTimer(chatId);
+        this.armTimer(chatId, true);
         return;
       }
       this.typingDeferredMs.delete(chatId);
       void this.flush(chatId);
-    }, waitMs);
+    }, typingRetry ? this.windowMs : this.waitFor(chatId));
     this.timers.set(chatId, timer);
+  }
+
+  /**
+   * #959: a media-only burst waits until a deadline fixed by its first message, so later photos
+   * and typing retries never stretch it past the durable claim of the first job. Any message with
+   * words of its own ends the hold and the normal window applies.
+   */
+  private waitFor(chatId: string): number {
+    const buffered = this.buffers.get(chatId) ?? [];
+    if (this.mediaHoldMs <= this.windowMs || buffered.length === 0 || !buffered.every(isUncaptionedMedia)) {
+      this.mediaHoldDeadlines.delete(chatId);
+      return this.windowMs;
+    }
+    const now = Date.now();
+    const deadline = this.mediaHoldDeadlines.get(chatId) ?? now + this.mediaHoldMs;
+    this.mediaHoldDeadlines.set(chatId, deadline);
+    return Math.max(0, deadline - now);
   }
 
   /** Stops accepting new messages. Buffered and in-flight work is unaffected. */
@@ -180,6 +196,7 @@ export class BurstAccumulator {
       this.timers.delete(chatId);
     }
     this.typingDeferredMs.delete(chatId);
+    this.mediaHoldDeadlines.delete(chatId);
 
     const messages = this.buffers.get(chatId);
     if (!messages || messages.length === 0) {
@@ -299,6 +316,7 @@ export class BurstAccumulator {
     }
     this.timers.clear();
     this.typingDeferredMs.clear();
+    this.mediaHoldDeadlines.clear();
     this.buffers.clear();
   }
 }

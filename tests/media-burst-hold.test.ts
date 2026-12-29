@@ -69,6 +69,17 @@ describe('media burst hold (#959)', () => {
     acc.destroy();
   });
 
+  it('keeps the hold to one deadline from the first photo, however many follow', async () => {
+    const { acc, bursts } = accumulator(200);
+    acc.push(photo());
+    await sleep(120);
+    acc.push(photo());
+    await sleep(120);
+    expect(bursts).toHaveLength(1);
+    expect(bursts[0]?.messages).toHaveLength(2);
+    acc.destroy();
+  });
+
   it('tells uncaptioned media from media with words, and reads the flag', () => {
     expect(isUncaptionedMedia({ type: 'image', text: '📷 [صورة]' })).toBe(true);
     expect(isUncaptionedMedia({ type: 'video', text: '🎥 [فيديو]' })).toBe(true);
