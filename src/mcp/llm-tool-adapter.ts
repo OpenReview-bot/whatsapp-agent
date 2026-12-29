@@ -107,6 +107,8 @@ const FINAL_FORMAT_CORRECTION =
  * enforcing permission boundaries and bounded hop counts.
  */
 function handleDiscoverToolsCall(input: {
+  /** The name the model called, so the result pairs with that call (both aliases are accepted). */
+  callName: string;
   fcArgs: Record<string, unknown> | undefined;
   hiddenPool: Map<string, DiscoveredMcpTool>;
   toolMap: Map<string, DiscoveredMcpTool>;
@@ -133,7 +135,7 @@ function handleDiscoverToolsCall(input: {
   });
   input.responseParts.push({
     type: 'toolResult',
-    name: DISCOVER_TOOLS_NAME,
+    name: input.callName,
     result: {
       unlockedTools: matches.map((m) => ({
         name: m.namespacedName,
@@ -216,7 +218,7 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
 
     for (const fc of calls) {
       if ((fc.name === DISCOVER_TOOLS_NAME || fc.name === 'mcp__discover_tools') && hiddenPool.size > 0) {
-        handleDiscoverToolsCall({ fcArgs: fc.args, hiddenPool, toolMap, toolDeclarations, provider: options.provider, toolTrace, responseParts });
+        handleDiscoverToolsCall({ callName: fc.name, fcArgs: fc.args, hiddenPool, toolMap, toolDeclarations, provider: options.provider, toolTrace, responseParts });
         continue;
       }
 
