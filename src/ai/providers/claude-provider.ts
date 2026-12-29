@@ -289,12 +289,13 @@ export function toClaudeMessagesRequest(
       ? { type: 'auto' }
       : { type: 'tool', name: STRUCTURED_RESPONSE_TOOL };
   } else if (tools.length > 0) {
-    if (options.toolChoice?.mode === 'any') {
+    if (options.toolChoice?.mode === 'any' && thinkingBudget === undefined) {
       const allowed = options.toolChoice.allowedToolNames ?? [];
       body.tool_choice = allowed.length === 1
         ? { type: 'tool', name: allowed[0] }
         : { type: 'any' };
     } else {
+      // Extended thinking accepts only an automatic tool choice; forcing a tool with it is a 400.
       body.tool_choice = { type: 'auto' };
     }
   }

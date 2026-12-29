@@ -33,3 +33,13 @@ describe('forcing several tools keeps the model inside that set', () => {
     expect(declaredNames(toOpenAiChatRequest(hi, { tools: three }, 'gpt-model'), openAiName)).toHaveLength(3);
   });
 });
+
+describe('Claude never pairs a forced tool choice with extended thinking', () => {
+  test('thinking keeps an automatic choice, which the API accepts', () => {
+    const body = toClaudeMessagesRequest(hi, {
+      tools: three, thinking: { level: 'LOW' }, toolChoice: { mode: 'any', allowedToolNames: ['a__one'] },
+    }, 'claude-model');
+    expect(body.thinking).toMatchObject({ type: 'enabled' });
+    expect(body.tool_choice).toEqual({ type: 'auto' });
+  });
+});
