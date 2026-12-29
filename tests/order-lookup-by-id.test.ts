@@ -4,6 +4,7 @@ import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesOrdersStore } from '../src/sales/orders-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { registerSalesTools } from '../src/sales/sales-tools';
+import { getStoreAdapter } from '../src/sales/store-webhooks';
 
 const BRAND = 'default';
 const MINE = '201000000011@s.whatsapp.net';
@@ -72,6 +73,22 @@ describe('order lookup by order number (#943)', () => {
     const h = setup();
     for (const orderId of ['x'.repeat(65), '1001; DROP', '../1001', '']) {
       expect(String(await h.lookup({ orderId }).catch((err: unknown) => err))).toContain('Invalid tool arguments');
+    }
+    h.close();
+  });
+});
+
+describe('order numbers the customer sees (#943)', () => {
+  it('keeps the customer-visible order number beside its long id and finds the order by either', async () => {
+    const h = setup();
+    const parsed = getStoreAdapter('nuvemshop').parseEvent({ event: 'order/paid', id: 5551234567890, order: { id: 5551234567890, number: 1001, total: '150.00', currency: 'EGP', products: [] } });
+    const input = parsed.kind === 'order' ? parsed.order : undefined;
+    expect(input).toMatchObject({ externalId: '5551234567890', orderNumber: '1001' });
+    if (!input) throw new Error('expected an order');
+    const { order } = h.orders.upsertOrder(BRAND, input);
+    h.orders.assignOrderToChat(BRAND, order.id, `+${MINE.split('@')[0]}`);
+    for (const orderId of ['1001', '#1001', '5551234567890']) {
+      expect((await h.lookup({ orderId })).output).toMatchObject({ found: true, order: { externalId: '5551234567890', orderNumber: '1001' } });
     }
     h.close();
   });

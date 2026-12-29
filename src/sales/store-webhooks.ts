@@ -100,9 +100,12 @@ function parseGenericOrder(order: Record<string, unknown>, provider: string, eve
   const totalRaw = order.total_cents ?? order.totalCents ?? order.total ?? order.amount;
   const totalKey = order.total_cents !== undefined ? 'total_cents' : order.totalCents !== undefined ? 'totalCents' : 'total';
   const statusHint = asText(order.status ?? order.payment_status) ?? eventType.split(/[./]/).pop();
+  // #943: Shopify's order_number/name and Nuvemshop's number are what the customer sees.
+  const orderNumber = asText(order.order_number ?? order.number ?? order.name)?.replace(/^#/, '');
   return {
     provider,
     externalId,
+    ...(orderNumber && orderNumber !== externalId ? { orderNumber } : {}),
     status: mapOrderStatus(statusHint),
     totalCents: parseFeedPriceToCents(totalRaw, totalKey) ?? 0,
     currency: asText(order.currency) ?? 'EGP',
@@ -370,7 +373,7 @@ const STATUS_WORDING: Record<SalesOrderStatus, { ar: string; en: string }> = {
 export function orderStatusReply(order: SalesOrder, dialect: SalesDialect): string {
   const wording = STATUS_WORDING[order.status];
   if (dialect === 'en') {
-    return `Your order ${order.externalId} is ${wording.en}. Total: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. Anything else I can help with?`;
+    return `Your order ${order.orderNumber ?? order.externalId} is ${wording.en}. Total: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. Anything else I can help with?`;
   }
-  return `طلبك رقم ${order.externalId} ${wording.ar}. الإجمالي: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. تحب أساعدك في حاجة تانية؟`;
+  return `طلبك رقم ${order.orderNumber ?? order.externalId} ${wording.ar}. الإجمالي: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. تحب أساعدك في حاجة تانية؟`;
 }

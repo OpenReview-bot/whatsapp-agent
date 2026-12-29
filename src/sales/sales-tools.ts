@@ -328,6 +328,7 @@ export function registerSalesTools({
           found: true,
           order: {
             externalId: order.externalId,
+            ...(order.orderNumber ? { orderNumber: order.orderNumber } : {}),
             provider: order.provider,
             status: order.status,
             totalCents: order.totalCents,
