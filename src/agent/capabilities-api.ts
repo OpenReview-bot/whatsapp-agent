@@ -1,3 +1,4 @@
+import type { AgentDraft } from '../domain/types';
 import type {Hono, Context, Next} from 'hono';
 import { isAppLocalOwner, isAppOpenLocal, isAppOwnerSession } from '../server/dashboard-auth';
 import {createHash,timingSafeEqual} from 'node:crypto';
@@ -199,7 +200,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
-export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string, settingsAudit?: AuditRecorder) {
+export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string, settingsAudit?: AuditRecorder, drafts?: {saveDraft(draft:AgentDraft):void}) {
  const auth=async(c:Context,next:Next)=>{
   if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
@@ -412,6 +413,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
   orders:capabilities.salesOrders,
+  cancellations:capabilities.cancellationRequests,
   settingsAudit,
   storeCredentialKey:resolveStoreCredentialKey(process.env),
   proposals: proposalBrand && validBrand(proposalBrand) ? {
@@ -424,6 +426,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
    }
   } : undefined
  });
- registerSalesCancellationRoutes(app,{requests:capabilities.cancellationRequests,orders:capabilities.salesOrders});
+ registerSalesCancellationRoutes(app,{requests:capabilities.cancellationRequests,orders:capabilities.salesOrders,drafts,
+  dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});
  registerDeliveryZonesRoutes(app,{zones:capabilities.deliveryZones});
 }

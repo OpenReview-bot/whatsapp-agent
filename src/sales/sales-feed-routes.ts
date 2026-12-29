@@ -11,6 +11,7 @@ import {
   type FeedFieldMapping,
 } from './types';
 import type { SalesRoutesDeps } from './sales-routes';
+import { withCancellationEntries } from './order-cancellation-store';
 
 export const validBrand = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
 
@@ -244,7 +245,7 @@ export function registerSalesFeedRoutes(app: Hono, deps: SalesRoutesDeps): void 
       if (!validBrand(brandId) || !orderId) return c.json({ error: 'Invalid brand or order' }, 400);
       const timeline = orders.orderTimeline(brandId, orderId);
       if (!timeline) return c.json({ error: 'Order not found' }, 404);
-      return c.json(timeline);
+      return c.json(withCancellationEntries(timeline, deps.cancellations?.forOrder(brandId, orderId) ?? null));
     });
 
     app.get('/api/brands/:brandId/sales/orders', (c) => {
