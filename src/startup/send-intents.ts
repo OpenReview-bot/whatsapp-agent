@@ -163,6 +163,20 @@ export function wireSendIntents(deps: WireSendIntentsDeps) {
         return metaClient.sendInteractive({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
       }
     } : undefined,
+    flowTransport: metaClient && recipientDirectory && brandId ? {
+      accountId: metaConfig.phoneNumberId,
+      send: (to, payload) => {
+        const ledger = memoryStore.getInboundJobLedger();
+        const now = Date.now();
+        const recent = memoryStore.getMessages(to, 100).find(message => {
+          if (message.isFromMe || message.timestamp <= now - 86_400_000 || message.timestamp > now) return false;
+          const source = ledger.getJob(InboundJobLedger.jobIdFor(to, message.id))?.provenance;
+          return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
+            source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
+        });
+        return metaClient.sendFlow({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
+      }
+    } : undefined,
     // #499: Baileys-only status dispatch; absent on Meta Cloud so status
     // intents fail terminally with the honest adapter reason. The budget
     // seam wires the #257 gate: admission resolves at network time (a
