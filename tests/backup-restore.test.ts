@@ -11,6 +11,7 @@ import { collectSchemaStatus } from '../src/persistence/sqlite/db-status';
 import { SessionOwnership } from '../src/transport/session-ownership';
 import { DataDirectoryUse } from '../src/persistence/data-directory-use';
 import { probeEnvironment, supportedSchemaVersions } from '../src/persistence/supported-versions';
+import { openSecretJson, resolveMcpSecretBox, sealSecretJson } from '../src/mcp/mcp-secret-box';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -112,6 +113,20 @@ describe('backup and restore (#249)', () => {
     createBackup({ dataDir: source, outDir: withSession, appVersion: '1.10.0' });
     expect(statSync(withSession).mode & 0o777).toBe(0o700);
     expect(statSync(join(withSession, 'data', 'session', 'creds.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it('carries the MCP vault key so restored connector credentials still decrypt', () => {
+    const source = scratch('backup-vault-');
+    seed(source);
+    const box = resolveMcpSecretBox({ env: {}, dataDir: source });
+    const sealed = sealSecretJson(box, 'srv:secrets', { bearerToken: 'kept' });
+    const archive = join(scratch('backup-vault-out-'), 'archive');
+    createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
+    const target = scratch('backup-vault-dst-');
+    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) });
+    expect(statSync(join(target, 'mcp-vault.key')).mode & 0o777).toBe(0o600);
+    const restored = resolveMcpSecretBox({ env: {}, dataDir: target });
+    expect(openSecretJson(restored, 'srv:secrets', sealed)).toEqual({ bearerToken: 'kept' });
   });
 
   it('refuses an archive whose files changed after the backup', () => {

@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { logEvent } from '../observability/safe-log';
 import { isRecord } from './records';
+import { STATE_FILES } from '../persistence/sqlite/data-files';
 
 export const MCP_CREDENTIAL_KEY_ENV = 'WA_MCP_CREDENTIAL_KEY';
 export const ENCRYPTION_KEY_ENV = 'ENCRYPTION_KEY';
@@ -16,7 +17,7 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const SEAL_VERSION = 1;
-const VAULT_KEY_FILENAME = 'mcp-vault.key';
+const VAULT_KEY_FILENAME = STATE_FILES.mcpVaultKey.file;
 
 export class McpSecretBoxError extends Error {
   constructor(

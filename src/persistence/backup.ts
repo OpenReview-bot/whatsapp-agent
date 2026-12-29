@@ -149,6 +149,12 @@ function privateFile(path: string): void {
   chmodSync(path, 0o600);
 }
 
+/** A state file registered as private, such as the MCP vault key, keeps owner-only permissions. */
+function isPrivateStateEntry(entry: BackupEntry): boolean {
+  return entry.kind === 'state'
+    && Object.values(STATE_FILES).some((spec) => 'private' in spec && spec.private && toArchivePath(spec.file) === entry.path);
+}
+
 /** Rounds of copying again what changed, for a folder the app keeps rewriting such as the session keys. */
 const DIRECTORY_COPY_ROUNDS = 20;
 /** Pause between rounds, so a rotation Baileys is in the middle of can finish. */
@@ -496,7 +502,7 @@ export function restoreBackup(options: {
         throw error;
       }
       written.push(target);
-      if (entry.path.startsWith(SESSION_PREFIX)) privateFile(target);
+      if (entry.path.startsWith(SESSION_PREFIX) || isPrivateStateEntry(entry)) privateFile(target);
     }
   } catch (error) {
     // Leave the directory as empty as it was, so the restore can be run again.
