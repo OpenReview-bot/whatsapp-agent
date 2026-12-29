@@ -1,6 +1,18 @@
 {
   "servers": [
     {
+      "name": "zapier",
+      "enabled": false,
+      "transport": "streamable-http",
+      "url": "${ZAPIER_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${ZAPIER_MCP_TOKEN}"
+      },
+      "approvalPolicy": "write_only",
+      "defaultRisk": "mutating",
+      "timeoutMs": 20000
+    },
+    {
       "name": "composio",
       "enabled": true,
       "transport": "streamable-http",

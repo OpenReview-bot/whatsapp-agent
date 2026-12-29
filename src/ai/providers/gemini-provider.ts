@@ -78,6 +78,16 @@ export function toGeminiOptions(options: LlmGenerateOptions): GeminiGenerateOpti
       description: tool.description,
       ...(tool.parameters !== undefined ? { parameters: tool.parameters } : {}),
     }));
+    if (options.toolChoice) {
+      gemini.toolConfig = {
+        functionCallingConfig: {
+          mode: options.toolChoice.mode === 'any' ? 'ANY' : 'AUTO',
+          ...(options.toolChoice.allowedToolNames?.length
+            ? { allowedFunctionNames: options.toolChoice.allowedToolNames }
+            : {}),
+        },
+      };
+    }
   }
   if (options.model !== undefined) gemini.model = options.model;
   if (options.systemInstruction !== undefined) gemini.systemInstruction = options.systemInstruction;

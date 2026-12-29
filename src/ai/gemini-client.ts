@@ -5,6 +5,12 @@ import { buildGcloudEnv } from '../spawn-env';
 export interface GeminiGenerateOptions {
   googleSearch?: boolean;
   functionDeclarations?: Array<{name:string;description:string;parameters?:unknown}>;
+  toolConfig?: {
+    functionCallingConfig: {
+      mode: 'AUTO' | 'ANY' | 'NONE';
+      allowedFunctionNames?: string[];
+    };
+  };
   model?: string;
   systemInstruction?: string;
   temperature?: number;
@@ -146,6 +152,13 @@ async function readGeminiResponse(response: Response): Promise<{
   return { ok: response.ok, status: response.status, statusText: response.statusText, data: parsed, text };
 }
 
+function applyFunctionTools(body: Record<string, unknown>, options: GeminiGenerateOptions): void {
+  if (!options.functionDeclarations?.length) return;
+  if (options.googleSearch) throw new Error('Function calling and Search grounding cannot share one tool request');
+  body.tools = [{ functionDeclarations: options.functionDeclarations }];
+  if (options.toolConfig) body.toolConfig = options.toolConfig;
+}
+
 export class GeminiClient {
   private apiKey?: string;
   private readonly vertexOnly: boolean;
@@ -267,10 +280,7 @@ export class GeminiClient {
     };
 
     if (options.googleSearch) body.tools = [{ googleSearch: {} }];
-    if (options.functionDeclarations?.length) {
-      if (options.googleSearch) throw new Error('Function calling and Search grounding cannot share one tool request');
-      body.tools = [{ functionDeclarations: options.functionDeclarations }];
-    }
+    applyFunctionTools(body, options);
 
     if (options.systemInstruction) {
       body.systemInstruction = {

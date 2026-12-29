@@ -326,6 +326,19 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'integration_audit',
     ['id','scope_id','integration_id','draft_id','action','actor','manifest_digest','detail','at'],
     ['id']),
+  // External MCP client hub: connections, OAuth state, and per-chat tool overrides.
+  table('main', 'mcp_connections',
+    ['id','name','preset_id','transport','enabled','brand_id','url','command','args_json','cwd',
+      'auth_mode','approval_policy','sealed_secrets','default_risk','timeout_ms','connect_timeout_ms',
+      'tool_policies_json','session_id','last_event_id','created_at','updated_at'],
+    ['id']),
+  table('main', 'mcp_oauth_state',
+    ['server_id','expected_issuer','sealed_client_info','sealed_tokens','sealed_verifier',
+      'pending_state','pending_auth_url','updated_at'],
+    ['server_id']),
+  table('main', 'mcp_chat_tool_overrides',
+    ['chat_id','forced_tools_json','updated_at'],
+    ['chat_id']),
   // #903: unified append-only audit diffs for settings and operator resources.
   table('main', 'settings_audit_log',
     ['id','created_at','actor','resource_type','resource_id','action','diffs_json','summary'],
@@ -359,6 +372,9 @@ export const INTEGRATION_VERIFICATION_TABLES = new Set([
 // #223: lifecycle tables arrived with the integrations.lifecycle store.
 export const INTEGRATION_LIFECYCLE_TABLES = new Set([
   'integration_revisions', 'integration_published_tools', 'integration_audit',
+]);
+export const EXTERNAL_MCP_TABLES = new Set([
+  'mcp_connections', 'mcp_oauth_state', 'mcp_chat_tool_overrides',
 ]);
 // #903: unified settings audit arrived with the settings_audit store.
 export const SETTINGS_AUDIT_TABLES = new Set([

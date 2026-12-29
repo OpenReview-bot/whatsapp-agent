@@ -12,6 +12,7 @@ import { evaluateMcpToolPermission } from '../domain/permission-engine';
 import type { AgentMode } from '../domain/types';
 import type { DiscoveredMcpTool, McpClientManager, McpToolCallResult } from './client-manager';
 import { isRecord } from './records';
+import { DISCOVER_TOOLS_NAME, searchMcpToolsByQuery } from './tool-retriever';
 
 /**
  * Converts discovered MCP tools into neutral tool declarations. Schema
@@ -38,6 +39,8 @@ export interface ToolLoopTraceEntry {
   ok?: boolean;
   error?: string;
   durationMs?: number;
+  /** False when an executed decision was refused before the call reached the server. */
+  dispatched?: false;
 }
 
 export interface PendingMcpToolApproval {
@@ -74,11 +77,20 @@ export interface LlmToolLoopOptions {
   brandId?: string;
   /** #439: the current chat on customer-triggered turns; scopes every read tool. */
   customerChatId?: string;
+  /** Owner-forced MCP tool names: iteration 1 uses `toolChoice: { mode: 'any', allowedToolNames }`. */
+  forcedToolNames?: string[];
+  /** Hidden catalog tools searchable on demand via `mcp__discover_tools`. */
+  discoverableTools?: DiscoveredMcpTool[];
   /**
    * #316: when set, a final answer this rejects is asked for again once, in JSON mode and
    * without tools, so the caller gets its structured contract instead of free text.
    */
   acceptFinalText?: (text: string) => boolean;
+  /**
+   * Called as soon as a tool call reached its server, before the loop asks the model again, so a
+   * later provider failure cannot leave a one-time override that already ran waiting to run twice.
+   */
+  onToolDispatched?: (namespacedName: string) => void;
 }
 
 const CUSTOMER_ID_KEYS = new Set(['chatId', 'chat_id', 'contactId', 'contact_id', 'scopeId', 'scope_id', 'recipientChatId', 'customerChatId']);
@@ -101,16 +113,75 @@ const FINAL_FORMAT_CORRECTION =
  * Executes a multi-step provider tool-calling loop against external MCP tools,
  * enforcing permission boundaries and bounded hop counts.
  */
+function handleDiscoverToolsCall(input: {
+  /** The name the model called, so the result pairs with that call (both aliases are accepted). */
+  callName: string;
+  fcArgs: Record<string, unknown> | undefined;
+  hiddenPool: Map<string, DiscoveredMcpTool>;
+  toolMap: Map<string, DiscoveredMcpTool>;
+  toolDeclarations: LlmToolDeclaration[];
+  provider: LlmProvider;
+  toolTrace: ToolLoopTraceEntry[];
+  responseParts: LlmContentPart[];
+}): void {
+  const query = typeof input.fcArgs?.query === 'string' ? input.fcArgs.query : '';
+  const matches = searchMcpToolsByQuery(query, [...input.hiddenPool.values()], 5);
+  for (const matched of matches) {
+    input.hiddenPool.delete(matched.namespacedName);
+    input.toolMap.set(matched.namespacedName, matched);
+    input.toolDeclarations.push(...toLlmToolDeclarations(input.provider, [matched]));
+  }
+  input.toolTrace.push({
+    namespacedName: DISCOVER_TOOLS_NAME,
+    serverName: 'mcp_meta',
+    rawToolName: 'discover_tools',
+    args: input.fcArgs ?? {},
+    risk: 'readOnly',
+    decision: 'execute',
+    ok: true,
+  });
+  input.responseParts.push({
+    type: 'toolResult',
+    name: input.callName,
+    result: {
+      unlockedTools: matches.map((m) => ({
+        name: m.namespacedName,
+        server: m.serverName,
+        description: m.description,
+        risk: m.risk,
+      })),
+      remainingHiddenCount: input.hiddenPool.size,
+    },
+  });
+}
+
+function buildTurnGenerateOptions(
+  base: LlmGenerateOptions | undefined,
+  model: string,
+  tools: LlmToolDeclaration[],
+  iterations: number,
+  forcedInMap: string[],
+): LlmGenerateOptions {
+  const opts: LlmGenerateOptions = { ...base, model, tools };
+  if (iterations === 1 && forcedInMap.length > 0) {
+    opts.toolChoice = { mode: 'any', allowedToolNames: forcedInMap };
+  }
+  return opts;
+}
+
+function initToolLoopState(options: LlmToolLoopOptions) {
+  const toolMap = new Map(options.tools.map((t) => [t.namespacedName, t]));
+  const hiddenPool = new Map((options.discoverableTools ?? []).map((t) => [t.namespacedName, t]));
+  const toolDeclarations = toLlmToolDeclarations(options.provider, options.tools);
+  const forcedInMap = (options.forcedToolNames ?? []).filter((name) => toolMap.has(name));
+  const conversation: LlmMessage[] = options.messages.map((m) => ({ role: m.role, parts: [...m.parts] }));
+  const preferred = options.preferredModel || options.generateOptions?.model || options.provider.models.defaultModel;
+  return { toolMap, hiddenPool, toolDeclarations, forcedInMap, conversation, preferred };
+}
+
 export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<LlmToolLoopResult> {
   const maxIterations = Math.max(1, options.maxIterations ?? DEFAULT_MAX_TOOL_HOPS);
-  const toolMap = new Map(options.tools.map((t) => [t.namespacedName, t]));
-  const toolDeclarations = toLlmToolDeclarations(options.provider, options.tools);
-  const conversation: LlmMessage[] = options.messages.map((m) => ({
-    role: m.role,
-    parts: [...m.parts]
-  }));
-
-  const preferred = options.preferredModel || options.generateOptions?.model || options.provider.models.defaultModel;
+  const { toolMap, hiddenPool, toolDeclarations, forcedInMap, conversation, preferred } = initToolLoopState(options);
   const modelChain = options.fallbackModels?.length
     ? options.fallbackModels
     : options.provider.fallbackChainFor(preferred, options.provider.models.envFallbackModels);
@@ -126,12 +197,10 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
     iterations++;
     const fallbackRes = await executeWithModelFallback(
       modelChain,
-      (model) =>
-        options.provider.generate(conversation, {
-          ...options.generateOptions,
-          model,
-          tools: toolDeclarations
-        }),
+      (model) => options.provider.generate(
+        conversation,
+        buildTurnGenerateOptions(options.generateOptions, model, toolDeclarations, iterations, forcedInMap),
+      ),
       { preferredModel: preferred, provider: options.provider.id, lane: 'interactive' }
     );
     activeModel = fallbackRes.activeModel;
@@ -155,6 +224,13 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
     const responseParts: LlmContentPart[] = [];
 
     for (const fc of calls) {
+      // Discovery is always answered here, even once the hidden pool is empty, so it never reaches
+      // an external server or comes back as an unknown tool.
+      if (fc.name === DISCOVER_TOOLS_NAME || fc.name === 'mcp__discover_tools') {
+        handleDiscoverToolsCall({ callName: fc.name, fcArgs: fc.args, hiddenPool, toolMap, toolDeclarations, provider: options.provider, toolTrace, responseParts });
+        continue;
+      }
+
       const tool = toolMap.get(fc.name);
       if (!tool) {
         toolTrace.push({
@@ -269,8 +345,10 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
         decision: 'execute',
         ok: callResult.ok,
         error: callResult.error,
-        durationMs: callResult.durationMs
+        durationMs: callResult.durationMs,
+        ...(callResult.dispatched === false ? { dispatched: false as const } : {}),
       });
+      if (callResult.dispatched !== false) options.onToolDispatched?.(tool.namespacedName);
 
       const toolTrust = tool.trust === 'official' ? 'official' : 'untrusted';
       const toolTier = tool.tier ?? (toolTrust === 'official' ? 2 : 5);

@@ -29,6 +29,7 @@ const { ToolDialog, ConfirmAction } = await vite.ssrLoadModule('/src/components/
 const { ContextCompressionModal } = await vite.ssrLoadModule('/src/components/ContextCompressionModal.tsx');
 const { PairingModal } = await vite.ssrLoadModule('/src/components/PairingModal.tsx');
 const { StickerStudioModal } = await vite.ssrLoadModule('/src/components/StickerStudioModal.tsx');
+const { McpConnectorDialog } = await vite.ssrLoadModule('/src/components/McpConnectorDialog.tsx');
 
 const render = (language, component) =>
   renderToStaticMarkup(React.createElement(LocaleProvider, { initial: language }, component));
@@ -81,7 +82,8 @@ const RENDERERS = {
     status: { state: 'disconnected', pendingDraftsCount: 0, updatedAt: 0 },
     isOpen: true, onClose: () => {}, onConnect: async () => {}, onDisconnect: async () => {}
   }),
-  'sticker-studio-modal': () => React.createElement(StickerStudioModal, { isOpen: true, onClose: () => {} })
+  'sticker-studio-modal': () => React.createElement(StickerStudioModal, { isOpen: true, onClose: () => {} }),
+  'mcp-connector-dialog': () => React.createElement(McpConnectorDialog, { presets: [], onClose: () => {}, onSaved: () => {} })
 };
 
 function dialogTag(html, entryId, language) {

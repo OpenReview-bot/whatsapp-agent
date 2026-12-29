@@ -18,6 +18,16 @@ Outbound connections to operator-configured external MCP servers pass four bound
 - **Approval defense-in-depth**: `callTool` refuses tools flagged `requiresHumanApproval` unless the caller asserts `approvalSatisfied` (permission-engine execute decision, an approved draft, or `approved: true` on `whatsapp_call_external_mcp_tool`). A refusal is a policy hold and never trips the circuit breaker.
 - **Single-probe breaker**: the per-server circuit breaker admits exactly one probe while HALF_OPEN; concurrent callers are rejected until the probe settles.
 
+## Persistent Owner-Managed MCP Connections & Commerce Connectors
+
+The owner dashboard (`Integrations` -> `MCP Connections`) and `/api/mcp/external/*` routes manage persistent external MCP servers (`streamable-http`, `sse`, `stdio`), built-in commerce connectors (`salla`, `zid`, `shopify`, `woocommerce`, `amazon`), and OAuth 2.1 remote servers (e.g. `notion`, `linear`, `github`, `composio`).
+
+- **Encrypted vault storage**: connection headers, bearer tokens, connector secrets, and OAuth 2.1 tokens/PKCE verifiers are stored in SQLite (`mcp_connections`, `mcp_oauth_state`, `mcp_chat_tool_overrides`, migrated under `mcp.connections`) sealed with AES-256-GCM and per-server AAD. Key precedence: `WA_MCP_CREDENTIAL_KEY` (64 hex or 32-byte base64) -> `ENCRYPTION_KEY` (hex/base64 or SHA-256 derived passphrase) -> `WA_STORE_CREDENTIAL_KEY` -> local `data/mcp-vault.key` (`0600`, with a startup warning log).
+- **Guardrails & API**: tool calls default to `MCP_TOOL_TIMEOUT_MS` (`20000` ms) and per-turn dynamic retrieval injects at most `MCP_MAX_INJECTED_TOOLS` (`8`) matching tools plus `search_external_tools`. Full CRUD is served at both `/api/mcp-servers` (`GET`, `POST`, `POST /:id/test`, `PATCH /:id`, `DELETE /:id`) and `/api/mcp/external/*` with `approval_policy` (`always_ask` | `write_only` | `auto_approve`) and masked secrets (`••••••••`).
+- **Keep-alive & auto-reconnect**: connected servers receive periodic `client.ping({ timeout: 5000 })` checks (45s interval in production), subscribe to `notifications/tools/list_changed` and `notifications/resources/list_changed`, paginate all `list*` calls via `nextCursor`, and recover with full-jitter exponential backoff plus lazy reconnect on `callTool`/`readResource`.
+- **OAuth 2.1 client**: `src/mcp/mcp-oauth-provider.ts` stores `clientInformation` and `tokens` verbatim so `issuer` remains bound, verifies callback `state` with `crypto.timingSafeEqual`, and invokes `transport.finishAuth(code)`.
+- **Smart tool/resource retriever & per-chat forcing**: `src/mcp/tool-retriever.ts` uses Arabic+English BM25 scoring with bilingual synonym expansion to keep owner-pinned tools plus the most relevant tools/resources per turn, exposes `mcp__discover_tools` for mid-loop catalog lookup, and honors per-chat `once` / `always` / `prefer` forced tool overrides via provider-native `toolChoice`.
+
 ---
 
 ## Tool Catalog by Functional Domain

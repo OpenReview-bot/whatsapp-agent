@@ -150,6 +150,8 @@ export function registerDraftRoutes(app: Hono, deps: DraftRouteDeps, context: Dr
             return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
           }
           const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args, { approvalSatisfied: true });
+          // An approved forced call uses up its `once` override, as an autopilot call would.
+          if (toolResult.dispatched !== false) deps.mcpClientManager.consumeOnceToolOverrides(draft.chatId, [draft.toolCall.namespacedName]);
           if (!toolResult.ok) {
             return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
           }

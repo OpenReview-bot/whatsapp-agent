@@ -71,6 +71,11 @@ export interface LlmThinkingConfig {
   budget?: number;
 }
 
+export interface LlmToolChoice {
+  mode: 'auto' | 'any';
+  allowedToolNames?: string[];
+}
+
 export interface LlmGenerateOptions {
   model?: string;
   systemInstruction?: string;
@@ -79,6 +84,7 @@ export interface LlmGenerateOptions {
   responseMimeType?: string;
   responseSchema?: Record<string, unknown>;
   tools?: LlmToolDeclaration[];
+  toolChoice?: LlmToolChoice;
   groundedSearch?: boolean;
   /** End-to-end deadline (ms) shared with the provider resilience layer. */
   deadlineMs?: number;
