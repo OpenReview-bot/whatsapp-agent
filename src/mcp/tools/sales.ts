@@ -1,3 +1,4 @@
+import { parseDeliveryEstimate } from '../../sales/delivery-estimate';
 import {
   isRecurringPeriod,
   isSalesDialect,
@@ -97,7 +98,7 @@ export const salesTools: McpToolDefinition[] = [
       const guaranteeStatement = optionalString(args.guaranteeStatement, 'guaranteeStatement')?.trim();
       if (guaranteeStatement !== undefined) patch.guaranteeStatement = guaranteeStatement.slice(0, 500);
       if (args.deliveryEstimateDays !== undefined) {
-        patch.deliveryEstimateDays = args.deliveryEstimateDays as SalesPlaybookConfig['deliveryEstimateDays'];
+        patch.deliveryEstimateDays = parseDeliveryEstimate(args.deliveryEstimateDays);
       }
       return { config: caps.salesPipeline.saveConfig(brandId, patch) };
     },

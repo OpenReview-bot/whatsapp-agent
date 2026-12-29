@@ -1,3 +1,4 @@
+import { InvalidDeliveryEstimateError, parseDeliveryEstimate } from './delivery-estimate';
 import type { Context, Hono } from 'hono';
 import { isRecord } from '../mcp/records';
 import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
@@ -108,7 +109,14 @@ export function registerSalesRoutes(app: Hono, deps: SalesRoutesDeps): void {
       patch.followUpTemplate = raw.followUpTemplate;
     }
     // #943: {minDays, maxDays} sets the delivery window, null clears it; the store validates it.
-    if (raw.deliveryEstimateDays !== undefined) patch.deliveryEstimateDays = raw.deliveryEstimateDays as SalesPlaybookConfig['deliveryEstimateDays'];
+    if (raw.deliveryEstimateDays !== undefined) {
+      try {
+        patch.deliveryEstimateDays = parseDeliveryEstimate(raw.deliveryEstimateDays);
+      } catch (error) {
+        if (error instanceof InvalidDeliveryEstimateError) return c.json({ error: error.message }, 400);
+        throw error;
+      }
+    }
     if (typeof raw.valueProposition === 'string' && raw.valueProposition.trim().length <= 500) {
       patch.valueProposition = raw.valueProposition.trim();
     }

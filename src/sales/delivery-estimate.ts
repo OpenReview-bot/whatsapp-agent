@@ -1,3 +1,4 @@
+import { isRecord } from '../mcp/records';
 import type { SalesOrder } from './types';
 
 /**
@@ -24,10 +25,10 @@ const isDayCount = (value: unknown): value is number =>
  */
 export function parseDeliveryEstimate(raw: unknown): DeliveryEstimateWindow | null {
   if (raw === null) return null;
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     throw new InvalidDeliveryEstimateError('deliveryEstimateDays must be {minDays, maxDays} or null');
   }
-  const { minDays, maxDays } = raw as Record<string, unknown>;
+  const { minDays, maxDays } = raw;
   if (!isDayCount(minDays) || !isDayCount(maxDays)) {
     throw new InvalidDeliveryEstimateError(`deliveryEstimateDays needs whole days from 0 to ${MAX_DELIVERY_ESTIMATE_DAYS}`);
   }
