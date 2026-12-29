@@ -438,6 +438,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_time_rule_runs: { kind: 'contact', columns: cols('chat_id') },
   // #931: a client's deliverables and their approval rounds.
   crm_deliverables: { kind: 'contact', columns: cols('chat_id') },
+  crm_deliverable_changes: { kind: 'contact', columns: cols('chat_id') },
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },

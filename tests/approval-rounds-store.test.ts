@@ -21,6 +21,32 @@ describe('approval rounds store (#931)', () => {
     expect(store.apply(BRAND, 'dl_missing', { type: 'request', now: 1 })).toBeNull();
   });
 
+  it('keeps what the client asked to change with the round it was asked in', () => {
+    const store = fresh();
+    const { id } = store.create(BRAND, { chatId: CHAT, title: 'Menu design', includedRounds: 2 }, 0);
+    for (const [round, note] of [[1, 'darker blue please'], [2, 'bigger prices']] as const) {
+      store.apply(BRAND, id, { type: 'request', now: round * 10 });
+      store.apply(BRAND, id, { type: 'answer', answer: { kind: 'changes', note }, now: round * 10 + 5 });
+    }
+    expect(store.changesFor(BRAND, id)).toEqual([
+      { changeRound: 1, note: 'darker blue please', at: 15 },
+      { changeRound: 2, note: 'bigger prices', at: 25 },
+    ]);
+    expect(store.changesFor('other', id)).toEqual([]);
+  });
+
+  it('lists open deliverables before closed ones, so a pile of closed ones never hides an open one', () => {
+    const store = fresh();
+    const open = store.create(BRAND, { chatId: CHAT, title: 'Still open', includedRounds: 0 }, 0);
+    for (let i = 1; i <= 101; i += 1) {
+      const { id } = store.create(BRAND, { chatId: CHAT, title: `Closed ${i}`, includedRounds: 0 }, i);
+      store.apply(BRAND, id, { type: 'cancel', now: i });
+    }
+    const listed = store.listForChat(BRAND, CHAT);
+    expect(listed).toHaveLength(100);
+    expect(listed[0]?.id).toBe(open.id);
+  });
+
   it('reads a reply against a deliverable only when exactly one waits on the client', () => {
     const store = fresh();
     const first = store.create(BRAND, { chatId: CHAT, title: 'Logo', includedRounds: 2 });

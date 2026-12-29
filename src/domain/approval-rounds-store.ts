@@ -45,6 +45,11 @@ export class ApprovalRoundsStore {
         status TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 0, change_rounds INTEGER NOT NULL DEFAULT 0, awaiting_since INTEGER,
         client_wait_ms INTEGER NOT NULL DEFAULT 0, satisfaction INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
       db.run('CREATE INDEX IF NOT EXISTS idx_crm_deliverables_chat ON crm_deliverables(brand_id, chat_id, status)');
+    } }, { version: 2, name: 'change_notes', up: (db) => {
+      // What the client asked to change, kept with the round it was asked in.
+      db.run(`CREATE TABLE IF NOT EXISTS crm_deliverable_changes (
+        deliverable_id TEXT NOT NULL, brand_id TEXT NOT NULL, chat_id TEXT NOT NULL, change_round INTEGER NOT NULL,
+        note TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (deliverable_id, change_round))`);
     } }]);
   }
 
@@ -74,8 +79,17 @@ export class ApprovalRoundsStore {
   }
 
   listForChat(brandId: string, chatId: string): Deliverable[] {
-    return this.db.query<Row, [string, string]>('SELECT * FROM crm_deliverables WHERE brand_id=? AND chat_id=? ORDER BY created_at DESC LIMIT 100')
+    // Open deliverables come first, so closed ones piling up never push an open one past the limit.
+    return this.db.query<Row, [string, string]>(`SELECT * FROM crm_deliverables WHERE brand_id=? AND chat_id=?
+      ORDER BY CASE WHEN status IN ('approved','cancelled') THEN 1 ELSE 0 END, created_at DESC LIMIT 100`)
       .all(brandId, chatId).map(mapRow);
+  }
+
+  /** What the client asked to change in each round, oldest first. */
+  changesFor(brandId: string, id: string): Array<{ changeRound: number; note: string; at: number }> {
+    return this.db.query<{ change_round: number; note: string; created_at: number }, [string, string]>(
+      'SELECT change_round, note, created_at FROM crm_deliverable_changes WHERE brand_id=? AND deliverable_id=? ORDER BY change_round',
+    ).all(brandId, id).map((row) => ({ changeRound: row.change_round, note: row.note, at: row.created_at }));
   }
 
   /** The chat's one deliverable waiting on the client, when exactly one is; a reply is read against it. */
@@ -97,6 +111,10 @@ export class ApprovalRoundsStore {
       this.db.query(`UPDATE crm_deliverables SET status=?, round=?, change_rounds=?, awaiting_since=?, client_wait_ms=?, satisfaction=?, updated_at=?
         WHERE brand_id=? AND id=?`).run(next.status, next.round, next.changeRounds, next.awaitingSince ?? null, next.clientWaitMs,
         next.satisfaction ?? null, next.updatedAt, brandId, id);
+      if (event.type === 'answer' && event.answer.kind === 'changes') {
+        this.db.query(`INSERT INTO crm_deliverable_changes (deliverable_id, brand_id, chat_id, change_round, note, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)`).run(id, brandId, next.chatId, next.changeRounds, event.answer.note, event.now);
+      }
       return outcome;
     });
   }
