@@ -61,6 +61,7 @@ export interface WireInboundPipelineDeps {
   dossierReextraction: DossierReextractionService;
   brandId: string | undefined;
   proactiveScheduler: ProactiveEngagementScheduler | undefined;
+  approvalReplies?: { onInbound(input: { chatId: string; text: string; now: number }): boolean };
   recordAttribution: (event: { chatId: string; timestampMs: number; attribution?: CtwaAttribution; text?: string; }) => void;
   chatwootBridge: ChatwootBridge;
   diagnostics: DiagnosticsCore;
@@ -284,6 +285,7 @@ export function wireInboundPipeline(deps: WireInboundPipelineDeps) {
     correctionSideEffects,
     // Assigned or declared later in composition; the handler reads them per message.
     get proactiveScheduler() { return deps.proactiveScheduler; },
+    approvalReplies: deps.approvalReplies,
     get whatsappClient() { return deps.whatsappClient; },
     get inboundOwner() { return inboundOwner; },
     get recordAttribution() { return deps.recordAttribution; },

@@ -1,6 +1,8 @@
 import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { registerCapabilityRoutes, type CapabilityEngine } from '../agent/capabilities-api';
+import { registerSetupRoutes } from '../server/setup-routes';
+import { setupRoutesDeps } from './setup-probes';
 import { startTimeRulesSweep, timeRulesEnabled } from '../crm/time-rules-runtime';
 import type { ProductionParticipantAuthorization } from '../agent/team-coordinator/production-participant-authorization';
 import type { ProductionTeamCoordinatorHost } from '../agent/team-coordinator/production-host';
@@ -396,6 +398,8 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     memoryStore,
   );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
+  // #927: the first-run setup checklist, from probes run on each read.
+  registerSetupRoutes(app, setupRoutesDeps({ brandId: brandId ?? 'default', capabilities, memoryStore, moderatorAgent, llmProvider, metaClient, whatsappClient: deps.whatsappClient }));
 
   // Enable HTTP response compression (gzip/deflate)
   app.use('*', compress());
