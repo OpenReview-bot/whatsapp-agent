@@ -311,7 +311,7 @@ Model fallback is provider-specific and fails closed on authentication errors. T
 
 <div align="center">
 
-**254 tools in the full runtime profile**  
+**256 tools in the full runtime profile**  
 Chat, memory, CRM, sales, approved actions, knowledge, scheduling, and team workflows
 
 </div>
@@ -470,7 +470,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 254 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 256 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
