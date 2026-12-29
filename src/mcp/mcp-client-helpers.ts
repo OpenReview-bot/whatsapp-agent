@@ -305,6 +305,9 @@ export async function completeMcpOAuthCallback(input: {
   if (!oauthState?.pendingState || !timingSafeStateMatch(input.state, oauthState.pendingState)) {
     throw new Error('Invalid OAuth state');
   }
+  // Claim the single-use state before the first await, so a second callback carrying the same
+  // state finds nothing; the code verifier stays stored for this exchange.
+  input.store.saveOAuthState(serverId, { pendingState: null, pendingAuthUrl: null });
   const stored = input.store.getConnection(serverId);
   if (!stored) throw new Error('MCP server no longer exists');
   const serverCfg = resolveServerEnvPlaceholders(input.store.toServerConfig(stored), input.env);
@@ -316,7 +319,6 @@ export async function completeMcpOAuthCallback(input: {
   } else {
     throw new Error('Transport does not support OAuth finishAuth');
   }
-  input.store.saveOAuthState(serverId, { pendingState: null, pendingAuthUrl: null });
   return { serverId, serverCfg };
 }
 
