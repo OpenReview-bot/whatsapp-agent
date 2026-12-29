@@ -98,6 +98,18 @@ describe('approval rounds owner routes (#931)', () => {
     expect((await post(app, '/api/brands/default/deliverables/dl_missing/request')).status).toBe(404);
   });
 
+  it('drafts the one satisfaction question only after approval', async () => {
+    const { app, rounds, drafts } = server();
+    const { id } = rounds.create('default', { chatId: CHAT, title: 'Logo', includedRounds: 1 });
+    expect((await post(app, `/api/brands/default/deliverables/${id}/satisfaction-request`)).status).toBe(409);
+    rounds.apply('default', id, { type: 'request', now: 1 });
+    rounds.apply('default', id, { type: 'answer', answer: { kind: 'approve' }, now: 2 });
+    expect((await post(app, `/api/brands/default/deliverables/${id}/satisfaction-request`)).status).toBe(200);
+    expect(drafts.at(-1)).toMatchObject({ id: `draft_satisfaction_${id}`, intent: 'crm_satisfaction_question', status: 'pending' });
+    expect(drafts.at(-1)?.proposedReply).toContain('0 لـ 10');
+    expect((await post(app, `/api/brands/default/deliverables/${id}/satisfaction-request`)).status).toBe(409);
+  });
+
   it('refuses bad input', async () => {
     const { app } = server();
     expect((await post(app, '/api/brands/default/deliverables', { chatId: CHAT, title: '', includedRounds: 1 })).status).toBe(400);
