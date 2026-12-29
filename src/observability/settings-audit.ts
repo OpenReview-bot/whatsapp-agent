@@ -119,7 +119,7 @@ export const AUDIT_ALLOWLISTS: Readonly<Record<AuditResourceType, ReadonlySet<st
     'disclosure', 'reactions', 'acknowledgements', 'knowledgeMode',
     'consultBeforeReply', 'claimGate', 'registerCheck', 'charsPerSecond',
     'maxReplyLatencyMs', 'readReceipts', 'cancelOnNewMessage',
-    'callAutoReject', 'callFallbackText', 'callFallbackCooldownMinutes',
+    'callAutoReject', 'callFallbackText', 'callFallbackCooldownMinutes', 'catalogLink',
     'linkPreviews', 'flywheelEnabled', 'flywheelSamplingRate',
     'flywheelMaxJudgeCallsPerRun', 'flywheelMaxJudgeCallsPerDay',
     'whatsappVerificationEnabled', 'whatsappVerificationPositiveTtlDays',

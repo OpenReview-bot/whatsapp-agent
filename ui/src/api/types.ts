@@ -808,6 +808,8 @@ export interface ModeratorPersona {
   /** #961: group anti-forward guard (flag-only); absent or disabled keeps today's behavior. */
   groupAntiForward?: GroupAntiForwardConfig;
   linkPreviews?: boolean;
+  /** #970: the owner's WhatsApp catalog link; empty clears it. */
+  catalogLink?: string;
   /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
   replyDelayMinSeconds?: number;
   replyDelayMaxSeconds?: number;
