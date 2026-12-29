@@ -367,6 +367,7 @@ export const persona = fields({
     })),
   })),
   linkPreviews: optional(boolean),
+  catalogLink: optionalString,
   replyDelayMinSeconds: optionalNumber, replyDelayMaxSeconds: optionalNumber,
   presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')),
   outboundGateEnabled: optional(boolean), outboundPerMinute: optionalNumber, outboundPerHour: optionalNumber,
