@@ -137,6 +137,9 @@ function PresetFieldInput({
             <option key={opt.value} value={opt.value}>{tr(opt.labelAr, opt.labelEn)}</option>
           ))}
         </select>
+      ) : field.target === 'args' ? (
+        // One argument per line, so an argument with a space (a path, a phrase) stays one argument.
+        <textarea dir="ltr" rows={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder?.split(' ').join('\n')} className="rounded-md border border-[var(--border)] bg-transparent px-2.5 py-1.5 text-sm" />
       ) : (
         <input
           type={field.kind === 'password' ? 'password' : 'text'}

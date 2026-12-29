@@ -23,6 +23,12 @@ interface McpConnectorDialogProps {
   onSaved: () => void;
 }
 
+/** One argument per line keeps spaces inside an argument, such as a path with a space. */
+function splitArgLines(raw: string | undefined): string[] | undefined {
+  const args = (raw ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  return args.length > 0 ? args : undefined;
+}
+
 function buildConnectorPayload(input: {
   editing?: SafeMcpConnectionSummary | null;
   preset?: McpConnectorPreset;
@@ -37,8 +43,7 @@ function buildConnectorPayload(input: {
   const connectorConfig: Record<string, string> = {};
   let url = input.fieldValues.url?.trim() || undefined;
   let command = input.fieldValues.command?.trim() || undefined;
-  const rawArgs = input.fieldValues.args?.trim();
-  let args = rawArgs ? rawArgs.split(/\s+/).filter(Boolean) : undefined;
+  let args = splitArgLines(input.fieldValues.args);
   let bearerToken = input.fieldValues.bearerToken?.trim() || undefined;
 
   for (const field of input.preset?.fields ?? []) {
@@ -46,7 +51,7 @@ function buildConnectorPayload(input: {
     if (!val) continue;
     if (field.target === 'url') url = val;
     else if (field.target === 'command') command = val;
-    else if (field.target === 'args') args = val.split(/\s+/).filter(Boolean);
+    else if (field.target === 'args') args = splitArgLines(val);
     else if (field.target === 'bearerToken') bearerToken = val;
     else if (field.target === 'header' && field.headerName) headers[field.headerName] = val;
     else if (field.target === 'connectorConfig') connectorConfig[field.key] = val;
@@ -88,7 +93,7 @@ export function McpConnectorDialog({ presets, editing, initialPresetId, initialM
       const init: Record<string, string> = {};
       if (editing.url) init.url = editing.url;
       if (editing.command) init.command = editing.command;
-      if (editing.args?.length) init.args = editing.args.join(' ');
+      if (editing.args?.length) init.args = editing.args.join('\n');
       return init;
     }
     return preferredPreset?.defaultUrl ? { url: preferredPreset.defaultUrl } : {};
