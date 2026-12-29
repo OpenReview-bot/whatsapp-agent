@@ -34,23 +34,27 @@ export type ClientAnswer = { kind: 'approve' } | { kind: 'changes'; note: string
 const fold = (text: string): string =>
   normalizeTaaMarbuta(normalizeYaa(normalizeAlif(removeDiacritics(normalizeNumerals(text))))).toLowerCase().replace(/\s+/g, ' ').trim();
 
+/** Whole replies that approve. Words like "confirm" or "تمام كده" also answer other questions, so they don't count. */
 const APPROVE = new Set([
-  'موافق', 'موافقه', 'اوافق', 'معتمد', 'اعتمد', 'اعتمدت', 'تمام اعتمد', 'تمام كده', 'تمام كدا', 'اوكي اعتمد',
-  'approve', 'approved', 'i approve', 'looks good, approved', 'approved, thanks', 'ok approved', 'confirm', 'confirmed',
+  'موافق', 'موافقه', 'اوافق', 'معتمد', 'اعتمد', 'اعتمدت', 'تمام اعتمد', 'اوكي اعتمد',
+  'approve', 'approved', 'i approve', 'ok approved', 'approved, thanks', 'looks good, approved',
 ]);
+const APPROVAL_WORD = /(approv|موافق|اعتمد|معتمد)/u;
 const CHANGES = /^(تعديل|تعديلات|عدل|عدلوا|محتاج تعديل|عايز تعديل|عاوز تعديل|عندي تعديل|changes?|change request|adjust|revise|revision|needs changes)(?![\p{L}])\s*[:،,-]?\s*/u;
 const MAX_NOTE = 500;
 
 /**
- * Reads the client's reply to an open request. Approval must be the whole reply, so "approved but
- * change the colour" is a change request; a change request may carry its note after the keyword.
+ * Reads the client's reply to an open request. Approval must be the whole reply, so any other reply
+ * with an approval word ("approved but change the colour") is a change request; a change request may carry its note after the keyword.
  */
 export function readClientAnswer(text: string): ClientAnswer {
   const folded = fold(text).replace(/[.!؟?]+$/u, '').trim();
   if (APPROVE.has(folded)) return { kind: 'approve' };
   const change = CHANGES.exec(folded);
   if (change) return { kind: 'changes', note: text.trim().slice(0, MAX_NOTE) };
-  if (/(approv|موافق|اعتمد)/u.test(folded) && /(but|بس|لكن|غير|change|عدل)/u.test(folded)) return { kind: 'changes', note: text.trim().slice(0, MAX_NOTE) };
+  // An approval word with anything more ("approved; use darker blue") is read as a change request, so
+  // the feedback is kept and the owner decides.
+  if (APPROVAL_WORD.test(folded)) return { kind: 'changes', note: text.trim().slice(0, MAX_NOTE) };
   return { kind: 'none' };
 }
 
@@ -71,7 +75,7 @@ export type RoundEvent =
 
 export type RoundOutcome =
   | { ok: true; deliverable: Deliverable; scopeChange: boolean }
-  | { ok: false; reason: 'not_awaiting' | 'already_awaiting' | 'already_closed' | 'not_approved' | 'already_rated' | 'no_answer' };
+  | { ok: false; reason: 'not_awaiting' | 'already_awaiting' | 'already_closed' | 'not_approved' | 'already_rated' | 'no_answer' | 'invalid_score' };
 
 const waited = (deliverable: Deliverable, now: number): number =>
   deliverable.awaitingSince === undefined ? deliverable.clientWaitMs : deliverable.clientWaitMs + Math.max(0, now - deliverable.awaitingSince);
@@ -82,6 +86,7 @@ export function applyRoundEvent(deliverable: Deliverable, event: RoundEvent): Ro
   if (event.type === 'satisfaction') {
     if (deliverable.status !== 'approved') return { ok: false, reason: 'not_approved' };
     if (deliverable.satisfaction !== undefined) return { ok: false, reason: 'already_rated' };
+    if (!Number.isInteger(event.score) || event.score < 0 || event.score > 10) return { ok: false, reason: 'invalid_score' };
     return { ok: true, scopeChange: false, deliverable: { ...deliverable, satisfaction: event.score, updatedAt: event.now } };
   }
   if (closed) return { ok: false, reason: 'already_closed' };

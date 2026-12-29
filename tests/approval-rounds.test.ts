@@ -22,6 +22,18 @@ describe('client approval rounds (#931)', () => {
     expect(readClientAnswer('هبص عليه بالليل')).toEqual({ kind: 'none' });
   });
 
+  it('does not take words that also answer other questions as an approval', () => {
+    expect(readClientAnswer('confirm')).toEqual({ kind: 'none' });
+    expect(readClientAnswer('تمام كده')).toEqual({ kind: 'none' });
+    const awaiting = ok(applyRoundEvent(draft, { type: 'request', now: 0 }));
+    expect(applyRoundEvent(awaiting, { type: 'answer', answer: readClientAnswer('confirm'), now: 1 })).toEqual({ ok: false, reason: 'no_answer' });
+  });
+
+  it('keeps mixed feedback as a change request with the whole reply as its note', () => {
+    expect(readClientAnswer('approved; use darker blue')).toEqual({ kind: 'changes', note: 'approved; use darker blue' });
+    expect(readClientAnswer('معتمد مع تكبير الخط')).toMatchObject({ kind: 'changes' });
+  });
+
   it('reads a 0 to 10 satisfaction answer in either digit set', () => {
     expect(readSatisfaction('9')).toBe(9);
     expect(readSatisfaction('٨ من 10')).toBe(8);
@@ -51,6 +63,9 @@ describe('client approval rounds (#931)', () => {
     expect(applyRoundEvent(deliverable, { type: 'answer', answer: { kind: 'none' }, now: 1 })).toEqual({ ok: false, reason: 'no_answer' });
     deliverable = ok(applyRoundEvent(deliverable, { type: 'answer', answer: { kind: 'approve' }, now: 2 * HOUR }));
     expect(deliverable).toMatchObject({ status: 'approved', clientWaitMs: 2 * HOUR });
+    for (const score of [11, -1, 7.5, Number.NaN]) {
+      expect(applyRoundEvent(deliverable, { type: 'satisfaction', score, now: 3 * HOUR })).toEqual({ ok: false, reason: 'invalid_score' });
+    }
     deliverable = ok(applyRoundEvent(deliverable, { type: 'satisfaction', score: 9, now: 3 * HOUR }));
     expect(deliverable.satisfaction).toBe(9);
     expect(applyRoundEvent(deliverable, { type: 'satisfaction', score: 3, now: 4 * HOUR })).toEqual({ ok: false, reason: 'already_rated' });
