@@ -6,6 +6,7 @@ import { isConstitution } from './constitution';
 import { isCatalogLink } from './catalog-link';
 import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
 import { isBusinessHoursConfig } from './business-hours';
+import { isGroupAntiForwardConfig } from './group-anti-forward';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 import { isCalibratedGateIntents, isCalibratedGateTargetErrorRate } from './calibrated-gate';
 
@@ -122,6 +123,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'businessLocations': return validateBusinessLocations(v).ok;
       case 'shareableContactCards': return validateShareableContactCards(v).ok;
       case 'businessHours': return isBusinessHoursConfig(v);
+      case 'groupAntiForward': return isGroupAntiForwardConfig(v);
       default: return false;
     }
   });

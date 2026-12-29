@@ -1,4 +1,5 @@
 import type { BusinessHoursConfig } from './business-hours';
+import type { GroupAntiForwardConfig } from './group-anti-forward';
 import type { BusinessLocationSource, ShareableContactCardSource } from './shareable-sources';
 import type { AcknowledgementPreference } from './types';
 
@@ -255,6 +256,12 @@ export interface ModeratorPersona {
    * enabled:false (the default) keeps today's behavior exactly.
    */
   businessHours?: BusinessHoursConfig;
+  /**
+   * #961: group anti-forward guard (flag-only v1). Absent or enabled:false
+   * (the default) keeps today's behavior exactly; per-group opt-in, modes,
+   * and exemptions live in the config. Never deletes, mutes, or sends.
+   */
+  groupAntiForward?: GroupAntiForwardConfig;
 }
 
 export type PresenceMode = 'always_online' | 'online_when_replying';

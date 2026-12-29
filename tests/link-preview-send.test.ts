@@ -96,8 +96,11 @@ describe('send-intent link preview attach (#503)', () => {
 
   it('does not resolve previews for non-text sends', async () => {
     let calls = 0;
+    const memory = makeStore();
+    // #962: a reaction must target a message the chat holds.
+    memory.addMessage({ id: 'in-1', chatId: '201111111111@s.whatsapp.net', sender: '201111111111@s.whatsapp.net', text: 'hi', timestamp: 1, isFromMe: false, type: 'text' });
     const service = new SendIntentService({
-      memoryStore: makeStore(),
+      memoryStore: memory,
       sendText: async () => ({ messageId: 'm-4' }),
       sendReaction: async () => ({ messageId: 'm-5' }),
       prepareLinkPreview: async () => { calls += 1; return ATTACHED; },

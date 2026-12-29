@@ -42,6 +42,7 @@ import {
   isPreClaimGateTraceSource,
   isPreConversationNotesSource,
   isPreConversationSlaSource,
+  isPreGroupAntiForwardSource,
   isPreMetaFlowSource,
   isPreDossierProvenanceSource,
   isPreDraftOutcomeSource,
@@ -63,6 +64,7 @@ import {
   isPreLiveShareSource,
   isPreMediaDescriptorSource,
   isPreMessageDeliverySource,
+  isPreNoticeSource,
   isPreOptoutSource,
   isPreOutboundBudgetSource,
   isPrePaymentSource,
@@ -187,6 +189,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
   live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
   conversation_notes: ['created_at','updated_at'],
+  group_anti_forward_flags: ['server_message_id','resolved_at','created_at'],
   assignment_settings: ['updated_at'],
   assignment_roster_state: ['last_assigned_at','opted_out','updated_at'],
   assignment_queue_tickets: ['created_at'],
@@ -260,6 +263,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'chatwoot_live_sessions' && existing.size === 0 && isPreChatwootLiveSource(db)) return;
   if (spec.table === 'live_share_sessions' && existing.size === 0 && isPreLiveShareSource(db)) return;
   if (spec.table === 'conversation_notes' && existing.size === 0 && isPreConversationNotesSource(db)) return;
+  if (spec.table === 'group_anti_forward_flags' && existing.size === 0 && isPreGroupAntiForwardSource(db)) return;
   if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
   if (REMINDER_TABLES.has(spec.table) && existing.size === 0 && isPreReminderSource(db)) return;
   if (spec.table === 'agenda_reminder_optout_events' && existing.size === 0 && isPreOptoutSource(db)) return;
@@ -273,6 +277,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
   if (SETTINGS_AUDIT_TABLES.has(spec.table) && existing.size === 0 && isPreSettingsAuditSource(db)) return;
   if (AUTO_ASSIGNMENT_TABLES.has(spec.table) && existing.size === 0 && isPreAutoAssignmentSource(db)) return;
+  if ((spec.table === 'operator_notices' || spec.table === 'operator_notice_recipients') && existing.size === 0 && isPreNoticeSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a
