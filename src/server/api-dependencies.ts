@@ -73,6 +73,7 @@ import type { SalesPipelineStore } from '../sales/pipeline-store';
 import type { RetentionScheduler } from '../persistence/retention-sweep';
 import type { FlywheelRouteDeps } from './flywheel-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+import type { AuditChain } from '../security/audit-chain';
 
 /** Everything createApiServer is built from: stores, transports, services and owner settings. */
 
@@ -206,6 +207,8 @@ export interface ApiDependencies {
   accountRegistry?: AccountRegistry;
   /** #217: the registered account this process runs as, when bound. */
   accountId?: string;
+  /** #930: where sensitive reads leave their audit rows; absent in runtimes without the chain. */
+  auditChain?: Pick<AuditChain, 'recordRead'>;
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;

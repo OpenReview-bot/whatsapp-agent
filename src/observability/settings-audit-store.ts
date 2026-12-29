@@ -84,7 +84,14 @@ function rowToEntry(value: unknown): AuditEntry {
  * Exposes no update or delete methods; SQLite rejects row updates via trigger,
  * while old rows are aged out solely by the retention sweep (#452).
  */
+/** #930: the hash chain a settings change is also written to. */
+export interface SettingsChangeChain {
+  recordChange(entry: { actor: string; action: string; entity: string; entityId: string }, before: unknown, after: unknown): unknown;
+}
+
 export class SettingsAuditStore implements AuditRecorder {
+  private chain?: SettingsChangeChain;
+
   constructor(
     private readonly db: Database,
     private readonly now: () => number = Date.now,
@@ -148,7 +155,17 @@ export class SettingsAuditStore implements AuditRecorder {
       JSON.stringify(entry.diffs),
       entry.summary ?? null,
     );
+    // #930: the same change goes into the tamper-evident chain, redacted there by field name.
+    this.chain?.recordChange(
+      { actor: entry.actor, action: `${entry.resourceType}.${entry.action}`, entity: entry.resourceType, entityId: entry.resourceId },
+      input.before, input.after,
+    );
     return entry;
+  }
+
+  /** #930: from now on every recorded change is also appended to the audit chain. */
+  mirrorTo(chain: SettingsChangeChain): void {
+    this.chain = chain;
   }
 
   list(query: AuditListQuery = {}): AuditListResult {
