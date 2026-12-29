@@ -1,3 +1,4 @@
+import { estimatedDelivery, type DeliveryEstimateWindow } from './delivery-estimate';
 /**
  * #464: signed store webhook intake. The shape follows the DeskcommCRM
  * store integration: verify the raw-body HMAC first, log the event
@@ -380,10 +381,20 @@ const STATUS_WORDING: Record<SalesOrderStatus, { ar: string; en: string }> = {
 };
 
 /** Deterministic order-status answer, straight from sales_orders — never from the model. */
-export function orderStatusReply(order: SalesOrder, dialect: SalesDialect): string {
+const estimateDay = (at: number): string => new Date(at).toISOString().slice(0, 10);
+
+/**
+ * The status reply, with the owner's delivery estimate only when one applies (#943): a window the
+ * owner set and an order still on its way. Without it the reply names no date.
+ */
+export function orderStatusReply(order: SalesOrder, dialect: SalesDialect, window?: DeliveryEstimateWindow | null): string {
   const wording = STATUS_WORDING[order.status];
+  const estimate = estimatedDelivery(order, window);
+  const range = estimate ? { from: estimateDay(estimate.earliest), to: estimateDay(estimate.latest) } : undefined;
   if (dialect === 'en') {
-    return `Your order ${order.orderNumber ?? order.externalId} is ${wording.en}. Total: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. Anything else I can help with?`;
+    const when = range ? ` It should arrive between ${range.from} and ${range.to} (an estimate).` : '';
+    return `Your order ${order.orderNumber ?? order.externalId} is ${wording.en}. Total: ${(order.totalCents / 100).toFixed(2)} ${order.currency}.${when} Anything else I can help with?`;
   }
-  return `طلبك رقم ${order.orderNumber ?? order.externalId} ${wording.ar}. الإجمالي: ${(order.totalCents / 100).toFixed(2)} ${order.currency}. تحب أساعدك في حاجة تانية؟`;
+  const when = range ? ` المتوقع يوصلك ما بين ${range.from} و ${range.to} (ده تقدير).` : '';
+  return `طلبك رقم ${order.orderNumber ?? order.externalId} ${wording.ar}. الإجمالي: ${(order.totalCents / 100).toFixed(2)} ${order.currency}.${when} تحب أساعدك في حاجة تانية؟`;
 }

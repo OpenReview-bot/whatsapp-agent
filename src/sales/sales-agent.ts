@@ -287,7 +287,7 @@ export class SalesAgent {
         ? this.deps.orders.orderForChatByExternalId(brandId, message.chatId, named)
         : this.deps.orders.latestOrderForChat(brandId, message.chatId);
       if (order) {
-        const replyText = orderStatusReply(order, config.dialect);
+        const replyText = orderStatusReply(order, config.dialect, config.deliveryEstimateDays);
         const finalAction: AgentDecision['action'] =
           agentMode === 'human' ? 'ignore' : agentMode === 'copilot' ? 'draft' : 'reply';
         const now = Date.now();

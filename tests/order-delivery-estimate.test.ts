@@ -4,6 +4,7 @@ import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesOrdersStore } from '../src/sales/orders-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { registerSalesTools } from '../src/sales/sales-tools';
+import { orderStatusReply } from '../src/sales/store-webhooks';
 
 const BRAND = 'default';
 const CHAT = '201000000031@s.whatsapp.net';
@@ -47,5 +48,14 @@ describe('delivery estimate in the order answer (#943)', () => {
     h.pipeline.saveConfig(BRAND, { deliveryEstimateDays: { minDays: 2, maxDays: 4 } });
     expect(await h.status('1002')).not.toHaveProperty('estimatedDelivery');
     h.close();
+  });
+
+  it('states the window in the status reply as an estimate, and no date without one', () => {
+    const createdAt = Date.UTC(2026, 11, 1);
+    const order = { id: 'o', brandId: BRAND, provider: 'shopify', externalId: '1001', status: 'shipped' as const, totalCents: 15000, currency: 'EGP', items: [], parked: false, createdAt, updatedAt: createdAt };
+    expect(orderStatusReply(order, 'en', { minDays: 2, maxDays: 4 })).toContain('between 2026-12-03 and 2026-12-05 (an estimate)');
+    expect(orderStatusReply(order, 'ar-EG', { minDays: 2, maxDays: 4 })).toContain('ما بين 2026-12-03 و 2026-12-05 (ده تقدير)');
+    for (const reply of [orderStatusReply(order, 'en'), orderStatusReply(order, 'ar-EG', null)]) expect(reply).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(orderStatusReply({ ...order, status: 'delivered' }, 'en', { minDays: 2, maxDays: 4 })).not.toContain('estimate');
   });
 });
