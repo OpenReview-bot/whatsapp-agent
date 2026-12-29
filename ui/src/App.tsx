@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { parsePublicRoute, type PublicRoute } from './marketing/routing';
 import { MARKETING_PAGES_ENABLED } from './marketing/enabled';
 import { PublicBookingManagePage, PublicBookingPage, PublicWaitlistPage } from './components/PublicBookingPage';
+import { SetupWizardGate } from './components/SetupWizardGate';
 
 // #265: the seller's funnel and landing pages load only in builds that opt in
 // (VITE_MARKETING_PAGES=1); with the flag off this import is dropped.
@@ -75,6 +76,7 @@ export function App({ initialPath, marketingPages }: { initialPath?: string; mar
       }
     >
       <LazyDashboardCockpit />
+      <SetupWizardGate />
     </Suspense>
   );
 }

@@ -56,3 +56,13 @@ describe('setup state (#927)', () => {
     expect(store.read('default')).toEqual({ skipped: new Set(), dismissed: false });
   });
 });
+
+describe('the Settings model at reply time (#927)', () => {
+  it('answers with a model the provider knows, and drops a retired one so the provider picks its own', async () => {
+    const { liveSettingsModel } = await import('../src/domain/setup-state');
+    expect(liveSettingsModel('gemini-4-argon', ['gemini-4-argon'])).toBe('gemini-4-argon');
+    expect(liveSettingsModel('gemini-1.5-pro', ['gemini-4-argon'])).toBeUndefined();
+    expect(liveSettingsModel('custom-model', [])).toBe('custom-model');
+    expect(liveSettingsModel(' ', ['gemini-4-argon'])).toBeUndefined();
+  });
+});

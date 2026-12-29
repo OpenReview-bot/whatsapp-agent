@@ -1,5 +1,5 @@
 import type { CapabilityEngine } from '../agent/capabilities-api';
-import { userTextMessage, type LlmProvider } from '../ai/providers/llm-provider';
+import { llmKnownModelIds, userTextMessage, type LlmProvider } from '../ai/providers/llm-provider';
 import type { MemoryStore } from '../domain/memory-store';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { SetupRoutesDeps, WhatsAppProbeState } from '../server/setup-routes';
@@ -47,7 +47,7 @@ export function setupRoutesDeps(input: {
     },
     model: () => ({
       configured: moderatorAgent.getPersona().model,
-      supported: llmProvider.models.catalog.map((model) => model.id),
+      supported: llmKnownModelIds(llmProvider.models),
       fallback: llmProvider.models.defaultModel,
     }),
   };
