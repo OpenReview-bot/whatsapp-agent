@@ -39,8 +39,12 @@ export interface BurstAccumulatorOptions {
 }
 
 const CAPTIONABLE_MEDIA = new Set<ChatMessage['type']>(['image', 'video', 'document', 'sticker']);
-// Media text the transport writes when there is no caption: an emoji and a bracketed label.
-const PLACEHOLDER_ONLY = /^\S+\s+\[[^\]]*\]$/u;
+// The exact text both transports write for media with no caption (baileys-inbound-parser.ts,
+// meta-inbound-media.ts). A caption the customer typed in brackets is still their words.
+const PLACEHOLDERS: Partial<Record<ChatMessage['type'], string>> = {
+  image: '📷 [صورة]', video: '🎥 [فيديو]', sticker: '🏷️ [ملصق]',
+};
+const DOCUMENT_PLACEHOLDER_START = '📄 [ملف: ';
 
 /** #959: how long an uncaptioned media burst waits; off unless WA_MEDIA_BURST_COALESCING is on. */
 export const MEDIA_BURST_HOLD_MS = 15_000;
@@ -53,7 +57,10 @@ export function mediaBurstHoldMs(env: Readonly<Record<string, string | undefined
 export function isUncaptionedMedia(message: Pick<ChatMessage, 'type' | 'text'>): boolean {
   if (!CAPTIONABLE_MEDIA.has(message.type)) return false;
   const text = message.text?.trim() ?? '';
-  return text === '' || PLACEHOLDER_ONLY.test(text);
+  if (text === '') return true;
+  // A file name may hold brackets of its own, so only the start and the closing bracket count.
+  if (message.type === 'document') return text.startsWith(DOCUMENT_PLACEHOLDER_START) && text.endsWith(']');
+  return text === PLACEHOLDERS[message.type];
 }
 
 export interface DrainOptions {

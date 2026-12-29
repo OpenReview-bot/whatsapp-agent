@@ -73,7 +73,11 @@ describe('media burst hold (#959)', () => {
     expect(isUncaptionedMedia({ type: 'image', text: '📷 [صورة]' })).toBe(true);
     expect(isUncaptionedMedia({ type: 'video', text: '🎥 [فيديو]' })).toBe(true);
     expect(isUncaptionedMedia({ type: 'document', text: '📄 [ملف: invoice.pdf]' })).toBe(true);
+    expect(isUncaptionedMedia({ type: 'document', text: '📄 [ملف: invoice[1].pdf]' })).toBe(true);
+    expect(isUncaptionedMedia({ type: 'sticker', text: '🏷️ [ملصق]' })).toBe(true);
     expect(isUncaptionedMedia({ type: 'image', text: '📷 السعر كام؟' })).toBe(false);
+    expect(isUncaptionedMedia({ type: 'image', text: '📷 [urgent: inspect damage]' })).toBe(false);
+    expect(isUncaptionedMedia({ type: 'video', text: '📷 [صورة]' })).toBe(false);
     expect(isUncaptionedMedia({ type: 'text', text: 'تمام' })).toBe(false);
     expect(isUncaptionedMedia({ type: 'audio', text: '' })).toBe(false);
     expect(mediaBurstHoldMs({})).toBe(0);
