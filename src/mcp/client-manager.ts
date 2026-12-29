@@ -204,7 +204,9 @@ export class McpClientManager {
   }
 
   private connectEntry(conn: ServerConnection): Promise<void> {
-    if (conn.connectingPromise) return conn.connectingPromise;
+    const pending = conn.connectingPromise;
+    // A pending attempt that a disconnect invalidated will not connect: wait for it, then start anew.
+    if (pending) return conn.attemptGeneration === conn.connectGeneration ? pending : pending.then(() => this.connectEntry(conn));
     const run = this.performConnect(conn).finally(() => { conn.connectingPromise = undefined; });
     conn.connectingPromise = run;
     return run;
@@ -218,7 +220,8 @@ export class McpClientManager {
     conn.status = conn.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
     const generation = conn.connectGeneration + 1;
     conn.connectGeneration = generation;
-    const superseded = (): boolean => conn.connectGeneration !== generation;
+    conn.attemptGeneration = generation;
+    const superseded = (): boolean => conn.connectGeneration !== generation || this.isShuttingDown;
     const connectTimeout = server.connectTimeoutMs ?? this.defaultConnectTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attemptClient: McpClientLike | undefined;
@@ -240,7 +243,8 @@ export class McpClientManager {
       conn.transport = transport;
       Object.assign(transport, {
         onclose: () => {
-          if (!conn.isExplicitlyClosed && !this.isShuttingDown && conn.status === 'connected') {
+          // Only the transport of the live attempt may drop the connection.
+          if (conn.client === client && !superseded() && !conn.isExplicitlyClosed && conn.status === 'connected') {
             conn.client = undefined;
             this.scheduleReconnect(conn);
           }
@@ -288,6 +292,7 @@ export class McpClientManager {
         // The SDK skips initialize when it is handed a session id, so an expired one fails every
         // retry the same way. Forget it here and in the store, then connect fresh once.
         await releaseAttemptClient(conn, attemptClient, this.log);
+        if (superseded()) return;
         conn.config = { ...conn.config, sessionId: undefined, lastEventId: undefined };
         if (server.id) this.store?.clearSessionResume(server.id);
         if (timer) clearTimeout(timer);
@@ -602,6 +607,7 @@ export class McpClientManager {
   private async executeCloseAll(): Promise<void> {
     await Promise.allSettled([...this.connections.values()].map(async (conn) => {
       conn.isExplicitlyClosed = true;
+      conn.connectGeneration += 1;
       this.clearReconnectTimer(conn);
       if (!conn.client) { if (conn.status === 'reconnecting' || conn.status === 'connecting') conn.status = 'disconnected'; return; }
       try { await Promise.race([conn.client.close(), new Promise<void>((resolve) => setTimeout(resolve, 2_000))]); }

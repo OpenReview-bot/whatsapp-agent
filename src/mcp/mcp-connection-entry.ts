@@ -42,6 +42,8 @@ export interface ServerConnection {
   isExplicitlyClosed: boolean;
   /** Bumped by every connect attempt and every disconnect; an attempt whose number moved on stops. */
   connectGeneration: number;
+  /** The generation the pending attempt started with; behind connectGeneration once invalidated. */
+  attemptGeneration?: number;
   /** Bumped by every catalog discovery and policy change; an older discovery never publishes. */
   catalogGeneration: number;
 }

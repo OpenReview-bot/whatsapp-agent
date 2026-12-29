@@ -3,37 +3,71 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { McpClientManager, type McpClientLike } from '../src/mcp/client-manager';
 
 const fakeTransport = (): Transport => ({ async start() {}, async send() {}, async close() {} });
+const server = { name: 'docs', transport: 'streamable-http' as const, url: 'https://mcp.example.com/mcp' };
 
-describe('a disconnect during an in-flight connect wins', () => {
-  test('the late connect does not republish tools or mark the server connected', async () => {
-    const { promise: connectGate, resolve: releaseConnect } = Promise.withResolvers<void>();
-    let closes = 0;
-    const clientFactory = (): McpClientLike => ({
-      async connect() { await connectGate; },
+/** A client factory whose first connect waits for release(); later connects finish at once. */
+function gatedClients() {
+  const { promise: firstGate, resolve: release } = Promise.withResolvers<void>();
+  let made = 0;
+  let closes = 0;
+  const factory = (): McpClientLike => {
+    made += 1;
+    const gated = made === 1;
+    return {
+      async connect() { if (gated) await firstGate; },
       async listTools() { return { tools: [{ name: 'search_docs', annotations: { readOnlyHint: true } }] }; },
       async callTool() { return { content: [] }; },
       async close() { closes += 1; },
-    });
-    const manager = new McpClientManager({
-      config: { servers: [{ name: 'docs', transport: 'streamable-http', url: 'https://mcp.example.com/mcp' }] },
-      clientFactory,
-      transportFactory: fakeTransport,
-      keepAliveIntervalMs: 0,
-    });
+    };
+  };
+  return { factory, release, made: () => made, closes: () => closes };
+}
+
+const status = (manager: McpClientManager) => manager.getHealthReport().find((h) => h.name === 'docs')?.status;
+const managerWith = (factory: () => McpClientLike) =>
+  new McpClientManager({ config: { servers: [server] }, clientFactory: factory, transportFactory: fakeTransport, keepAliveIntervalMs: 0 });
+
+describe('a disconnect during an in-flight connect wins', () => {
+  test('the late connect does not republish tools or mark the server connected', async () => {
+    const gate = gatedClients();
+    const manager = managerWith(gate.factory);
     const init = manager.initialize();
     await Bun.sleep(5);
     expect(await manager.disconnectServer('docs')).toBe(true);
-    releaseConnect();
+    gate.release();
     await init;
     expect(manager.listAvailableTools()).toEqual([]);
-    expect(manager.getHealthReport().find((h) => h.name === 'docs')?.status).toBe('disconnected');
-    expect(closes).toBeGreaterThan(0);
+    expect(status(manager)).toBe('disconnected');
+    expect(gate.closes()).toBeGreaterThan(0);
     await manager.shutdown();
   });
-});
 
-const managerWith = (factory: () => McpClientLike) =>
-  new McpClientManager({ config: { servers: [{ name: 'docs', transport: 'streamable-http' as const, url: 'https://mcp.example.com/mcp' }] }, clientFactory: factory, transportFactory: fakeTransport, keepAliveIntervalMs: 0 });
+  test('a reconnect after that disconnect starts a fresh attempt instead of joining the dead one', async () => {
+    const gate = gatedClients();
+    const manager = managerWith(gate.factory);
+    const init = manager.initialize();
+    await Bun.sleep(5);
+    const reconnect = manager.reconnectServer('docs');
+    gate.release();
+    await Promise.all([init, reconnect]);
+    expect(gate.made()).toBe(2);
+    expect(status(manager)).toBe('connected');
+    expect(manager.listAvailableTools().map((t) => t.namespacedName)).toEqual(['docs__search_docs']);
+    await manager.shutdown();
+  });
+
+  test('shutdown during a pending connect keeps the server down', async () => {
+    const gate = gatedClients();
+    const manager = managerWith(gate.factory);
+    const init = manager.initialize();
+    await Bun.sleep(5);
+    await manager.shutdown();
+    gate.release();
+    await init;
+    expect(status(manager)).toBe('disconnected');
+    expect(manager.listAvailableTools()).toEqual([]);
+  });
+});
 
 describe('a tool-policy change wins over a refresh in flight', () => {
   test('the refresh that started under the old policy does not publish its approval flags', async () => {
