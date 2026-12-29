@@ -22,6 +22,7 @@ import { InboundJobLedger } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
 import { StatusStore } from './status-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
+import { MetaFlowStore } from './meta-flow-store';
 import { MetaAnalyticsCache } from './meta-analytics-cache';
 import { CrmStore } from '../crm/crm-store';
 import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
@@ -99,6 +100,7 @@ export abstract class SqliteStoreCore {
   protected broadcastStore: BroadcastStore;
   protected statusStore: StatusStore;
   protected metaTemplateStore: MetaTemplateStore;
+  protected metaFlowStore: MetaFlowStore;
   protected metaAnalyticsCache: MetaAnalyticsCache;
   protected crmStore: CrmStore;
   protected chatwootStore: ChatwootStore;
@@ -161,6 +163,7 @@ export abstract class SqliteStoreCore {
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
       this.statusStore = new StatusStore(this.db);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
+      this.metaFlowStore = new MetaFlowStore(this.db);
       this.metaAnalyticsCache = new MetaAnalyticsCache(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.chatwootStore = new ChatwootStore(this.db, options.brandId);

@@ -1,4 +1,5 @@
 import { renderInteractiveSummary, type InteractivePayload } from './interactive-message';
+import type { FlowSendPayload } from './meta-flow';
 import type { ClaimEvidence } from './commercial-claims';
 import { renderPollSummary, type PollPayload } from './poll-message';
 import type {
@@ -97,6 +98,11 @@ export class SendIntentCore {
       accountId: string;
       send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
     };
+    /** #900: Meta-only WhatsApp Flow send transport. */
+    flowTransport?: {
+      accountId: string;
+      send: (to: string, payload: FlowSendPayload) => Promise<{ messageId: string }>;
+    };
     /** #497: Baileys native poll send; returns the poll's decryption secret for durable storage. */
     pollTransport?: {
       send: (chatId: string, payload: PollPayload) => Promise<{ messageId: string; messageSecret?: Uint8Array; creatorJid?: string }>;
@@ -173,6 +179,10 @@ export class SendIntentCore {
 
   get interactiveAvailable(): boolean {
     return Boolean(this.options.interactiveTransport && this.options.recipientDirectory && this.options.brandId);
+  }
+
+  get flowAvailable(): boolean {
+    return Boolean(this.options.flowTransport && this.options.recipientDirectory && this.options.brandId);
   }
 
   get pollAvailable(): boolean {

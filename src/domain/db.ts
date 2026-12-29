@@ -26,6 +26,7 @@ import {
 import type { BroadcastStore } from './broadcast-store';
 import type { StatusStore } from './status-store';
 import type { MetaTemplateStore } from './meta-template-lifecycle';
+import type { MetaFlowStore } from './meta-flow-store';
 import type { MetaAnalyticsCache } from './meta-analytics-cache';
 import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
@@ -189,6 +190,10 @@ export class SqliteStore extends SqliteStoreRetrieval {
 
   getMetaTemplateStore(): MetaTemplateStore {
     return this.metaTemplateStore;
+  }
+
+  getMetaFlowStore(): MetaFlowStore {
+    return this.metaFlowStore;
   }
 
   getMetaAnalyticsCache(): MetaAnalyticsCache {

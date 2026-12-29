@@ -4,6 +4,14 @@ import {
   validateInteractivePayload,
 } from '../domain/interactive-message';
 import {
+  buildMetaFlowMessage,
+  MetaCloudFlowSyncError,
+  parseProviderFlow,
+  validateFlowSendPayload,
+  type FlowSendPayload,
+} from '../domain/meta-flow';
+import type { MetaFlowListPage } from '../domain/meta-flow-store';
+import {
   buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
 } from '../domain/location-contact-message';
@@ -113,6 +121,14 @@ export class MetaCloudApiCore {
     const result = validateInteractivePayload(request.payload);
     if (!result.ok) throw new MetaCloudNotSentError('Invalid interactive prompt');
     return this.send(buildMetaInteractiveMessage(recipientNumber(request.to), result.value));
+  }
+
+  /** #900: sends a validated WhatsApp Flow message inside the 24-hour service window. */
+  async sendFlow(request: { to: string; payload: FlowSendPayload; lastInboundAtMs: number }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'flow messages');
+    const result = validateFlowSendPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid flow payload');
+    return this.send(buildMetaFlowMessage(recipientNumber(request.to), result.value));
   }
 
   /** #498: native location message; every pre-send failure is provably not sent. */
@@ -429,6 +445,47 @@ export class MetaCloudApiCore {
     const cursor = record(record(root.paging)?.cursors)?.after;
     return {
       templates,
+      ...(typeof cursor === 'string' && cursor && cursor.length <= 512 ? { nextCursor: cursor } : {}),
+    };
+  }
+
+  /** #900: lists WABA Flows via cursor pagination only; never follows paging.next URLs. */
+  async listFlows(options: { limit?: number; after?: string } = {}): Promise<MetaFlowListPage> {
+    const { graphVersion, accessToken, businessAccountId } = this.options.config;
+    if (!businessAccountId?.trim()) {
+      throw new MetaCloudFlowSyncError('Meta flow sync requires META_CLOUD_BUSINESS_ACCOUNT_ID');
+    }
+    const limit = Math.min(100, Math.max(1, Math.trunc(options.limit ?? 100)));
+    const params = new URLSearchParams({
+      fields: 'id,name,status,categories,validation_errors',
+      limit: String(limit),
+    });
+    if (options.after) {
+      if (options.after.length > 512) throw new MetaCloudFlowSyncError('Invalid Meta flow pagination cursor');
+      params.set('after', options.after);
+    }
+    let response: Response;
+    try {
+      response = await this.fetcher(
+        `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(businessAccountId)}/flows?${params}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` }, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS) },
+      );
+    } catch {
+      throw new MetaCloudFlowSyncError('Meta flow list request failed');
+    }
+    if (!response.ok) throw new MetaCloudFlowSyncError(`Meta flow list returned HTTP ${response.status}`);
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw new MetaCloudFlowSyncError('Meta flow list returned an unreadable body');
+    }
+    const root = record(data);
+    if (!root || !Array.isArray(root.data)) throw new MetaCloudFlowSyncError('Meta flow list returned an unreadable body');
+    const flows = root.data.map((entry) => parseProviderFlow(entry));
+    const cursor = record(record(root.paging)?.cursors)?.after;
+    return {
+      flows,
       ...(typeof cursor === 'string' && cursor && cursor.length <= 512 ? { nextCursor: cursor } : {}),
     };
   }

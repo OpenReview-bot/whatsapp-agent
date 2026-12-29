@@ -445,6 +445,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'meta-flows',
+    category: 'store',
+    ownerPaths: ['src/domain/meta-flow-store.ts', 'src/domain/meta-flow-ingest.ts'],
+    scopeKey: 'Synced Meta flow definitions, sync bookkeeping, and submission audit receipts (keys/counts/status only) live in the single process data directory; sends stamp transportAccountId on the send ledger.',
+    migrationRisk: 'medium',
+    migrationNote: 'Multiplexing needs an account key on meta_flows and meta_flow_submissions (or one data directory per account) so synced flows and submission receipts never cross accounts.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'meta-analytics-cache',
     category: 'cache',
     ownerPaths: ['src/domain/meta-analytics-cache.ts'],

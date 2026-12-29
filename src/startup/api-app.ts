@@ -329,6 +329,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
     // #719: Meta sends are recorded under this number's account key; health mirrors its tier.
     metaPhoneNumberId: transportMode === 'meta-cloud' ? metaConfig.phoneNumberId : undefined,
+    metaClient,
     metaBilledAnalytics: transportMode === 'meta-cloud'
       ? (() => {
         const analyticsClient = new MetaAnalyticsClient({

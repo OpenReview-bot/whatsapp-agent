@@ -26,6 +26,7 @@ export type TransportFeature =
   | 'status-posting'
   | 'polls'
   | 'labels'
+  | 'flows'
   | 'billed-analytics';
 
 export interface TransportFeatureRow {
@@ -57,6 +58,7 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'status-posting', supported: true, reason: 'Baileys status@broadcast posts with a statusJidList audience and per-viewer receipts' },
   { feature: 'polls', supported: true, reason: 'Baileys native polls with decrypted vote aggregation' },
   { feature: 'labels', supported: true, reason: 'Baileys label app-state sync (labels.edit/labels.association) with addLabel/addChatLabel writers; CRM tags sync two-way' },
+  { feature: 'flows', supported: false, reason: 'WhatsApp Flows require Meta Cloud API; Baileys does not support native Flows' },
   { feature: 'billed-analytics', supported: false, reason: 'billed pricing, template and messaging analytics are a Meta Cloud API feature' }
 ];
 
@@ -83,6 +85,7 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'status-posting', supported: false, reason: 'the Meta Cloud API has no Status endpoint; WhatsApp Status posting is Baileys-only' },
   { feature: 'polls', supported: false, reason: 'Meta Cloud API has no poll message type; native polls require the Baileys transport' },
   { feature: 'labels', supported: false, reason: 'Meta Cloud API exposes no WhatsApp label endpoints; CRM tags stay local to the CRM' },
+  { feature: 'flows', supported: true, reason: 'Meta native Flows sync, SendLedger send (flag-gated, published & validated only) and nfm_reply ingestion' },
   { feature: 'billed-analytics', supported: true, reason: 'read-only Meta Cloud Graph analytics (pricing_analytics, template_analytics, messaging analytics)' }
 ];
 
