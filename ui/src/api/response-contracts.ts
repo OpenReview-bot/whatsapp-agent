@@ -322,6 +322,7 @@ export const responseContracts = {
       inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
     })),
     refreshed: optional(boolean), changedFields: optional(strings),
+    verification: optional(oneOf('verified', 'not_verified', 'unverifiable')), mismatchedFields: optional(strings),
     results: optional(array(fields({
       jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
     }))),
