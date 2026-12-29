@@ -385,6 +385,16 @@ export class McpConnectionStore {
     return this.getConnection(existing.id);
   }
 
+  /** Forget a resumable HTTP session the server no longer knows, so the next connect initializes. */
+  clearSessionResume(idOrName: string): void {
+    const existing = this.getConnection(idOrName);
+    if (!existing) return;
+    this.db.run(
+      'UPDATE mcp_connections SET session_id = NULL, last_event_id = NULL, updated_at = ? WHERE id = ?;',
+      [Date.now(), existing.id],
+    );
+  }
+
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void {
     const existing = this.getConnection(idOrName);
     if (!existing) return;

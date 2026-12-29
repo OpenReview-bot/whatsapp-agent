@@ -1,4 +1,4 @@
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
@@ -112,6 +112,11 @@ interface ServerConnection {
 
 /** Thrown inside a connect attempt that a disconnect or a newer attempt has replaced. */
 class SupersededConnectError extends Error {}
+
+/** A Streamable HTTP server answers 404 for a session id it no longer holds. */
+function isSessionNotFound(error: unknown): boolean {
+  return error instanceof StreamableHTTPError && error.code === 404;
+}
 
 export class McpClientManager {
   private readonly configPath: string;
@@ -321,6 +326,16 @@ export class McpClientManager {
         try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
         if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
         return;
+      }
+      if (server.sessionId && isSessionNotFound(err)) {
+        // The SDK skips initialize when it is handed a session id, so an expired one fails every
+        // retry the same way. Forget it here and in the store, then connect fresh once.
+        try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
+        if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
+        conn.config = { ...conn.config, sessionId: undefined, lastEventId: undefined };
+        if (server.id) this.store?.clearSessionResume(server.id);
+        if (timer) clearTimeout(timer);
+        return this.performConnect(conn);
       }
       let retry = false;
       if (err instanceof McpOAuthRedirectRequiredError) {

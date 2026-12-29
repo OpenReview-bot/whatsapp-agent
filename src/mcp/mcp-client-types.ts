@@ -199,6 +199,7 @@ export interface McpConnectionStoreLike {
   deleteConnection(idOrName: string): boolean;
   updateToolPolicy(idOrName: string, toolName: string, policy: McpToolPolicyOverride): StoredMcpConnection | undefined;
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void;
+  clearSessionResume(idOrName: string): void;
   toServerConfig(conn: StoredMcpConnection): McpServerConfig;
   toSafeSummary(conn: StoredMcpConnection): SafeMcpConnectionSummary;
   getOAuthState(serverId: string): StoredMcpOAuthState | undefined;
