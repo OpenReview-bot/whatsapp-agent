@@ -72,22 +72,28 @@ export function registerChatListRoutes(app: Hono, deps: ApiDependencies): void {
       filter.limit = limit;
     }
     const scoreStore = deps.memoryStore.getPredictiveScoreStore();
-    const withScores = <T extends { id: string }>(chat: T): T => {
-      const score = scoreStore.get('default', chat.id);
-      if (!score) return chat;
-      return Object.assign({}, chat, {
-        predictiveClassification: score.classification,
-        buyProbability: score.buyProbability,
-        churnRisk: score.churnRisk
+    const slaStore = deps.memoryStore.getConversationSlaStore();
+    const attachEnrichment = <T extends { id: string }>(chats: T[]): T[] => {
+      const slaMap = slaStore.listSummariesForChats(chats.map((chat) => chat.id));
+      return chats.map((chat) => {
+        const score = scoreStore.get('default', chat.id);
+        const sla = slaMap.get(chat.id);
+        if (!score && !sla) return chat;
+        return Object.assign(
+          {},
+          chat,
+          score ? { predictiveClassification: score.classification, buyProbability: score.buyProbability, churnRisk: score.churnRisk } : {},
+          sla ? { sla } : {},
+        );
       });
     };
     if (filter.limit === undefined && filter.cursor === undefined && (filter.sortBy === undefined || filter.sortBy === 'last_active')) {
-      return c.json({ chats: deps.memoryStore.listChats(filter).map(withScores), hasMore: false, sortBy: filter.sortBy ?? 'last_active' });
+      return c.json({ chats: attachEnrichment(deps.memoryStore.listChats(filter)), hasMore: false, sortBy: filter.sortBy ?? 'last_active' });
     }
     try {
       const page = deps.memoryStore.listChatsPage(filter);
       return c.json({
-        chats: page.chats.map(withScores),
+        chats: attachEnrichment(page.chats),
         ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
         hasMore: page.hasMore,
         sortBy: page.sortBy,

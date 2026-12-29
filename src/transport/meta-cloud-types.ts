@@ -1,4 +1,5 @@
 import type { InteractiveTap } from '../domain/interactive-message';
+import type { MetaFlowSubmission } from '../domain/meta-flow';
 import type { ContactCardPayload, LocationPayload } from '../domain/location-contact-message';
 import type { CtwaAttribution } from '../crm/compliance-guard';
 import type { MetaErrorExplanation } from './meta-error';
@@ -97,6 +98,8 @@ export type MetaCloudWebhookEvent =
     attribution?: CtwaAttribution }
   | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
     quotedMessageId: string; tap: InteractiveTap }
+  | { kind: 'flow_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
+    quotedMessageId?: string; submission: MetaFlowSubmission }
   // #504 final: a customer reaction (empty emoji = reaction removed).
   | { kind: 'inbound_reaction'; chatId: string; nativeMessageId: string; timestampMs: number;
     targetMessageId: string; emoji: string }

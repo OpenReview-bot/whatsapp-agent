@@ -8,8 +8,12 @@
  * redirect rejection apply identically to remote MCP servers (FL-091).
  */
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { checkOutboundUrlDeliverable, type DnsLookup } from '../security/ssrf-guard';
 import type { McpClientLike, McpServerConfig } from './mcp-client-types';
+
+/** Commerce API answers are small JSON pages; anything bigger is refused, not buffered. */
+const COMMERCE_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 
 type ToolListEntry = Awaited<ReturnType<McpClientLike['listTools']>>['tools'][number];
 type ResourceListEntry = { uri: string; name: string; description?: string; mimeType?: string };
@@ -44,8 +48,14 @@ function clampLimit(val: unknown, fallback = 10, max = 25): number {
   return Math.min(max, Math.floor(num));
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 function normalizeOriginUrl(raw: string, label: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
+  const trimmed = trimTrailingSlashes(raw.trim());
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
@@ -53,13 +63,15 @@ function normalizeOriginUrl(raw: string, label: string): string {
   } catch {
     throw new Error(`${label} is not a valid URL`);
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error(`${label} must use http(s)`);
+  // Store credentials (WooCommerce Basic auth, Shopify tokens) ride on every request, so a
+  // plaintext URL would hand them to anyone on the path.
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`${label} must use https`);
   }
   if (parsed.username || parsed.password) {
     throw new Error(`${label} must not embed credentials`);
   }
-  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  return `${parsed.origin}${trimTrailingSlashes(parsed.pathname)}`;
 }
 
 function buildSallaRuntime(cfg: Record<string, string>): ConnectorRuntime {
@@ -406,7 +418,8 @@ export function createBuiltinConnectorClient(
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await response.text();
+    // The store's answer is read with a cap, so a huge or endless body cannot exhaust memory.
+    const text = await readRequestBodyTextWithCap(response, COMMERCE_RESPONSE_MAX_BYTES);
     if (!response.ok) {
       throw new Error(`${runtime.presetId} API returned HTTP ${response.status}`);
     }

@@ -12,6 +12,7 @@ import {
   type DrillName,
 } from './persistence/install-drills';
 import { supportedSchemaVersions } from './persistence/supported-versions';
+import { formatMigrateCheck, runMigrateCheck } from './persistence/migrate-check';
 import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
 import { runSecondOwnerDrill } from './persistence/second-owner-drill';
@@ -116,6 +117,23 @@ export async function archiveCommand(argv: string[]) {
   } finally {
     store.close();
   }
+}
+
+/**
+ * #950: what an upgrade would change, reported on a copy of the data directory. The live
+ * directory is only read; the copy is removed unless --keep is passed.
+ */
+export async function migrateCheckCommand(flags: string[]) {
+  const dataDirFlag = flags.indexOf('--data-dir');
+  const dataDir = dataDirFlag >= 0 ? flags[dataDirFlag + 1] : undefined;
+  if (dataDirFlag >= 0 && !dataDir) {
+    console.log('Usage: bun run cli migrate-check [--data-dir PATH] [--keep]');
+    process.exitCode = 1;
+    return;
+  }
+  const report = await runMigrateCheck({ dataDir: dataDir ?? resolveDataDir(), keep: flags.includes('--keep') });
+  console.log(formatMigrateCheck(report));
+  if (!report.ok) process.exitCode = 1;
 }
 
 /** #226: install, upgrade and rollback drills on throwaway directories; #202: the crash drill. */

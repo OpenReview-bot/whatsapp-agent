@@ -143,15 +143,23 @@ describe('Smart bilingual tool/resource retriever & forced tool choice', () => {
     expect(resolveMaxInjectedTools({ MCP_MAX_INJECTED_TOOLS: '999' })).toBe(50);
 
     const writeOnlySrv = { name: 'zapier', transport: 'streamable-http' as const, approvalPolicy: 'write_only' as const };
-    expect(classifyToolRisk(writeOnlySrv, 'inspect_zapier_actions')).toMatchObject({ risk: 'readOnly', requiresHumanApproval: false });
-    expect(classifyToolRisk(writeOnlySrv, 'find_order')).toMatchObject({ risk: 'readOnly', requiresHumanApproval: false });
+    // A read-like name never lowers an unannotated tool below the server default (mutating).
+    expect(classifyToolRisk(writeOnlySrv, 'inspect_zapier_actions')).toMatchObject({ risk: 'mutating', requiresHumanApproval: true });
+    expect(classifyToolRisk(writeOnlySrv, 'get_or_create_customer')).toMatchObject({ risk: 'mutating', requiresHumanApproval: true });
+    expect(classifyToolRisk(writeOnlySrv, 'find_order', { readOnlyHint: true })).toMatchObject({ risk: 'readOnly', requiresHumanApproval: false });
+    expect(classifyToolRisk({ ...writeOnlySrv, defaultRisk: 'readOnly' as const }, 'find_order')).toMatchObject({ risk: 'readOnly', requiresHumanApproval: false });
+    expect(classifyToolRisk({ ...writeOnlySrv, defaultRisk: 'readOnly' as const }, 'cancel_order')).toMatchObject({ risk: 'mutating', requiresHumanApproval: true });
     expect(classifyToolRisk(writeOnlySrv, 'cancel_order')).toMatchObject({ risk: 'mutating', requiresHumanApproval: true });
 
     const alwaysAskSrv = { name: 'zapier', transport: 'streamable-http' as const, approvalPolicy: 'always_ask' as const };
-    expect(classifyToolRisk(alwaysAskSrv, 'get_customer')).toMatchObject({ risk: 'readOnly', requiresHumanApproval: true });
+    expect(classifyToolRisk(alwaysAskSrv, 'get_customer', { readOnlyHint: true })).toMatchObject({ risk: 'readOnly', requiresHumanApproval: true });
 
     const autoSrv = { name: 'zapier', transport: 'streamable-http' as const, approvalPolicy: 'auto_approve' as const };
-    expect(classifyToolRisk(autoSrv, 'create_note')).toMatchObject({ risk: 'mutating', requiresHumanApproval: false });
+    // auto_approve never opts a write out by itself (FL-077); only an exact-tool override does.
+    expect(classifyToolRisk(autoSrv, 'create_note')).toMatchObject({ risk: 'mutating', requiresHumanApproval: true });
+    expect(classifyToolRisk({ ...autoSrv, tools: { create_note: { requiresHumanApproval: false } } }, 'create_note'))
+      .toMatchObject({ risk: 'mutating', requiresHumanApproval: false });
+    expect(classifyToolRisk(autoSrv, 'get_customer', { readOnlyHint: true })).toMatchObject({ risk: 'readOnly', requiresHumanApproval: false });
     expect(classifyToolRisk(autoSrv, 'delete_all', { destructiveHint: true })).toMatchObject({ risk: 'mutating', requiresHumanApproval: true });
   });
 });

@@ -1,6 +1,7 @@
 import type { Context, Hono } from 'hono';
 import { MEDIA_LIMITS, MediaTooLargeError, readRequestBodyTextWithCap } from '../../agent/media-bounds';
 import { isRecord } from '../../domain/sqlite-values';
+import { emitAuditSafely, type AuditRecorder } from '../../observability/settings-audit';
 import type { ChatwootBridge } from './chatwoot-bridge';
 import type { ChatwootStore } from './chatwoot-store';
 import { validateChatwootSettings } from './chatwoot-types';
@@ -16,6 +17,7 @@ export interface ChatwootRoutesDeps {
   bridge: ChatwootBridge;
   store: ChatwootStore;
   isOwner: (c: Context) => boolean;
+  settingsAudit?: AuditRecorder;
 }
 
 function parseLimitParam(raw: string | undefined, fallback: number): number {
@@ -41,7 +43,17 @@ export function registerChatwootRoutes(app: Hono, deps: ChatwootRoutesDeps): voi
     }
     const validated = validateChatwootSettings(body);
     if (!validated.ok) return c.json({ error: validated.error }, 400);
-    store.saveSettings(validated.value);
+    const before = store.getSettings();
+    const after = store.saveSettings(validated.value);
+    emitAuditSafely(deps.settingsAudit, {
+      actor: 'owner',
+      resourceType: 'settings',
+      resourceId: 'chatwoot',
+      action: 'update',
+      before,
+      after,
+      summary: 'Chatwoot bridge settings',
+    });
     return c.json({ status: bridge.status() });
   });
 

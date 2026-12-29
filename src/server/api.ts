@@ -8,6 +8,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { registerGroupRoutes } from './group-routes';
 import { registerLearningRoutes } from './learning-routes';
 import { registerProactiveRoutes } from './proactive-routes';
+import { registerAuditRoutes } from './audit-routes';
 import { registerPersonaRoutes } from './persona-routes';
 import { registerInboundOpsRoutes } from './inbound-ops-routes';
 import { registerFunnelRoutes } from './funnel-routes';
@@ -18,15 +19,19 @@ import { registerChatMemoryRoutes } from './chat-memory-routes';
 import { registerPollLiveRoutes } from './poll-live-routes';
 import { registerShareableSourceRoutes } from './shareable-source-routes';
 import { registerDraftRoutes } from './draft-routes';
+import { registerAssignmentRoutes } from './assignment-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
 import { registerConversationNotesRoutes } from './conversation-notes-routes';
+import { registerConversationSlaRoutes } from './conversation-sla-routes';
 import { registerApiMcpRoutes } from './api-mcp-routes';
 import { registerChatListRoutes } from './chat-list-routes';
 import { registerConnectionStatusRoutes } from './connection-status-routes';
 import { registerLiveRoutes } from './live-routes';
 import { registerOwnerSendRoutes } from './owner-send-routes';
 import { registerRichSendRoutes } from './rich-send-routes';
+import { isMetaFlowsEnabled, registerMetaFlowRoutes } from './meta-flow-routes';
 import { registerRuntimeHealthRoutes } from './runtime-health-routes';
+import { registerMetaAnalyticsRoutes } from './meta-analytics-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
 import { registerOwnerReportRoutes } from './owner-report-routes';
@@ -184,6 +189,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
   let delivery = deps.sendIntents;
   const interactiveDelivery = () =>
     deps.transportMode === 'meta-cloud' && delivery?.interactiveAvailable ? delivery : undefined;
+  const flowsEnabled = deps.flowsEnabled ?? (() => isMetaFlowsEnabled(process.env));
+  const flowDelivery = () =>
+    deps.transportMode === 'meta-cloud' && flowsEnabled() && delivery?.flowAvailable ? delivery : undefined;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     diagnostics: deps.diagnostics,
@@ -331,8 +339,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
   if (deps.ownerIdentityReview && dashboardToken.trim()) {
     registerOwnerIdentityReview(app, deps.ownerIdentityReview, isVerifiedDashboardOwner);
   }
+  const settingsAudit = typeof deps.memoryStore?.getSettingsAuditStore === 'function'
+    ? deps.memoryStore.getSettingsAuditStore()
+    : undefined;
+  registerAuditRoutes(app, { auditStore: settingsAudit });
   if (deps.ownerAttributionReport && dashboardToken.trim()) {
-    registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
+    registerOwnerAttributionReport(app, { ...deps.ownerAttributionReport, settingsAudit }, isVerifiedDashboardOwner);
   }
   if (deps.funnelCapture) registerFunnelCaptureRoutes(app, deps.funnelCapture);
   if (deps.leadAds) registerLeadAdsRoutes(app, deps.leadAds);
@@ -373,7 +385,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       } catch (err) {
         logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
       }
-    }
+    },
+    settingsAudit,
   );
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
@@ -458,10 +471,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerOwnerReportRoutes(app, deps);
   // Liveness, readiness and Meta phone health (#451, #413, #719; #270: own module).
   const { metaHealthPayload, transportHealthFacts, metaTierInput } = registerRuntimeHealthRoutes(app, deps, { isVerifiedDashboardOwner });
+  registerMetaAnalyticsRoutes(app, deps, { isVerifiedDashboardOwner });
 
   // #257: number health, status and connection (#270: own module).
   const { outboundAccount } = registerConnectionStatusRoutes(app, deps, {
-    currentDelivery: () => delivery, getDelivery, interactiveDelivery, pollDelivery, isVerifiedDashboardOwner,
+    currentDelivery: () => delivery, getDelivery, interactiveDelivery, pollDelivery, flowDelivery, flowsEnabled, isVerifiedDashboardOwner,
     metaHealthPayload, metaTierInput, transportHealthFacts, verification,
   });
 
@@ -485,6 +499,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     interactiveDelivery, pollDelivery, supersedeHeldDraftsAfterHumanSend,
   });
 
+  registerMetaFlowRoutes(app, deps, {
+    isVerifiedDashboardOwner, idempotency, ownerScope, flowDelivery, flowsEnabled,
+    metaClient: deps.metaClient, supersedeHeldDraftsAfterHumanSend,
+  });
+
   registerPollLiveRoutes(app, deps, { isVerifiedDashboardOwner, idempotency, ownerScope, supersedeHeldDraftsAfterHumanSend });
 
   registerShareableSourceRoutes(app, deps, {
@@ -498,16 +517,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerOperationRoutes(app, deps, { getDelivery, supersedeHeldDraftsAfterHumanSend });
 
   registerChatAdminRoutes(app, deps, { idempotency, ownerScope, getDelivery });
+  registerAssignmentRoutes(app, deps);
 
   registerConversationNotesRoutes(app, deps);
 
   registerExternalMcpRoutes(app, deps, { isVerifiedDashboardOwner });
+  registerConversationSlaRoutes(app, deps);
 
   registerDraftRoutes(app, deps, { getDelivery });
 
   registerLearningRoutes(app, deps);
 
-  registerPersonaRoutes(app, deps, isVerifiedDashboardOwner);
+  registerPersonaRoutes(app, { ...deps, settingsAudit }, isVerifiedDashboardOwner);
 
   registerContactRoutes(app, deps, { idempotency, ownerScope });
 
@@ -537,7 +558,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       defaultTransport: deps.transportMode,
       publish: (event, data) => deps.sse.broadcast(event, data),
     });
-    registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
+    registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator, settingsAudit });
   }
 
   // #320 backfill: owner-triggered historical claim-trace pairing (dry-run default).
@@ -574,6 +595,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       verification,
       labelSync: deps.labelSync,
       attribution: deps.crmAttribution,
+      settingsAudit,
     });
   }
 
@@ -585,6 +607,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       bridge: deps.chatwootBridge,
       store: deps.memoryStore.getChatwootStore(),
       isOwner: isVerifiedDashboardOwner,
+      settingsAudit,
     });
   }
 

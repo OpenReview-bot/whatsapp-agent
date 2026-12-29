@@ -53,10 +53,14 @@ services:
       - AGENT_SALES_CUSTOMER_STATE_FLOOR=${AGENT_SALES_CUSTOMER_STATE_FLOOR:-0}
       - WHATSAPP_DEFAULT_CALLING_CODE=${WHATSAPP_DEFAULT_CALLING_CODE:-20}
       - WHATSAPP_TRANSPORT=${WHATSAPP_TRANSPORT:-baileys}
+      - WA_UPGRADE_SNAPSHOT=${WA_UPGRADE_SNAPSHOT:-0}
     volumes:
       # Named volume: initialized with the image's bun:bun ownership so the
       # non-root runtime user can always write, and survives rebuilds.
       - whatsapp-agent-data:/app/data
+      # Pre-upgrade snapshots (#952) sit beside the data directory; their own volume keeps them
+      # when the container is replaced, so a rollback can still use one.
+      - whatsapp-agent-upgrade-snapshots:/app/upgrade-snapshots
     deploy:
       resources:
         limits:
@@ -74,4 +78,5 @@ services:
 
 volumes:
   whatsapp-agent-data:
+  whatsapp-agent-upgrade-snapshots:
   whatsapp-redis-data:

@@ -28,17 +28,21 @@ import { FastDecisionPanel } from './FastDecisionPanel';
 import { PromptVersionsPanel } from './PromptVersionsPanel';
 import { CalibrationPanel } from './CalibrationPanel';
 import { OutboundHealthPanel } from './OutboundHealthPanel';
+import { MetaBilledCostPanel } from './MetaBilledCostPanel';
+import { OperatingLimitsPanel } from './OperatingLimitsPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
-import { PersonaCallLog, PersonaVerificationLog } from './PersonaActivityLogs';
+import { PersonaVerificationSettings } from './PersonaVerificationSettings';
+import { PersonaCallSettings } from './PersonaCallSettings';
 import { BusinessHoursSettings } from './BusinessHoursSettings';
 import { PersonaDataPanel } from './PersonaDataPanel';
+import { SettingsAuditPanel } from './SettingsAuditPanel';
 import {
   usePersonaWorkspaceActivity,
   type PersonaConfirmation,
 } from './persona-workspace-activity';
 import { GeneralSettingsPage, SettingsNavigation } from './PersonaSettingsSections';
 
-export type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
+export type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'audit' | 'data';
 
 export interface PersonaSettingsPageProps {
   onClose: () => void;
@@ -69,6 +73,7 @@ const sectionFromPath = (): SettingsSection => {
   if (window.location.pathname === '/settings' || window.location.pathname === '/settings/' || window.location.pathname === '/settings/general') return 'general';
   if (window.location.pathname === '/settings/models') return 'models';
   if (window.location.pathname === '/settings/patches') return 'patches';
+  if (window.location.pathname === '/settings/audit') return 'audit';
   if (window.location.pathname === '/settings/data') return 'data';
   return 'assistant';
 };
@@ -283,7 +288,9 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
         ? tr('النماذج ومزودو الخدمة', 'Models & providers')
         : active === 'patches'
           ? tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch presets')
-          : tr('البيانات والخصوصية', 'Data & privacy');
+          : active === 'audit'
+            ? tr('سجل التعديلات', 'Audit log')
+            : tr('البيانات والخصوصية', 'Data & privacy');
   const pageIntro =
     active === 'assistant'
       ? tr('حدد شخصية المساعد وطريقة حديثه وتعليماته في محادثات واتساب', 'Shape how your agent speaks and handles WhatsApp conversations')
@@ -291,7 +298,9 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
         ? tr('اختر النموذج والصوت وطريقة الاستجابة للمحادثات', 'Choose the model, voice and response controls your agent uses')
         : active === 'patches'
           ? tr('صدّر إعداداتك كملف JSON غني، ولّد حزمًا بالذكاء الاصطناعي، أو استورد وعاين التغييرات بأمان', 'Export rich JSON presets, generate configurations with AI, or preview and apply imports safely')
-          : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
+          : active === 'audit'
+            ? tr('تتبّع من عدّل الإعدادات والأتمتة والردود السريعة والقوالب ومتى (سجل للقراءة فقط)', 'Track who changed settings, automations, quick replies, templates, and when (read-only)')
+            : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
 
   return (
     <main className={active === 'models' ? 'wa-premium-settings wa-ps-models' : 'wa-premium-settings'} dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
@@ -390,6 +399,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   />
                   <LearningCompactionPanel />
                   <EvolutionPanel />
+                  <SettingsAuditPanel resourceType="persona" resourceId="default" compact />
                 </>
               ) : active === 'models' ? (
                 <>
@@ -429,26 +439,13 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-presence-turns" aria-labelledby="wa-ps-presence-turns-label"><span><strong id="wa-ps-presence-turns-label">{tr('انتظار العميل يخلّص كتابة', 'Wait while the customer types')}</strong><small>{tr('المساعد مبيبدأش يرد والعميل لسه بيكتب، بحد أقصى قصير عشان الرد ميعلقش', 'The agent holds its reply while the customer is typing, within a short cap so replies never stall')}</small></span><input id="wa-ps-presence-turns" type="checkbox" role="switch" aria-checked={persona.presenceAwareTurnTaking !== false} checked={persona.presenceAwareTurnTaking !== false} onChange={(event) => setField('presenceAwareTurnTaking', event.target.checked)} /></label>
                     <label className="wa-ps-field"><span>{tr('الظهور أونلاين', 'Online presence')}</span><select value={persona.presenceMode ?? 'always_online'} onChange={(event) => setField('presenceMode', event.target.value === 'online_when_replying' ? 'online_when_replying' : 'always_online')}><option value="always_online">{tr('أونلاين دايماً', 'Always online')}</option><option value="online_when_replying">{tr('أونلاين وقت الرد بس', 'Online only while replying')}</option></select><small>{tr('«وقت الرد بس» بيخلي الحساب يبان أوفلاين إلا لحظات إرسال الردود (واتساب العادي بس).', '"Only while replying" keeps the account appearing offline except around sends (Baileys transport only).')}</small></label>                    </div>
                   </section>
-                  <section className="wa-ps-card">
-                    <div className="wa-ps-card-head"><div><h2>{tr('المكالمات الواردة', 'Incoming calls')}</h2><p>{tr('رفض المكالمات تلقائياً وتحويل المتصل للرسائل، مع سجل مكالمات ظاهر في المحادثة', 'Reject calls automatically and redirect callers to messaging, with a call log in the conversation')}</p></div></div>
-                    <div className="wa-ps-section-body">
-                    <label className="wa-ps-switch-row" htmlFor="wa-ps-call-reject" aria-labelledby="wa-ps-call-reject-label"><span><strong id="wa-ps-call-reject-label">{tr('رفض المكالمات تلقائياً', 'Auto-reject calls')}</strong><small>{tr('المكالمة تترفض فور وصولها بدل ما ترن بدون رد', 'Calls are rejected as they arrive instead of ringing unanswered')}</small></span><input id="wa-ps-call-reject" type="checkbox" role="switch" aria-checked={persona.callAutoReject === true} checked={persona.callAutoReject === true} onChange={(event) => setField('callAutoReject', event.target.checked)} /></label>
-                    <label className="wa-ps-field"><span>{tr('نص الرد بعد المكالمة', 'Fallback text after a call')}</span><textarea dir="auto" maxLength={500} rows={3} value={persona.callFallbackText ?? ''} onChange={(event) => setField('callFallbackText', event.target.value)} placeholder={tr('سيبه فاضي لو مش عايز رد تلقائي بعد المكالمات', 'Leave empty for no automatic text after calls')} /><small>{tr('بيتبعت مرة واحدة بعد ما المكالمة تخلص بدون رد، في المحادثات الفردية اللي المساعد بيرد فيها. فاضي = مفيش رد.', 'Sent once after a call ends unanswered, in direct chats the agent answers. Empty means no text.')} {(persona.callFallbackText ?? '').length}/500</small></label>
-                    <label className="wa-ps-field"><span>{tr('الحد الأدنى بين ردود المكالمات (دقائق)', 'Minimum minutes between call fallback texts')}</span><input dir="ltr" type="number" min={0} max={1440} step={1} value={persona.callFallbackCooldownMinutes ?? 60} onChange={(event) => setField('callFallbackCooldownMinutes', Math.max(0, Math.min(1440, Math.trunc(Number(event.target.value) || 0))))} /><small>{tr('بيمنع تكرار نفس الرد لنفس العميل لو اتصل كذا مرة ورا بعض. صفر = بدون حد.', 'Stops the same text repeating when a customer calls several times in a row. Zero disables the limit.')}</small></label>
-                    <PersonaCallLog workspace={workspace} />
-                    </div>
-                  </section>
+                  <PersonaCallSettings persona={persona} setField={setField} workspace={workspace} />
                   <BusinessHoursSettings businessHours={businessHours} onChange={setBusinessHours} />
                   <OutboundHealthPanel persona={persona} setField={setField} />
-                  <section className="wa-ps-card">
-                    <div className="wa-ps-card-head"><div><h2>{tr('التحقق من أرقام واتساب', 'WhatsApp number verification')}</h2><p>{tr('نتأكد إن الرقم مسجل على واتساب قبل أول رسالة أو حملة أو استيراد، عشان منضيعش حصص على أرقام مش مسجلة. لو الفحص نفسه فشل، الرسالة بتتبعت عادي.', 'Check a number is registered on WhatsApp before the first send, a broadcast, or an import, so quota is not wasted on unregistered numbers. If the check itself fails, sends proceed.')}</p></div></div>
-                    <div className="wa-ps-section-body">
-                    <label className="wa-ps-switch-row" htmlFor="wa-ps-verification-enabled" aria-labelledby="wa-ps-verification-enabled-label"><span><strong id="wa-ps-verification-enabled-label">{tr('التحقق قبل الإرسال', 'Verify before sending')}</strong><small>{tr('الرقم المؤكد إنه مش على واتساب بيتمنع من أول رسالة وبيتخطى في الحملات مع سبب ظاهر', 'A number proven not on WhatsApp is blocked at first send and skipped in broadcasts with the reason shown')}</small></span><input id="wa-ps-verification-enabled" type="checkbox" role="switch" aria-checked={persona.whatsappVerificationEnabled !== false} checked={persona.whatsappVerificationEnabled !== false} onChange={(event) => setField('whatsappVerificationEnabled', event.target.checked)} /></label>
-                    <label className="wa-ps-field"><span>{tr('صلاحية نتيجة «على واتساب» (أيام)', '“On WhatsApp” verdict lifetime (days)')}</span><input dir="ltr" type="number" min={1} max={365} step={1} value={persona.whatsappVerificationPositiveTtlDays ?? 30} onChange={(event) => setField('whatsappVerificationPositiveTtlDays', Math.max(1, Math.min(365, Math.trunc(Number(event.target.value) || 30))))} /><small>{tr('بعد المدة دي الرقم بيتفحص تاني عند الحاجة. الافتراضي ٣٠ يوم.', 'After this the number is rechecked when needed. Default 30 days.')}</small></label>
-                    <label className="wa-ps-field"><span>{tr('صلاحية نتيجة «مش على واتساب» (أيام)', '“Not on WhatsApp” verdict lifetime (days)')}</span><input dir="ltr" type="number" min={1} max={90} step={1} value={persona.whatsappVerificationNegativeTtlDays ?? 7} onChange={(event) => setField('whatsappVerificationNegativeTtlDays', Math.max(1, Math.min(90, Math.trunc(Number(event.target.value) || 7))))} /><small>{tr('أقصر من الإيجابية لأن الرقم ممكن يتسجل بعدين. الافتراضي ٧ أيام.', 'Shorter than the positive lifetime because a number may register later. Default 7 days.')}</small></label>
-                    <PersonaVerificationLog workspace={workspace} />
-                    </div>
-                  </section>                </>
+                  <MetaBilledCostPanel />
+                  <OperatingLimitsPanel />
+                  <PersonaVerificationSettings persona={persona} setField={setField} workspace={workspace} />
+                </>
               ) : active === 'patches' ? (
                 <FablePatchPanel
                   onPatchApplied={(updated) => {
@@ -459,6 +456,8 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     onPatchApplied?.(updated);
                   }}
                 />
+              ) : active === 'audit' ? (
+                <SettingsAuditPanel />
               ) : (
                 <PersonaDataPanel workspace={workspace} />
               )}
@@ -526,7 +525,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
           </div>
           <div className="wa-ps-bottom-space" />
         </div>
-        {(active !== 'data' && active !== 'patches' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
+        {(active !== 'data' && active !== 'patches' && active !== 'audit' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
             <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
             <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
             <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!savable || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>

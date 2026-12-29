@@ -39,6 +39,7 @@ import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
 import { PromptVersionStore } from '../prompts/prompt-versions';
+import type { AuditRecorder } from '../observability/settings-audit';
 import { TeamConsensusEngine } from './team-coordinator/executive/team-consensus-engine';
 import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 import type { PollResults } from '../domain/poll-message';
@@ -173,7 +174,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
-export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string) {
+export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string, settingsAudit?: AuditRecorder) {
  const auth=async(c:Context,next:Next)=>{
   if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
@@ -386,6 +387,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
   orders:capabilities.salesOrders,
+  settingsAudit,
   storeCredentialKey:resolveStoreCredentialKey(process.env),
   proposals: proposalBrand && validBrand(proposalBrand) ? {
    store: capabilities.proposals,

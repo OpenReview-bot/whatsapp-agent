@@ -7,6 +7,7 @@ import type { Hono } from 'hono';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
+import { withDraftHold } from '../domain/draft-hold-explanation';
 import type { SendIntentService } from '../domain/send-intent-service';
 import { grantTrifectaApproval, isTrifectaDraft } from '../mcp/trifecta-guard';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
@@ -24,8 +25,10 @@ export function registerDraftRoutes(app: Hono, deps: DraftRouteDeps, context: Dr
   const { getDelivery } = context;
   const toolApprovalsInFlight = new Set<string>();
 
+  // #946: each pending draft carries the guard that held it, so the owner panel can name the
+  // reason for every holding path and not only the two that record a hold object.
   app.get('/api/drafts', (c) => {
-    const drafts = deps.memoryStore.getPendingDrafts();
+    const drafts = deps.memoryStore.getPendingDrafts().map(withDraftHold);
     return c.json({ drafts });
   });
 
@@ -147,6 +150,8 @@ export function registerDraftRoutes(app: Hono, deps: DraftRouteDeps, context: Dr
             return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
           }
           const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args, { approvalSatisfied: true });
+          // An approved forced call uses up its `once` override, as an autopilot call would.
+          if (toolResult.dispatched !== false) deps.mcpClientManager.consumeOnceToolOverrides(draft.chatId, [draft.toolCall.namespacedName]);
           if (!toolResult.ok) {
             return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
           }

@@ -215,7 +215,8 @@ export function McpConnectionsPanel() {
           onDelete={handleDelete} onRunAction={runAction} onSyncNotice={setSyncNotice}
         />
       )}
-      {dialog.open && (
+      {/* The dialog seeds its fields from the chosen preset once, so it waits for the presets. */}
+      {dialog.open && state.snapshot && (
         <McpConnectorDialog key={`${dialog.editing?.id ?? 'new'}:${dialog.presetId ?? ''}:${dialog.mode}`} presets={state.presets} editing={dialog.editing} initialPresetId={dialog.presetId} initialMode={dialog.mode} onClose={() => setDialog((d) => ({ ...d, open: false }))} onSaved={reload} />
       )}
     </section>

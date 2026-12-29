@@ -52,6 +52,8 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
       maxResources: 6,
     });
     const mcpTools = smartSelection.selectedTools;
+    // The exact `once` instances this turn saw, so a re-armed copy is never consumed by this turn.
+    const onceArmIds = new Map(chatToolOverrides.filter((o) => o.mode === 'once').map((o) => [o.namespacedName, o.armId] as const));
     const forcedToolNames = chatToolOverrides
       .filter((o) => o.mode === 'once' || o.mode === 'always')
       .map((o) => o.namespacedName);
@@ -316,7 +318,7 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
                 }
               }
               if (!mcp) {
-                return { ok: false, content: null, error: `Tool '${namespacedName}' is unavailable`, durationMs: 0 };
+                return { ok: false, dispatched: false, content: null, error: `Tool '${namespacedName}' is unavailable`, durationMs: 0 };
               }
               const called = await mcp.callTool(namespacedName, args, callerCtx);
               return called;
@@ -337,14 +339,13 @@ export class ModeratorTurnDecide extends ModeratorTurnSettle {
           customerChatId: message.chatId,
           forcedToolNames,
           discoverableTools: smartSelection.hiddenTools,
-          acceptFinalText: isModeratorDecision
+          acceptFinalText: isModeratorDecision,
+          // A `once` override is used up the moment its tool reaches the server, not when the loop
+          // returns, so a later provider failure cannot run the same forced call again next turn.
+          onToolDispatched: !options.dryRun && this.mcpClientManager && chatToolOverrides.some((o) => o.mode === 'once')
+            ? (name) => this.mcpClientManager?.consumeOnceToolOverrides(message.chatId, [name], onceArmIds)
+            : undefined,
         });
-        if (!options.dryRun && this.mcpClientManager && chatToolOverrides.some((o) => o.mode === 'once')) {
-          const calledNames = loopResult.toolTrace
-            .filter((entry) => entry.decision === 'execute')
-            .map((entry) => entry.namespacedName);
-          this.mcpClientManager.consumeOnceToolOverrides(message.chatId, calledNames);
-        }
         turnUsage = loopResult.usage;
         turnActiveModel = loopResult.activeModel;
 

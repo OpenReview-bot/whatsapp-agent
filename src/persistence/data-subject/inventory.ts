@@ -165,6 +165,14 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
   conversation_notes: { kind: 'contact', columns: cols('chat_id') },
+  // #902: auto-assignment strategy settings, roster rotation/opt-out state, and blind queue tickets.
+  assignment_settings: none('Workspace assignment strategy setting; no contact identifiers'),
+  assignment_roster_state: none('Roster rotation timestamps and opt-out flags; no contact identifiers'),
+  assignment_queue_tickets: { kind: 'contact', columns: cols('chat_id') },
+  // #899: SLA escalation ladder settings, per-chat state, and notification dedup ledger.
+  conversation_sla_settings: none('Owner-configured SLA targets, caps, working hours, and auto-resume flags; no customer identifiers'),
+  conversation_sla_state: { kind: 'contact', columns: cols('chat_id') },
+  conversation_sla_notifications: { kind: 'contact', columns: cols('chat_id') },
   // #500: call log rows name the calling contact (chat id + raw caller jid).
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.
@@ -209,6 +217,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   outbound_inbound_replies: { kind: 'contact', columns: cols('chat_id') },
   outbound_pause: none('Number-level proactive-send pause state; no contact identifiers'),
   outbound_refusals: none('Budget hold bookkeeping keyed by send intent; the text lives on the send intent'),
+  // #904: read-only Meta Cloud analytics TTL cache (aggregated metrics & WABA billing currency).
+  meta_analytics_cache: none('TTL cache of aggregated read-only Meta Cloud analytics and WABA billing currency; no contact identifiers'),
   // #493: verification rows name the contact by number, chat id, and captured LID.
   whatsapp_verification: { kind: 'contact', columns: [...cols('chat_id', 'lid_jid'), phone('phone_digits')] },
   // #497: poll definitions name their chat and creator; votes name each voter.
@@ -282,6 +292,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   status_post_views: { kind: 'contact', columns: cols('viewer_jid') },
   meta_templates: none('Meta template approval statuses'),
   meta_template_sync_state: none('template sync bookkeeping'),
+  meta_flows: none('Synced Meta WhatsApp Flow definitions and validation metadata'),
+  meta_flow_sync_state: none('Meta flow sync bookkeeping'),
+  meta_flow_submissions: { kind: 'contact', columns: cols('chat_id') },
   crm_api_keys: none('API keys'),
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),
@@ -371,6 +384,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   integration_revisions: none('approval and activation state of integration revisions, with no contact fields'),
   integration_published_tools: none('tools of active integration revisions, with no contact fields'),
   integration_audit: none('append-only audit of integration approvals and revocations, with no contact fields'),
+  settings_audit_log: none('append-only audit of operator settings and resource changes, with allowlisted fields and no contact fields'),
   // #217: the account registry file sits outside every data directory and names business accounts only.
   account_instances: none('registered WhatsApp account instances: label, transport, the business number served and its directories; no contact fields'),
   account_audit: none('append-only audit of account lifecycle changes, with no contact fields'),

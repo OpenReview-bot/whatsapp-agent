@@ -14,6 +14,7 @@ import {
   validateInteractivePayload,
   type InteractiveSelection,
 } from './interactive-message';
+import { validateFlowSendPayload } from './meta-flow';
 import { validatePollPayload } from './poll-message';
 import {
   renderContactSummary,
@@ -89,7 +90,7 @@ export class SendLedgerCore {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll, imageBase64, location, contact, live, transactional } = data;
+    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, flow, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll, imageBase64, location, contact, live, transactional } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -111,7 +112,15 @@ export class SendLedgerCore {
         ? !validatedInteractive?.ok || validatedInteractive.value.body !== text || !isRecipientBinding(recipientBinding) ||
           typeof transportAccountId !== 'string' || !/^\d{5,20}$/.test(transportAccountId)
         : interactive !== undefined || transportAccountId !== undefined))
-      : interactive !== undefined || transportAccountId !== undefined;
+      : interactive !== undefined || (actionKind !== 'flow' && transportAccountId !== undefined);
+    const validatedFlow = actionKind === 'flow' && payloadRedactedAt === undefined
+      ? validateFlowSendPayload(flow) : undefined;
+    const invalidFlow = actionKind === 'flow'
+      ? (sourceKind !== 'ui' || (payloadRedactedAt === undefined
+        ? !validatedFlow?.ok || validatedFlow.value.body !== text || !isRecipientBinding(recipientBinding) ||
+          typeof transportAccountId !== 'string' || !/^\d{5,20}$/.test(transportAccountId)
+        : flow !== undefined || transportAccountId !== undefined))
+      : flow !== undefined;
     const validatedPoll = actionKind === 'poll' && payloadRedactedAt === undefined
       ? validatePollPayload(poll) : undefined;
     const invalidPoll = actionKind === 'poll'
@@ -159,7 +168,7 @@ export class SendLedgerCore {
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         mediaPayloadInvalid(actionKind, media, payloadRedactedAt !== undefined) ||
-        stickerInvalid || invalidInteractive || invalidPoll || invalidLocation || invalidContact || invalidLive ||
+        stickerInvalid || invalidInteractive || invalidFlow || invalidPoll || invalidLocation || invalidContact || invalidLive ||
         reactionInvalid || statusInvalid ||
         (actionKind === 'image'
           ? (payloadRedactedAt === undefined
@@ -200,6 +209,8 @@ export class SendLedgerCore {
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
+      ...(validatedFlow?.ok && typeof transportAccountId === 'string'
+        ? { flow: validatedFlow.value, transportAccountId } : {}),
       ...(validatedPoll?.ok ? { poll: validatedPoll.value } : {}),
       ...(validatedLocation?.ok ? { location: validatedLocation.value } : {}),
       ...(validatedContact?.ok ? { contact: validatedContact.value } : {}),
@@ -466,8 +477,18 @@ export class SendLedgerCore {
           typeof input.transportAccountId !== 'string' || !/^\d{5,20}$/.test(input.transportAccountId)) {
         throw new Error('Interactive prompt requires a verified direct recipient, provider account and validated UI payload');
       }
-    } else if (input.interactive !== undefined || input.transportAccountId !== undefined) {
+    } else if (input.interactive !== undefined || (input.actionKind !== 'flow' && input.transportAccountId !== undefined)) {
       throw new Error('Interactive data requires an interactive intent');
+    }
+    const flowResult = input.actionKind === 'flow' ? validateFlowSendPayload(input.flow) : undefined;
+    if (input.actionKind === 'flow') {
+      if (input.sourceKind !== 'ui' || !input.recipientBinding || !/^\d{5,20}@s\.whatsapp\.net$/.test(input.chatId) ||
+          !flowResult?.ok || flowResult.value.body !== input.text ||
+          typeof input.transportAccountId !== 'string' || !/^\d{5,20}$/.test(input.transportAccountId)) {
+        throw new Error('Flow prompt requires a verified direct recipient, provider account and validated UI payload');
+      }
+    } else if (input.flow !== undefined) {
+      throw new Error('Flow data requires a flow intent');
     }
     const pollResult = input.actionKind === 'poll' ? validatePollPayload(input.poll) : undefined;
     if (input.actionKind === 'poll') {
@@ -553,6 +574,7 @@ export class SendLedgerCore {
         ...(input.transactional ? { transactional: true } : {}),
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
+        ...(flowResult?.ok ? { flow: flowResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.actionKind === 'status' ? { status: input.status } : {}),
         ...(pollResult?.ok ? { poll: pollResult.value } : {}),
         ...(locationResult?.ok ? { location: locationResult.value } : {}),

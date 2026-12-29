@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 37
-- Proven by negative test: 13
-- Blocking multiplexing (partial or unproven): 24
+- Scopes inventoried: 42
+- Proven by negative test: 14
+- Blocking multiplexing (partial or unproven): 28
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -65,6 +65,11 @@ whose denial is exercised by a test.
 | voice-samples | store | partial | high | blocked |
 | external-mcp-connections | store | partial | medium | blocked |
 | inbound-event-webhooks | worker | partial | medium | blocked |
+| meta-flows | store | partial | medium | blocked |
+| meta-analytics-cache | cache | proven | low | ready |
+| chatwoot-bridge | store | partial | medium | blocked |
+| install-drills | store | proven | low | ready |
+| settings-audit | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -84,7 +89,7 @@ whose denial is exercised by a test.
 
 ### sqlite-main-store
 
-- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/domain/media-descriptor-store.ts`, `src/domain/media-cache.ts`, `src/domain/outbound-budget.ts`, `src/domain/whatsapp-verification-store.ts`, `src/domain/status-store.ts`, `src/domain/poll-store.ts`, `src/domain/live-share-store.ts`, `src/domain/decision-trace-store.ts`, `src/domain/rule-window-store.ts`, `src/domain/contact-memory-store.ts`, `src/domain/learning-state-store.ts`, `src/domain/dossier-store.ts`, `src/domain/draft-store.ts`, `src/domain/history-coverage-store.ts`, `src/domain/conversation-lifecycle-store.ts`, `src/domain/conversation-notes-store.ts`, `src/domain/message-correction-store.ts`, `src/domain/chat-merge-store.ts`, `src/domain/store-maintenance.ts`, `src/domain/db-schema.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
+- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/domain/media-descriptor-store.ts`, `src/domain/media-cache.ts`, `src/domain/outbound-budget.ts`, `src/domain/whatsapp-verification-store.ts`, `src/domain/status-store.ts`, `src/domain/poll-store.ts`, `src/domain/live-share-store.ts`, `src/domain/decision-trace-store.ts`, `src/domain/rule-window-store.ts`, `src/domain/contact-memory-store.ts`, `src/domain/learning-state-store.ts`, `src/domain/dossier-store.ts`, `src/domain/draft-store.ts`, `src/domain/history-coverage-store.ts`, `src/domain/conversation-lifecycle-store.ts`, `src/domain/conversation-notes-store.ts`, `src/domain/assignment-store.ts`, `src/domain/message-correction-store.ts`, `src/domain/chat-merge-store.ts`, `src/domain/store-maintenance.ts`, `src/domain/db-schema.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`, `src/domain/conversation-sla-store.ts`
 - Scope key today: One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.
 - Migration risk: high — Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -325,6 +330,41 @@ whose denial is exercised by a test.
 - Owner: `src/ai/voice-sample-store.ts`
 - Scope key today: Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.
 - Migration risk: high — Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### external-mcp-connections
+
+- Owner: `src/mcp/mcp-connection-store.ts`, `src/mcp/mcp-store-helpers.ts`
+- Scope key today: External MCP server configs, AES-256-GCM sealed credentials/OAuth tokens, and per-chat tool overrides live inside the single process data directory.
+- Migration risk: medium — Multiplexing needs per-account store directories or an account column on mcp_connections, mcp_oauth_state, and mcp_chat_tool_overrides so external credentials never cross accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### meta-flows
+
+- Owner: `src/domain/meta-flow-store.ts`, `src/domain/meta-flow-ingest.ts`
+- Scope key today: Synced Meta flow definitions, sync bookkeeping, and submission audit receipts (keys/counts/status only) live in the single process data directory; sends stamp transportAccountId on the send ledger.
+- Migration risk: medium — Multiplexing needs an account key on meta_flows and meta_flow_submissions (or one data directory per account) so synced flows and submission receipts never cross accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### inbound-event-webhooks
+
+- Owner: `src/webhooks/inbound-webhook-store.ts`, `src/webhooks/outbound-worker.ts`
+- Scope key today: Inbound commerce webhook endpoints, encrypted HMAC secrets, and the persistent outbound event queue run per process data directory.
+- Migration risk: medium — Multiplexing needs per-account store directories or an account column on webhook_endpoints and outbound_event_queue so proactive sends dispatch only through the owning account transport.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### meta-analytics-cache
+
+- Owner: `src/domain/meta-analytics-cache.ts`
+- Scope key today: `PRIMARY KEY (waba_id, kind, cache_key)`; every lookup and write is scoped by WABA ID; fallback currencies and failures are never cached.
+- Migration risk: low — WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.
+- Proof: proven — negative test: `tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B`
+
+### settings-audit
+
+- Owner: `src/observability/settings-audit-store.ts`
+- Scope key today: Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.
+- Migration risk: medium — Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend

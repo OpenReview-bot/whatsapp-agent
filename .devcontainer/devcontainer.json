@@ -1,0 +1,21 @@
+{
+  "name": "Fable Agentic WhatsApp",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/devcontainers-extra/features/bun:1": {
+      "version": "1.4.4"
+    }
+  },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "Fable Cockpit",
+      "onAutoForward": "openPreview"
+    }
+  },
+  "postCreateCommand": "bun install --frozen-lockfile && (cd ui && bun install --frozen-lockfile) && bun run build && if [ ! -f .env ]; then cp .env.example .env && sed -i 's/^HOST=.*/HOST=0.0.0.0/' .env && sed -i 's/^PORT=.*/PORT=3000/' .env; fi",
+  "postAttachCommand": "printf '\\n=== Fable Agentic WhatsApp ===\\n1. Set GEMINI_API_KEY (or another LLM_PROVIDER) in .env\\n2. Try the simulator:\\n   bun run cli simulate \"السلام عليكم، المنتج متوفر وبكام؟\"\\n3. Start the cockpit (port 3000):\\n   bun run start\\n\\n'"
+}

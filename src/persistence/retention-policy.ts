@@ -37,6 +37,7 @@ export const RETENTION_TABLES = [
   'crm_webhook_deliveries',
   'webhook_archive',
   'idempotency_receipts',
+  'settings_audit_log',
 ] as const;
 
 export type RetentionTableName = (typeof RETENTION_TABLES)[number];
@@ -135,6 +136,11 @@ const TABLE_SPECS: Readonly<Record<RetentionTableName, TableSpec>> = {
     unit: 'hours',
     deleteDefault: 24, floor: 1, ceiling: 168,
     rationale: 'API write receipts (#454): replay protection lives 24h by design; the one-hour floor keeps a mis-set window from breaking in-flight retries, and the week ceiling bounds stored response bodies',
+  },
+  settings_audit_log: {
+    unit: 'days',
+    deleteDefault: 180, floor: 30, ceiling: 1095,
+    rationale: 'append-only operator settings audit diffs (#903): kept half a year for support debugging, then aged out by policy without exposing any update or delete route',
   },
 };
 
@@ -275,6 +281,7 @@ export function resolveRetentionPolicy(env: Record<string, string | undefined>):
     crm_webhook_deliveries: resolveTable('crm_webhook_deliveries', env, warnings),
     webhook_archive: resolveTable('webhook_archive', env, warnings),
     idempotency_receipts: resolveTable('idempotency_receipts', env, warnings),
+    settings_audit_log: resolveTable('settings_audit_log', env, warnings),
   };
   return {
     enabled: resolveEnabled(env, warnings),

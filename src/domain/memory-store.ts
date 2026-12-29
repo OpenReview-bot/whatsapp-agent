@@ -351,6 +351,14 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getMetaTemplateStore();
   }
 
+  getMetaFlowStore() {
+    return this.sqlite.getMetaFlowStore();
+  }
+
+  getMetaAnalyticsCache() {
+    return this.sqlite.getMetaAnalyticsCache();
+  }
+
   getCrmStore() {
     return this.sqlite.getCrmStore();
   }
@@ -369,6 +377,11 @@ export class MemoryStore extends MemoryStoreCore {
 
   getIdempotencyReceipts() {
     return this.sqlite.getIdempotencyReceipts();
+  }
+
+  /** #903: append-only unified audit diffs for settings and operator resources. */
+  getSettingsAuditStore() {
+    return this.sqlite.getSettingsAuditStore();
   }
 
   /** #500: durable inbound call log. */

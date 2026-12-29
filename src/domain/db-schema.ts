@@ -6,6 +6,7 @@ import { ensureDraftOutcomesSchema } from './draft-outcomes';
 import { createConversationNotesTable } from './conversation-notes-store';
 import { createLiveShareSessionsTable } from './live-share-store';
 import { createMediaDescriptorTable } from './media-descriptor-store';
+import { createConversationSlaTables } from './conversation-sla-store';
 import { messageSearchBody } from './message-search';
 
 /**
@@ -350,6 +351,11 @@ export function migrateMemoryCore(database: Database): void {
     // #905: operator internal notes on a conversation. Strictly internal (never in prompts or sends).
     { version: 26, name: 'conversation_notes', up: (db) => {
       createConversationNotesTable(db);
+    } },
+    // #899: SLA escalation ladder settings, per-chat state, and notification dedup ledger.
+    // Mirrors PostgreSQL migration 044.
+    { version: 27, name: 'conversation_sla', up: (db) => {
+      createConversationSlaTables(db);
     } },
   ]);
 }

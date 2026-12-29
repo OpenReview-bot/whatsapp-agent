@@ -43,6 +43,7 @@ import { DataDirectoryUse } from './persistence/data-directory-use';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { isAbsolute, join } from 'node:path';
 import { describeError, logEvent } from './observability/safe-log';
+import { formatPreUpgradeSnapshot, preUpgradeSnapshot } from './persistence/upgrade-snapshot';
 import { agentVisibleOrigin } from './attribution';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
@@ -88,6 +89,12 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   if (transportMode !== 'baileys' && transportMode !== 'meta-cloud') {
     throw new Error('Unsupported WhatsApp transport mode');
   }
+  // #952: with WA_UPGRADE_SNAPSHOT on, a data directory with pending migrations is snapshotted
+  // before anything opens it. Flag off by default: with the flag off this is one env read.
+  const preUpgrade = preUpgradeSnapshot({ dataDir });
+  if (preUpgrade.taken) logEvent('info', 'pre_upgrade_snapshot_taken', { path: preUpgrade.path });
+  else if (preUpgrade.reason !== 'flag_off') logEvent('info', 'pre_upgrade_snapshot_skipped', { reason: preUpgrade.reason });
+  if (preUpgrade.taken) logEvent('info', 'pre_upgrade_snapshot_detail', { line: formatPreUpgradeSnapshot(preUpgrade) });
   const runtimeProfile = resolveRuntimeProfile(options.runtimeProfile);
   const brandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID;
   const metaConfig = options.metaCloud?.config ?? {
@@ -313,7 +320,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
       return false;
     }
     : undefined;
-  const { coordinator, sendExecutiveText, followUpAutopilot } = wireExecutiveTeam({
+  const { coordinator, sendExecutiveText, followUpAutopilot, slaSweeper } = wireExecutiveTeam({
     deferredServices, memoryStore, moderatorAgent, get executiveTeamRoute() { return executiveTeamRoute; },
     ceoSettings, meteredProvider, sse, capabilities, emitCatalog, dataDir, teamGovernedChat, options,
     inboundPlanner, brandId
@@ -335,7 +342,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
     get voiceTransportReady() { return voiceTransportReady; }, options, recipientDirectory, dataDir,
     dossierReextraction, brandId, get proactiveScheduler() { return proactiveScheduler; },
     get recordAttribution() { return recordAttribution; }, get chatwootBridge() { return chatwootBridge; },
-    diagnostics
+    diagnostics, ceoSettings
   });
 
   const { linkPreviewResolver, handlePollVote, runPollAutomationActions } = wirePollAutomation({
@@ -432,7 +439,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   const { app } = createAgentApiApp({
     proactiveCoordinator, proactiveIntelligenceStore, ownerAgenda, brandId, recipientDirectory,
     captureAttribution, funnelCaptureBrandId, attributionStore, metaConversionSender, googleConversionSender,
-    capabilities, ceoSettings, memoryStore, options, runPollAutomationActions,
+    capabilities, ceoSettings, slaSweeper, memoryStore, options, runPollAutomationActions,
     get whatsappClient() { return whatsappClient; }, historyBackfill, get labelSync() { return labelSync; },
     moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
     diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,

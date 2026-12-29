@@ -335,6 +335,16 @@ export const externalMcpApi = {
     if (!isObj(v) || !isStr(v.chatId) || !Array.isArray(v.overrides) || !v.overrides.every(isOverride)) throw invalid();
     return { chatId: v.chatId, overrides: v.overrides };
   },
+  /** One entry, applied to the stored list on the server, so a stale panel never restores a used override. */
+  async updateChatTool(
+    chatId: string, update: { upsert: McpChatToolOverride } | { remove: string },
+  ): Promise<{ chatId: string; overrides: McpChatToolOverride[] }> {
+    const v = await requestJson(`/api/chats/${encodeURIComponent(chatId)}/mcp-tools`, {
+      method: 'PATCH', body: JSON.stringify(update),
+    });
+    if (!isObj(v) || !isStr(v.chatId) || !Array.isArray(v.overrides) || !v.overrides.every(isOverride)) throw invalid();
+    return { chatId: v.chatId, overrides: v.overrides };
+  },
   async runChatTool(chatId: string, namespacedName: string, args: Record<string, unknown>): Promise<McpRunResult> {
     const v = await requestJson(`/api/chats/${encodeURIComponent(chatId)}/mcp-tools/run`, {
       method: 'POST', body: JSON.stringify({ namespacedName, args }),

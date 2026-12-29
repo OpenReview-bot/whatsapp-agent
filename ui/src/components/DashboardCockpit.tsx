@@ -433,7 +433,12 @@ export function DashboardCockpit() {
   const pendingDraftChatIds = drafts.filter((draft) => draft.status === 'pending').map((draft) => draft.chatId);
   usePendingApprovalsTitle(pendingDraftChatIds.length);
 
-  const selectChat = (chatId: string) => {
+  const selectChat = (chatId: string, claimedChat?: ChatSummary) => {
+    if (claimedChat) {
+      setChats((prev) => (prev.some((c) => c.id === claimedChat.id)
+        ? prev.map((c) => (c.id === claimedChat.id ? claimedChat : c))
+        : [claimedChat, ...prev]));
+    }
     setSelectedChatId(chatId);
     setMobileView('chat');
     setInspectorView('assistant');
@@ -646,7 +651,7 @@ export function DashboardCockpit() {
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)} locationContactEnabled={featureEnabled(capabilityRows, 'owner:location-contact-send', false)} liveLocationEnabled={featureEnabled(capabilityRows, 'owner:live-location-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onBookAppointment={openAgendaForContact} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} flowEnabled={featureEnabled(capabilityRows, 'owner:flow-send', false)} flowUnavailableReason={capabilityRows?.find((row) => row.capability === 'owner:flow-send')?.reason} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)} locationContactEnabled={featureEnabled(capabilityRows, 'owner:location-contact-send', false)} liveLocationEnabled={featureEnabled(capabilityRows, 'owner:live-location-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onBookAppointment={openAgendaForContact} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
           <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} contacts={draftContacts} />

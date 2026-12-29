@@ -28,6 +28,9 @@ import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 import { toNativeChoiceReceipt, type InteractiveSelection } from '../domain/interactive-message';
 import { isBookingSelectionId } from '../domain/booking-lane';
+import { isMetaFlowsEnabled } from '../domain/meta-flow';
+import { ingestMetaFlowSubmission } from '../domain/meta-flow-ingest';
+import type { SalesPipelineStore } from '../sales/pipeline-store';
 import type { CtwaAttribution } from '../crm/compliance-guard';
 
 import type { TransportHealthStore } from '../transport/transport-health-store';
@@ -55,6 +58,8 @@ export interface MetaEventHandlerDeps {
   readonly metaClient: MetaCloudApi | undefined;
   readonly sendIntents: SendIntentService;
   readonly broadcastOrchestrator: BroadcastOrchestrator;
+  readonly salesPipeline?: SalesPipelineStore;
+  readonly flowsEnabled?: () => boolean;
 }
 
 export function createMetaEventHandler(deps: MetaEventHandlerDeps) {
@@ -64,6 +69,39 @@ export function createMetaEventHandler(deps: MetaEventHandlerDeps) {
       const receivedAt = Date.now();
       deps.transportHealth.recordInbound(receivedAt);
       if (event.kind === 'receipt') deps.transportHealth.recordReceipt(receivedAt);
+    }
+    if (event.kind === 'flow_reply') {
+      if (!deps.brandId || isWhatsAppServiceChat(event.chatId)) return;
+      if (deps.recipientDirectory) {
+        const alias = deps.recipientDirectory.resolve({ brandId: deps.brandId, jid: event.chatId });
+        if (alias?.kind !== 'direct') return;
+      }
+      const promptIntent = event.quotedMessageId
+        ? deps.memoryStore.getSendLedger().findByNativeMessageId(event.chatId, event.quotedMessageId)
+        : undefined;
+      const flowId = promptIntent?.flow?.flowId;
+      const outcome = ingestMetaFlowSubmission({
+        enabled: deps.flowsEnabled?.() ?? isMetaFlowsEnabled(process.env),
+        flowStore: deps.memoryStore.getMetaFlowStore(),
+        memoryStore: deps.memoryStore,
+        salesPipeline: deps.salesPipeline,
+        brandId: deps.brandId,
+        chatId: event.chatId,
+        nativeMessageId: event.nativeMessageId,
+        flowId,
+        receivedAt: Date.now(),
+        submission: event.submission,
+      });
+      deps.sse.broadcast('meta_flow_submitted', {
+        chatId: event.chatId,
+        messageId: event.nativeMessageId,
+        flowId: outcome.flowId,
+        targetRecord: outcome.targetRecord,
+        status: outcome.status,
+        fieldCount: outcome.fieldCount,
+        droppedFields: outcome.droppedFields,
+      });
+      return;
     }
     if (event.kind === 'interactive_reply') {
       if (!deps.recipientDirectory || !deps.brandId || isWhatsAppServiceChat(event.chatId)) return;

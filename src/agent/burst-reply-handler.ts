@@ -9,6 +9,7 @@ import { runBusinessHoursForBurst } from './business-hours-lane';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { FusedBurst } from '../domain/burst-accumulator';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
+import { withDraftHold } from '../domain/draft-hold-explanation';
 import { deliverBubbles } from '../domain/bubble-delivery';
 import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
@@ -49,6 +50,7 @@ export interface BurstReplyHandlerDeps {
   readonly whatsappClient: WhatsAppSocketClient | undefined;
   readonly metaClient: MetaCloudApi | undefined;
   readonly voiceTransportReady: boolean;
+  readonly onHandoffDraftCreated?: (chatId: string) => void;
 }
 
 export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: FusedBurst) => Promise<void> {
@@ -294,7 +296,8 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
 
         if (result.draftCreated) {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
-          deps.sse.broadcast('new_draft', result.draftCreated);
+          deps.sse.broadcast('new_draft', withDraftHold(result.draftCreated));
+          deps.onHandoffDraftCreated?.(fusedMsg.chatId);
         }
 
         // #415: the stand-down rides the agent_thought decision above; broadcast it
@@ -314,7 +317,10 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
           await deps.rateLimiter.enqueue(fusedMsg.chatId, async () => {
             const capHold = deps.coordinator.checkAutopilotReplyCap(fusedMsg);
             if (capHold) {
-              if (capHold.draftCreated) deps.sse.broadcast('new_draft', capHold.draftCreated);
+              if (capHold.draftCreated) {
+                deps.sse.broadcast('new_draft', withDraftHold(capHold.draftCreated));
+                deps.onHandoffDraftCreated?.(fusedMsg.chatId);
+              }
               deps.sse.broadcast('agent_thought', { chatId: fusedMsg.chatId, messageId: fusedMsg.id, decision: capHold.decision });
               deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;

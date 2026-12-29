@@ -23,6 +23,8 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
 import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import type { MetaHealthTransition, MetaPhoneHealth } from '../transport/meta-error';
+import type { MetaCloudApi } from '../transport/meta-cloud-api';
+import type { MetaBilledAnalyticsQuery, MetaBilledAnalyticsReport } from '../transport/meta-analytics';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import type { TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
@@ -52,6 +54,7 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import type { ReflectionWorker } from '../agent/reflection-worker';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
+import type { ConversationSlaSweeper } from '../agent/conversation-sla-sweeper';
 import type { WebhookReplayService } from '../domain/webhook-archive';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
@@ -169,6 +172,8 @@ export interface ApiDependencies {
   liveShares?: LiveShareService;
   /** #504: Chatwoot bridge; routes register only when the runtime wires it. */
   chatwootBridge?: ChatwootBridge;
+  /** #899: SLA escalation ladder sweeper; routes return 503 for manual sweep when unwired. */
+  slaSweeper?: ConversationSlaSweeper;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;
@@ -189,6 +194,12 @@ export interface ApiDependencies {
   metaPhoneHealthPollMs?: number;
   /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
   metaPhoneNumberId?: string;
+  /** #900: Meta Cloud client subset for owner-triggered flow sync. */
+  metaClient?: Pick<MetaCloudApi, 'listFlows'>;
+  /** #900: default-off kill switch override for WhatsApp Flows (defaults to META_FLOWS_ENABLED === '1'). */
+  flowsEnabled?: () => boolean;
+  /** #904: read-only Meta billed analytics (meta-cloud mode only). */
+  metaBilledAnalytics?: (query: MetaBilledAnalyticsQuery) => Promise<MetaBilledAnalyticsReport>;
   /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
   integrationVerifier?: SandboxVerifier;
   /** #217: the shared account registry, when configured; owner routes answer 503 without it. */

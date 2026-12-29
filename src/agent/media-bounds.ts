@@ -57,7 +57,7 @@ export async function readStreamWithCap(stream: Readable, capBytes: number): Pro
  * the Content-Length pre-check, an untrusted oversized body is rejected before full
  * buffering whether it arrives with a declared length or chunked.
  */
-export async function readRequestBodyTextWithCap(req: Request, capBytes: number): Promise<string> {
+export async function readRequestBodyTextWithCap(req: Pick<Request, 'body'>, capBytes: number): Promise<string> {
   if (!req.body) return '';
   const reader = req.body.getReader();
   const decoder = new TextDecoder();

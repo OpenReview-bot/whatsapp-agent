@@ -3,12 +3,15 @@ import { isSqlRow, readSqlRow } from './sql-values';
 import { DATA_FILES, type DataFileSpec } from '../sqlite/data-files';
 import {
   AGENDA_TABLES,
+  AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
+  CONVERSATION_SLA_TABLES,
   EXTERNAL_MCP_TABLES,
   INBOUND_WEBHOOK_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
+  SETTINGS_AUDIT_TABLES,
   MESSAGE_DELIVERY_TABLES,
   PAYMENT_TABLES,
   PUBLIC_BOOKING_TABLES,
@@ -327,6 +330,12 @@ export function isPreIntegrationVerificationSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'integrations.manifest_drafts' AND version >= 2").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreAutoAssignmentSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.assignment'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreIntegrationLifecycleSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
@@ -345,6 +354,12 @@ export function isPreInboundWebhookSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'inbound_event_webhooks'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreSettingsAuditSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'settings_audit'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -352,6 +367,14 @@ export function isPreCallLogSource(db: Database): boolean {
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'calls.log'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+export function isPreConversationSlaSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 27;
 }
 export function assertSourceTables(db: Database, filename: string): void {
   const names = db.query("SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -363,6 +386,7 @@ export function assertSourceTables(db: Database, filename: string): void {
   const known = new Set(SQLITE_TABLES.filter(t => t.databaseFile === filename).map(t => t.table));
   for (const expected of known) {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
+    if (CONVERSATION_SLA_TABLES.has(expected) && !found.has(expected) && isPreConversationSlaSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
@@ -400,6 +424,8 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (INTEGRATION_DRAFT_TABLES.has(expected) && !found.has(expected) && isPreIntegrationDraftSource(db)) continue;
     if (INTEGRATION_VERIFICATION_TABLES.has(expected) && !found.has(expected) && isPreIntegrationVerificationSource(db)) continue;
     if (INTEGRATION_LIFECYCLE_TABLES.has(expected) && !found.has(expected) && isPreIntegrationLifecycleSource(db)) continue;
+    if (SETTINGS_AUDIT_TABLES.has(expected) && !found.has(expected) && isPreSettingsAuditSource(db)) continue;
+    if (AUTO_ASSIGNMENT_TABLES.has(expected) && !found.has(expected) && isPreAutoAssignmentSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
@@ -412,7 +438,9 @@ export function assertSourceTables(db: Database, filename: string): void {
     !(filename === DATA_FILES.knowledge.file &&
       (name === 'knowledge_fts' || name.startsWith('knowledge_fts_'))) &&
     !(filename === DATA_FILES.main.file &&
-      (name === 'message_search_fts' || name.startsWith('message_search_fts_')))
+      (name === 'message_search_fts' || name.startsWith('message_search_fts_'))) &&
+    // #904: TTL cache of read-only Meta Cloud analytics is rebuildable from Graph.
+    !(filename === DATA_FILES.main.file && name === 'meta_analytics_cache')
   );
   if (unknown.length) {
     throw new Error(`Unaccounted SQLite tables in ${filename}: ${unknown.toSorted().join(', ')}; extend the PostgreSQL schema and importer before migration`);

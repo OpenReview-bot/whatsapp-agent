@@ -161,6 +161,47 @@ export interface MessageSearchQuery {
 /** #419: conversation lifecycle status, independent of agentMode. */
 export type ConversationStatus = 'open' | 'pending' | 'resolved';
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+export type SlaStage = 'ok' | 'pickup_breached' | 'first_response_breached' | 'resolution_breached' | 'escalated' | 'expired';
+export type SlaRung = 'pickup' | 'first_response' | 'resolution' | 'escalation' | 'expiry';
+
+export interface ChatSlaSummary {
+  stage: SlaStage;
+  breaches: SlaRung[];
+  escalationCount: number;
+  sourceReason: 'pending' | 'human_mode' | 'held_draft' | 'assigned';
+  nextDeadlineAt?: number;
+  pickupDueAt?: number;
+  firstResponseDueAt?: number;
+  resolutionDueAt?: number;
+  escalationDueAt?: number;
+  expiryDueAt?: number;
+  autoResumedAt?: number;
+  resolvedAt?: number;
+}
+
+export interface ConversationSlaSettings {
+  enabled: boolean;
+  pickupTargetMinutes: number;
+  firstResponseTargetMinutes: number;
+  resolutionTargetMinutes: number;
+  escalationTargetMinutes: number;
+  escalationStepMinutes: number;
+  expiryTargetMinutes: number;
+  maxEscalations: number;
+  maxNotificationsPerCycle: number;
+  timeZone: string | null;
+  workingHours: { startHour: number; endHour: number } | null;
+  autoResumeAutopilot: boolean;
+  autoResumeKillSwitch: boolean;
+  updatedAt: number;
+}
+
+export interface SlaFlags {
+  envAutoResumeEnabled: boolean;
+  envKillSwitchActive: boolean;
+  flagName: string;
+  killSwitchFlagName: string;
+}
 
 export interface ChatSummary {
   id: string;
@@ -184,6 +225,7 @@ export interface ChatSummary {
   firstResponseAt?: number;
   firstResponseKind?: FirstResponseKind;
   firstHumanResponseAt?: number;
+  sla?: ChatSlaSummary;
   predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
   buyProbability?: number;
   churnRisk?: number;
@@ -298,6 +340,62 @@ export interface PendingToolCall {
   proposedFollowUp?: string;
 }
 
+export interface OperatingLimits {
+  asOf: number;
+  sends: null | {
+    perMinute: number; usedMinute: number; remainingMinute: number;
+    perHour: number; usedHour: number; remainingHour: number;
+    perDay: number; usedDay: number; remainingDay: number;
+    paused: boolean; pauseReason?: string; heldCount: number;
+  };
+  autopilotReplyCap: { cap: number | null; chatsAtCap: Array<{ chatId: string; used: number | null; cap: number; expiresAt?: number }> };
+  budgets: Array<{
+    scopeType: string; scopeId: string; windowKind: string;
+    limitMicroUsd: number; spentMicroUsd: number; remainingMicroUsd: number | null;
+    status: string; resetsAt: number;
+  }>;
+}
+
+export type DraftHoldGuard =
+  | 'autopilot_reply_cap'
+  | 'automation_standdown'
+  | 'prompt_injection'
+  | 'tool_approval'
+  | 'planner_preview'
+  | 'claim_gate'
+  | 'rule_checks'
+  | 'low_confidence'
+  | 'rule_denied'
+  | 'human_mode'
+  | 'approval_required'
+  | 'no_matching_rule'
+  | 'model_requested_hold'
+  | 'proactive_draft'
+  | 'predictive_score'
+  | 'acknowledgement_rule'
+  | 'sales_held'
+  | 'operator_claim_gate'
+  | 'unknown';
+
+/** #946: the numbers behind the guard that held a draft; only what the line prints. */
+export interface DraftHoldFacts {
+  used?: number | null;
+  cap?: number;
+  disposition?: 'dispatched' | 'unknown';
+  ruleIds?: string[];
+  unverifiedCount?: number;
+  confidence?: number;
+  minConfidence?: number;
+  tool?: string;
+  matchedRuleId?: string;
+}
+
+/** #946: which guard stopped a pending draft, named by the server. */
+export interface DraftHoldExplanation {
+  guard: DraftHoldGuard;
+  facts: DraftHoldFacts;
+}
+
 export interface AgentDraft {
   id: string;
   chatId: string;
@@ -316,6 +414,8 @@ export interface AgentDraft {
   createdAt: number;
   expiresAt?: number;
   hold?: DraftHold;
+  /** #946: which guard held this draft, for the paths the hold object does not explain. */
+  heldBy?: DraftHoldExplanation;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
   /** #320: what the commercial-claim check read out of the reply, and which claims held it. */
@@ -1353,6 +1453,91 @@ export interface FablePatchGenerateResponse {
   preview: FablePatchPreviewResponse;
 }
 
+export interface MetaAnalyticsUnavailableView {
+  state: 'unavailable';
+  summary: string;
+  classification?: string;
+  nextAction?: string;
+  code?: number;
+  subcode?: number;
+  fbtraceId?: string;
+  reason?: string;
+}
+
+export type MetaBilledAnalyticsResponse =
+  | {
+    available: false;
+    reason: string;
+    summary: string;
+  }
+  | {
+    available: true;
+    range: { startSec: number; endSec: number };
+    granularity: {
+      requested?: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
+      pricing: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
+      messaging: 'HALF_HOUR' | 'DAY' | 'MONTH';
+      template: 'DAILY';
+      adjusted: boolean;
+      note?: string;
+    };
+    currency: {
+      code: string;
+      source: 'meta' | 'fallback';
+      cached: boolean;
+      fallback: boolean;
+      fetchedAtMs?: number;
+      summary?: string;
+      codeError?: number;
+      fbtraceId?: string;
+    };
+    pricing:
+      | {
+        state: 'ok';
+        cached: boolean;
+        fetchedAtMs: number;
+        expiresAtMs: number;
+        granularity: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
+        totalCost: number;
+        totalVolume: number;
+        byCategory: Array<{ category: string; volume: number; cost: number }>;
+        byCountry: Array<{ country: string; volume: number; cost: number }>;
+      }
+      | MetaAnalyticsUnavailableView;
+    templates:
+      | {
+        state: 'ok';
+        cached: boolean;
+        fetchedAtMs: number;
+        expiresAtMs: number;
+        granularity: 'DAILY';
+        clamped: boolean;
+        lookbackDays: number;
+        requestedStartSec: number;
+        effectiveStartSec: number;
+        note?: string;
+        totalCost: number;
+        items: Array<{ templateId: string; sent: number; delivered: number; read: number; cost: number }>;
+      }
+      | (MetaAnalyticsUnavailableView & {
+        clamped: boolean;
+        lookbackDays: number;
+        requestedStartSec?: number;
+        effectiveStartSec?: number;
+        note?: string;
+      });
+    messaging:
+      | {
+        state: 'ok';
+        cached: boolean;
+        fetchedAtMs: number;
+        expiresAtMs: number;
+        granularity: 'HALF_HOUR' | 'DAY' | 'MONTH';
+        sent: number;
+        delivered: number;
+      }
+      | MetaAnalyticsUnavailableView;
+  };
 export interface ConversationNoteView {
   id: string;
   chatId: string;

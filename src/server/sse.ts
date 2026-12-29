@@ -39,6 +39,7 @@ export type SSEEventType =
   | 'transport_alert'
   | 'proactive_updated'
   | 'agenda_updated'
+  | 'assignment_settings_updated'
   | 'transport_alert_resolved'
   // #453: CRM webhook operator alerts reach the owner live, mirroring
   // transport_alert; internal cockpit events, never webhook payloads.
@@ -65,7 +66,9 @@ export type SSEEventType =
   | 'poll_updated'
   // #502: label sync state for the cockpit; label.* catalog events carry
   // the integrator-facing changes.
-  | 'label_sync';
+  | 'label_sync'
+  // #900: WhatsApp Flow nfm_reply ingestion metadata (no raw form values).
+  | 'meta_flow_submitted';
 
 export interface SSEMessage {
   event: SSEEventType | SSEControlEventType;

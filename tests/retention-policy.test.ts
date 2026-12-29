@@ -42,6 +42,10 @@ describe('retention policy defaults (#452)', () => {
     const receipts = policy.tables.idempotency_receipts;
     expect(receipts.deleteAfterMs).toBe(24 * HOUR);
     expect(receipts.floorMs).toBe(1 * HOUR);
+
+    const audit = policy.tables.settings_audit_log;
+    expect(audit.deleteAfterMs).toBe(180 * DAY);
+    expect(audit.floorMs).toBe(30 * DAY);
   });
 
   it('covers exactly the operational ledgers and never suppression or contact tables', () => {
@@ -53,6 +57,7 @@ describe('retention policy defaults (#452)', () => {
       'send_attempts',
       'send_intent_events',
       'send_intents',
+      'settings_audit_log',
       'webhook_archive',
     ]);
     const policy = resolveRetentionPolicy({});

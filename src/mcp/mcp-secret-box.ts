@@ -4,10 +4,11 @@
  * ciphertext from one connection or slot can never be transplanted into another.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { logEvent } from '../observability/safe-log';
 import { isRecord } from './records';
+import { STATE_FILES } from '../persistence/sqlite/data-files';
 
 export const MCP_CREDENTIAL_KEY_ENV = 'WA_MCP_CREDENTIAL_KEY';
 export const ENCRYPTION_KEY_ENV = 'ENCRYPTION_KEY';
@@ -16,7 +17,7 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const SEAL_VERSION = 1;
-const VAULT_KEY_FILENAME = 'mcp-vault.key';
+const VAULT_KEY_FILENAME = STATE_FILES.mcpVaultKey.file;
 
 export class McpSecretBoxError extends Error {
   constructor(
@@ -113,8 +114,12 @@ export function resolveMcpSecretBox(options: {
 
   const generated = randomBytes(KEY_BYTES);
   mkdirSync(dirname(keyPath), { recursive: true });
+  // Write the whole key to a private temp file, then publish it with a hard link: another process
+  // either sees no key file or a complete one, never an empty file that would block every start.
+  const tempPath = `${keyPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    writeFileSync(keyPath, generated.toString('hex'), { mode: 0o600, flag: 'wx' });
+    writeFileSync(tempPath, generated.toString('hex'), { mode: 0o600, flag: 'wx' });
+    linkSync(tempPath, keyPath);
     logEvent('warn', 'mcp_secret_box_fallback', {
       keySource: 'vault_file',
       detail: 'Generated local MCP vault key file because ENCRYPTION_KEY / WA_MCP_CREDENTIAL_KEY is unset.',
@@ -129,6 +134,8 @@ export function resolveMcpSecretBox(options: {
       return { key: parsed, keySource: 'vault_file' };
     }
     throw err;
+  } finally {
+    rmSync(tempPath, { force: true });
   }
 }
 

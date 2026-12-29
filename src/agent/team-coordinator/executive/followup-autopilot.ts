@@ -42,6 +42,10 @@ export interface FollowUpAutopilotDeps {
   consensusDeadlines?: {
     sweep: (nowMs: number) => Promise<{ reminded: number; escalated: number; parked: number }>;
   };
+  /** #899: conversation SLA escalation ladder for held/handed-off chats, swept on this tick. */
+  slaDeadlines?: {
+    sweep: (nowMs: number) => Promise<{ evaluated: number; breached: number; escalated: number; expired: number; notified: number; autoResumed: number }>;
+  };
   radarAlerts?: {
     evaluate: (nowMs: number, ctx: RadarExecutiveContext) => Promise<RadarTickResult>;
     digestData: (windowStart: number, nowMs: number) => RadarDigestData;
@@ -161,6 +165,13 @@ export class FollowUpAutopilot {
       if (this.deps.consensusDeadlines) {
         await this.deps.consensusDeadlines.sweep(nowMs).catch((err: unknown) => {
           logEvent('warn', 'consensus_deadline_sweep_failed', { error: describeErrorDetail(err) });
+        });
+      }
+
+      // #899: conversation SLA ladder runs on this same tick (no parallel timer).
+      if (this.deps.slaDeadlines) {
+        await this.deps.slaDeadlines.sweep(nowMs).catch((err: unknown) => {
+          logEvent('warn', 'conversation_sla_sweep_failed', { error: describeErrorDetail(err) });
         });
       }
 

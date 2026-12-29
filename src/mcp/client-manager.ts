@@ -4,7 +4,6 @@ import {
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { CircuitBreaker } from '../funnel/circuit-breaker';
 import { describeError, logEvent, redactSensitiveText } from '../observability/safe-log';
 import {
   checkOutboundUrlDeliverable,
@@ -27,13 +26,20 @@ import {
 } from './mcp-client-helpers';
 import type { UpsertMcpConnectionInput } from './mcp-connection-store';
 import {
-  buildNamespacedName,
-  buildReadResourceTool,
-  classifyToolRisk,
+  applyChatToolOverrideUpdate,
+  type ChatToolOverrideUpdate,
+  discoverConnectionCatalog,
+  isSessionNotFound,
+  newServerConnection,
+  pingConnection,
+  releaseAttemptClient,
+  type ServerConnection,
+  SupersededConnectError,
+} from './mcp-connection-entry';
+import {
   computeReconnectDelayMs,
-  listAllResources,
-  listAllTools,
   READ_RESOURCE_RAW_TOOL_NAME,
+  toolApprovalRequired,
 } from './mcp-discovery-helpers';
 import { createMcpGuardedFetch, hostOfUrl } from './mcp-guarded-fetch';
 import {
@@ -87,25 +93,6 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
 const KEEP_ALIVE_PING_TIMEOUT_MS = 5_000;
 const MAX_KEEP_ALIVE_CONCURRENCY = 4;
-
-interface ServerConnection {
-  config: McpServerConfig;
-  client?: McpClientLike;
-  transport?: Transport;
-  status: McpServerHealth['status'];
-  authStatus: NonNullable<McpServerHealth['authStatus']>;
-  tools: DiscoveredMcpTool[];
-  resources: DiscoveredMcpResource[];
-  breaker: CircuitBreaker;
-  lastError?: string;
-  lastConnectedAt?: number;
-  lastPingAt?: number;
-  reconnectAttempts: number;
-  nextReconnectAt?: number;
-  reconnectTimer?: ReturnType<typeof setTimeout>;
-  connectingPromise?: Promise<void>;
-  isExplicitlyClosed: boolean;
-}
 
 export class McpClientManager {
   private readonly configPath: string;
@@ -165,7 +152,8 @@ export class McpClientManager {
 
   private buildOAuthProvider(server: McpServerConfig): McpStoreOAuthProvider | undefined {
     if (server.authMode !== 'oauth2' || !server.id || !this.store) return undefined;
-    const base = (this.publicBaseUrl?.trim() || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+    let base = this.publicBaseUrl?.trim() || 'http://127.0.0.1:3000';
+    while (base.endsWith('/')) base = base.slice(0, -1);
     const redirectUrl = server.oauthRedirectUrl?.trim() || `${base}/api/mcp/external/oauth/callback`;
     return new McpStoreOAuthProvider({ serverId: server.id, serverName: server.name, redirectUrl, store: this.store });
   }
@@ -194,27 +182,9 @@ export class McpClientManager {
     }
   }
 
+  /** Publish a fresh catalog unless a newer refresh or a policy change replaced this one. */
   private async discoverCatalog(conn: ServerConnection, client: McpClientLike): Promise<void> {
-    const listedTools = await listAllTools(client);
-    const tools: DiscoveredMcpTool[] = listedTools.map((t) => {
-      const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(conn.config, t.name, t.annotations);
-      return {
-        namespacedName: buildNamespacedName(conn.config.name, t.name),
-        serverName: conn.config.name,
-        rawToolName: t.name,
-        description: t.description?.trim() || `External MCP tool ${t.name} from ${conn.config.name}`,
-        inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
-        risk, requiresHumanApproval, customerLaneScope,
-      };
-    });
-    const resources = await listAllResources(client, conn.config).catch(() => []);
-    this.dropServerTools(conn.config.name);
-    if (resources.length > 0 && !tools.some((t) => t.rawToolName === READ_RESOURCE_RAW_TOOL_NAME)) {
-      tools.push(buildReadResourceTool(conn.config, resources));
-    }
-    conn.tools = tools;
-    conn.resources = resources;
-    for (const tool of tools) this.toolIndex.set(tool.namespacedName, tool);
+    await discoverConnectionCatalog(conn, client, this.toolIndex);
   }
 
   private scheduleReconnect(conn: ServerConnection): void {
@@ -234,7 +204,9 @@ export class McpClientManager {
   }
 
   private connectEntry(conn: ServerConnection): Promise<void> {
-    if (conn.connectingPromise) return conn.connectingPromise;
+    const pending = conn.connectingPromise;
+    // A pending attempt that a disconnect invalidated will not connect: wait for it, then start anew.
+    if (pending) return conn.attemptGeneration === conn.connectGeneration ? pending : pending.then(() => this.connectEntry(conn));
     const run = this.performConnect(conn).finally(() => { conn.connectingPromise = undefined; });
     conn.connectingPromise = run;
     return run;
@@ -246,8 +218,13 @@ export class McpClientManager {
     if (server.enabled === false || !this.isBrandAllowed(server)) { conn.status = 'disabled'; return; }
     conn.isExplicitlyClosed = false;
     conn.status = conn.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
+    const generation = conn.connectGeneration + 1;
+    conn.connectGeneration = generation;
+    conn.attemptGeneration = generation;
+    const superseded = (): boolean => conn.connectGeneration !== generation || this.isShuttingDown;
     const connectTimeout = server.connectTimeoutMs ?? this.defaultConnectTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let attemptClient: McpClientLike | undefined;
     try {
       if (server.transport !== 'stdio' && server.transport !== 'builtin' && !this.transportFactory) {
         const deliverable = await checkOutboundUrlDeliverable(server.url ?? '', {
@@ -258,13 +235,16 @@ export class McpClientManager {
           throw new Error(`MCP server '${server.name}' URL blocked by SSRF guard: ${deliverable.message}`);
         }
       }
+      if (superseded()) return;
       const client = this.createClient(server);
+      attemptClient = client;
       const transport = this.createTransport(server, this.buildOAuthProvider(server));
       conn.client = client;
       conn.transport = transport;
       Object.assign(transport, {
         onclose: () => {
-          if (!conn.isExplicitlyClosed && !this.isShuttingDown && conn.status === 'connected') {
+          // Only the transport of the live attempt may drop the connection.
+          if (conn.client === client && !superseded() && !conn.isExplicitlyClosed && conn.status === 'connected') {
             conn.client = undefined;
             this.scheduleReconnect(conn);
           }
@@ -274,10 +254,17 @@ export class McpClientManager {
       await Promise.race([
         (async () => {
           await client.connect(transport);
+          if (superseded()) throw new SupersededConnectError();
           if (transport instanceof StreamableHTTPClientTransport && transport.sessionId && server.id && this.store) {
             this.store.updateSessionResume(server.id, transport.sessionId);
           }
           await this.discoverCatalog(conn, client);
+          if (superseded()) {
+            this.dropServerTools(server.name);
+            conn.tools = [];
+            conn.resources = [];
+            throw new SupersededConnectError();
+          }
           client.setNotificationHandler?.(ToolListChangedNotificationSchema, () => {
             if (conn.client === client) void this.refreshServer(server.name);
           });
@@ -296,6 +283,22 @@ export class McpClientManager {
       ]);
       this.emitStateChange();
     } catch (err) {
+      // A replaced attempt only cleans up its own client; the disconnect or newer attempt owns the state.
+      if (err instanceof SupersededConnectError || superseded()) {
+        await releaseAttemptClient(conn, attemptClient, this.log);
+        return;
+      }
+      if (server.sessionId && isSessionNotFound(err)) {
+        // The SDK skips initialize when it is handed a session id, so an expired one fails every
+        // retry the same way. Forget it here and in the store, then connect fresh once.
+        await releaseAttemptClient(conn, attemptClient, this.log);
+        if (superseded()) return;
+        conn.config = { ...conn.config, sessionId: undefined, lastEventId: undefined };
+        if (server.id) this.store?.clearSessionResume(server.id);
+        if (timer) clearTimeout(timer);
+        return this.performConnect(conn);
+      }
+      let retry = false;
       if (err instanceof McpOAuthRedirectRequiredError) {
         conn.status = 'needs_oauth';
         conn.authStatus = 'needs_oauth';
@@ -304,11 +307,11 @@ export class McpClientManager {
         conn.status = 'error';
         conn.lastError = describeError(err);
         this.log('warn', `[McpClientManager] External MCP server '${server.name}' unavailable (${conn.lastError}); continuing without its tools`);
-        if (this.store && server.source === 'owner' && conn.reconnectAttempts < 6) this.scheduleReconnect(conn);
+        retry = Boolean(this.store && server.source === 'owner' && conn.reconnectAttempts < 6);
       }
-      try { await conn.client?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
-      conn.client = undefined;
-      conn.transport = undefined;
+      await releaseAttemptClient(conn, attemptClient, this.log);
+      // Scheduled only after cleanup, so the retry never finds this failed attempt still pending.
+      if (retry && !superseded()) this.scheduleReconnect(conn);
       this.emitStateChange();
     } finally {
       if (timer) clearTimeout(timer);
@@ -319,13 +322,7 @@ export class McpClientManager {
     const server = resolveServerEnvPlaceholders(rawServer, this.env);
     const existing = this.connections.get(server.name);
     if (existing) { existing.config = server; return existing; }
-    const conn: ServerConnection = {
-      config: server, status: 'disconnected',
-      authStatus: server.authMode === 'oauth2' ? 'needs_oauth' : 'ready',
-      tools: [], resources: [],
-      breaker: new CircuitBreaker({ targetId: `mcp:${server.name}`, failureThreshold: 3, cooldownMs: 30_000 }),
-      reconnectAttempts: 0, isExplicitlyClosed: false,
-    };
+    const conn = newServerConnection(server);
     this.connections.set(server.name, conn);
     return conn;
   }
@@ -334,19 +331,8 @@ export class McpClientManager {
     if (this.isShuttingDown) return;
     const active = [...this.connections.values()].filter((c) => c.status === 'connected' && c.client !== undefined);
     for (let i = 0; i < active.length; i += MAX_KEEP_ALIVE_CONCURRENCY) {
-      await Promise.allSettled(active.slice(i, i + MAX_KEEP_ALIVE_CONCURRENCY).map(async (conn) => {
-        const client = conn.client;
-        if (!client?.ping) return;
-        try {
-          await client.ping({ timeout: KEEP_ALIVE_PING_TIMEOUT_MS });
-          conn.lastPingAt = Date.now();
-        } catch (err) {
-          conn.lastError = `Keep-alive ping failed: ${describeError(err)}`;
-          try { await client.close(); } catch (closeErr) { this.log('warn', `keep-alive close error: ${describeError(closeErr)}`); }
-          conn.client = undefined;
-          this.scheduleReconnect(conn);
-        }
-      }));
+      await Promise.allSettled(active.slice(i, i + MAX_KEEP_ALIVE_CONCURRENCY).map((conn) =>
+        pingConnection(conn, KEEP_ALIVE_PING_TIMEOUT_MS, this.log, () => this.scheduleReconnect(conn))));
     }
   }
 
@@ -412,6 +398,7 @@ export class McpClientManager {
     const conn = this.findEntryByIdOrName(idOrName);
     if (!conn) return false;
     conn.isExplicitlyClosed = true;
+    conn.connectGeneration += 1;
     this.clearReconnectTimer(conn);
     try {
       await Promise.race([conn.client?.close() ?? Promise.resolve(), new Promise<void>((resolve) => setTimeout(resolve, 2_000))]);
@@ -453,6 +440,8 @@ export class McpClientManager {
     const nextTools: Record<string, McpToolPolicyOverride> = conn.config.tools ? { ...conn.config.tools } : {};
     nextTools[rawToolName] = policy;
     conn.config = { ...conn.config, tools: nextTools };
+    // A refresh already in flight classified tools under the old policy; it must not publish.
+    conn.catalogGeneration += 1;
     if (conn.client && conn.status === 'connected') await this.discoverCatalog(conn, conn.client);
     this.emitStateChange();
     return true;
@@ -462,7 +451,7 @@ export class McpClientManager {
     return runTestServerConfig({
       rawServer, env: this.env, defaultConnectTimeoutMs: this.defaultConnectTimeoutMs,
       hasCustomTransportFactory: Boolean(this.transportFactory), dnsLookupImpl: this.dnsLookupImpl,
-      createClient: (s) => this.createClient(s), createTransport: (s) => this.createTransport(s),
+      createClient: (s) => this.createClient(s), createTransport: (s) => this.createTransport(s, this.buildOAuthProvider(s)),
     });
   }
 
@@ -523,7 +512,7 @@ export class McpClientManager {
     if (!client || conn.status !== 'connected' || typeof client.readResource !== 'function') {
       return { ok: false, contents: null, error: `MCP server '${serverName}' does not support resources or is disconnected`, durationMs: Math.round(performance.now() - start) };
     }
-    if (conn.config.tools?.[READ_RESOURCE_RAW_TOOL_NAME]?.requiresHumanApproval && options.approvalSatisfied !== true) {
+    if (toolApprovalRequired(conn.config, READ_RESOURCE_RAW_TOOL_NAME, 'readOnly') && options.approvalSatisfied !== true) {
       return { ok: false, contents: null, error: `Reading resources from '${serverName}' requires human approval`, durationMs: Math.round(performance.now() - start) };
     }
     const timeoutMs = options.timeoutMs ?? conn.config.timeoutMs ?? this.defaultTimeoutMs;
@@ -558,19 +547,22 @@ export class McpClientManager {
         tool = this.getTool(namespacedName, options.brandId);
       }
     }
-    if (!tool) return { ok: false, content: null, error: formatToolNotAvailable(namespacedName), durationMs: Math.round(performance.now() - start) };
+    if (!tool) return { ok: false, dispatched: false, content: null, error: formatToolNotAvailable(namespacedName), durationMs: Math.round(performance.now() - start) };
     const conn = this.connections.get(tool.serverName);
     if (!conn || !this.isBrandAllowed(conn.config, options.brandId)) {
-      return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
+      return { ok: false, dispatched: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
     }
     if (tool.requiresHumanApproval && options.approvalSatisfied !== true) {
-      return { ok: false, content: null, error: `External MCP tool '${namespacedName}' requires human approval before execution`, durationMs: Math.round(performance.now() - start) };
+      return { ok: false, dispatched: false, content: null, error: `External MCP tool '${namespacedName}' requires human approval before execution`, durationMs: Math.round(performance.now() - start) };
     }
     await this.ensureConnected(conn);
     if (!conn.client || conn.status !== 'connected') {
-      return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
+      return { ok: false, dispatched: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
     }
-    if (tool.rawToolName === READ_RESOURCE_RAW_TOOL_NAME && typeof args.uri === 'string') {
+    if (tool.synthetic === true && typeof args.uri === 'string') {
+      if (options.signal?.aborted) {
+        return { ok: false, dispatched: false, content: null, error: 'MCP tool execution aborted', durationMs: Math.round(performance.now() - start) };
+      }
       const res = await this.readResource(tool.serverName, args.uri, options);
       const out: McpToolCallResult = { ok: res.ok, content: res.contents, error: res.error, durationMs: res.durationMs };
       if (res.truncated) { out.truncated = true; out.outputBytes = res.outputBytes; out.outputCapBytes = res.outputCapBytes; }
@@ -602,7 +594,8 @@ export class McpClientManager {
 
   getChatToolOverrides(chatId: string): McpChatToolOverride[] { return this.store?.getChatToolOverrides(chatId) ?? []; }
   setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[] { return this.store ? this.store.setChatToolOverrides(chatId, overrides) : []; }
-  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] { return this.store ? this.store.consumeOnceToolOverrides(chatId, executedToolNames) : []; }
+  consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[], armIds?: ReadonlyMap<string, string | undefined>): McpChatToolOverride[] { return this.store ? this.store.consumeOnceToolOverrides(chatId, executedToolNames, armIds) : []; }
+  updateChatToolOverride(chatId: string, update: ChatToolOverrideUpdate): McpChatToolOverride[] { return this.store?.editChatToolOverrides(chatId, (current) => applyChatToolOverrideUpdate(current, update)) ?? []; }
   getStoredConnection(idOrName: string) { return this.store?.getConnection(idOrName); }
   toServerConfigFromStored(conn: Parameters<McpConnectionStoreLike['toServerConfig']>[0]) { return this.store ? this.store.toServerConfig(conn) : undefined; }
   listStoredConnectionSummaries() { const store = this.store; return store ? store.listConnections().map((c) => store.toSafeSummary(c)) : []; }
@@ -614,6 +607,7 @@ export class McpClientManager {
   private async executeCloseAll(): Promise<void> {
     await Promise.allSettled([...this.connections.values()].map(async (conn) => {
       conn.isExplicitlyClosed = true;
+      conn.connectGeneration += 1;
       this.clearReconnectTimer(conn);
       if (!conn.client) { if (conn.status === 'reconnecting' || conn.status === 'connecting') conn.status = 'disconnected'; return; }
       try { await Promise.race([conn.client.close(), new Promise<void>((resolve) => setTimeout(resolve, 2_000))]); }

@@ -89,6 +89,7 @@ test.describe('Integrations surface from the keyboard', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Integrations', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Integrations', level: 1 })).toBeVisible();
+    await page.getByRole('tab', { name: 'HTTP Manifests' }).click();
   });
 
   test('the import panel opens and closes from the keyboard and says it reaches no network', async ({ page }) => {

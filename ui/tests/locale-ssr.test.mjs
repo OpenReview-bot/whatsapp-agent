@@ -216,8 +216,8 @@ await test('Assistant settings provides a bilingual, accessible multi-section la
   assert.match(en, /Models &amp; providers/);
   assert.match(en, /Core instructions/);
   // Identity, disclosure (#251), reactions (#329), core instructions, rules,
-  // evolution (#458) and shareable sources (#622).
-  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,7);
+  // evolution (#458), shareable sources (#622), and activity history (#903).
+  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,8);
   assert.match(en, /Shareable locations &amp; contact cards/);
   assert.match(ar, /المواقع وبطاقات التواصل القابلة للمشاركة/);
   assert.match(en, /Assistant disclosure/);
@@ -250,8 +250,9 @@ await test('Models & providers is directly accessible with existing controls', (
     assert.match(html, /Voice notes/);
     assert.match(html, /Jev fast decisions/);
     assert.match(html, /Loading calibration/);
-    // Primary model, voice notes, fast decisions, calibration (#297), number health (#257), verification (#493), response controls, calls, business hours (#906).
-    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,9);
+    // Primary model, voice notes, fast decisions, calibration (#297), number health (#257), Meta billed cost (#904), verification (#493), response controls, calls, business hours (#906).
+    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,10);
+    assert.match(html, /Meta billed cost &amp; analytics|Meta billed cost & analytics/);
     assert.match(html, /Business hours/);
     assert.match(html, /Enable business hours/);
     assert.match(html, /Number health &amp; outbound budget|Number health & outbound budget/);
@@ -444,7 +445,8 @@ await test('settings navigation is a single section menu and general settings do
       assert.doesNotMatch(html, /wa-ps-rail|wa-ps-sidebar|wa-ps-breadcrumb/);
       assert.equal((html.match(/aria-current="page"/g)||[]).length,1);
       assert.match(html, /wa-ps-general-status/);
-      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,2);
+      assert.match(html, /wa-general-sla/);
+      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,3);
     }
   } finally { globalThis.window = previousWindow; }
 });

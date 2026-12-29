@@ -8,12 +8,15 @@ import { openReadOnlyDatabase } from '../sqlite/datastore';
 import {
   AGENDA_TABLES,
   ALLOWED_TABLES,
+  AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
+  CONVERSATION_SLA_TABLES,
   EXTERNAL_MCP_TABLES,
   INBOUND_WEBHOOK_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
+  SETTINGS_AUDIT_TABLES,
   MESSAGE_DELIVERY_TABLES,
   PAYMENT_TABLES,
   PUBLIC_BOOKING_TABLES,
@@ -28,6 +31,7 @@ import {
   SOURCE_ALIASES,
   assertSourceTables,
   isPreAgendaSource,
+  isPreAutoAssignmentSource,
   isPreBookingOffersSource,
   isPreCallLogSource,
   isPreChatwootDepthSource,
@@ -36,6 +40,7 @@ import {
   isPreClaimBackfillSource,
   isPreClaimGateTraceSource,
   isPreConversationNotesSource,
+  isPreConversationSlaSource,
   isPreDossierProvenanceSource,
   isPreDraftOutcomeSource,
   isPreEditDeleteSource,
@@ -49,6 +54,7 @@ import {
   isPreExternalMcpSource,
   isPreInboundWebhookSource,
   isPreIntegrationVerificationSource,
+  isPreSettingsAuditSource,
   isPreLabelLinkSource,
   isPreLifecycleSource,
   isPreLiveShareSource,
@@ -108,6 +114,9 @@ function numericSafe(value: unknown): unknown {
 const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chats: ['unread_count','last_timestamp','is_group','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version','first_inbound_at','first_response_at','first_human_response_at'],
   conversation_lifecycle_events: ['created_at'],
+  conversation_sla_settings: ['id','enabled','pickup_target_minutes','first_response_target_minutes','resolution_target_minutes','escalation_target_minutes','escalation_step_minutes','expiry_target_minutes','max_escalations','max_notifications_per_cycle','working_start_hour','working_end_hour','auto_resume_autopilot','auto_resume_kill_switch','updated_at'],
+  conversation_sla_state: ['started_at','anchor_message_at','last_human_reply_at','pickup_due_at','first_response_due_at','resolution_due_at','escalation_due_at','expiry_due_at','picked_up_at','first_responded_at','resolved_at','escalation_count','last_escalated_at','last_notified_at','auto_resumed_at','updated_at'],
+  conversation_sla_notifications: ['created_at'],
   messages: ['timestamp','is_from_me','edited_at','edit_count','deleted_at'],
   message_edits: ['edited_at','created_at'],
   contact_dossiers: ['updated_at'],
@@ -127,6 +136,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   integration_draft_verifications: ['started_at','finished_at'],
   integration_revisions: ['revision','approved_at','activated_at','revoked_at'],
   integration_audit: ['at'],
+  settings_audit_log: ['created_at'],
   agent_workflows: ['created_at','updated_at'],
   agent_tool_runs: ['created_at','updated_at'],
   brand_sheet_connectors: ['enabled','updated_at'],
@@ -168,6 +178,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
   live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
   conversation_notes: ['created_at','updated_at'],
+  assignment_settings: ['updated_at'],
+  assignment_roster_state: ['last_assigned_at','opted_out','updated_at'],
+  assignment_queue_tickets: ['created_at'],
   mcp_connections: ['enabled','timeout_ms','connect_timeout_ms','created_at','updated_at'],
   mcp_oauth_state: ['updated_at'],
   mcp_chat_tool_overrides: ['updated_at'],
@@ -209,6 +222,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   }
   const existing = sourceColumns(db, spec.table);
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
+  if (CONVERSATION_SLA_TABLES.has(spec.table) && existing.size === 0 && isPreConversationSlaSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
@@ -246,6 +260,8 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (INTEGRATION_DRAFT_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationDraftSource(db)) return;
   if (INTEGRATION_VERIFICATION_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationVerificationSource(db)) return;
   if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
+  if (SETTINGS_AUDIT_TABLES.has(spec.table) && existing.size === 0 && isPreSettingsAuditSource(db)) return;
+  if (AUTO_ASSIGNMENT_TABLES.has(spec.table) && existing.size === 0 && isPreAutoAssignmentSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a

@@ -107,5 +107,16 @@ export function parseClaudeDesktopMcpJson(
     throw new Error('At most 25 MCP servers can be imported at once');
   }
 
-  return entries.map(([name, entry]) => parseEntry(name, entry, approvalPolicy));
+  const inputs = entries.map(([name, entry]) => parseEntry(name, entry, approvalPolicy));
+  // The store finds a connection by name, so two names that normalize alike would save as one.
+  const seen = new Map<string, string>();
+  inputs.forEach((input, index) => {
+    const original = entries[index]?.[0] ?? input.name;
+    const earlier = seen.get(input.name);
+    if (earlier !== undefined) {
+      throw new Error(`MCP servers '${earlier}' and '${original}' both import as '${input.name}'; rename one`);
+    }
+    seen.set(input.name, original);
+  });
+  return inputs;
 }
