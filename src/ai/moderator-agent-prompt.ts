@@ -53,6 +53,7 @@ import {
   TURN_BUDGET_CEILING_WORDS,
 } from './moderator-agent-support';
 import { ModeratorTurnDecide } from './moderator-agent-decide';
+import { agreementsPromptBlock, contactAgreementsEnabled } from './contact-agreements-prompt';
 
 /** Turn step 2: the model prompt from history, memory, rules and persona. */
 export class ModeratorTurnPrompt extends ModeratorTurnDecide {
@@ -157,6 +158,11 @@ ${commitmentsList}${staleNote}\n`;
     } else if (originLine) {
       dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):${originLine}\n`;
     }
+
+    // #923: the owner's standing agreements with this contact, behind WA_CONTACT_AGREEMENTS.
+    const agreementsPrompt = !message.chatId.endsWith('@g.us') && contactAgreementsEnabled(process.env)
+      ? agreementsPromptBlock(this.memoryStore.getContactAgreementsStore().list(message.chatId))
+      : '';
 
     // Turn Intent & Retrieval Planner (skips heavy memory/graph queries on trivial greetings/acks)
     const retrievalPlan = planRetrievalIntent(inboundText, {
@@ -364,7 +370,7 @@ ${commitmentsList}${staleNote}\n`;
 
     const prompt = `${temporalBlock}
 
-${dossierPrompt}${goalStatePrompt}
+${dossierPrompt}${agreementsPrompt}${goalStatePrompt}
 ${memoryPrompt}
 ${enterprisePrompt}
 ${graph1HopPrompt}
