@@ -165,6 +165,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
   conversation_notes: { kind: 'contact', columns: cols('chat_id') },
+  // #923: standing agreements are about one contact.
+  contact_agreements: { kind: 'contact', columns: cols('chat_id') },
   // #961: anti-forward flags name the group and the flagged sender (metadata only).
   group_anti_forward_flags: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #902: auto-assignment strategy settings, roster rotation/opt-out state, and blind queue tickets.
@@ -381,6 +383,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   store_erased_order_keys: none('keyed order digests kept to prevent reimport; no order or contact fields'),
   store_webhook_events: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
+  // #944: a customer's request to cancel one of their orders.
+  sales_order_cancellation_requests: { kind: 'contact', columns: cols('chat_id') },
   // #462 commercial proposals: the document a customer is asked to accept, so it is about them.
   sales_proposals: { kind: 'contact', columns: cols('chat_id') },
   sales_proposal_items: {
