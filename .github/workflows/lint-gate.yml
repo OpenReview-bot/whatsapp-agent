@@ -56,8 +56,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+      - name: Pick the media package cache key
+        id: media-cache-key
+        run: echo "key=apt-media-${ImageOS}-${ImageVersion}-$(uname -m)-v1" >> "$GITHUB_OUTPUT"
+      - name: Restore cached media packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-media
+          key: ${{ steps.media-cache-key.outputs.key }}
       - name: Install system media utilities
-        timeout-minutes: 3
+        timeout-minutes: 8
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -65,8 +73,13 @@ jobs:
             echo "cwebp and ffmpeg already installed"
             exit 0
           fi
-          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 install -y --no-install-recommends webp ffmpeg
+          mkdir -p "$HOME/.cache/apt-media/partial"
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 -o Acquire::Languages=none update
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=3 \
+            -o Dir::Cache::archives="$HOME/.cache/apt-media" \
+            install -y --no-install-recommends webp ffmpeg
+          # The cache action saves as the runner user, so hand the downloaded packages back to it.
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/apt-media"
       - name: Install frozen dependencies
         env:
           LEFTHOOK: "0"
