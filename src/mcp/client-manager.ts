@@ -1,10 +1,9 @@
-import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { CircuitBreaker } from '../funnel/circuit-breaker';
 import { describeError, logEvent, redactSensitiveText } from '../observability/safe-log';
 import {
   checkOutboundUrlDeliverable,
@@ -26,6 +25,14 @@ import {
   startMcpOAuthFlow,
 } from './mcp-client-helpers';
 import type { UpsertMcpConnectionInput } from './mcp-connection-store';
+import {
+  isSessionNotFound,
+  newServerConnection,
+  pingConnection,
+  releaseAttemptClient,
+  type ServerConnection,
+  SupersededConnectError,
+} from './mcp-connection-entry';
 import {
   buildNamespacedName,
   buildReadResourceTool,
@@ -88,35 +95,6 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
 const KEEP_ALIVE_PING_TIMEOUT_MS = 5_000;
 const MAX_KEEP_ALIVE_CONCURRENCY = 4;
-
-interface ServerConnection {
-  config: McpServerConfig;
-  client?: McpClientLike;
-  transport?: Transport;
-  status: McpServerHealth['status'];
-  authStatus: NonNullable<McpServerHealth['authStatus']>;
-  tools: DiscoveredMcpTool[];
-  resources: DiscoveredMcpResource[];
-  breaker: CircuitBreaker;
-  lastError?: string;
-  lastConnectedAt?: number;
-  lastPingAt?: number;
-  reconnectAttempts: number;
-  nextReconnectAt?: number;
-  reconnectTimer?: ReturnType<typeof setTimeout>;
-  connectingPromise?: Promise<void>;
-  isExplicitlyClosed: boolean;
-  /** Bumped by every connect attempt and every disconnect; an attempt whose number moved on stops. */
-  connectGeneration: number;
-}
-
-/** Thrown inside a connect attempt that a disconnect or a newer attempt has replaced. */
-class SupersededConnectError extends Error {}
-
-/** A Streamable HTTP server answers 404 for a session id it no longer holds. */
-function isSessionNotFound(error: unknown): boolean {
-  return error instanceof StreamableHTTPError && error.code === 404;
-}
 
 export class McpClientManager {
   private readonly configPath: string;
@@ -323,15 +301,13 @@ export class McpClientManager {
     } catch (err) {
       // A replaced attempt only cleans up its own client; the disconnect or newer attempt owns the state.
       if (err instanceof SupersededConnectError || superseded()) {
-        try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
-        if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
+        await releaseAttemptClient(conn, attemptClient, this.log);
         return;
       }
       if (server.sessionId && isSessionNotFound(err)) {
         // The SDK skips initialize when it is handed a session id, so an expired one fails every
         // retry the same way. Forget it here and in the store, then connect fresh once.
-        try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
-        if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
+        await releaseAttemptClient(conn, attemptClient, this.log);
         conn.config = { ...conn.config, sessionId: undefined, lastEventId: undefined };
         if (server.id) this.store?.clearSessionResume(server.id);
         if (timer) clearTimeout(timer);
@@ -348,8 +324,7 @@ export class McpClientManager {
         this.log('warn', `[McpClientManager] External MCP server '${server.name}' unavailable (${conn.lastError}); continuing without its tools`);
         retry = Boolean(this.store && server.source === 'owner' && conn.reconnectAttempts < 6);
       }
-      try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
-      if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
+      await releaseAttemptClient(conn, attemptClient, this.log);
       // Scheduled only after cleanup, so the retry never finds this failed attempt still pending.
       if (retry && !superseded()) this.scheduleReconnect(conn);
       this.emitStateChange();
@@ -362,13 +337,7 @@ export class McpClientManager {
     const server = resolveServerEnvPlaceholders(rawServer, this.env);
     const existing = this.connections.get(server.name);
     if (existing) { existing.config = server; return existing; }
-    const conn: ServerConnection = {
-      config: server, status: 'disconnected',
-      authStatus: server.authMode === 'oauth2' ? 'needs_oauth' : 'ready',
-      tools: [], resources: [],
-      breaker: new CircuitBreaker({ targetId: `mcp:${server.name}`, failureThreshold: 3, cooldownMs: 30_000 }),
-      reconnectAttempts: 0, isExplicitlyClosed: false, connectGeneration: 0,
-    };
+    const conn = newServerConnection(server);
     this.connections.set(server.name, conn);
     return conn;
   }
@@ -377,22 +346,8 @@ export class McpClientManager {
     if (this.isShuttingDown) return;
     const active = [...this.connections.values()].filter((c) => c.status === 'connected' && c.client !== undefined);
     for (let i = 0; i < active.length; i += MAX_KEEP_ALIVE_CONCURRENCY) {
-      await Promise.allSettled(active.slice(i, i + MAX_KEEP_ALIVE_CONCURRENCY).map(async (conn) => {
-        const client = conn.client;
-        if (!client?.ping) return;
-        try {
-          await client.ping({ timeout: KEEP_ALIVE_PING_TIMEOUT_MS });
-          conn.lastPingAt = Date.now();
-        } catch (err) {
-          // A client replaced while the ping was in flight is not this connection's problem any more.
-          if (conn.client !== client) return;
-          conn.lastError = `Keep-alive ping failed: ${describeError(err)}`;
-          try { await client.close(); } catch (closeErr) { this.log('warn', `keep-alive close error: ${describeError(closeErr)}`); }
-          if (conn.client !== client) return;
-          conn.client = undefined;
-          this.scheduleReconnect(conn);
-        }
-      }));
+      await Promise.allSettled(active.slice(i, i + MAX_KEEP_ALIVE_CONCURRENCY).map((conn) =>
+        pingConnection(conn, KEEP_ALIVE_PING_TIMEOUT_MS, this.log, () => this.scheduleReconnect(conn))));
     }
   }
 
