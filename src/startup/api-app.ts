@@ -149,6 +149,8 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     learningBrandId, emitCatalog, rsiLedger, rsiOrchestrator, jepaWorldModel, transportMode, webhookReplay,
     metaConfig, accountBinding, runtimeProfile, mcpClientManager, broadcastOrchestrator, statusService
   } = deps;
+  // #930: settings changes are also appended to the tamper-evident audit chain.
+  if (typeof memoryStore?.getSettingsAuditStore === 'function') memoryStore.getSettingsAuditStore().mirrorTo(capabilities.auditChain);
   const app = createApiServer({
     // #930: reading a customer's file or conversation is written to the audit chain.
     auditChain: capabilities.auditChain,
