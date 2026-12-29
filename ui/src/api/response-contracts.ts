@@ -1,3 +1,4 @@
+import type { MetaBilledAnalyticsResponse } from './types';
 import {
   array,
   boolean,
@@ -9,6 +10,7 @@ import {
   optional,
   optionalNumber,
   optionalString,
+  record,
   string,
   strings,
 } from './response-contract-primitives';
@@ -74,6 +76,31 @@ export {
   string,
 } from './response-contract-primitives';
 export type { ResponseContract } from './response-contract-primitives';
+
+const isMetaUnavailable = (s: Record<string, unknown>) =>
+  s.state === 'unavailable' && typeof s.summary === 'string';
+const isMetaPricingOk = (s: Record<string, unknown>) =>
+  s.state === 'ok' && typeof s.totalCost === 'number' && typeof s.totalVolume === 'number'
+  && Array.isArray(s.byCategory) && Array.isArray(s.byCountry);
+const isMetaTemplateOk = (s: Record<string, unknown>) =>
+  s.state === 'ok' && typeof s.totalCost === 'number' && Array.isArray(s.items)
+  && typeof s.clamped === 'boolean' && typeof s.lookbackDays === 'number';
+const isMetaMessagingOk = (s: Record<string, unknown>) =>
+  s.state === 'ok' && typeof s.sent === 'number' && typeof s.delivered === 'number';
+
+function isMetaBilledAnalyticsResponse(value: unknown): value is MetaBilledAnalyticsResponse {
+  if (!record(value)) return false;
+  if (value.available === false) {
+    return typeof value.reason === 'string' && typeof value.summary === 'string';
+  }
+  if (value.available !== true) return false;
+  return record(value.range) && typeof value.range.startSec === 'number' && typeof value.range.endSec === 'number'
+    && record(value.granularity) && typeof value.granularity.pricing === 'string' && typeof value.granularity.adjusted === 'boolean'
+    && record(value.currency) && typeof value.currency.code === 'string' && typeof value.currency.fallback === 'boolean'
+    && record(value.pricing) && (isMetaPricingOk(value.pricing) || isMetaUnavailable(value.pricing))
+    && record(value.templates) && (isMetaTemplateOk(value.templates) || (isMetaUnavailable(value.templates) && typeof value.templates.clamped === 'boolean'))
+    && record(value.messaging) && (isMetaMessagingOk(value.messaging) || isMetaUnavailable(value.messaging));
+}
 
 export const responseContracts = {
   promptVersions: fields({
@@ -566,4 +593,5 @@ export const responseContracts = {
   statusPost: fields({ post: statusPost }),
   statusPostDetails: fields({ post: statusPost, views: array(statusPostView) }),
   statusAudience: fields({ count: number, contacts: array(eligibleBroadcastContact) }),
+  metaBilledAnalytics: isMetaBilledAnalyticsResponse,
 };
