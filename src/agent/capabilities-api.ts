@@ -51,6 +51,7 @@ import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-rou
 import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
 import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
 import { DeliveryZonesStore } from '../sales/delivery-zones-store';
+import { SetupProgressStore } from '../domain/setup-progress-store';
 import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
 import { registerChatOrderAddressRoute } from '../sales/chat-order-address-route';
 import { TimeRulesStore } from '../crm/time-rules-store';
@@ -131,6 +132,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const cancellationRequests=new OrderCancellationStore({dbPath:path('salesPipeline')});
  // #969: the owner's delivery zones, beside the pipeline; quoting reads them by code.
  const deliveryZones=new DeliveryZonesStore({dbPath:path('salesPipeline')});
+ // #927: which first-run setup steps the owner skipped, beside the main store.
+ const setupProgress=new SetupProgressStore({dbPath:path('main')});
  // #926: owner time rules and their run ledger, beside the proactive store.
  const timeRules=new TimeRulesStore({dbPath:path('proactiveIntelligence')});
  // #931: a client's deliverables and approval rounds, beside the proactive store.
@@ -205,8 +208,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
-  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,chatOrderCaptures,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
+  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,setupProgress,chatOrderCaptures,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
