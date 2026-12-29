@@ -114,7 +114,9 @@ export function mergePatchInput(existing: StoredMcpConnection, patch: unknown): 
     name: typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim() : existing.name,
     presetId: typeof patch.presetId === 'string' ? (patch.presetId.trim() || undefined) : existing.presetId,
     transport: nextTransport,
-    enabled: typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled,
+    // Omitted means "keep": the store keeps the saved flag, never the temporary false it reports
+    // while the credentials cannot be decrypted.
+    enabled: typeof patch.enabled === 'boolean' ? patch.enabled : undefined,
     brandId: typeof patch.brandId === 'string' ? (patch.brandId.trim() || undefined) : existing.brandId,
     url: typeof patch.url === 'string' ? (patch.url.trim() || undefined) : existing.url,
     command: typeof patch.command === 'string' ? (patch.command.trim() || undefined) : existing.command,
