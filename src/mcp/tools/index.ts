@@ -23,6 +23,7 @@ import { statusPostTools } from './status-posts';
 import { agendaTools } from './agenda';
 import { integrationTools } from './integrations';
 import { accountTools } from './accounts';
+import { noticeTools } from './notices';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -49,6 +50,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...agendaTools,
   ...integrationTools,
   ...accountTools,
+  ...noticeTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

@@ -342,7 +342,15 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #903: unified append-only audit diffs for settings and operator resources.
   table('main', 'settings_audit_log',
     ['id','created_at','actor','resource_type','resource_id','action','diffs_json','summary'],
-    ['id'])
+    ['id']),
+  // #925: operator notices and per-person read state migrate with the main
+  // store so dedup keys and the inbox survive the cutover.
+  table('main', 'operator_notices',
+    ['id','dedup_key','kind','severity','title','body','created_at','expires_at','resolved_at'],
+    ['id'], true),
+  table('main', 'operator_notice_recipients',
+    ['notice_id','person_id','role','read_at'],
+    ['notice_id','person_id'], true)
 ];
 
 export const AGENDA_TABLES = new Set([
