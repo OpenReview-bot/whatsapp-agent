@@ -39,6 +39,7 @@ export class ChatMergeStore {
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['conversation_notes', 'chat_id'], ['group_anti_forward_flags', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
+        ['crm_custom_field_values', 'chat_id'], ['crm_custom_field_events', 'chat_id'],
         ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
         ['assignment_queue_tickets', 'chat_id'],
         ['conversation_sla_state', 'chat_id'], ['conversation_sla_notifications', 'chat_id'],
@@ -186,6 +187,8 @@ export class ChatMergeStore {
         ['enterprise_memories', 'scope_id'], ['enterprise_memory_events', 'scope_id'],
         ['memory_entities', 'scope_id'], ['memory_relationships', 'scope_id'],
         ['memory_exclusive_relations', 'scope_id'], ['memory_graph_versions', 'scope_id'],
+        // #924: survivor's value wins a field conflict; events move whole.
+        ['crm_custom_field_values', 'chat_id'], ['crm_custom_field_events', 'chat_id'],
       ];
       for (const [table, column] of genericMoves) {
         const result = moveDeduping(table, column);

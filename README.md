@@ -329,7 +329,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 256 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 258 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -470,7 +470,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 256 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 258 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -582,6 +582,8 @@ The MCP server exposes 256 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_create_quick_reply` | `title: string`, `contentText: string`, `shortcut?: string`, `category?: string` | Create a reusable quick-reply snippet supporting {{name}}, {{phone}}, and {{stage}} template variables. |
 | `whatsapp_list_shareable_sources` | *(none)* | List the owner-configured business locations and contact cards that may be shared (ids and labels only). |
 | `whatsapp_list_tags` | *(none)* | List all CRM contact tags. |
+| `whatsapp_list_custom_fields` | `includeArchived?: boolean` | List owner-defined custom contact field definitions (read-only). |
+| `whatsapp_get_contact_custom_fields` | `chatId: string` | Read a contact's custom field values; null means empty and is never invented (read-only). |
 | `whatsapp_manage_contact_tags` | `chatId: string`, `tags: array`, `mode?: string` | Add or replace CRM tags on a WhatsApp contact. |
 | `whatsapp_list_automations` | *(none)* | List deterministic keyword/event CRM automation rules and their run counts. |
 | `whatsapp_toggle_automation` | `id: string`, `enabled: boolean` | Enable or disable a CRM automation rule by id. |

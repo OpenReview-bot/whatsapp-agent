@@ -4,6 +4,7 @@ import { broadcastTools } from './broadcasts';
 import { chatsExtendedTools } from './chats-extended';
 import { contextDbTools } from './context-db';
 import { crmExtendedTools } from './crm-extended';
+import { crmCustomFieldTools } from './crm-custom-fields';
 import { learningTools } from './learning';
 import { salesTools } from './sales';
 import { settingsTools } from './settings';
@@ -29,6 +30,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...chatsExtendedTools,
   ...learningTools,
   ...crmExtendedTools,
+  ...crmCustomFieldTools,
   ...broadcastTools,
   ...salesTools,
   ...brandBrainTools,

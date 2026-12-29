@@ -45,6 +45,52 @@ export function migrateCrmSchema(db: Database): void {
           ON crm_label_links(brand_id, tag_id);
       `);
     } },
+    { version: 5, name: 'custom-fields', up: (migrationDb) => {
+      // #924: owner-defined contact fields. Definitions are archived,
+      // never deleted, so values and their before/after events survive.
+      migrationDb.run(`
+        CREATE TABLE IF NOT EXISTS crm_custom_fields (
+          id TEXT PRIMARY KEY,
+          brand_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          label TEXT NOT NULL,
+          type TEXT NOT NULL,
+          help_text TEXT,
+          required INTEGER NOT NULL DEFAULT 0,
+          options_json TEXT NOT NULL DEFAULT '[]',
+          position INTEGER NOT NULL DEFAULT 0,
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE(brand_id, key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_crm_custom_fields_brand
+          ON crm_custom_fields(brand_id, archived_at, position, created_at);
+        CREATE TABLE IF NOT EXISTS crm_custom_field_values (
+          brand_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          field_id TEXT NOT NULL,
+          value_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY(brand_id, chat_id, field_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_crm_custom_field_values_field
+          ON crm_custom_field_values(brand_id, field_id);
+        CREATE TABLE IF NOT EXISTS crm_custom_field_events (
+          id TEXT PRIMARY KEY,
+          brand_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          field_id TEXT NOT NULL,
+          field_key TEXT NOT NULL,
+          before_json TEXT NOT NULL,
+          after_json TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_crm_custom_field_events_chat
+          ON crm_custom_field_events(brand_id, chat_id, created_at);
+      `);
+    } },
   ]);
 }
 

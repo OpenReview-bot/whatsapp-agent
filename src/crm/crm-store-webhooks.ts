@@ -37,10 +37,10 @@ import {
   optStr,
   parseJsonUnknown,
 } from './crm-store-rows';
-import { CrmStoreCore } from './crm-store-core';
+import { CrmStoreCustomFields } from './crm-store-custom-fields';
 
 /** Outbound webhooks of the CRM store: endpoints, durable deliveries, alerts and the drain. */
-export class CrmStoreWebhooks extends CrmStoreCore {
+export class CrmStoreWebhooks extends CrmStoreCustomFields {
   // --- Outbound Webhooks ---
 
   protected endpointFromRow(r: Record<string, unknown>): WebhookEndpoint {
