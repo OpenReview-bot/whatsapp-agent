@@ -21,7 +21,7 @@ const baileysPkgDir = join(installRoot, 'node_modules', '@whiskeysockets', 'bail
 const baileys = join(baileysPkgDir, 'lib');
 
 // The patch payload targets a specific Baileys protocol surface (package.json pins
-// ^7.3.0). A silent patch against a different major version can produce a
+// ^7.3.1). A silent patch against a different major version can produce a
 // half-patched client, so fail loudly and force a deliberate re-pin instead.
 const PINNED_FAMILY = /^7\./;
 let baileysVersion = null;

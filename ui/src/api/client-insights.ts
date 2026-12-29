@@ -6,6 +6,7 @@ import type {
   WorkspaceCleanResult,
   ContextBudgetStatus,
   ConversationFold,
+  ConversationNoteView,
   BroadcastCampaignSummary,
   BroadcastRecipient,
   EligibleBroadcastContact,
@@ -144,6 +145,43 @@ export const apiInsights = {
   async getRuleWindows(chatId: string): Promise<{ windows: RuleWindowView[] }> {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/rule-windows`);
     return handleResponse(res, 'Failed to fetch rule windows', responseContracts.ruleWindows);
+  },
+
+  async listChatNotes(
+    chatId: string,
+    options?: { limit?: number; before?: string; signal?: AbortSignal },
+  ): Promise<{ chatId: string; notes: ConversationNoteView[]; currentActorId: string; nextCursor?: string | null }> {
+    const params = new URLSearchParams();
+    if (options?.limit) params.set('limit', String(options.limit));
+    if (options?.before) params.set('before', options.before);
+    const qs = params.toString();
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/notes${qs ? `?${qs}` : ''}`, { cache: 'no-store', signal: options?.signal });
+    return handleResponse(res, 'Failed to fetch internal notes', responseContracts.conversationNotes);
+  },
+
+  async createChatNote(chatId: string, body: string): Promise<{ note: ConversationNoteView }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    return handleResponse(res, 'Failed to create internal note', responseContracts.conversationNote);
+  },
+
+  async updateChatNote(chatId: string, noteId: string, body: string): Promise<{ note: ConversationNoteView }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/notes/${encodeURIComponent(noteId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    return handleResponse(res, 'Failed to update internal note', responseContracts.conversationNote);
+  },
+
+  async deleteChatNote(chatId: string, noteId: string): Promise<{ deleted: boolean; id: string }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/notes/${encodeURIComponent(noteId)}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res, 'Failed to delete internal note', responseContracts.conversationNoteDeleted);
   },
 
   async getFolds(chatId: string, tier?: number): Promise<{ chatId: string; folds: ConversationFold[] }> {

@@ -37,7 +37,9 @@ import { PollStore } from './poll-store';
 import { DossierStore } from './dossier-store';
 import { DraftStore } from './draft-store';
 import { HistoryCoverageStore } from './history-coverage-store';
+import { AssignmentStore } from './assignment-store';
 import { ConversationLifecycleStore } from './conversation-lifecycle-store';
+import { ConversationNotesStore } from './conversation-notes-store';
 import { MessageCorrectionStore } from './message-correction-store';
 import { StoreMaintenance, countRows } from './store-maintenance';
 import { ChatMergeStore } from './chat-merge-store';
@@ -117,7 +119,9 @@ export abstract class SqliteStoreCore {
   protected dossierStore: DossierStore;
   protected draftStore: DraftStore;
   protected historyCoverageStore: HistoryCoverageStore;
+  protected assignmentStore: AssignmentStore;
   protected conversationLifecycleStore: ConversationLifecycleStore;
+  protected conversationNotesStore: ConversationNotesStore;
   protected messageCorrectionStore: MessageCorrectionStore;
   protected chatMergeStore: ChatMergeStore;
   protected maintenanceStore: StoreMaintenance;
@@ -184,6 +188,8 @@ export abstract class SqliteStoreCore {
         (chatId, messageId) => this.reindexMessageSearchRow(chatId, messageId),
       );
       this.conversationLifecycleStore = new ConversationLifecycleStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
+      this.conversationNotesStore = new ConversationNotesStore(this.db, (chatId) => this.getChat(chatId));
+      this.assignmentStore = new AssignmentStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.historyCoverageStore = new HistoryCoverageStore(this.db, (chatId) => this.getChat(chatId) !== undefined);
       // After historyCoverageStore: a chat merge recomputes the survivor's coverage.
       this.maintenanceStore = new StoreMaintenance(this.db, this.dbPath, this.mediaDescriptors, this.mediaCache);

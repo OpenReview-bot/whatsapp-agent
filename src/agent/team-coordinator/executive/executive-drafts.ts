@@ -3,6 +3,7 @@ import type { CeoExecutiveSettingsStore } from './ceo-settings';
 import type { AgentDraft, ChatMessage, ExecutiveDraftOrigin } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { defaultArabicNormalizer } from '../../../domain/arabic-normalizer';
+import { withDraftHold } from '../../../domain/draft-hold-explanation';
 
 export interface ExecutiveDraftDeps {
   memoryStore: Pick<MemoryStore, 'saveDraft'>;
@@ -23,7 +24,7 @@ export function saveExecutiveDraft(
     purpose, employeeChatId: draft.chatId, ...(requiredBriefing !== undefined ? { requiredBriefing } : {})
   } };
   deps.memoryStore.saveDraft(pending);
-  deps.publishSse('new_draft', pending);
+  deps.publishSse('new_draft', withDraftHold(pending));
   deps.publishSse('chat_updated', { chatId: pending.chatId });
 }
 

@@ -3,20 +3,24 @@ import {
   ArrowRight,
   Bot,
   CalendarPlus,
-  CheckCheck,
   ChevronDown,
-  Clock3,
   Layers,
   MessageCircle,
   MoreHorizontal,
   Reply,
   Send,
   ShieldCheck,
+  StickyNote,
   UserRound,
   Users,
   X,
   Zap,
 } from 'lucide-react';
+import {
+  CHAT_MODE_OPTIONS as modeOptions,
+  CHAT_STATUS_OPTIONS as statusOptions,
+  GROUP_POLICY_OPTIONS as groupPolicyOptions,
+} from './chat-thread-options';
 import { ChatAvatar } from './ChatAvatar';
 import { InteractiveComposer } from './InteractiveComposer';
 import { GroupMetadataCard } from './GroupMetadataCard';
@@ -52,6 +56,7 @@ import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { ContextCompressionModal } from './ContextCompressionModal';
 import { ChatManageDialog } from './ChatManageDialog';
+import { ConversationNotesPanel } from './ConversationNotesPanel';
 import { QuickRepliesPanel } from './QuickRepliesPanel';
 import { ChatMessageRow } from './ChatMessageRow';
 
@@ -86,25 +91,6 @@ interface ChatThreadProps {
   onBookAppointment?: (chatId: string) => void;
 }
 
-const modeOptions = [
-  { value: 'autopilot', ar: 'تلقائي', en: 'Auto-Pilot', descriptionAr: 'المساعد يرد تلقائيًا', descriptionEn: 'AI replies automatically', icon: Bot },
-  { value: 'copilot', ar: 'بالموافقة', en: 'Co-Pilot', descriptionAr: 'تراجع الرد قبل الإرسال', descriptionEn: 'Review replies before sending', icon: ShieldCheck },
-  { value: 'human', ar: 'يدوي', en: 'Human', descriptionAr: 'أنت تتولى الردود', descriptionEn: 'You handle replies', icon: UserRound },
-] as const;
-
-const statusOptions = [
-  { value: 'open', ar: 'مفتوحة', en: 'Open', descriptionAr: 'محتاجة متابعة', descriptionEn: 'Needs handling', icon: MessageCircle },
-  { value: 'pending', ar: 'معلّقة', en: 'Pending', descriptionAr: 'متوقفة مؤقتًا ولسه بتتابع', descriptionEn: 'Parked, still handled', icon: Clock3 },
-  { value: 'resolved', ar: 'اتقفلت', en: 'Resolved', descriptionAr: 'خلصت؛ رسالة جديدة هتفتحها تاني', descriptionEn: 'Done; a new message reopens it', icon: CheckCheck },
-] as const;
-
-const groupPolicyOptions = [
-  { value: 'mentions_only', ar: 'لما حد يذكرني بس', en: 'Only when mentioned', descriptionAr: 'يرد لو حد عمله منشن أو رد على رسالته', descriptionEn: 'Replies to a mention or a reply to its message' },
-  { value: 'assist', ar: 'الأسئلة والمنشن', en: 'Questions and mentions', descriptionAr: 'يرد كمان على سؤال مفتوح محدش رد عليه', descriptionEn: 'Also answers an open question nobody answered' },
-  { value: 'all', ar: 'كل رسالة', en: 'Every message', descriptionAr: 'زي الأول: كل رسالة توصل للمساعد', descriptionEn: 'As before: every message reaches the assistant' },
-  { value: 'off', ar: 'مايردش خالص', en: 'Never', descriptionAr: 'الرسايل تتحفظ من غير رد', descriptionEn: 'Messages are kept without a reply' },
-] as const;
-
 export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
   const { tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
@@ -122,6 +108,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [contextStatus, setContextStatus] = useState<ContextBudgetStatus | null>(null);
   const [ruleWindows, setRuleWindows] = useState<RuleWindowView[]>([]);
   const [showContextModal, setShowContextModal] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [quickReplies, setQuickReplies] = useState<QuickReplyDto[]>([]);
   const [loadingQuickReplies, setLoadingQuickReplies] = useState(false);
@@ -486,6 +473,17 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           )}
           <button
             type="button"
+            className="wa-icon-button wa-notes-trigger"
+            onClick={() => setShowNotes((prev) => !prev)}
+            aria-expanded={showNotes}
+            aria-controls="wa-internal-notes"
+            aria-label={tr('ملاحظات داخلية', 'Internal notes')}
+            title={tr('ملاحظات داخلية', 'Internal notes')}
+          >
+            <StickyNote size={20} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className="wa-icon-button"
             onClick={() => setShowManageModal(true)}
             aria-label={tr('إدارة بيانات المحادثة', 'Manage chat data')}
@@ -501,6 +499,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       </header>
 
       {chat.isGroup && <GroupMetadataCard key={chat.id} groupId={chat.id} />}
+      {showNotes && <ConversationNotesPanel key={chat.id} chatId={chat.id} onClose={() => setShowNotes(false)} />}
       {ruleWindows.length > 0 && (
         <div className="wa-rule-windows" role="note" aria-label={tr('قواعد مكملة شغالة في المحادثة دي', 'Continuous rules active in this chat')}>
           <strong>{tr('قواعد مكملة شغالة', 'Active continuous rules')}</strong>

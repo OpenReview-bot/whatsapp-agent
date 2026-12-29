@@ -298,6 +298,62 @@ export interface PendingToolCall {
   proposedFollowUp?: string;
 }
 
+export interface OperatingLimits {
+  asOf: number;
+  sends: null | {
+    perMinute: number; usedMinute: number; remainingMinute: number;
+    perHour: number; usedHour: number; remainingHour: number;
+    perDay: number; usedDay: number; remainingDay: number;
+    paused: boolean; pauseReason?: string; heldCount: number;
+  };
+  autopilotReplyCap: { cap: number | null; chatsAtCap: Array<{ chatId: string; used: number | null; cap: number; expiresAt?: number }> };
+  budgets: Array<{
+    scopeType: string; scopeId: string; windowKind: string;
+    limitMicroUsd: number; spentMicroUsd: number; remainingMicroUsd: number | null;
+    status: string; resetsAt: number;
+  }>;
+}
+
+export type DraftHoldGuard =
+  | 'autopilot_reply_cap'
+  | 'automation_standdown'
+  | 'prompt_injection'
+  | 'tool_approval'
+  | 'planner_preview'
+  | 'claim_gate'
+  | 'rule_checks'
+  | 'low_confidence'
+  | 'rule_denied'
+  | 'human_mode'
+  | 'approval_required'
+  | 'no_matching_rule'
+  | 'model_requested_hold'
+  | 'proactive_draft'
+  | 'predictive_score'
+  | 'acknowledgement_rule'
+  | 'sales_held'
+  | 'operator_claim_gate'
+  | 'unknown';
+
+/** #946: the numbers behind the guard that held a draft; only what the line prints. */
+export interface DraftHoldFacts {
+  used?: number | null;
+  cap?: number;
+  disposition?: 'dispatched' | 'unknown';
+  ruleIds?: string[];
+  unverifiedCount?: number;
+  confidence?: number;
+  minConfidence?: number;
+  tool?: string;
+  matchedRuleId?: string;
+}
+
+/** #946: which guard stopped a pending draft, named by the server. */
+export interface DraftHoldExplanation {
+  guard: DraftHoldGuard;
+  facts: DraftHoldFacts;
+}
+
 export interface AgentDraft {
   id: string;
   chatId: string;
@@ -316,6 +372,8 @@ export interface AgentDraft {
   createdAt: number;
   expiresAt?: number;
   hold?: DraftHold;
+  /** #946: which guard held this draft, for the paths the hold object does not explain. */
+  heldBy?: DraftHoldExplanation;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
   /** #320: what the commercial-claim check read out of the reply, and which claims held it. */
@@ -702,6 +760,8 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  /** #906: business-hours lane; absent or disabled keeps today's behavior. */
+  businessHours?: BusinessHoursConfig;
   linkPreviews?: boolean;
   /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
   replyDelayMinSeconds?: number;
@@ -845,6 +905,26 @@ export interface DisclosurePolicy {
   mode: 'off' | 'first_message' | 'always_signature';
   text: string;
   identityQuestion: 'answer_honestly' | 'handoff_to_human';
+}
+
+/** #906: business-hours customer lane config; mirrors src/domain/business-hours.ts. */
+export interface GreetingButton {
+  id: string;
+  title: string;
+  intent: 'general_faq' | 'booking_request' | 'human_handoff';
+}
+
+export interface BusinessHoursConfig {
+  enabled: boolean;
+  timeZone: string;
+  startHour: number;
+  endHour: number;
+  days: number[];
+  outOfHoursText: string;
+  greetingEnabled: boolean;
+  greetingText: string;
+  greetingButtons: GreetingButton[];
+  sessionWindowMinutes: number;
 }
 
 export interface PolicyConfig {
@@ -1416,3 +1496,11 @@ export type MetaBilledAnalyticsResponse =
       }
       | MetaAnalyticsUnavailableView;
   };
+export interface ConversationNoteView {
+  id: string;
+  chatId: string;
+  authorId: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}

@@ -29,6 +29,7 @@ import {
   archiveCommand,
   backup,
   drillsCommand,
+  migrateCheckCommand,
   migrateAccountCommand,
   pilotCheckCommand,
   restore,
@@ -357,7 +358,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-account', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -426,6 +427,14 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       await drillsCommand(args);
     } catch (error) {
       console.error(`drills failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
+  case 'migrate-check':
+    try {
+      await migrateCheckCommand(args);
+    } catch (error) {
+      console.error(`migrate-check failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
     }
     break;

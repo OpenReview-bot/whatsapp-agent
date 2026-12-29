@@ -23,6 +23,7 @@ import {
   connectedUser,
   connectionState,
   contactMemory,
+  conversationNote,
   contactPayload,
   contextBudget,
   conversationFold,
@@ -419,6 +420,27 @@ export const responseContracts = {
       }))),
     }),
   }),
+  // #948: the operating limits in force, with what is left of each.
+  operatingLimits: fields({
+    asOf: number,
+    sends: nullable(fields({
+      perMinute: number, usedMinute: number, remainingMinute: number,
+      perHour: number, usedHour: number, remainingHour: number,
+      perDay: number, usedDay: number, remainingDay: number,
+      paused: boolean, pauseReason: optionalString, heldCount: number,
+    })),
+    autopilotReplyCap: fields({
+      cap: nullable(number),
+      chatsAtCap: array(fields({
+        chatId: string, used: nullable(number), cap: number, expiresAt: optionalNumber,
+      })),
+    }),
+    budgets: array(fields({
+      scopeType: string, scopeId: string, windowKind: string,
+      limitMicroUsd: number, spentMicroUsd: number, remainingMicroUsd: nullable(number),
+      status: string, resetsAt: number,
+    })),
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),
@@ -524,6 +546,14 @@ export const responseContracts = {
   }),
   circuitBreakerReset: fields({ success: boolean, targetId: string }),
   contactMemories: fields({ memories: array(contactMemory) }),
+  conversationNotes: fields({
+    chatId: string,
+    notes: array(conversationNote),
+    currentActorId: string,
+    nextCursor: optional(nullable(string)),
+  }),
+  conversationNote: fields({ note: conversationNote }),
+  conversationNoteDeleted: fields({ deleted: boolean, id: string }),
   savedMemory: fields({ status: string, message: optionalString, memories: optional(array(contactMemory)) }),
   style: fields({ style: string }),
   updatedStyle: fields({ success: boolean, style: string }),
