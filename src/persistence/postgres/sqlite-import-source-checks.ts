@@ -353,7 +353,7 @@ export function isPreConversationSlaSource(db: Database): boolean {
   const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
   if (!isSqlRow(row)) return true;
   const version = Object.values(row)[0];
-  return version === null || Number(version) < 26;
+  return version === null || Number(version) < 27;
 }
 export function assertSourceTables(db: Database, filename: string): void {
   const names = db.query("SELECT name FROM sqlite_master WHERE type='table'").all();
