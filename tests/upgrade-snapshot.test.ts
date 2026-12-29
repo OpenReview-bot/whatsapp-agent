@@ -139,4 +139,11 @@ describe('preUpgradeSnapshot', () => {
     expect(recorded.length).toBeGreaterThan(0);
     expect(recorded.every((entry) => entry.version >= 1)).toBe(true);
   });
+
+  it('treats only a missing main file as a fresh install, and fails on one it cannot read', () => {
+    expect(recordedSchemaVersions(scratch())).toEqual([]);
+    const dir = scratch();
+    writeFileSync(join(dir, dataFileSpec('main').file), 'not a database');
+    expect(() => recordedSchemaVersions(dir)).toThrow();
+  });
 });

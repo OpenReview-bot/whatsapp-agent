@@ -10,7 +10,7 @@
  * already read and writes nothing. With the flag on, a snapshot that cannot be written fails the
  * start rather than letting the migration run without one.
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MemoryStore } from '../domain/memory-store';
@@ -66,12 +66,11 @@ export function supportedSchemaVersions(): SchemaVersion[] {
 
 /** The versions already recorded in this data directory, or none when it has no main file yet. */
 export function recordedSchemaVersions(dataDir: string): SchemaVersion[] {
-  let db;
-  try {
-    db = openReadOnlyDatabase(join(dataDir, dataFileSpec('main').file));
-  } catch {
-    return [];
-  }
+  // A missing file is a fresh install. Any other failure to open it propagates, so a start with the
+  // flag on never runs its migrations past a main file it could not read.
+  const mainFile = join(dataDir, dataFileSpec('main').file);
+  if (!existsSync(mainFile)) return [];
+  const db = openReadOnlyDatabase(mainFile);
   try {
     return readSchemaVersions(db);
   } finally {
