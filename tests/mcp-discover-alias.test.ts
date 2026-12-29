@@ -48,4 +48,38 @@ describe('the discovery result answers the name the model called', () => {
     const results = (seen[1] ?? []).flatMap((m) => m.parts).filter((p) => p.type === 'toolResult');
     expect(results.map((p) => ('name' in p ? p.name : ''))).toEqual(['mcp__discover_tools']);
   });
+
+  test('a discovery call after the pool is empty gets an empty local answer', async () => {
+    const seen: LlmMessage[][] = [];
+    let externalCalls = 0;
+    const provider: LlmProvider = {
+      id: 'fake',
+      capabilities: {
+        toolCalling: true, jsonSchema: true, multimodal: false, groundedSearch: false,
+        thinking: false, audioTranscription: false, draftGeneration: false,
+      },
+      models: resolveGeminiProviderModels({}),
+      fallbackChainFor: (m) => [m ?? 'fake-1'],
+      thinkingLevelFor: () => undefined,
+      setUnifiedModel: () => {},
+      async generate(messages) {
+        seen.push(messages.map((m) => ({ role: m.role, parts: [...m.parts] })));
+        return seen.length === 1
+          ? { text: '', toolCalls: [{ name: DISCOVER_TOOLS_NAME, args: { query: 'anything' } }] }
+          : { text: 'done', toolCalls: [] };
+      },
+    };
+    await executeLlmToolLoop({
+      provider,
+      mcpManager: { async callTool() { externalCalls += 1; return { ok: true, content: [], durationMs: 1 }; } },
+      tools: [discover],
+      discoverableTools: [],
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      agentMode: 'autopilot',
+    });
+    expect(externalCalls).toBe(0);
+    const results = (seen[1] ?? []).flatMap((m) => m.parts).filter((p) => p.type === 'toolResult');
+    expect(results).toHaveLength(1);
+    expect(JSON.stringify(results[0])).toContain('"remainingHiddenCount":0');
+  });
 });

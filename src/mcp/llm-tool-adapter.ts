@@ -224,7 +224,9 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
     const responseParts: LlmContentPart[] = [];
 
     for (const fc of calls) {
-      if ((fc.name === DISCOVER_TOOLS_NAME || fc.name === 'mcp__discover_tools') && hiddenPool.size > 0) {
+      // Discovery is always answered here, even once the hidden pool is empty, so it never reaches
+      // an external server or comes back as an unknown tool.
+      if (fc.name === DISCOVER_TOOLS_NAME || fc.name === 'mcp__discover_tools') {
         handleDiscoverToolsCall({ callName: fc.name, fcArgs: fc.args, hiddenPool, toolMap, toolDeclarations, provider: options.provider, toolTrace, responseParts });
         continue;
       }
