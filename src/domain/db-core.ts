@@ -28,6 +28,7 @@ import { CrmStore } from '../crm/crm-store';
 import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import { McpConnectionStore } from '../mcp/mcp-connection-store';
 import { resolveMcpSecretBox } from '../mcp/mcp-secret-box';
+import { InboundWebhookStore } from '../webhooks/inbound-webhook-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { SettingsAuditStore } from '../observability/settings-audit-store';
 import { CallLogStore } from './call-log-store';
@@ -109,6 +110,7 @@ export abstract class SqliteStoreCore {
   protected crmStore: CrmStore;
   protected chatwootStore: ChatwootStore;
   protected mcpConnectionStore: McpConnectionStore;
+  protected inboundWebhookStore: InboundWebhookStore;
   protected fastDecisionStore: FastDecisionStore;
   protected decisionEnvelopeStore: DecisionEnvelopeStore;
   protected usageLedger: AiUsageLedger;
@@ -175,7 +177,9 @@ export abstract class SqliteStoreCore {
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.chatwootStore = new ChatwootStore(this.db, options.brandId);
       const mcpVaultDir = this.dbPath === ':memory:' ? undefined : dirname(this.dbPath);
-      this.mcpConnectionStore = new McpConnectionStore(this.db, resolveMcpSecretBox({ dataDir: mcpVaultDir }));
+      const sharedSecretBox = resolveMcpSecretBox({ dataDir: mcpVaultDir });
+      this.mcpConnectionStore = new McpConnectionStore(this.db, sharedSecretBox);
+      this.inboundWebhookStore = new InboundWebhookStore(this.db, sharedSecretBox);
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.decisionEnvelopeStore = new DecisionEnvelopeStore(this.db);
       this.usageLedger = new AiUsageLedger(undefined, { db: this.db });

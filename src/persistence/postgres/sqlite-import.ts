@@ -12,6 +12,7 @@ import {
   BOOKING_OFFERS_TABLES,
   CONVERSATION_SLA_TABLES,
   EXTERNAL_MCP_TABLES,
+  INBOUND_WEBHOOK_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
@@ -51,6 +52,7 @@ import {
   isPreIntegrationDraftSource,
   isPreIntegrationLifecycleSource,
   isPreExternalMcpSource,
+  isPreInboundWebhookSource,
   isPreIntegrationVerificationSource,
   isPreSettingsAuditSource,
   isPreCustomFieldSource,
@@ -185,7 +187,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   assignment_queue_tickets: ['created_at'],
   mcp_connections: ['enabled','timeout_ms','connect_timeout_ms','created_at','updated_at'],
   mcp_oauth_state: ['updated_at'],
-  mcp_chat_tool_overrides: ['updated_at']
+  mcp_chat_tool_overrides: ['updated_at'],
+  webhook_endpoints: ['enabled','created_at','updated_at'],
+  outbound_event_queue: ['scheduled_at','attempts','created_at','sent_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -237,6 +241,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'media_descriptors' && existing.size === 0 && isPreMediaDescriptorSource(db)) return;
   if (spec.table === 'dossier_fact_audit' && existing.size === 0 && isPreDossierProvenanceSource(db)) return;
   if (spec.table === 'history_coverage' && existing.size === 0 && isPreHistoryCoverageSource(db)) return;
+  if (INBOUND_WEBHOOK_TABLES.has(spec.table) && existing.size === 0 && isPreInboundWebhookSource(db)) return;
   if (EXTERNAL_MCP_TABLES.has(spec.table) && existing.size === 0 && isPreExternalMcpSource(db)) return;
   if (spec.table.startsWith('outbound_') && existing.size === 0 && isPreOutboundBudgetSource(db)) return;
   if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;

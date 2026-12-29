@@ -348,6 +348,14 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'mcp_chat_tool_overrides',
     ['chat_id','forced_tools_json','updated_at'],
     ['chat_id']),
+  // Inbound commerce event webhooks and persistent anti-ban outbound trigger queue.
+  table('main', 'webhook_endpoints',
+    ['id','name','source_type','secret_token','hmac_secret_enc','event_rules_json','enabled','created_at','updated_at'],
+    ['id']),
+  table('main', 'outbound_event_queue',
+    ['id','endpoint_id','idempotency_key','phone_e164','event_type','normalized_payload_json',
+      'rendered_message','scheduled_at','status','attempts','last_error','created_at','sent_at'],
+    ['id']),
   // #903: unified append-only audit diffs for settings and operator resources.
   table('main', 'settings_audit_log',
     ['id','created_at','actor','resource_type','resource_id','action','diffs_json','summary'],
@@ -384,6 +392,9 @@ export const INTEGRATION_LIFECYCLE_TABLES = new Set([
 ]);
 export const EXTERNAL_MCP_TABLES = new Set([
   'mcp_connections', 'mcp_oauth_state', 'mcp_chat_tool_overrides',
+]);
+export const INBOUND_WEBHOOK_TABLES = new Set([
+  'webhook_endpoints', 'outbound_event_queue',
 ]);
 // #903: unified settings audit arrived with the settings_audit store.
 export const SETTINGS_AUDIT_TABLES = new Set([
