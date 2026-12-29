@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 260,
-      "toolListJsonBytes": 163812,
+      "toolListJsonBytes": 164139,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -279,7 +279,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 124,
-      "toolListJsonBytes": 64753,
+      "toolListJsonBytes": 64784,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -435,7 +435,7 @@
         "funnelEngine"
       ],
       "count": 261,
-      "toolListJsonBytes": 164616,
+      "toolListJsonBytes": 164943,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -709,7 +709,7 @@
         "funnelEngine"
       ],
       "count": 261,
-      "toolListJsonBytes": 164616,
+      "toolListJsonBytes": 164943,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -981,7 +981,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 260,
-      "toolListJsonBytes": 163812,
+      "toolListJsonBytes": 164139,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1252,7 +1252,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 260,
-      "toolListJsonBytes": 163812,
+      "toolListJsonBytes": 164139,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -6087,7 +6087,7 @@
       },
       "schema": {
         "name": "whatsapp_get_sales_config",
-        "description": "Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement) plus followUpConfigWarning: non-null when follow-ups cannot be scheduled with the current config (missing or invalid followUpTemplate).",
+        "description": "Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement, deliveryEstimateDays when set) plus followUpConfigWarning: non-null when follow-ups cannot be scheduled with the current config (missing or invalid followUpTemplate).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -13789,6 +13789,21 @@
             },
             "guaranteeStatement": {
               "type": "string"
+            },
+            "deliveryEstimateDays": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "minDays": {
+                  "type": "integer"
+                },
+                "maxDays": {
+                  "type": "integer"
+                }
+              },
+              "description": "Delivery window in whole days after an order is placed (0 to 60, minDays not after maxDays); null clears it. With none set, no delivery date is ever stated."
             }
           }
         },
