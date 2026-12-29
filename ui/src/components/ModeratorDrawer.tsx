@@ -6,6 +6,7 @@ import { api } from '../api/client';
 import { pollPercent } from '../lib/poll-composer';
 import { RuleTraceNote } from './RuleTraceNote';
 import { ClaimGateNote } from './ClaimGateNote';
+import { DraftHoldNote } from './DraftHoldNote';
 import { useLocale } from '../locale-context';
 import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
 import { ChatMcpToolsControl } from './ChatMcpToolsControl';
@@ -295,6 +296,7 @@ export function ModeratorDrawer({
                     )}
                   </div>
                 )}
+                {draft.heldBy && !draft.hold && <DraftHoldNote explanation={draft.heldBy} />}
                 {draft.hold && (
                   <div className="wa-tool-approval-note">
                     <strong>{draft.hold.reason === 'automation_dispatch_unknown'

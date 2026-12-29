@@ -23,6 +23,7 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
 import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import type { MetaHealthTransition, MetaPhoneHealth } from '../transport/meta-error';
+import type { MetaCloudApi } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import type { TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
@@ -189,6 +190,10 @@ export interface ApiDependencies {
   metaPhoneHealthPollMs?: number;
   /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
   metaPhoneNumberId?: string;
+  /** #900: Meta Cloud client subset for owner-triggered flow sync. */
+  metaClient?: Pick<MetaCloudApi, 'listFlows'>;
+  /** #900: default-off kill switch override for WhatsApp Flows (defaults to META_FLOWS_ENABLED === '1'). */
+  flowsEnabled?: () => boolean;
   /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
   integrationVerifier?: SandboxVerifier;
   /** #217: the shared account registry, when configured; owner routes answer 503 without it. */

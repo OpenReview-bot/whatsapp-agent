@@ -84,6 +84,15 @@ export class SendLedger extends SendLedgerLifecycle {
     return rows.map((r) => this.rowToIntent(r));
   }
 
+  /** Looks up the latest intent matched to a native provider message id in one chat. */
+  findByNativeMessageId(chatId: string, nativeMessageId: string): SendIntent | undefined {
+    const row = this.db.prepare(`
+      SELECT * FROM send_intents WHERE chat_id=? AND native_message_id=?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(chatId, nativeMessageId);
+    return row ? this.rowToIntent(row) : undefined;
+  }
+
   /** Provider failure is terminal only for a correlated, not-yet-read native message. */
   deliveryFailed(chatId: string, nativeMessageId: string, now = Date.now()): SendIntent | undefined {
     if (!chatId || !nativeMessageId) return undefined;
