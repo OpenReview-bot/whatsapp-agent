@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ConversationSlaSettings, SlaFlags } from '../api/types';
 import { useLocale } from '../locale-context';
+import { RegistrySettingsGroup } from './RegistrySettingsGroup';
 
 /** #899: owner configuration panel for the SLA escalation ladder. */
 export function SlaSettingsPanel() {
@@ -165,6 +166,10 @@ export function SlaSettingsPanel() {
           </button>
         </div>
       </div>
+      <details className="wa-ps-general-row">
+        <summary>{tr('كل إعدادات المتابعة', 'All tracking settings')}</summary>
+        <RegistrySettingsGroup group="sla" />
+      </details>
       {error && <p role="alert" className="wa-ps-error">{error}</p>}
       {notice && <output className="wa-ps-context-note">{notice}</output>}
     </section>
