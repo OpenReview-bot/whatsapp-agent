@@ -25,6 +25,7 @@ export function DeliverablesPanel({ chatId, initialState }: { chatId: string; in
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
+  // Client replies change a deliverable on the server, so the open panel reads it again every 30 seconds.
   useEffect(() => {
     if (initialState) return undefined;
     const controller = new AbortController();
@@ -33,11 +34,12 @@ export function DeliverablesPanel({ chatId, initialState }: { chatId: string; in
         const items = await deliverablesApi.list(chatId, controller.signal);
         if (!controller.signal.aborted) setState({ kind: 'loaded', items });
       } catch {
-        if (!controller.signal.aborted) setState({ kind: 'error' });
+        if (!controller.signal.aborted) setState((prev) => (prev.kind === 'loaded' ? prev : { kind: 'error' }));
       }
     };
     void fetchItems();
-    return () => controller.abort();
+    const timer = setInterval(() => { void fetchItems(); }, 30_000);
+    return () => { clearInterval(timer); controller.abort(); };
   }, [chatId, initialState]);
 
   const replace = (next: DeliverableView) => setState((prev) => (prev.kind === 'loaded'
@@ -84,16 +86,20 @@ export function DeliverablesPanel({ chatId, initialState }: { chatId: string; in
         {message && <output className="wa-internal-notes-status">{message}</output>}
         {state.items.length === 0
           ? <p className="wa-internal-notes-status">{tr('مفيش شغل مستني موافقة.', 'Nothing waiting for approval.')}</p>
-          : <ul className="wa-internal-notes-list">{state.items.map((item) => {
+          : <ul className="wa-internal-notes-list">{state.items.map((item, _index, items) => {
+            // A reply is read against the one open request, and a score against the one open question.
+            const requestWaiting = items.some((other) => other.status === 'awaiting_client');
+            const questionOut = items.some((other) => other.ratingAsked);
             const [ar, en] = STATUS_LABELS[item.status];
             const open = item.status !== 'approved' && item.status !== 'cancelled';
             return <li key={item.id}>
               <strong dir="auto">{item.title}</strong> · {tr(ar, en)}
               <div>{tr(`جولة ${item.round}، تعديلات ${item.changeRounds} من ${item.includedRounds}`, `Round ${item.round}, changes ${item.changeRounds} of ${item.includedRounds}`)}
                 {item.satisfaction !== undefined && <> · {tr(`التقييم ${item.satisfaction} من 10`, `Rated ${item.satisfaction} of 10`)}</>}</div>
+              {item.ratingAsked && <div>{tr('سؤال التقييم اتبعت، مستني الرد', 'Rating question sent, waiting for the answer')}</div>}
               {item.changes.length > 0 && <ol>{item.changes.map((entry) => <li key={entry.changeRound} dir="auto">{entry.note}</li>)}</ol>}
-              {open && item.status !== 'awaiting_client' && <button type="button" className="wa-internal-notes-btn" disabled={busy} onClick={() => void run(async () => { replace(await deliverablesApi.requestApproval(item.id)); return drafted; })}>{tr('اطلب الموافقة', 'Ask for approval')}</button>}
-              {item.status === 'approved' && item.satisfaction === undefined && <button type="button" className="wa-internal-notes-btn" disabled={busy} onClick={() => void run(async () => { await deliverablesApi.requestSatisfaction(item.id); return drafted; })}>{tr('اسأل عن الرضا', 'Ask for a rating')}</button>}
+              {open && !requestWaiting && <button type="button" className="wa-internal-notes-btn" disabled={busy} onClick={() => void run(async () => { replace(await deliverablesApi.requestApproval(item.id)); return drafted; })}>{tr('اطلب الموافقة', 'Ask for approval')}</button>}
+              {item.status === 'approved' && item.satisfaction === undefined && !questionOut && <button type="button" className="wa-internal-notes-btn" disabled={busy} onClick={() => void run(async () => { await deliverablesApi.requestSatisfaction(item.id); return drafted; })}>{tr('اسأل عن الرضا', 'Ask for a rating')}</button>}
               {open && <button type="button" className="wa-internal-notes-btn" disabled={busy} onClick={() => void run(async () => { replace(await deliverablesApi.cancel(item.id)); return ''; })}>{tr('إلغاء', 'Cancel')}</button>}
             </li>;
           })}</ul>}

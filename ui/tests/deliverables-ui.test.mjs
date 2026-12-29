@@ -10,7 +10,7 @@ const vite = await createServer({ root, configFile: false, server: { middlewareM
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { DeliverablesPanel } = await vite.ssrLoadModule('/src/components/DeliverablesPanel.tsx');
-const base = { chatId: 'c1', includedRounds: 1, changeRounds: 0, clientWaitMs: 0, updatedAt: 1, changes: [] };
+const base = { chatId: 'c1', includedRounds: 1, changeRounds: 0, clientWaitMs: 0, updatedAt: 1, changes: [], ratingAsked: false };
 const items = [
   { ...base, id: 'd1', title: 'Menu design', status: 'changes_requested', round: 1, changeRounds: 1, changes: [{ changeRound: 1, note: 'darker blue', at: 1 }] },
   { ...base, id: 'd2', title: 'Logo', status: 'approved', round: 1 },
@@ -24,7 +24,8 @@ await test('#931 each deliverable shows its state, its change notes and only the
   assert.match(html, /Menu design/);
   assert.match(html, /darker blue/);
   assert.match(html, /Changes asked/);
-  assert.equal((html.match(/Ask for approval/g) ?? []).length, 1);
+  // Flyer waits on the client, so no other request can go out until it is answered.
+  assert.equal((html.match(/Ask for approval/g) ?? []).length, 0);
   assert.equal((html.match(/Ask for a rating/g) ?? []).length, 1);
   assert.equal((html.match(/>Cancel</g) ?? []).length, 2);
 });
