@@ -430,6 +430,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   proactive_playbook_configs: none('per-brand proactive playbook settings, with no contact fields'),
   proactive_knowledge_gaps: none('aggregated brand knowledge gap topics, with no contact fields'),
   proactive_learning_stats: none('aggregate bandit arm outcome counters, with no contact fields'),
+  // #926: owner time rules, and the ledger of each firing for a contact.
+  crm_time_rules: none('owner-authored time rules: conditions and internal actions, with no contact fields'),
+  crm_time_rule_runs: { kind: 'contact', columns: cols('chat_id') },
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
