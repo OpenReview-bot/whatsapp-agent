@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 254 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 256 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -32,7 +32,7 @@ The owner dashboard (`Integrations` -> `MCP Connections`) and `/api/mcp/external
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (101 tools)
+### Core Messaging, Connection & System (103 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -82,6 +82,8 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_list_quick_replies` | List saved quick-reply snippets with shortcuts and usage counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_shareable_sources` | List the owner-configured business locations and contact cards that may be shared (ids and labels only). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_tags` | List all CRM contact tags. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_custom_fields` | List owner-defined custom contact field definitions (key, label, type, options, required, archived). Read-only. | includeArchived | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_contact_custom_fields` | Read a contact's custom field values with definitions; null means empty and must never be invented. Read-only. | **chatId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_live_location_start` | Start an owner live-location share to a chat (Baileys only); sequenced updates follow via `whatsapp_live_location_update`. | **chatId***, **latitude***, **longitude***, **durationSeconds***, caption, accuracyInMeters, speedInMps, clientSequence, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_live_location_stop` | Stop the active owner live-location share in a chat; idempotent when no share is active. | **chatId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_live_location_update` | Send one position tick for the active owner live share; ticks inside the wire bound coalesce without a send. | **chatId***, **latitude***, **longitude***, **clientSequence***, accuracyInMeters, speedInMps | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -381,7 +383,7 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (119 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (121 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (28 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_offer_booking_slots`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
 - **mutate** (107 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 

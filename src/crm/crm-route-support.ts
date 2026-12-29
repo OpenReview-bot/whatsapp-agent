@@ -130,9 +130,15 @@ export function isValidAction(action: unknown): action is AutomationAction {
 import type { LabelSource } from './label-reconcile';
 import type { LabelSyncService } from './label-sync-service';
 
-/** #448 L2: identity + tags for `contacts:read`; the dossier only with `contacts:read:dossier`. */
-export function v1ContactView(key: ScopedApiKeyRecord, dossier: ContactDossier, tags: string[]): Record<string, unknown> {
-  if (hasApiScope(key.scopes, 'contacts:read:dossier')) return { ...dossier, tags };
+/** #448 L2: identity + tags for `contacts:read`; the dossier (and #924
+ * custom-field values, owner data like facts) only with `contacts:read:dossier`. */
+export function v1ContactView(
+  key: ScopedApiKeyRecord,
+  dossier: ContactDossier,
+  tags: string[],
+  customFields: Record<string, unknown> = {},
+): Record<string, unknown> {
+  if (hasApiScope(key.scopes, 'contacts:read:dossier')) return { ...dossier, tags, customFields };
   return {
     chatId: dossier.chatId, name: dossier.name,
     ...(dossier.phone ? { phone: dossier.phone } : {}),

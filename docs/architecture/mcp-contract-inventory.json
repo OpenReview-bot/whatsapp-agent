@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 253,
-      "toolListJsonBytes": 158924,
+      "count": 255,
+      "toolListJsonBytes": 159650,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -78,6 +78,7 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
+        "whatsapp_get_contact_custom_fields",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
@@ -150,6 +151,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_custom_fields",
         "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
@@ -271,8 +273,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 120,
-      "toolListJsonBytes": 62595,
+      "count": 122,
+      "toolListJsonBytes": 63321,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -298,6 +300,7 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
+        "whatsapp_get_contact_custom_fields",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
@@ -354,6 +357,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_custom_fields",
         "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
@@ -423,8 +427,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 254,
-      "toolListJsonBytes": 159728,
+      "count": 256,
+      "toolListJsonBytes": 160454,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -495,6 +499,7 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
+        "whatsapp_get_contact_custom_fields",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
@@ -567,6 +572,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_custom_fields",
         "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
@@ -690,8 +696,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 254,
-      "toolListJsonBytes": 159728,
+      "count": 256,
+      "toolListJsonBytes": 160454,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -762,6 +768,7 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
+        "whatsapp_get_contact_custom_fields",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
@@ -834,6 +841,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_custom_fields",
         "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
@@ -955,8 +963,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 253,
-      "toolListJsonBytes": 158924,
+      "count": 255,
+      "toolListJsonBytes": 159650,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1026,6 +1034,7 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
+        "whatsapp_get_contact_custom_fields",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
@@ -1098,6 +1107,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_custom_fields",
         "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
@@ -1219,8 +1229,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 253,
-      "toolListJsonBytes": 158924,
+      "count": 255,
+      "toolListJsonBytes": 159650,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1290,6 +1300,7 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_chats",
+        "whatsapp_get_contact_custom_fields",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_contact_verification",
         "whatsapp_get_context_status",
@@ -1362,6 +1373,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_custom_fields",
         "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
@@ -4815,6 +4827,46 @@
       "category": "contacts"
     },
     {
+      "name": "whatsapp_get_contact_custom_fields",
+      "source": {
+        "path": "src/mcp/tools/crm-custom-fields.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_contact_custom_fields",
+        "description": "Read a contact's custom field values with their definitions. Values are owner-entered; null means empty and must never be invented or filled in. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp chat JID"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
+    },
+    {
       "name": "whatsapp_get_contact_dossier",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -7915,6 +7967,43 @@
             "search": {
               "type": "string",
               "description": "Optional name/chatId search filter"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "crm"
+    },
+    {
+      "name": "whatsapp_list_custom_fields",
+      "source": {
+        "path": "src/mcp/tools/crm-custom-fields.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_custom_fields",
+        "description": "List owner-defined custom contact field definitions (key, label, type, options, required, archived). Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "includeArchived": {
+              "type": "boolean",
+              "description": "Include archived fields (default true)"
             }
           }
         },
@@ -13798,6 +13887,7 @@
       "whatsapp_get_chat_folds",
       "whatsapp_get_chat_history_coverage",
       "whatsapp_get_contact_chats",
+      "whatsapp_get_contact_custom_fields",
       "whatsapp_get_contact_dossier",
       "whatsapp_get_contact_verification",
       "whatsapp_get_context_status",
@@ -13870,6 +13960,7 @@
       "whatsapp_list_catalog_feed_sources",
       "whatsapp_list_chats",
       "whatsapp_list_crm_contacts",
+      "whatsapp_list_custom_fields",
       "whatsapp_list_designed_voices",
       "whatsapp_list_drafts",
       "whatsapp_list_external_mcp",
