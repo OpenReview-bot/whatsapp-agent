@@ -170,6 +170,12 @@ export function buildMcpTransport(input: {
     throw new Error(`MCP server '${server.name}' URL ${MCP_URL_REASON_MESSAGES[urlCheck.reason] ?? 'is not allowed'}`);
   }
   const parsedUrl = new URL(urlCheck.url);
+  // Bearer tokens, OAuth tokens and credential headers ride on every request, so plain http is
+  // allowed only to this machine; anywhere else it would send them in the clear.
+  const credentialed = Boolean(authProvider) || server.authMode === 'oauth2' || Object.keys(server.headers ?? {}).length > 0;
+  if (credentialed && parsedUrl.protocol === 'http:' && !isLoopbackHost(parsedUrl.hostname)) {
+    throw new Error(`MCP server '${server.name}' sends credentials, so its URL must use https`);
+  }
   const requestInit: RequestInit = { redirect: 'error' };
   if (server.headers) requestInit.headers = server.headers;
   if (server.transport === 'sse') {
@@ -194,6 +200,11 @@ export function buildMcpTransport(input: {
   if (server.sessionId) httpOpts.sessionId = server.sessionId;
   if (authProvider) httpOpts.authProvider = authProvider;
   return new StreamableHTTPClientTransport(parsedUrl, httpOpts);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
 export async function runTestServerConfig(input: {
