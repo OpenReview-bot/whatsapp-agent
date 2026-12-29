@@ -39,6 +39,8 @@ export interface ToolLoopTraceEntry {
   ok?: boolean;
   error?: string;
   durationMs?: number;
+  /** False when an executed decision was refused before the call reached the server. */
+  dispatched?: false;
 }
 
 export interface PendingMcpToolApproval {
@@ -84,6 +86,11 @@ export interface LlmToolLoopOptions {
    * without tools, so the caller gets its structured contract instead of free text.
    */
   acceptFinalText?: (text: string) => boolean;
+  /**
+   * Called as soon as a tool call reached its server, before the loop asks the model again, so a
+   * later provider failure cannot leave a one-time override that already ran waiting to run twice.
+   */
+  onToolDispatched?: (namespacedName: string) => void;
 }
 
 const CUSTOMER_ID_KEYS = new Set(['chatId', 'chat_id', 'contactId', 'contact_id', 'scopeId', 'scope_id', 'recipientChatId', 'customerChatId']);
@@ -107,6 +114,8 @@ const FINAL_FORMAT_CORRECTION =
  * enforcing permission boundaries and bounded hop counts.
  */
 function handleDiscoverToolsCall(input: {
+  /** The name the model called, so the result pairs with that call (both aliases are accepted). */
+  callName: string;
   fcArgs: Record<string, unknown> | undefined;
   hiddenPool: Map<string, DiscoveredMcpTool>;
   toolMap: Map<string, DiscoveredMcpTool>;
@@ -133,7 +142,7 @@ function handleDiscoverToolsCall(input: {
   });
   input.responseParts.push({
     type: 'toolResult',
-    name: DISCOVER_TOOLS_NAME,
+    name: input.callName,
     result: {
       unlockedTools: matches.map((m) => ({
         name: m.namespacedName,
@@ -216,7 +225,7 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
 
     for (const fc of calls) {
       if ((fc.name === DISCOVER_TOOLS_NAME || fc.name === 'mcp__discover_tools') && hiddenPool.size > 0) {
-        handleDiscoverToolsCall({ fcArgs: fc.args, hiddenPool, toolMap, toolDeclarations, provider: options.provider, toolTrace, responseParts });
+        handleDiscoverToolsCall({ callName: fc.name, fcArgs: fc.args, hiddenPool, toolMap, toolDeclarations, provider: options.provider, toolTrace, responseParts });
         continue;
       }
 
@@ -334,8 +343,10 @@ export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<L
         decision: 'execute',
         ok: callResult.ok,
         error: callResult.error,
-        durationMs: callResult.durationMs
+        durationMs: callResult.durationMs,
+        ...(callResult.dispatched === false ? { dispatched: false as const } : {}),
       });
+      if (callResult.dispatched !== false) options.onToolDispatched?.(tool.namespacedName);
 
       const toolTrust = tool.trust === 'official' ? 'official' : 'untrusted';
       const toolTier = tool.tier ?? (toolTrust === 'official' ? 2 : 5);

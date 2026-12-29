@@ -15,6 +15,7 @@ import {
   mergePatchInput,
   oauthCallbackHtml,
   parseApprovalPolicy,
+  parseChatToolUpdate,
   parseUpsertInput,
   readBoundedJson,
 } from './external-mcp-parsers';
@@ -176,7 +177,8 @@ export function registerExternalMcpRoutes(
     if (!deps.mcpClientManager) return c.json({ error: 'MCP client manager unavailable' }, 503);
     const body = await readBoundedJson(c);
     if (!body.ok) return body.response;
-    const config = buildTestConfig(body.data);
+    const manager = deps.mcpClientManager;
+    const config = buildTestConfig(body.data, (id) => manager.getStoredConnection(id));
     if ('error' in config) return c.json({ error: config.error }, 400);
     const result = await deps.mcpClientManager.testServerConfig(config);
     return c.json(result, result.ok ? 200 : 400);
@@ -320,6 +322,22 @@ export function registerExternalMcpRoutes(
       }
     }
     const saved = deps.mcpClientManager.setChatToolOverrides(chatId, overrides);
+    deps.sse.broadcast('chat_updated', { chatId, mcpToolOverrides: saved });
+    return c.json({ chatId, overrides: saved });
+  });
+
+  // One entry at a time, applied to the stored list, so an open chat panel can never restore a
+  // `once` override the agent already used up.
+  app.patch('/api/chats/:chatId/mcp-tools', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
+    if (!deps.mcpClientManager) return c.json({ error: 'MCP client manager unavailable' }, 503);
+    const chatId = await resolveChatId(c.req.param('chatId'));
+    const body = await readBoundedJson(c);
+    if (!body.ok) return body.response;
+    const update = parseChatToolUpdate(body.data);
+    if ('error' in update) return c.json({ error: update.error }, 400);
+    const saved = deps.mcpClientManager.updateChatToolOverride(chatId, update);
     deps.sse.broadcast('chat_updated', { chatId, mcpToolOverrides: saved });
     return c.json({ chatId, overrides: saved });
   });

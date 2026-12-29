@@ -63,6 +63,8 @@ export interface StoredMcpConnection {
   hasSecrets: boolean;
   secretKeys: string[];
   secrets: McpConnectionSecrets;
+  /** Set when the stored credentials could not be decrypted (wrong or rotated vault key). */
+  secretsUnreadable?: true;
   createdAt: number;
   updatedAt: number;
 }
@@ -265,8 +267,35 @@ export class McpConnectionStore {
       hasSecrets: secretKeys.length > 0,
       secretKeys,
       secrets,
+      ...(decryptFailed ? { secretsUnreadable: true as const } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+    };
+  }
+
+  /**
+   * The sealed credentials and enabled flag to write for an update. When the stored credentials
+   * cannot be decrypted, an edit that does not replace them keeps the ciphertext and the stored
+   * enabled flag as they are, so restoring the right vault key recovers them. Merging new values
+   * into credentials nobody can read is refused.
+   */
+  private sealedForUpdate(
+    id: string, existing: StoredMcpConnection | undefined, input: UpsertMcpConnectionInput,
+  ): { sealedSecrets: string | null; storedEnabled?: boolean } {
+    if (existing?.secretsUnreadable && !input.replaceSecrets) {
+      if (input.secrets && collectSecretKeys(input.secrets).length > 0) {
+        throw new Error('Stored MCP credentials cannot be decrypted; replace them instead of merging');
+      }
+      const raw = this.db.query<{ sealed_secrets: string | null; enabled: number }, [string]>(
+        'SELECT sealed_secrets, enabled FROM mcp_connections WHERE id = ?;',
+      ).get(existing.id);
+      return { sealedSecrets: raw?.sealed_secrets ?? null, storedEnabled: raw ? raw.enabled !== 0 : undefined };
+    }
+    const finalSecrets = mergeConnectionSecrets(existing?.secrets, input.secrets, input.replaceSecrets);
+    return {
+      sealedSecrets: collectSecretKeys(finalSecrets).length > 0
+        ? sealSecretJson(this.secretBox, `${id}:secrets`, finalSecrets)
+        : null,
     };
   }
 
@@ -291,15 +320,12 @@ export class McpConnectionStore {
     const id = existing?.id ?? input.id?.trim() ?? `mcp_${randomUUID()}`;
     const now = Date.now();
     const createdAt = existing?.createdAt ?? now;
-    const finalSecrets = mergeConnectionSecrets(existing?.secrets, input.secrets, input.replaceSecrets);
-    const sealedSecrets = collectSecretKeys(finalSecrets).length > 0
-      ? sealSecretJson(this.secretBox, `${id}:secrets`, finalSecrets)
-      : null;
+    const { sealedSecrets, storedEnabled } = this.sealedForUpdate(id, existing, input);
 
     const toolPolicies = input.toolPolicies ?? existing?.toolPolicies ?? {};
     const authMode = input.authMode ?? existing?.authMode ?? 'none';
     const approvalPolicy = input.approvalPolicy ?? existing?.approvalPolicy ?? 'write_only';
-    const enabled = input.enabled ?? existing?.enabled ?? true;
+    const enabled = input.enabled ?? storedEnabled ?? existing?.enabled ?? true;
     const defaultRisk = input.defaultRisk ?? existing?.defaultRisk ?? 'mutating';
 
     this.db.run(
@@ -357,6 +383,16 @@ export class McpConnectionStore {
       JSON.stringify(nextPolicies), Date.now(), existing.id,
     ]);
     return this.getConnection(existing.id);
+  }
+
+  /** Forget a resumable HTTP session the server no longer knows, so the next connect initializes. */
+  clearSessionResume(idOrName: string): void {
+    const existing = this.getConnection(idOrName);
+    if (!existing) return;
+    this.db.run(
+      'UPDATE mcp_connections SET session_id = NULL, last_event_id = NULL, updated_at = ? WHERE id = ?;',
+      [Date.now(), existing.id],
+    );
   }
 
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void {
@@ -523,8 +559,25 @@ export class McpConnectionStore {
   consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] {
     if (executedToolNames.length === 0) return this.getChatToolOverrides(chatId);
     const executed = new Set(executedToolNames);
-    const current = this.getChatToolOverrides(chatId);
-    const next = current.filter((item) => !(item.mode === 'once' && executed.has(item.namespacedName)));
-    return next.length === current.length ? current : this.setChatToolOverrides(chatId, next);
+    return this.editChatToolOverrides(chatId, (current) =>
+      current.filter((item) => !(item.mode === 'once' && executed.has(item.namespacedName))));
+  }
+
+  /**
+   * Change one chat's overrides against the stored list, inside one transaction, so the owner's
+   * edit and the agent consuming a `once` override never overwrite each other with a stale copy.
+   */
+  editChatToolOverrides(
+    chatId: string, change: (current: McpChatToolOverride[]) => McpChatToolOverride[],
+  ): McpChatToolOverride[] {
+    let saved: McpChatToolOverride[] = [];
+    this.db.transaction(() => {
+      const current = this.getChatToolOverrides(chatId);
+      const next = change(current);
+      saved = next.length === current.length && next.every((item, index) => item === current[index])
+        ? current
+        : this.setChatToolOverrides(chatId, next);
+    }).immediate();
+    return saved;
   }
 }

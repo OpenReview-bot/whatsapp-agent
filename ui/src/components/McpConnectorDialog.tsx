@@ -23,6 +23,27 @@ interface McpConnectorDialogProps {
   onSaved: () => void;
 }
 
+/** One argument per line keeps spaces inside an argument, such as a path with a space. */
+function splitArgLines(raw: string | undefined): string[] | undefined {
+  const args = (raw ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  return args.length > 0 ? args : undefined;
+}
+
+/** Saved non-secret connector settings (region, store URL); masked secrets stay blank. */
+function savedConnectorFields(editing: SafeMcpConnectionSummary): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(editing.maskedConfig?.connectorConfig ?? {})) {
+    if (value && !value.includes('••••')) out[key] = value;
+  }
+  return out;
+}
+
+/** A saved connection with no preset opens on the custom preset that matches its transport. */
+function fallbackPresetId(editing: SafeMcpConnectionSummary | null | undefined): string | undefined {
+  if (!editing || editing.presetId) return editing?.presetId;
+  return editing.transport === 'stdio' ? 'custom-stdio' : 'custom-http';
+}
+
 function buildConnectorPayload(input: {
   editing?: SafeMcpConnectionSummary | null;
   preset?: McpConnectorPreset;
@@ -37,8 +58,7 @@ function buildConnectorPayload(input: {
   const connectorConfig: Record<string, string> = {};
   let url = input.fieldValues.url?.trim() || undefined;
   let command = input.fieldValues.command?.trim() || undefined;
-  const rawArgs = input.fieldValues.args?.trim();
-  let args = rawArgs ? rawArgs.split(/\s+/).filter(Boolean) : undefined;
+  let args = splitArgLines(input.fieldValues.args);
   let bearerToken = input.fieldValues.bearerToken?.trim() || undefined;
 
   for (const field of input.preset?.fields ?? []) {
@@ -46,12 +66,13 @@ function buildConnectorPayload(input: {
     if (!val) continue;
     if (field.target === 'url') url = val;
     else if (field.target === 'command') command = val;
-    else if (field.target === 'args') args = val.split(/\s+/).filter(Boolean);
+    else if (field.target === 'args') args = splitArgLines(val);
     else if (field.target === 'bearerToken') bearerToken = val;
     else if (field.target === 'header' && field.headerName) headers[field.headerName] = val;
     else if (field.target === 'connectorConfig') connectorConfig[field.key] = val;
   }
-  for (const line of input.extraHeaders.split('\n')) {
+  // Typed only in headers mode; a value left over from another preset or mode is never sent.
+  for (const line of input.authMode === 'headers' ? input.extraHeaders.split('\n') : []) {
     const idx = line.indexOf(':');
     if (idx > 0 && line.slice(0, idx).trim() && line.slice(idx + 1).trim()) {
       headers[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
@@ -75,19 +96,19 @@ function buildConnectorPayload(input: {
 
 export function McpConnectorDialog({ presets, editing, initialPresetId, initialMode = 'form', onClose, onSaved }: McpConnectorDialogProps) {
   const { tr } = useLocale();
-  const preferredPreset = presets.find((p) => p.id === (editing?.presetId ?? initialPresetId)) ?? presets[0];
+  const preferredPreset = presets.find((p) => p.id === (fallbackPresetId(editing) ?? initialPresetId)) ?? presets[0];
   const [inputMode, setInputMode] = useState<'form' | 'json'>(editing ? 'form' : initialMode);
-  const [selectedPresetId, setSelectedPresetId] = useState(editing?.presetId ?? preferredPreset?.id ?? 'custom-http');
+  const [selectedPresetId, setSelectedPresetId] = useState(fallbackPresetId(editing) ?? preferredPreset?.id ?? 'custom-http');
   const [name, setName] = useState(editing?.name ?? (initialPresetId && preferredPreset ? preferredPreset.id : ''));
   const [transport, setTransport] = useState<McpTransportType>(editing?.transport ?? preferredPreset?.defaultTransport ?? 'streamable-http');
   const [authMode, setAuthMode] = useState<McpAuthMode>(editing?.authMode ?? preferredPreset?.defaultAuthMode ?? 'bearer');
   const [approvalPolicy, setApprovalPolicy] = useState<McpApprovalPolicy>(editing?.approvalPolicy ?? 'write_only');
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
     if (editing) {
-      const init: Record<string, string> = {};
+      const init: Record<string, string> = savedConnectorFields(editing);
       if (editing.url) init.url = editing.url;
       if (editing.command) init.command = editing.command;
-      if (editing.args?.length) init.args = editing.args.join(' ');
+      if (editing.args?.length) init.args = editing.args.join('\n');
       return init;
     }
     return preferredPreset?.defaultUrl ? { url: preferredPreset.defaultUrl } : {};
@@ -104,7 +125,7 @@ export function McpConnectorDialog({ presets, editing, initialPresetId, initialM
   const choosePreset = (next: McpConnectorPreset) => {
     setSelectedPresetId(next.id); setTransport(next.defaultTransport); setAuthMode(next.defaultAuthMode);
     if (!name.trim()) setName(next.id);
-    setFieldValues(next.defaultUrl ? { url: next.defaultUrl } : {}); setTestResult(null); setError(null);
+    setFieldValues(next.defaultUrl ? { url: next.defaultUrl } : {}); setExtraHeaders(''); setTestResult(null); setError(null);
   };
 
   const runTest = async () => {
@@ -118,10 +139,16 @@ export function McpConnectorDialog({ presets, editing, initialPresetId, initialM
     setSaving(true); setError(null);
     try {
       if (inputMode === 'json') { await externalMcpApi.importClaudeDesktopJson(jsonPayload, approvalPolicy); onSaved(); onClose(); return; }
-      const saved = editing ? await externalMcpApi.updateServer(editing.id, currentPayload()) : await externalMcpApi.createServer(currentPayload());
+      // PATCH keeps what this dialog does not show (working directory, timeouts).
+      const saved = editing ? await externalMcpApi.patchServer(editing.id, currentPayload()) : await externalMcpApi.createServer(currentPayload());
       if (authMode === 'oauth2' && saved.health.status === 'needs_oauth') {
         try { const started = await externalMcpApi.startOAuth(saved.summary.id); window.open(started.authorizeUrl, '_blank', 'noopener,noreferrer'); }
-        catch (oauthErr) { setError(oauthErr instanceof Error ? oauthErr.message : tr('تعذّر بدء OAuth.', 'Could not start OAuth.')); }
+        catch (oauthErr) {
+          // Saved, but OAuth did not start: keep the dialog open so the owner can read why.
+          setError(oauthErr instanceof Error ? oauthErr.message : tr('تعذّر بدء OAuth.', 'Could not start OAuth.'));
+          onSaved();
+          return;
+        }
       }
       onSaved(); onClose();
     } catch (err) { setError(err instanceof Error ? err.message : tr('تعذّر حفظ الاتصال.', 'Could not save connection.')); }

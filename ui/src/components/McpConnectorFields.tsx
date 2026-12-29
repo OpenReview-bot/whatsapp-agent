@@ -137,6 +137,9 @@ function PresetFieldInput({
             <option key={opt.value} value={opt.value}>{tr(opt.labelAr, opt.labelEn)}</option>
           ))}
         </select>
+      ) : field.target === 'args' ? (
+        // One argument per line, so an argument with a space (a path, a phrase) stays one argument.
+        <textarea dir="ltr" rows={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder?.split(' ').join('\n')} className="rounded-md border border-[var(--border)] bg-transparent px-2.5 py-1.5 text-sm" />
       ) : (
         <input
           type={field.kind === 'password' ? 'password' : 'text'}
@@ -178,6 +181,13 @@ export function ConnectorCredentialFields(props: {
     if (transport === 'stdio' && (field.target === 'url' || field.target === 'bearerToken' || field.target === 'header')) return false;
     return true;
   });
+  // A remote bearer connection needs a token field even when the preset's own credential field
+  // only applies to its builtin transport (Salla, WooCommerce over streamable-http).
+  const needsBearerField = transport !== 'stdio' && transport !== 'builtin' && authMode === 'bearer'
+    && !visibleFields.some((field) => field.target === 'bearerToken');
+  const fields: McpConnectorFieldSpec[] = needsBearerField
+    ? [...visibleFields, { key: 'bearerToken', labelAr: 'Bearer Token', labelEn: 'Bearer token', kind: 'password', secret: true, target: 'bearerToken' }]
+    : visibleFields;
   return (
     <div className="flex flex-col gap-3">
       {preset && <p className="text-xs opacity-80">{tr(preset.descriptionAr, preset.descriptionEn)}</p>}
@@ -206,7 +216,7 @@ export function ConnectorCredentialFields(props: {
         )}
         <ApprovalPolicySelect value={props.approvalPolicy} onChange={props.setApprovalPolicy} />
       </div>
-      {visibleFields.map((field) => (
+      {fields.map((field) => (
         <PresetFieldInput key={field.key} field={field} value={props.fieldValues[field.key] ?? ''} editing={editing} onChange={(v) => props.setFieldValue(field.key, v)} />
       ))}
       {transport !== 'stdio' && transport !== 'builtin' && authMode === 'headers' && (

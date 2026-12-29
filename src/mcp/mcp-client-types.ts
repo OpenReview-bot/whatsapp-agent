@@ -107,6 +107,8 @@ export interface DiscoveredMcpTool {
   tier?: 2 | 5;
   /** #439: proven customer-lane scoping; external MCP tools leave this unset (unproven). */
   customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded' | 'unknown';
+  /** True only for the manager's own `read_resource` tool, which dispatches to resources/read. */
+  synthetic?: true;
 }
 
 export interface DiscoveredMcpResource {
@@ -132,6 +134,11 @@ export interface McpToolCallResult {
   outputBytes?: number;
   /** Cap applied to the serialized tool output, in bytes. */
   outputCapBytes?: number;
+  /**
+   * False when the call was refused before it reached the server (unknown tool, not connected,
+   * approval missing, aborted). Left unset whenever it may have run, a timeout included.
+   */
+  dispatched?: false;
 }
 
 export interface McpResourceReadResult {
@@ -197,6 +204,7 @@ export interface McpConnectionStoreLike {
   deleteConnection(idOrName: string): boolean;
   updateToolPolicy(idOrName: string, toolName: string, policy: McpToolPolicyOverride): StoredMcpConnection | undefined;
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void;
+  clearSessionResume(idOrName: string): void;
   toServerConfig(conn: StoredMcpConnection): McpServerConfig;
   toSafeSummary(conn: StoredMcpConnection): SafeMcpConnectionSummary;
   getOAuthState(serverId: string): StoredMcpOAuthState | undefined;
@@ -216,6 +224,7 @@ export interface McpConnectionStoreLike {
   getChatToolOverrides(chatId: string): McpChatToolOverride[];
   setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[];
   consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[];
+  editChatToolOverrides(chatId: string, change: (current: McpChatToolOverride[]) => McpChatToolOverride[]): McpChatToolOverride[];
 }
 
 export interface McpClientManagerOptions {

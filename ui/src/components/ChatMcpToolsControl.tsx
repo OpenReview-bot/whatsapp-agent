@@ -135,9 +135,9 @@ export function ChatMcpToolsControl({ chatId }: ChatMcpToolsControlProps) {
 
   if (!chatId || (tools.length === 0 && overrides.length === 0)) return null;
 
-  const saveOverrides = async (next: McpChatToolOverride[]) => {
+  const saveOverride = async (update: { upsert: McpChatToolOverride } | { remove: string }) => {
     setBusy(true); setError(null);
-    try { const saved = await externalMcpApi.setChatTools(chatId, next); setOverrides(saved.overrides); }
+    try { const saved = await externalMcpApi.updateChatTool(chatId, update); setOverrides(saved.overrides); }
     catch (err) { setError(err instanceof Error ? err.message : tr('تعذّر تحديث أدوات المحادثة.', 'Failed to update chat tools.')); }
     finally { setBusy(false); }
   };
@@ -146,16 +146,21 @@ export function ChatMcpToolsControl({ chatId }: ChatMcpToolsControlProps) {
     if (!selectedTool) return;
     const entry: McpChatToolOverride = { namespacedName: selectedTool, mode };
     if (note.trim()) entry.note = note.trim();
-    await saveOverrides([...overrides.filter((o) => o.namespacedName !== selectedTool), entry]);
+    await saveOverride({ upsert: entry });
     setNote('');
   };
 
   const runNow = async () => {
     if (!selectedTool) return;
-    let parsedArgs: Record<string, unknown> = {};
+    let parsedArgs: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(argsJson || '{}');
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsedArgs = Object.fromEntries(Object.entries(raw));
+      // A list, null or a bare value is not a set of named arguments; never run with them dropped.
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        setError(tr('المعاملات لازم تكون JSON object.', 'Arguments must be a JSON object.'));
+        return;
+      }
+      parsedArgs = Object.fromEntries(Object.entries(raw));
     } catch { setError(tr('صيغة JSON غير صحيحة.', 'Invalid JSON arguments.')); return; }
     setBusy(true); setError(null); setRunResult(null);
     try { setRunResult(await externalMcpApi.runChatTool(chatId, selectedTool, parsedArgs)); }
@@ -170,7 +175,7 @@ export function ChatMcpToolsControl({ chatId }: ChatMcpToolsControlProps) {
           <Wrench size={14} aria-hidden="true" />{tr('أدوات MCP في المحادثة', 'MCP Tools for this chat')}
         </h3>
       </div>
-      <OverridesList overrides={overrides} busy={busy} onRemove={(name) => void saveOverrides(overrides.filter((o) => o.namespacedName !== name))} />
+      <OverridesList overrides={overrides} busy={busy} onRemove={(name) => void saveOverride({ remove: name })} />
       <ToolActionForm tools={tools} selectedTool={selectedTool} mode={mode} note={note} argsJson={argsJson} busy={busy} onSelectTool={setSelectedTool} onModeChange={setMode} onNoteChange={setNote} onArgsChange={setArgsJson} onAddOverride={() => void addOverride()} onRunNow={() => void runNow()} />
       {error && <p role="alert" className="mt-1.5 text-xs text-red-700">{error}</p>}
       {runResult && <pre dir="ltr" className="mt-2 max-h-40 overflow-auto rounded border border-[var(--border)] bg-black/5 p-2 text-[11px]">{runResult.ok ? JSON.stringify(runResult.content, null, 2) : (runResult.error ?? 'Error')}</pre>}

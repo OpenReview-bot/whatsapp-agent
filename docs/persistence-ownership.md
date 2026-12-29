@@ -54,7 +54,8 @@ only that file exists, and refuses to start when both names exist.
 
 State that is not SQLite: `session/` (the WhatsApp session keys; whoever has them can use the
 number), `learning/` (workbook and notebook), `assistant-config/` (persona and policy) and
-`fable-patch-snapshots.json` (saved settings snapshots). The
+`fable-patch-snapshots.json` (saved settings snapshots) and `mcp-vault.key` (the key that
+seals saved MCP connector credentials; a backup carries it and a restore keeps it owner-only). The
 session lease (`session/.wa-session-owner/lease.sqlite`) is a lock, not data.
 
 ## Backup and restore

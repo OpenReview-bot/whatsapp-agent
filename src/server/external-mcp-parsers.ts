@@ -8,10 +8,12 @@ import {
   isToolPolicy,
   type McpApprovalPolicy,
   type McpAuthMode,
+  type McpChatToolOverride,
   type McpServerConfig,
   type McpTransportType,
 } from '../mcp/mcp-client-types';
 import type { McpConnectionSecrets, StoredMcpConnection, UpsertMcpConnectionInput } from '../mcp/mcp-connection-store';
+import { mergeConnectionSecrets } from '../mcp/mcp-store-helpers';
 import { isRecord, isStringRecord } from '../mcp/records';
 
 const MAX_BODY_BYTES = 32_768;
@@ -104,6 +106,8 @@ export function mergePatchInput(existing: StoredMcpConnection, patch: unknown): 
     ? parseApprovalPolicy(patch.approvalPolicy)
     : existing.approvalPolicy;
   if (!nextApproval) return { error: 'approvalPolicy must be always_ask, write_only, or auto_approve' };
+  const toolPolicies = patch.toolPolicies === undefined ? undefined : parseToolPolicyMap(patch.toolPolicies);
+  if (toolPolicies && 'error' in toolPolicies) return toolPolicies;
 
   return {
     id: existing.id,
@@ -123,12 +127,36 @@ export function mergePatchInput(existing: StoredMcpConnection, patch: unknown): 
     connectTimeoutMs: typeof patch.connectTimeoutMs === 'number' && Number.isFinite(patch.connectTimeoutMs) ? Math.min(30_000, Math.max(1_000, Math.floor(patch.connectTimeoutMs))) : existing.connectTimeoutMs,
     secrets: parseSecrets(patch.secrets),
     replaceSecrets: patch.replaceSecrets === true,
+    toolPolicies: toolPolicies?.policies,
   };
 }
 
-export function buildTestConfig(data: unknown): McpServerConfig | { error: string } {
-  const parsed = parseUpsertInput(data);
-  if ('error' in parsed) return parsed;
+/** A PATCH replaces the whole per-tool map, so one bad entry fails the request instead of being dropped. */
+function parseToolPolicyMap(value: unknown): { policies: NonNullable<UpsertMcpConnectionInput['toolPolicies']> } | { error: string } {
+  if (!isRecord(value)) return { error: 'toolPolicies must be an object of per-tool policies' };
+  const policies: NonNullable<UpsertMcpConnectionInput['toolPolicies']> = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (!isToolPolicy(val)) return { error: `Invalid toolPolicies entry for '${key}'` };
+    policies[key] = val;
+  }
+  return { policies };
+}
+
+/**
+ * The configuration to test. Editing a saved connection leaves its credentials blank in the form,
+ * so a test that names a saved connection merges those credentials under the draft, the way a
+ * save would.
+ */
+export function buildTestConfig(
+  data: unknown,
+  findSaved?: (id: string) => StoredMcpConnection | undefined,
+): McpServerConfig | { error: string } {
+  const draft = parseUpsertInput(data);
+  if ('error' in draft) return draft;
+  const saved = draft.id ? findSaved?.(draft.id) : undefined;
+  const parsed: UpsertMcpConnectionInput = saved
+    ? { ...draft, secrets: mergeConnectionSecrets(saved.secrets, draft.secrets, draft.replaceSecrets) }
+    : draft;
   const headers: Record<string, string> = parsed.secrets?.headers ? { ...parsed.secrets.headers } : {};
   if (parsed.authMode === 'bearer' && parsed.secrets?.bearerToken) {
     headers.Authorization = `Bearer ${parsed.secrets.bearerToken}`;
@@ -153,6 +181,22 @@ export function buildTestConfig(data: unknown): McpServerConfig | { error: strin
   };
   if (!isServerConfig(candidate)) return { error: 'Invalid MCP server configuration' };
   return candidate;
+}
+
+/** `{ upsert: { namespacedName, mode, note? } }` or `{ remove: namespacedName }`, never both. */
+export function parseChatToolUpdate(data: unknown): { upsert?: McpChatToolOverride; remove?: string } | { error: string } {
+  if (!isRecord(data)) return { error: 'Update payload must be a JSON object' };
+  if (typeof data.remove === 'string' && data.remove.trim() && data.upsert === undefined) return { remove: data.remove.trim() };
+  const item = data.upsert;
+  if (
+    data.remove === undefined && isRecord(item) && typeof item.namespacedName === 'string' && item.namespacedName.trim()
+    && (item.mode === 'once' || item.mode === 'always' || item.mode === 'prefer')
+  ) {
+    const upsert: McpChatToolOverride = { namespacedName: item.namespacedName.trim(), mode: item.mode };
+    if (typeof item.note === 'string' && item.note.trim()) upsert.note = item.note.trim().slice(0, 300);
+    return { upsert };
+  }
+  return { error: 'Send either upsert with namespacedName and mode, or remove with a tool name' };
 }
 
 export function oauthCallbackHtml(ok: boolean, detail: string): string {

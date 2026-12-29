@@ -299,6 +299,10 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     '/api/healthz',
     '/api/readyz'
   ];
+  // The OAuth provider redirects the browser here cross-site, and the SameSite=Strict owner cookie
+  // does not ride on that redirect. The route authorizes by the single-use OAuth state instead, so
+  // only this exact GET is exempt; every other MCP route stays owner-only.
+  const EXEMPT_EXACT_GET = new Set(['/api/mcp/external/oauth/callback']);
 
   app.use('/api/*', async (c, next) => {
     if (!token) return next();
@@ -306,6 +310,7 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     if (EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))) {
       return next();
     }
+    if (c.req.method === 'GET' && EXEMPT_EXACT_GET.has(path)) return next();
     if (!authenticated({
       authorization: c.req.header('authorization'),
       cookie: getCookie(c, sessionCookie)

@@ -36,6 +36,18 @@ export function classifyToolRiskByName(rawName: string): McpToolRisk | undefined
   return undefined;
 }
 
+/**
+ * Whether a tool of this risk on this server waits for a human. An exact-tool override decides
+ * first; otherwise `always_ask` holds everything and a mutating tool always holds (FL-077):
+ * `auto_approve` only lets reads through without asking, it never opts writes out.
+ */
+export function toolApprovalRequired(server: McpServerConfig, rawName: string, risk: McpToolRisk): boolean {
+  const override = server.tools?.[rawName];
+  if (override?.requiresHumanApproval !== undefined) return override.requiresHumanApproval;
+  if ((server.approvalPolicy ?? 'write_only') === 'always_ask') return true;
+  return risk === 'mutating';
+}
+
 export function classifyToolRisk(
   server: McpServerConfig,
   rawName: string,
@@ -43,13 +55,7 @@ export function classifyToolRisk(
 ): { risk: McpToolRisk; requiresHumanApproval: boolean; customerLaneScope?: McpToolPolicyOverride['customerLaneScope'] } {
   const override = server.tools?.[rawName];
   const customerLaneScope = override?.customerLaneScope;
-  const policy = server.approvalPolicy ?? 'write_only';
-  const approvalFor = (risk: McpToolRisk): boolean => {
-    if (override?.requiresHumanApproval !== undefined) return override.requiresHumanApproval;
-    if (policy === 'always_ask') return true;
-    if (policy === 'auto_approve') return annotations?.destructiveHint === true;
-    return risk === 'mutating';
-  };
+  const approvalFor = (risk: McpToolRisk): boolean => toolApprovalRequired(server, rawName, risk);
 
   if (override?.risk === 'readOnly' || override?.risk === 'mutating') {
     return { risk: override.risk, requiresHumanApproval: approvalFor(override.risk), customerLaneScope };
@@ -61,9 +67,10 @@ export function classifyToolRisk(
   if (annotations?.readOnlyHint === true) {
     return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
   }
-  const heuristic = classifyToolRiskByName(rawName);
-  if (heuristic) {
-    return { risk: heuristic, requiresHumanApproval: approvalFor(heuristic), customerLaneScope };
+  // A name only ever raises the risk: `get_or_create_customer` reads like a read but can write, so
+  // a read-like name never lowers an unclassified tool below the server's default.
+  if (classifyToolRiskByName(rawName) === 'mutating') {
+    return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
   }
   if (server.defaultRisk === 'readOnly') {
     return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
@@ -122,7 +129,14 @@ export async function listAllResources(
     let cursor: string | undefined;
     const seen = new Set<string>();
     for (let page = 0; page < MAX_DISCOVERY_PAGES; page += 1) {
-      const res = await client.listResourceTemplates(cursor ? { cursor } : undefined);
+      let res: Awaited<ReturnType<NonNullable<McpClientLike['listResourceTemplates']>>>;
+      try {
+        res = await client.listResourceTemplates(cursor ? { cursor } : undefined);
+      } catch (error) {
+        // A server without templates answers Method Not Found; keep the static resources found above.
+        if (isMethodNotFound(error)) break;
+        throw error;
+      }
       for (const tpl of res?.resourceTemplates ?? []) {
         out.push({
           serverName: server.name,
@@ -160,9 +174,15 @@ export function buildReadResourceTool(server: McpServerConfig, resources: Discov
       required: ['uri'],
     },
     risk: 'readOnly',
-    requiresHumanApproval: override?.requiresHumanApproval ?? false,
+    requiresHumanApproval: toolApprovalRequired(server, READ_RESOURCE_RAW_TOOL_NAME, 'readOnly'),
     customerLaneScope: override?.customerLaneScope,
+    synthetic: true,
   };
+}
+
+/** JSON-RPC Method Not Found (-32601), as the SDK raises it for an unsupported list method. */
+export function isMethodNotFound(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === -32601;
 }
 
 /**
