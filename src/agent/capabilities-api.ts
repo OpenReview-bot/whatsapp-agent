@@ -46,6 +46,7 @@ import type { PollResults } from '../domain/poll-message';
 import { actorToolAuthMode } from './turn-actor';
 import { OrderCancellationStore } from '../sales/order-cancellation-store';
 import type { CancellationLaneDeps } from '../sales/order-cancellation';
+import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -408,4 +409,5 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
    }
   } : undefined
  });
+ registerSalesCancellationRoutes(app,{requests:capabilities.cancellationRequests,orders:capabilities.salesOrders});
 }
