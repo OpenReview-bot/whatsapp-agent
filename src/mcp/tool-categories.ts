@@ -130,7 +130,8 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
     'whatsapp_get_ai_traffic', 'whatsapp_get_budget_state', 'whatsapp_get_current_time', 'whatsapp_get_operation',
     'whatsapp_get_usage_summary', 'whatsapp_get_workspace_stats', 'whatsapp_inbound_archive_requeue',
     'whatsapp_inbound_archive_status', 'whatsapp_inbound_job_requeue', 'whatsapp_list_api_keys',
-    'whatsapp_query_sql_readonly', 'whatsapp_reset_workspace',
+    'whatsapp_list_notices', 'whatsapp_mark_notice_read', 'whatsapp_query_sql_readonly',
+    'whatsapp_raise_notice', 'whatsapp_reset_workspace',
   ],
   planner: [
     'whatsapp_list_agent_tools', 'whatsapp_run_agent_plan',

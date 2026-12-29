@@ -16,6 +16,9 @@ export interface GroupMutationResult {
   group?: GroupMetadataDto;
   refreshed?: boolean;
   changedFields?: string[];
+  /** #962: whether the group read back after a settings write shows the change. */
+  verification?: 'verified' | 'not_verified' | 'unverifiable';
+  mismatchedFields?: string[];
   results?: GroupParticipantOutcomeDto[];
   added?: string[];
   refused?: Array<{ jid: string; reason: string }>;

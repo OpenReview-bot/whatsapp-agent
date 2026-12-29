@@ -50,6 +50,7 @@ import { resolveDataDir } from '../domain/data-dir';
 import { SendIntentService } from '../domain/send-intent-service';
 import { createWhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { registerVerificationRoutes } from './verification-routes';
+import { registerNoticeRoutes } from './notice-routes';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
 import {
@@ -603,6 +604,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   // #493: operator surface for onWhatsApp verification (stats, verdicts, recheck).
   registerVerificationRoutes(app, { verification });
+  // #925: operator notice center (cockpit bell) over the shared store.
+  if (typeof deps.memoryStore?.getNoticeStore === 'function') {
+    registerNoticeRoutes(app, { notices: deps.memoryStore.getNoticeStore() });
+  }
   // #504: Chatwoot bridge operator surfaces + reply-back webhook.
   if (deps.chatwootBridge && typeof deps.memoryStore?.getChatwootStore === 'function') {
     registerChatwootRoutes(app, {

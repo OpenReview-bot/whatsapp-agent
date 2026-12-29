@@ -291,6 +291,11 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getPollStore();
   }
 
+  /** #925: deduped per-person operator notice center. */
+  getNoticeStore() {
+    return this.sqlite.getNoticeStore();
+  }
+
   getWebhookArchive() {
     return this.sqlite.getWebhookArchive();
   }

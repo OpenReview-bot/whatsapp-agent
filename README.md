@@ -311,7 +311,7 @@ Model fallback is provider-specific and fails closed on authentication errors. T
 
 <div align="center">
 
-**256 tools in the full runtime profile**  
+**257 tools in the full runtime profile**  
 Chat, memory, CRM, sales, approved actions, knowledge, scheduling, and team workflows
 
 </div>
@@ -329,7 +329,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 258 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 261 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -470,7 +470,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 258 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 261 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -656,6 +656,9 @@ The MCP server exposes 258 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_delete_automation` | `id: string` | Delete a CRM automation rule by ID. |
 | `whatsapp_list_webhooks` | *(none)* | List configured CRM outbound webhook endpoints and the transport event catalog. |
 | `whatsapp_list_webhook_alerts` | *(none)* | List CRM webhook operator alerts (circuit-breaker trips and dead-letters) with active/acknowledged counts. |
+| `whatsapp_list_notices` | personId?:, limit?:, unreadOnly?: | List active deduped operator notices for one person with per-person read state and unread count. |
+| `whatsapp_raise_notice` | key:, kind:, title:, body?:, severity?:, responsible?:, subscribers?: | Raise a born-once operator notice by unique key, routed to a responsible person plus subscribers. |
+| `whatsapp_mark_notice_read` | personId?:, id?:, all?: | Mark one operator notice (or all) read for one person; other recipients stay unread. |
 | `whatsapp_acknowledge_webhook_alert` | `id: string` | Acknowledge (mute) one unresolved CRM webhook alert; recovery still resolves and re-arms it. |
 | `whatsapp_create_webhook` | `url: string`, `events: array` | Register a new CRM outbound webhook endpoint subscribed to catalog events (returns signing secret once on creation). |
 | `whatsapp_update_webhook_events` | `id: string`, `events: array` | Replace a webhook endpoint's catalog event subscriptions. |

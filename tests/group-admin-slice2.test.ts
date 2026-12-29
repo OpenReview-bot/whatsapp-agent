@@ -515,6 +515,60 @@ describe('subject, description, picture, settings (#501 slice 2)', () => {
   });
 });
 
+/** A transport whose writes are acknowledged but never change what a read-back shows. */
+class IgnoringGroupTransport extends FakeGroupTransport {
+  override async updateGroupSubject(_groupId: string, subject: string): Promise<void> {
+    this.subjectUpdates.push(subject);
+  }
+
+  override async setGroupAnnouncement(_groupId: string, announce: boolean): Promise<void> {
+    this.settingCalls.push(`announcement:${announce}`);
+  }
+}
+
+describe('verify-after-write for group settings (#962)', () => {
+  it('reports a subject and a settings change verified when the read-back shows them', async () => {
+    const transport = new FakeGroupTransport(snapshot());
+    const { service, memoryStore } = makeService(transport);
+    expect((await service.updateSubject(GROUP, 'Ops room', 'ui')).verification).toBe('verified');
+    const settings = await service.updateSettings(GROUP, { announce: true, ephemeralDuration: 0 }, 'ui');
+    expect(settings.verification).toBe('verified');
+    expect(settings.mismatchedFields).toBeUndefined();
+    expect((await service.updateDescription(GROUP, null, 'ui')).verification).toBe('verified');
+    memoryStore.close();
+  });
+
+  it('reports a write the read-back does not show as not verified, and audits it that way', async () => {
+    const transport = new IgnoringGroupTransport(snapshot());
+    const { service, memoryStore } = makeService(transport);
+    const subject = await service.updateSubject(GROUP, 'Ops room', 'ui');
+    expect(subject.verification).toBe('not_verified');
+    expect(subject.mismatchedFields).toEqual(['subject']);
+    expect(subject.record.subject).toBe('Shop team');
+    const settings = await service.updateSettings(GROUP, { announce: true, memberAddMode: true }, 'mcp');
+    expect(settings.verification).toBe('not_verified');
+    expect(settings.mismatchedFields).toEqual(['announce']);
+    const audit = memoryStore.getGroupStore().listAdminAudit(GROUP);
+    expect(audit.filter((row) => row.outcome.startsWith('unverified:')).map((row) => row.action).toSorted())
+      .toEqual(['settings', 'subject']);
+    memoryStore.close();
+  });
+
+  it('calls a write unverifiable when the group cannot be read back, and a picture always', async () => {
+    const transport = new FakeGroupTransport(snapshot());
+    const { service, memoryStore } = makeService(transport);
+    await service.getMetadata(GROUP, { refresh: true });
+    transport.failMetadata = true;
+    const subject = await service.updateSubject(GROUP, 'Ops room', 'ui');
+    expect(subject.refreshed).toBe(false);
+    expect(subject.verification).toBe('unverifiable');
+    transport.failMetadata = false;
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString('base64');
+    expect((await service.updatePicture(GROUP, jpeg, 'ui')).verification).toBe('unverifiable');
+    memoryStore.close();
+  });
+});
+
 describe('leave group (#501 slice 2)', () => {
   it('requires confirmation, then leaves and marks the record', async () => {
     const transport = new FakeGroupTransport(snapshot());
@@ -645,6 +699,13 @@ describe('groups API slice 2 (#501)', () => {
     });
     expect(confirmed.status).toBe(200);
 
+    const renamed = await server.request(`${groupPath}/subject`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject: 'Renamed over REST' }),
+    });
+    expect(renamed.status).toBe(200);
+    expect((await jsonRecord(renamed)).verification).toBe('verified');
+
     const settings = await server.request(`${groupPath}/settings`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ announce: true }),
@@ -717,6 +778,12 @@ describe('group MCP tools slice 2 (#501)', () => {
     }, ctx);
     if (!isRecord(executed)) throw new Error('expected execution payload');
     expect(executed.confirmationRequired).toBeUndefined();
+    // #962: the subject tool reports whether the read-back shows the change.
+    const subjectTool = groupTools.find((tool) => tool.name === 'whatsapp_group_update_subject');
+    if (!subjectTool) throw new Error('missing subject tool');
+    const renamed = await subjectTool.handler({ groupId: GROUP, subject: 'Tool rename' }, ctx);
+    if (!isRecord(renamed)) throw new Error('expected subject payload');
+    expect(renamed.verification).toBe('verified');
     memoryStore.close();
   });
 });

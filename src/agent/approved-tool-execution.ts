@@ -1,4 +1,5 @@
 import type { ToolRegistry } from './tools';
+import { ownerActor } from './turn-actor';
 
 export interface ApprovedToolCall {
   namespacedName: string;
@@ -33,6 +34,8 @@ export async function executeApprovedHarnessTool(
       workflowId: `approval:${draftId}`,
       idempotencyKey: `approval:${draftId}:${toolCall.namespacedName}`,
       input: toolCall.args,
+      // #960: the owner's approval is what lets this call run, so it runs as the owner.
+      actor: ownerActor('approval'),
     });
     if (result.status !== 'confirmed') {
       return { ok: false, error: result.reason ?? `Harness tool '${toolCall.namespacedName}' outcome is uncertain` };

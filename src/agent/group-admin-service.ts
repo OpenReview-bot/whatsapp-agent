@@ -6,7 +6,6 @@ import {
   mapGroupInviteRevoked,
   mapGroupLeft,
   mapGroupParticipantsChanged,
-  mapGroupSettingsChanged,
 } from '../domain/event-catalog';
 import type { SendResult } from '../domain/send-intent-service';
 import {
@@ -307,10 +306,7 @@ export class GroupAdminService extends GroupJoinAdmin {
       this.adminAudit(record.groupId, 'subject', 'transport_failed');
       throw new GroupAdminError('transport_failed', `Subject update failed: ${describeErrorDetail(error)}`);
     }
-    this.adminAudit(record.groupId, 'subject', `done:${source}`);
-    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields: ['subject'], actor: 'owner' }));
-    const refreshed = await this.refreshAfterMutation(record.groupId);
-    return { ...refreshed, changedFields: ['subject'] };
+    return this.finishSettingsWrite(record.groupId, 'subject', source, ['subject'], { subject: valid });
   }
 
   async updateDescription(groupId: string, description: string | null, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
@@ -326,10 +322,7 @@ export class GroupAdminService extends GroupJoinAdmin {
       this.adminAudit(record.groupId, 'description', 'transport_failed');
       throw new GroupAdminError('transport_failed', `Description update failed: ${describeErrorDetail(error)}`);
     }
-    this.adminAudit(record.groupId, 'description', `done:${source}`);
-    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields: ['description'], actor: 'owner' }));
-    const refreshed = await this.refreshAfterMutation(record.groupId);
-    return { ...refreshed, changedFields: ['description'] };
+    return this.finishSettingsWrite(record.groupId, 'description', source, ['description'], { description: valid ?? null });
   }
 
   async updatePicture(groupId: string, imageBase64: string, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
@@ -342,10 +335,8 @@ export class GroupAdminService extends GroupJoinAdmin {
       this.adminAudit(record.groupId, 'picture', 'transport_failed');
       throw new GroupAdminError('transport_failed', `Picture update failed: ${describeErrorDetail(error)}`);
     }
-    this.adminAudit(record.groupId, 'picture', `done:${source}`, [], `${image.byteLength} bytes`);
-    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields: ['picture'], actor: 'owner' }));
-    const refreshed = await this.refreshAfterMutation(record.groupId);
-    return { ...refreshed, changedFields: ['picture'] };
+    // Group metadata carries no picture fingerprint, so a picture change is reported unverifiable.
+    return this.finishSettingsWrite(record.groupId, 'picture', source, ['picture'], {}, `${image.byteLength} bytes`);
   }
 
   async updateSettings(groupId: string, patch: GroupSettingsPatch, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
@@ -388,10 +379,8 @@ export class GroupAdminService extends GroupJoinAdmin {
       this.adminAudit(record.groupId, 'settings', 'transport_failed', [], changedFields.join(','));
       throw new GroupAdminError('transport_failed', `Settings update failed: ${describeErrorDetail(error)}`);
     }
-    this.adminAudit(record.groupId, 'settings', `done:${source}`, [], changedFields.join(','));
-    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields, actor: 'owner' }));
-    const refreshed = await this.refreshAfterMutation(record.groupId);
-    return { ...refreshed, changedFields };
+    // Fields the patch left as they were already match the record, so the whole patch is the expectation.
+    return this.finishSettingsWrite(record.groupId, 'settings', source, changedFields, patch, changedFields.join(','));
   }
 
   async leaveGroup(

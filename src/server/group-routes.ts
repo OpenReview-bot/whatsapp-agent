@@ -12,6 +12,7 @@ import type { GroupRecord } from '../domain/group-store';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { readFunnelJson } from './capped-json-body';
+import { groupWriteOutcome } from '../agent/group-write-verification';
 
 function publicGroup(record: GroupRecord) {
   const { inviteCode: _inviteCode, ...group } = record;
@@ -199,7 +200,7 @@ export function registerGroupRoutes(app: Hono, deps: GroupRouteDeps): void {
     try {
       const result = await groupAdmin.updateSubject(c.req.param('groupId'), body.subject, 'ui');
       c.header('Cache-Control', 'no-store');
-      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+      return c.json({ group: publicGroup(result.record), ...groupWriteOutcome(result) });
     } catch (error) {
       return groupError(c, error);
     }
@@ -216,7 +217,7 @@ export function registerGroupRoutes(app: Hono, deps: GroupRouteDeps): void {
     try {
       const result = await groupAdmin.updateDescription(c.req.param('groupId'), body.description, 'ui');
       c.header('Cache-Control', 'no-store');
-      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+      return c.json({ group: publicGroup(result.record), ...groupWriteOutcome(result) });
     } catch (error) {
       return groupError(c, error);
     }
@@ -231,7 +232,7 @@ export function registerGroupRoutes(app: Hono, deps: GroupRouteDeps): void {
     try {
       const result = await groupAdmin.updatePicture(c.req.param('groupId'), body.imageBase64, 'ui');
       c.header('Cache-Control', 'no-store');
-      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+      return c.json({ group: publicGroup(result.record), ...groupWriteOutcome(result) });
     } catch (error) {
       return groupError(c, error);
     }
@@ -260,7 +261,7 @@ export function registerGroupRoutes(app: Hono, deps: GroupRouteDeps): void {
     try {
       const result = await groupAdmin.updateSettings(c.req.param('groupId'), patch, 'ui');
       c.header('Cache-Control', 'no-store');
-      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+      return c.json({ group: publicGroup(result.record), ...groupWriteOutcome(result) });
     } catch (error) {
       return groupError(c, error);
     }

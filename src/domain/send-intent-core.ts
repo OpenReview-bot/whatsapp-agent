@@ -15,6 +15,7 @@ import type { MemoryStore } from './memory-store';
 import type { ChatMessage } from './types';
 import type { SendIntent, SendIntentInput } from './send-ledger';
 import { RecipientBindingChangedError } from '../identity/contact-directory';
+import { assertReplyTargetResolvable } from './send-target';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type {
   DiagnosticsCore,
@@ -196,6 +197,7 @@ export class SendIntentCore {
   }
 
   protected captureRecipient(input: SendIntentInput): SendIntentInput {
+    assertReplyTargetResolvable(this.options.memoryStore, input);
     // One canonical identity at the send boundary (#414): phone-variant chat
     // ids route and record under the canonical id; group/LID/broadcast ids
     // pass through exactly.
