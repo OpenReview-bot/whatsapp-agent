@@ -44,6 +44,8 @@ describe('resource discovery survives a missing template listing', () => {
       listResources: async () => ({ resources: [] }),
       listResourceTemplates: async () => { throw new Error('boom'); },
     };
-    await expect(listAllResources(client, server())).rejects.toThrow('boom');
+    const outcome = await listAllResources(client, server()).then(() => 'resolved', (error: unknown) => error);
+    expect(outcome).toBeInstanceOf(Error);
+    expect(outcome instanceof Error ? outcome.message : '').toBe('boom');
   });
 });
