@@ -176,7 +176,8 @@ export function registerExternalMcpRoutes(
     if (!deps.mcpClientManager) return c.json({ error: 'MCP client manager unavailable' }, 503);
     const body = await readBoundedJson(c);
     if (!body.ok) return body.response;
-    const config = buildTestConfig(body.data);
+    const manager = deps.mcpClientManager;
+    const config = buildTestConfig(body.data, (id) => manager.getStoredConnection(id));
     if ('error' in config) return c.json({ error: config.error }, 400);
     const result = await deps.mcpClientManager.testServerConfig(config);
     return c.json(result, result.ok ? 200 : 400);

@@ -12,6 +12,7 @@ import {
   type McpTransportType,
 } from '../mcp/mcp-client-types';
 import type { McpConnectionSecrets, StoredMcpConnection, UpsertMcpConnectionInput } from '../mcp/mcp-connection-store';
+import { mergeConnectionSecrets } from '../mcp/mcp-store-helpers';
 import { isRecord, isStringRecord } from '../mcp/records';
 
 const MAX_BODY_BYTES = 32_768;
@@ -140,9 +141,21 @@ function parseToolPolicyMap(value: unknown): { policies: NonNullable<UpsertMcpCo
   return { policies };
 }
 
-export function buildTestConfig(data: unknown): McpServerConfig | { error: string } {
-  const parsed = parseUpsertInput(data);
-  if ('error' in parsed) return parsed;
+/**
+ * The configuration to test. Editing a saved connection leaves its credentials blank in the form,
+ * so a test that names a saved connection merges those credentials under the draft, the way a
+ * save would.
+ */
+export function buildTestConfig(
+  data: unknown,
+  findSaved?: (id: string) => StoredMcpConnection | undefined,
+): McpServerConfig | { error: string } {
+  const draft = parseUpsertInput(data);
+  if ('error' in draft) return draft;
+  const saved = draft.id ? findSaved?.(draft.id) : undefined;
+  const parsed: UpsertMcpConnectionInput = saved
+    ? { ...draft, secrets: mergeConnectionSecrets(saved.secrets, draft.secrets, draft.replaceSecrets) }
+    : draft;
   const headers: Record<string, string> = parsed.secrets?.headers ? { ...parsed.secrets.headers } : {};
   if (parsed.authMode === 'bearer' && parsed.secrets?.bearerToken) {
     headers.Authorization = `Bearer ${parsed.secrets.bearerToken}`;
