@@ -15,8 +15,9 @@ export interface CaptureState {
   readonly sku?: string;
   readonly candidates?: readonly string[];
   readonly quantity?: number;
-  /** The unit price the summary showed, so a price change before the yes shows a new summary. */
+  /** The unit price and currency the last summary showed; the yes accepts exactly these. */
   readonly quotedUnitCents?: number;
+  readonly quotedCurrency?: string;
   readonly customerName?: string;
   /** Replies in a row the current step could not read; the capture stops after MAX_MISSES. */
   readonly misses: number;
@@ -57,7 +58,16 @@ const ADDRESS_CHARS = { min: 10, max: 300 };
 
 const fold = (text: string): string =>
   normalizeTaaMarbuta(normalizeYaa(normalizeAlif(removeDiacritics(normalizeNumerals(text))))).toLowerCase().replace(/\s+/g, ' ').trim();
-const bare = (text: string): string => fold(text).replace(/[.!?,؟،؛\s]+$/u, '').replace(/^[.!?,؟،؛\s]+/u, '');
+const EDGE = new Set(['.', '!', '?', ',', '؟', '،', '؛', ' ']);
+/** The folded reply without punctuation at either end, trimmed by index so long runs stay linear. */
+function bare(text: string): string {
+  const folded = fold(text);
+  let start = 0;
+  let end = folded.length;
+  while (start < end && EDGE.has(folded.charAt(start))) start += 1;
+  while (end > start && EDGE.has(folded.charAt(end - 1))) end -= 1;
+  return folded.slice(start, end);
+}
 
 const ORDER_INTENT = [
   /(عايز|عاوز|عايزه|عاوزه|محتاج|حابب|حاب|ابغى|ابغي|ودي)\s+(ا|أ)?(طلب|اطلب|اشتري|شتري|اخد|اجيب)/u,
@@ -68,7 +78,12 @@ const ORDER_INTENT = [
   /\bplace\s+(an\s+)?order\b/i,
 ];
 // Asking about an existing order or cancelling one belongs to other lanes.
-const NOT_NEW_ORDER = [/(فين|وصل|حال[هة]|الغ|إلغ|كنسل|رقم)\s*(ال)?(طلب|اوردر|أوردر)/u, /\b(cancel|track|where\s+is|status\s+of)\b/i];
+const NOT_NEW_ORDER = [
+  /(فين|وصل|حال[هة]|الغ|إلغ|كنسل|رقم)\s*(ال)?(طلب|اوردر|أوردر)/u, /\b(cancel|track|where\s+is|status\s+of)\b/i,
+  // "I don't want to order" is a refusal, whatever follows it.
+  /(مش|مو|ما|مب)\s*(عايز|عاوز|عايزه|عاوزه|محتاج|حابب|حاب|ابغي|ابي)\s+(ا)?(طلب|اطلب|اشتري|شتري)/u,
+  /\b(don'?t|do\s+not|doesn'?t|won'?t|wouldn'?t|never|not)\s+(want|need|like|going)\s+to\s+(order|buy|purchase)\b/i,
+];
 
 /** True when the customer asks to place a new order. */
 export function detectOrderIntent(text: string): boolean {
@@ -84,9 +99,13 @@ const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 };
 
-/** A quantity from 1 to MAX_QUANTITY, in digits or words; two different numbers read as none. */
+// Words that start a number past ten; a reply with one is never read as its last unit ("twenty one" is not 1).
+const LARGER_NUMBERS = /(^|[^\p{L}])(و|ب)?(عشرين|ثلاثين|تلاتين|اربعين|خمسين|ستين|سبعين|تمانين|ثمانين|تسعين|ميه|مايه|مية|الف|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|eleven|twelve|dozen|[a-z]+teen)([^\p{L}]|$)/u;
+
+/** A quantity from 1 to MAX_QUANTITY, in digits or words; signs, fractions and two different numbers read as none. */
 export function parseQuantity(text: string): number | undefined {
-  const folded = fold(text);
+  const folded = fold(text).replace(/٫/gu, '.');
+  if (LARGER_NUMBERS.test(folded) || /[-+−]\s*\d|\d\s*[.,]\s*\d/u.test(folded)) return undefined;
   const found = new Set<number>();
   for (const match of folded.matchAll(/\d+/g)) found.add(Number(match[0]));
   for (const word of folded.split(/[^\p{L}]+/u)) {
@@ -98,6 +117,9 @@ export function parseQuantity(text: string): number | undefined {
   const [value] = [...found];
   return value !== undefined && Number.isInteger(value) && value >= 1 && value <= MAX_QUANTITY ? value : undefined;
 }
+
+/** The reply with an item's own name taken out, so "Model 2 bag" never reads as two of it. */
+const withoutName = (text: string, name: string): string => fold(text).split(fold(name)).join(' ');
 
 const YES = new Set(['ايوه', 'ايوا', 'ايو', 'اه', 'ااه', 'نعم', 'تمام', 'اكد', 'اكيد', 'موافق', 'اوكي', 'ok', 'okay', 'yes', 'yep', 'yeah', 'confirm', 'confirmed', 'sure']);
 const NO = new Set(['لا', 'لأ', 'لاء', 'لا شكرا', 'مش عايز', 'مش عاوز', 'بلاش', 'no', 'nope', 'no thanks']);
@@ -126,6 +148,8 @@ const outOfStock = (item: CatalogItem, t: Words): string =>
   t(`${item.name} مش متوفر دلوقتي، فمش هقدر أسجّل الطلب. تحب أشوفلك حاجة تانية؟`,
     `${item.name} is out of stock right now, so I can't take the order. Want me to suggest something else?`);
 
+const quoteOf = (item: CatalogItem) => ({ quotedUnitCents: item.priceCents, quotedCurrency: item.currency });
+
 interface StepContext { readonly text: string; readonly now: number; readonly catalog: CaptureCatalog; readonly t: Words }
 
 function begin(item: CatalogItem, quantity: number | undefined, ctx: StepContext, startedAt = ctx.now): CaptureStepResult {
@@ -134,7 +158,7 @@ function begin(item: CatalogItem, quantity: number | undefined, ctx: StepContext
   if (quantity === undefined) {
     return { state: { ...base, step: 'quantity' }, reply: ctx.t(`كام حبة من ${item.name}؟`, `How many of ${item.name} would you like?`) };
   }
-  return { state: { ...base, step: 'confirm', quantity, quotedUnitCents: item.priceCents }, reply: summary(item, quantity, ctx.t) };
+  return { state: { ...base, step: 'confirm', quantity, ...quoteOf(item) }, reply: summary(item, quantity, ctx.t) };
 }
 
 /** Starts a capture from an order request, or returns null when no catalog item fits it. */
@@ -143,7 +167,7 @@ export function startCapture(text: string, now: number, catalog: CaptureCatalog,
   const matches = catalog.search(text).filter((item) => item.active !== false);
   const [first] = matches;
   if (!first) return null;
-  if (matches.length === 1) return begin(first, parseQuantity(text), ctx);
+  if (matches.length === 1) return begin(first, parseQuantity(withoutName(text, first.name)), ctx);
   const candidates = matches.slice(0, MAX_CANDIDATES);
   const list = candidates.map((item, index) => `${index + 1}. ${item.name} (${money(item.priceCents, item.currency)})`).join('\n');
   return {
@@ -159,28 +183,38 @@ function miss(state: CaptureState, ctx: StepContext, ask: string): CaptureStepRe
   return { state: { ...state, misses: state.misses + 1, updatedAt: ctx.now }, reply: ask };
 }
 
+/** A reply that is only a list number ("2", "رقم 2", "the 2nd"), never a number inside a name. */
+const listNumber = (text: string): number | undefined =>
+  /^(رقم\s*|no\.?\s*|number\s*|#\s*)?\d+(st|nd|rd|th)?$/u.test(bare(text)) ? Number(bare(text).replace(/\D+/g, '')) : undefined;
+
 function pickItem(state: CaptureState, ctx: StepContext): CaptureStepResult {
-  const candidates = state.candidates ?? [];
-  const picked = parseQuantity(ctx.text);
-  const byNumber = picked !== undefined ? candidates[picked - 1] : undefined;
-  const byName = candidates.filter((sku) => {
-    const name = ctx.catalog.get(sku)?.name;
-    return name !== undefined && fold(ctx.text).includes(fold(name));
+  const candidates = (state.candidates ?? []).flatMap((sku) => {
+    const item = ctx.catalog.get(sku);
+    return item ? [item] : [];
   });
-  const sku = byNumber ?? (byName.length === 1 ? byName[0] : undefined);
-  const item = sku ? ctx.catalog.get(sku) : undefined;
+  const reply = bare(ctx.text);
+  const exact = candidates.filter((item) => fold(item.name) === reply);
+  const number = listNumber(ctx.text);
+  // Among names inside the reply, the longest wins when it holds the others ("bag large" over "bag").
+  const inside = candidates.filter((item) => reply.includes(fold(item.name))).toSorted((a, b) => b.name.length - a.name.length);
+  const [longest] = inside;
+  const byName = longest && inside.every((other) => fold(longest.name).includes(fold(other.name))) ? longest : undefined;
+  const item = exact.length === 1 ? exact[0] : number !== undefined ? candidates[number - 1] : byName;
   if (!item) return miss(state, ctx, ctx.t('رد برقم الصنف من القايمة.', 'Please reply with the item number from the list.'));
   return begin(item, undefined, ctx, state.startedAt);
 }
 
 function confirmOrder(state: CaptureState, item: CatalogItem, ctx: StepContext): CaptureStepResult {
   const quantity = state.quantity ?? 1;
-  if (isNo(ctx.text)) return { state: null, reply: ctx.t('تمام، مسجلتش أي طلب.', "Okay, I haven't placed any order.") };
-  if (!isExactYes(ctx.text)) return miss(state, ctx, summary(item, quantity, ctx.t));
+  // Every summary shown is the one a later yes accepts, so the quote moves with it.
+  if (!isExactYes(ctx.text)) {
+    const asked = miss(state, ctx, summary(item, quantity, ctx.t));
+    return asked.state ? { ...asked, state: { ...asked.state, ...quoteOf(item) } } : asked;
+  }
   if (!inStock(item)) return { state: null, reply: outOfStock(item, ctx.t) };
-  // The price moved since the summary: show the new one and ask again, never confirm the old one.
-  if (item.priceCents !== state.quotedUnitCents) {
-    return { state: { ...state, quotedUnitCents: item.priceCents, misses: 0, updatedAt: ctx.now }, reply: summary(item, quantity, ctx.t) };
+  // The price or currency moved since the summary: show the new one and ask again, never confirm the old one.
+  if (item.priceCents !== state.quotedUnitCents || item.currency !== state.quotedCurrency) {
+    return { state: { ...state, ...quoteOf(item), misses: 0, updatedAt: ctx.now }, reply: summary(item, quantity, ctx.t) };
   }
   return { state: { ...state, step: 'name', misses: 0, updatedAt: ctx.now }, reply: ctx.t('تمام. الاسم اللي هيستلم الطلب إيه؟', "Great. What name should the order be under?") };
 }
@@ -201,9 +235,11 @@ function takeAddress(state: CaptureState, item: CatalogItem, ctx: StepContext): 
     return miss(state, ctx, ctx.t('محتاج العنوان بالتفصيل عشان التوصيل.', 'I need the full address for delivery.'));
   }
   const quantity = state.quantity ?? 1;
+  // The order keeps the price and currency the customer said yes to, whatever the catalog says now.
   const unitCents = state.quotedUnitCents ?? item.priceCents;
+  const currency = state.quotedCurrency ?? item.currency;
   const order: CapturedOrder = {
-    sku: item.sku, itemName: item.name, quantity, unitCents, totalCents: unitCents * quantity, currency: item.currency,
+    sku: item.sku, itemName: item.name, quantity, unitCents, totalCents: unitCents * quantity, currency,
     customerName: state.customerName ?? '', address,
   };
   return {
@@ -222,7 +258,7 @@ export const captureExpired = (state: CaptureState, now: number): boolean => now
 /** Moves a live capture one step with the customer's reply. */
 export function advanceCapture(state: CaptureState, text: string, now: number, catalog: CaptureCatalog, dialect: SalesDialect): CaptureStepResult {
   const ctx: StepContext = { text, now, catalog, t: wordsFor(dialect) };
-  if (isStop(text)) return { state: null, reply: ctx.t('تمام، لغيت الطلب ومسجلتش حاجة.', "Okay, I've dropped the order and placed nothing.") };
+  if (isStop(text) || isNo(text)) return { state: null, reply: ctx.t('تمام، لغيت الطلب ومسجلتش حاجة.', "Okay, I've dropped the order and placed nothing.") };
   if (state.step === 'item') return pickItem(state, ctx);
   const item = state.sku ? catalog.get(state.sku) : undefined;
   if (!item || item.active === false) {

@@ -142,4 +142,63 @@ describe('in-chat order capture (#945)', () => {
   it('returns nothing to start when no catalog item fits the request', () => {
     expect(startCapture('I want to order a car', 1_000, catalogOf(item('BAG-1', 'Leather bag', 45_000)), 'en')).toBeNull();
   });
+
+  it('reads refusals as no order, in Arabic and English', () => {
+    expect(detectOrderIntent("I don't want to order the leather bag")).toBe(false);
+    expect(detectOrderIntent('مش عايز اطلب شنطة')).toBe(false);
+    expect(detectOrderIntent('عايز اطلب شنطة')).toBe(true);
+  });
+
+  it('refuses signed, fractional and compound quantities instead of keeping a part of them', () => {
+    for (const text of ['-2', '2.2', '١٫١', 'twenty one', 'خمسة وعشرين', 'مية']) expect(parseQuantity(text)).toBeUndefined();
+    expect(parseQuantity('2')).toBe(2);
+    expect(parseQuantity('خمسة')).toBe(5);
+  });
+
+  it('trims a long run of punctuation in linear time', () => {
+    const started = performance.now();
+    expect(isExactYes(`${'!'.repeat(50_000)}x`)).toBe(false);
+    expect(isExactYes('!yes!')).toBe(true);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('never reads a number inside the item name as the quantity', () => {
+    const catalog = catalogOf(item('M2', 'Model 2 bag', 30_000));
+    catalog.search = () => [...catalog.rows.values()];
+    expect(live(startCapture('I want to order the Model 2 bag', 1_000, catalog, 'en')).step).toBe('quantity');
+  });
+
+  it('picks an exact name over a list number inside it, and the longest name that holds the others', () => {
+    const catalog = catalogOf(item('B2', 'Bag 2', 30_000), item('BL', 'Bag large', 50_000), item('B', 'Bag', 20_000));
+    const picking: CaptureState = { step: 'item', candidates: ['BL', 'B2'], misses: 0, startedAt: 1, updatedAt: 1 };
+    expect(live(advanceCapture(picking, 'Bag 2', 2, catalog, 'en')).sku).toBe('B2');
+    const plain: CaptureState = { ...picking, candidates: ['B', 'BL'] };
+    expect(live(advanceCapture(plain, 'Bag large', 2, catalog, 'en')).sku).toBe('BL');
+    expect(live(advanceCapture(plain, '2', 2, catalog, 'en')).sku).toBe('BL');
+  });
+
+  it('accepts only the price and currency of the last summary shown, and keeps them in the order', () => {
+    const catalog = catalogOf(item('BAG-1', 'Leather bag', 47_000));
+    let state = live(startCapture('I want to order 1 leather bag', 1_000, catalog, 'en'));
+    catalog.rows.set('BAG-1', item('BAG-1', 'Leather bag', 45_000));
+    state = live(advanceCapture(state, 'hmm', 2_000, catalog, 'en'));
+    expect(state.quotedUnitCents).toBe(45_000);
+    catalog.rows.set('BAG-1', { ...item('BAG-1', 'Leather bag', 45_000), currency: 'USD' });
+    const recheck = advanceCapture(state, 'yes', 3_000, catalog, 'en');
+    expect(live(recheck).step).toBe('confirm');
+    expect(recheck.reply).toContain('450.00 USD');
+    state = live(advanceCapture(live(recheck), 'yes', 4_000, catalog, 'en'));
+    catalog.rows.set('BAG-1', item('BAG-1', 'Leather bag', 99_000));
+    state = live(advanceCapture(state, 'Mona Adel', 5_000, catalog, 'en'));
+    const done = advanceCapture(state, 'Nasr City, Abbas El Akkad St, building 12', 6_000, catalog, 'en');
+    expect(done.order).toMatchObject({ unitCents: 45_000, currency: 'USD', totalCents: 45_000 });
+  });
+
+  it('ends on a plain no at every step, so "no" is never taken as a name', () => {
+    const catalog = catalogOf(item('BAG-1', 'Leather bag', 45_000));
+    const naming: CaptureState = { step: 'name', sku: 'BAG-1', quantity: 1, quotedUnitCents: 45_000, quotedCurrency: 'EGP', misses: 0, startedAt: 1, updatedAt: 1 };
+    for (const step of ['quantity', 'name', 'address'] as const) {
+      expect(advanceCapture({ ...naming, step }, 'no', 2, catalog, 'en').state).toBeNull();
+    }
+  });
 });
