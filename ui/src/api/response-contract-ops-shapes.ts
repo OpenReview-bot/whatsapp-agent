@@ -243,3 +243,17 @@ export const sendShareable: ResponseContract<ContractOutput<typeof shareSendShap
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
+
+// #961: one group anti-forward owner-review flag (metadata only, never message text).
+export const groupAntiForwardFlag = fields({
+  id: string, chatId: string, messageId: string, sender: string,
+  mode: oneOf('flag', 'sales-guard'),
+  reason: oneOf('forwarded_newsletter', 'sales_signals'),
+  signals: array(oneOf('price', 'cta', 'urgency', 'contact')),
+  newsletterJid: optionalString, newsletterName: optionalString,
+  serverMessageId: optionalNumber,
+  status: oneOf('open', 'resolved'),
+  resolution: optional(oneOf('dismissed', 'exempted_sender', 'exempted_channel')),
+  resolvedBy: optionalString, resolvedAt: optionalNumber,
+  createdAt: number,
+});
