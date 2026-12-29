@@ -516,6 +516,10 @@ export const salesAgentApi = {
   retryStoreEvent(scope: BrandScope, eventId: string) {
     return brandRequest(scope, brandPath(scope, '/sales/store/events/' + encodeURIComponent(eventId) + '/retry'), (v): v is { retried: boolean; eventId: string } => isRecordObj(v) && v.retried === true, 'POST', {});
   },
+  /** #945: the delivery address of an order taken in the chat; each read is audited. */
+  orderDeliveryAddress(scope: BrandScope, orderId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/delivery-address'), (v): v is { orderId: string; address: string } => isRecordObj(v) && typeof v.address === 'string');
+  },
   orderTimeline(scope: BrandScope, orderId: string) {
     return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/timeline'), (v): v is OrderTimelineDto => isRecordObj(v) && isRecordObj(v.order) && Array.isArray(v.entries));
   },
