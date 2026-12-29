@@ -44,8 +44,14 @@ function clampLimit(val: unknown, fallback = 10, max = 25): number {
   return Math.min(max, Math.floor(num));
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 function normalizeOriginUrl(raw: string, label: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
+  const trimmed = trimTrailingSlashes(raw.trim());
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
@@ -53,13 +59,15 @@ function normalizeOriginUrl(raw: string, label: string): string {
   } catch {
     throw new Error(`${label} is not a valid URL`);
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error(`${label} must use http(s)`);
+  // Store credentials (WooCommerce Basic auth, Shopify tokens) ride on every request, so a
+  // plaintext URL would hand them to anyone on the path.
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`${label} must use https`);
   }
   if (parsed.username || parsed.password) {
     throw new Error(`${label} must not embed credentials`);
   }
-  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  return `${parsed.origin}${trimTrailingSlashes(parsed.pathname)}`;
 }
 
 function buildSallaRuntime(cfg: Record<string, string>): ConnectorRuntime {
