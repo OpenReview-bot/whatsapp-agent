@@ -454,4 +454,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'meta-analytics-cache',
+    category: 'cache',
+    ownerPaths: ['src/domain/meta-analytics-cache.ts'],
+    scopeKey: 'PRIMARY KEY (waba_id, kind, cache_key); every lookup and write is scoped by WABA ID; fallback currencies and failures are never cached.',
+    migrationRisk: 'low',
+    migrationNote: 'WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.',
+    proof: 'proven',
+    negativeTest: 'tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B',
+  },
 ];

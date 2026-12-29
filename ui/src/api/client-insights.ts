@@ -29,6 +29,7 @@ import type {
   StatusPostKind,
   StatusPostSummary,
   StatusPostView,
+  MetaBilledAnalyticsResponse,
 } from './types';
 import { responseContracts } from './response-contracts';
 import { BASE_URL, handleResponse, isRecordObj } from './http';
@@ -503,5 +504,16 @@ export const apiInsights = {
       credentials: 'include',
     });
     if (!res.ok) throw new Error('Failed to resolve knowledge gap');
+  },
+
+  /** #904: read-only Meta Cloud billed analytics (pricing, templates, messaging). */
+  async getMetaBilledAnalytics(options: { start?: string; end?: string; refresh?: boolean } = {}): Promise<MetaBilledAnalyticsResponse> {
+    const params = new URLSearchParams();
+    if (options.start) params.set('start', options.start);
+    if (options.end) params.set('end', options.end);
+    if (options.refresh) params.set('refresh', '1');
+    const query = params.toString();
+    const res = await fetch(`${BASE_URL}/meta/analytics/billed${query ? `?${query}` : ''}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch Meta billed analytics', responseContracts.metaBilledAnalytics);
   },
 };
