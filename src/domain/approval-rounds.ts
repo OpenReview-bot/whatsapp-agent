@@ -71,6 +71,8 @@ export type RoundEvent =
   | { type: 'request'; now: number }
   | { type: 'answer'; answer: ClientAnswer; now: number }
   | { type: 'cancel'; now: number }
+  /** Takes back an open request that never reached the client: its draft was dropped or not saved. */
+  | { type: 'withdraw'; now: number }
   | { type: 'satisfaction'; score: number; now: number };
 
 export type RoundOutcome =
@@ -93,6 +95,12 @@ export function applyRoundEvent(deliverable: Deliverable, event: RoundEvent): Ro
   if (event.type === 'cancel') {
     const { awaitingSince: _paused, ...rest } = deliverable;
     return { ok: true, scopeChange: false, deliverable: { ...rest, status: 'cancelled', clientWaitMs: waited(deliverable, event.now), updatedAt: event.now } };
+  }
+  if (event.type === 'withdraw') {
+    if (deliverable.status !== 'awaiting_client') return { ok: false, reason: 'not_awaiting' };
+    // The client never saw it, so the round and the wait are both taken back.
+    const { awaitingSince: _unsent, ...rest } = deliverable;
+    return { ok: true, scopeChange: false, deliverable: { ...rest, status: deliverable.changeRounds > 0 ? 'changes_requested' : 'draft', round: deliverable.round - 1, updatedAt: event.now } };
   }
   if (event.type === 'request') {
     if (deliverable.status === 'awaiting_client') return { ok: false, reason: 'already_awaiting' };
