@@ -699,6 +699,13 @@ describe('groups API slice 2 (#501)', () => {
     });
     expect(confirmed.status).toBe(200);
 
+    const renamed = await server.request(`${groupPath}/subject`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject: 'Renamed over REST' }),
+    });
+    expect(renamed.status).toBe(200);
+    expect((await jsonRecord(renamed)).verification).toBe('verified');
+
     const settings = await server.request(`${groupPath}/settings`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ announce: true }),
@@ -771,6 +778,12 @@ describe('group MCP tools slice 2 (#501)', () => {
     }, ctx);
     if (!isRecord(executed)) throw new Error('expected execution payload');
     expect(executed.confirmationRequired).toBeUndefined();
+    // #962: the subject tool reports whether the read-back shows the change.
+    const subjectTool = groupTools.find((tool) => tool.name === 'whatsapp_group_update_subject');
+    if (!subjectTool) throw new Error('missing subject tool');
+    const renamed = await subjectTool.handler({ groupId: GROUP, subject: 'Tool rename' }, ctx);
+    if (!isRecord(renamed)) throw new Error('expected subject payload');
+    expect(renamed.verification).toBe('verified');
     memoryStore.close();
   });
 });

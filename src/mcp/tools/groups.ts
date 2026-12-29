@@ -18,6 +18,7 @@ import {
   requiredString,
   type McpToolDefinition,
 } from '../tool-registry';
+import { groupWriteOutcome } from '../../agent/group-write-verification';
 
 // #501 slice 1: group metadata + invite lifecycle. Metadata and invite reads
 // are read-only; revoke and send mutate the group's invite state and stay
@@ -274,7 +275,7 @@ export const groupTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const service = groupAdmin(ctx);
       const result = await service.updateSubject(groupIdArg(args), requiredString(args.subject, 'subject'), 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -294,7 +295,7 @@ export const groupTools: McpToolDefinition[] = [
       const raw = args.description;
       if (raw !== null && typeof raw !== 'string') throw new Error('description must be a string or null');
       const result = await service.updateDescription(groupIdArg(args), raw, 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -312,7 +313,7 @@ export const groupTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const service = groupAdmin(ctx);
       const result = await service.updatePicture(groupIdArg(args), requiredString(args.imageBase64, 'imageBase64'), 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -340,7 +341,7 @@ export const groupTools: McpToolDefinition[] = [
         ...(optionalBoolean(args.joinApprovalMode, 'joinApprovalMode') !== undefined ? { joinApprovalMode: optionalBoolean(args.joinApprovalMode, 'joinApprovalMode') } : {}),
         ...(optionalNumber(args.ephemeralDuration, 'ephemeralDuration') !== undefined ? { ephemeralDuration: optionalNumber(args.ephemeralDuration, 'ephemeralDuration') } : {}),
       }, 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
