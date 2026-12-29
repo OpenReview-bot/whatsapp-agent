@@ -351,6 +351,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   schema_migrations: none('schema versions'),
   // #927: which first-run setup steps the owner skipped, and whether the wizard was closed.
   setup_progress: none('setup steps skipped per brand, with no contact fields'),
+  // #929: the id a portable export carries, so a restore can tell this install's file from another's.
+  portable_install: none('a random id for this install, with no contact fields'),
   transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
   transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
   // agent-followups.sqlite

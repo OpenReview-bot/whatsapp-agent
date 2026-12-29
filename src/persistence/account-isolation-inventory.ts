@@ -368,8 +368,8 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'data-subject-exports',
     category: 'export',
-    ownerPaths: ['src/persistence/data-subject/data-subject.ts', 'src/persistence/data-subject/inventory.ts', 'src/persistence/data-subject/notebook.ts', 'src/persistence/backup.ts'],
-    scopeKey: 'Per-contact export/erase walks the contact-data inventory; backups are whole-data-directory snapshots under session ownership.',
+    ownerPaths: ['src/persistence/data-subject/data-subject.ts', 'src/persistence/data-subject/inventory.ts', 'src/persistence/data-subject/notebook.ts', 'src/persistence/backup.ts', 'src/persistence/portable-restore.ts'],
+    scopeKey: 'Per-contact export/erase walks the contact-data inventory; backups are whole-data-directory snapshots under session ownership; a portable restore is bound to the install id it was exported from.',
     migrationRisk: 'medium',
     migrationNote: 'Export/erase is contact-scoped and proven; whole-directory backups must become per-account before a shared directory is possible.',
     proof: 'proven',
