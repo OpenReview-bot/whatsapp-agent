@@ -119,7 +119,6 @@ export async function archiveCommand(argv: string[]) {
   }
 }
 
-/** #226: install, upgrade and rollback drills on throwaway directories; #202: the crash drill. */
 /**
  * #950: what an upgrade would change, reported on a copy of the data directory. The live
  * directory is only read; the copy is removed unless --keep is passed.
@@ -137,6 +136,7 @@ export async function migrateCheckCommand(flags: string[]) {
   if (!report.ok) process.exitCode = 1;
 }
 
+/** #226: install, upgrade and rollback drills on throwaway directories; #202: the crash drill. */
 export async function drillsCommand(flags: string[]) {
   const names: DrillName[] = ['clean-install', 'upgrade', 'rollback', 'crash', 'mode-rollback', 'second-owner'];
   const requested = flags.find((flag) => !flag.startsWith('--')) ?? 'all';
