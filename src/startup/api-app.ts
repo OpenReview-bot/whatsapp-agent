@@ -375,6 +375,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '',
     brandId,
     typeof memoryStore?.getSettingsAuditStore === 'function' ? memoryStore.getSettingsAuditStore() : undefined,
+    memoryStore,
   );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
 

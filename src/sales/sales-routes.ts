@@ -4,6 +4,7 @@ import { isRecord } from '../mcp/records';
 import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesOrdersStore } from './orders-store';
+import type { OrderCancellationStore } from './order-cancellation-store';
 import {
   InvalidDealFieldError,
   InvalidPipelineSettingsError,
@@ -67,6 +68,8 @@ export interface SalesRoutesDeps {
   salesAgent?: SalesAgent;
   /** #464: store orders + webhook intake; absent in runtimes without the orders store. */
   orders?: SalesOrdersStore;
+  /** #944: cancellation requests, so an order's timeline shows its request and the owner's decision. */
+  cancellations?: Pick<OrderCancellationStore, 'forOrder'>;
   /** #462: commercial proposals; absent in runtimes without the proposal store. */
   proposals?: { store: ProposalStore; brandId: string; owner: (context: Context) => boolean };
   /** #464: seals store API tokens; absent means credentials cannot be saved. */

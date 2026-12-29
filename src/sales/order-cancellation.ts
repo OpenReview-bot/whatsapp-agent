@@ -91,7 +91,7 @@ export function cancellationReply(order: Pick<SalesOrder, 'externalId' | 'orderN
 }
 
 /** The reply once the owner has decided an earlier request for this order. */
-function decidedReply(order: Pick<SalesOrder, 'externalId' | 'orderNumber'>, state: 'approved' | 'rejected', dialect: SalesDialect): string {
+export function decidedReply(order: Pick<SalesOrder, 'externalId' | 'orderNumber'>, state: 'approved' | 'rejected', dialect: SalesDialect): string {
   const id = order.orderNumber ?? order.externalId;
   if (state === 'approved') {
     return dialect === 'en'
