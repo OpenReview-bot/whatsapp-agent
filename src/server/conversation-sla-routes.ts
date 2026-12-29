@@ -10,11 +10,16 @@ import {
   validateSlaSettingsPatch,
 } from '../domain/conversation-sla';
 import type { ApiDependencies } from './api-dependencies';
+import { SETTINGS_REGISTRY } from '../domain/settings-registry-catalog';
+import type { InstallLayer } from '../domain/settings-install-layer';
+import { lockedKeys } from './settings-registry-routes';
 
 export interface ConversationSlaRouteDeps {
   memoryStore: Pick<ApiDependencies['memoryStore'], 'getConversationSlaStore'>;
   whatsappClient?: ApiDependencies['whatsappClient'];
   slaSweeper?: ApiDependencies['slaSweeper'];
+  /** #928: install-locked settings refuse an owner write here too. */
+  installLayer?: () => InstallLayer;
 }
 
 export function registerConversationSlaRoutes(app: Hono, deps: ConversationSlaRouteDeps): void {
@@ -41,6 +46,8 @@ export function registerConversationSlaRoutes(app: Hono, deps: ConversationSlaRo
     const body: unknown = await c.req.json().catch(() => null);
     const validated = validateSlaSettingsPatch(body);
     if (!validated.ok) return c.json({ error: validated.error }, 400);
+    const locked = deps.installLayer ? lockedKeys(SETTINGS_REGISTRY, deps.installLayer(), Object.keys(validated.patch).map((key) => `sla.${key}`)) : [];
+    if (locked.length) return c.json({ error: `Locked by the install: ${locked.join(', ')}` }, 409);
     const settings = slaStore().saveSettings(validated.patch);
     return c.json({ success: true, settings });
   });

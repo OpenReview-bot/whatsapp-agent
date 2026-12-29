@@ -231,7 +231,7 @@ export class ModeratorTurnSettle extends ModeratorTurnLanes {
     const claimGate = parsedDecision.replyText
       ? commercialClaimGate(parsedDecision.replyText, {
           ...turnEvidence.evidence,
-          facts: factEvidence.evidence.facts,
+          facts: [...(turnEvidence.evidence.facts ?? []), ...(factEvidence.evidence.facts ?? [])],
           ownerAmounts: ruleEvidence.amounts,
           ownerPercents: ruleEvidence.percents,
           commitmentSources: ruleEvidence.commitments
