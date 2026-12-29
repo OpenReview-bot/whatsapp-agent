@@ -43,6 +43,7 @@ import {
   isPreConversationNotesSource,
   isPreConversationSlaSource,
   isPreGroupAntiForwardSource,
+  isPreContactAgreementsSource,
   isPreMetaFlowSource,
   isPreDossierProvenanceSource,
   isPreDraftOutcomeSource,
@@ -190,6 +191,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
   conversation_notes: ['created_at','updated_at'],
   group_anti_forward_flags: ['server_message_id','resolved_at','created_at'],
+  contact_agreements: ['created_at','closed_at'],
   assignment_settings: ['updated_at'],
   assignment_roster_state: ['last_assigned_at','opted_out','updated_at'],
   assignment_queue_tickets: ['created_at'],
@@ -264,6 +266,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'live_share_sessions' && existing.size === 0 && isPreLiveShareSource(db)) return;
   if (spec.table === 'conversation_notes' && existing.size === 0 && isPreConversationNotesSource(db)) return;
   if (spec.table === 'group_anti_forward_flags' && existing.size === 0 && isPreGroupAntiForwardSource(db)) return;
+  if (spec.table === 'contact_agreements' && existing.size === 0 && isPreContactAgreementsSource(db)) return;
   if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
   if (REMINDER_TABLES.has(spec.table) && existing.size === 0 && isPreReminderSource(db)) return;
   if (spec.table === 'agenda_reminder_optout_events' && existing.size === 0 && isPreOptoutSource(db)) return;

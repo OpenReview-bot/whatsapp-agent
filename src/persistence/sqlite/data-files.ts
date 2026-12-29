@@ -122,6 +122,11 @@ export const DATA_FILES = {
     owner: 'src/agent/proactive-intelligence-store.ts',
     holds: 'commitments, proactive opportunities, playbook modes, knowledge gaps, and learning stats',
   },
+  auditChain: {
+    file: 'audit-chain.sqlite',
+    owner: 'src/security/audit-chain.ts',
+    holds: 'the hash-chained, append-only audit of entity changes and sensitive reads (ids and redacted diffs only)',
+  },
 } as const satisfies Record<string, DataFileSpec>;
 
 export type DataFileId = keyof typeof DATA_FILES;
