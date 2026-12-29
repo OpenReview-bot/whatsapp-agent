@@ -30,6 +30,8 @@ import {
   backup,
   drillsCommand,
   migrateCheckCommand,
+  rollbackCommand,
+  upgradeCommand,
   migrateAccountCommand,
   pilotCheckCommand,
   restore,
@@ -358,7 +360,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
+const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -435,6 +437,22 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       await migrateCheckCommand(args);
     } catch (error) {
       console.error(`migrate-check failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
+  case 'upgrade':
+    try {
+      await upgradeCommand(args);
+    } catch (error) {
+      console.error(`upgrade failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
+  case 'rollback':
+    try {
+      await rollbackCommand(args);
+    } catch (error) {
+      console.error(`rollback failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
     }
     break;

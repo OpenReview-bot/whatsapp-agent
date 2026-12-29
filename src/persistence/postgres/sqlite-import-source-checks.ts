@@ -6,7 +6,9 @@ import {
   AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
   CONVERSATION_SLA_TABLES,
+  META_FLOW_TABLES,
   EXTERNAL_MCP_TABLES,
+  INBOUND_WEBHOOK_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
@@ -267,6 +269,16 @@ export function isPreConversationNotesSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 26;
 }
+export function isPreGroupAntiForwardSource(db: Database): boolean {
+  // Anti-forward flags arrive with memory.core version 28; an earlier
+  // recorded version without the table is a pre-flags source, not damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 28;
+}
 export function isPreAgendaSource(db: Database): boolean {
   // The agenda tables exist only after the owner agenda first ran; a source
   // with no agenda.* schema version record predates it, while a recorded
@@ -357,10 +369,25 @@ export function isPreExternalMcpSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'mcp.connections'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreInboundWebhookSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'inbound_event_webhooks'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreSettingsAuditSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'settings_audit'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+export function isPreNoticeSource(db: Database): boolean {
+  // A source the #925 app never opened has neither the notice tables nor
+  // their schema version record; a recorded operator-notices version
+  // without the tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'operator-notices'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
 export function isPreCallLogSource(db: Database): boolean {
@@ -369,6 +396,12 @@ export function isPreCallLogSource(db: Database): boolean {
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'calls.log'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
+export function isPreMetaFlowSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.meta-flows'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
 export function isPreConversationSlaSource(db: Database): boolean {
@@ -390,6 +423,7 @@ export function assertSourceTables(db: Database, filename: string): void {
   for (const expected of known) {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (CONVERSATION_SLA_TABLES.has(expected) && !found.has(expected) && isPreConversationSlaSource(db)) continue;
+    if (META_FLOW_TABLES.has(expected) && !found.has(expected) && isPreMetaFlowSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
@@ -404,6 +438,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'media_descriptors' && !found.has(expected) && isPreMediaDescriptorSource(db)) continue;
     if (expected === 'dossier_fact_audit' && !found.has(expected) && isPreDossierProvenanceSource(db)) continue;
     if (expected === 'history_coverage' && !found.has(expected) && isPreHistoryCoverageSource(db)) continue;
+    if (INBOUND_WEBHOOK_TABLES.has(expected) && !found.has(expected) && isPreInboundWebhookSource(db)) continue;
     if (EXTERNAL_MCP_TABLES.has(expected) && !found.has(expected) && isPreExternalMcpSource(db)) continue;
     if (expected.startsWith('outbound_') && !found.has(expected) && isPreOutboundBudgetSource(db)) continue;
     if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;
@@ -416,6 +451,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'chatwoot_live_sessions' && !found.has(expected) && isPreChatwootLiveSource(db)) continue;
     if (expected === 'live_share_sessions' && !found.has(expected) && isPreLiveShareSource(db)) continue;
     if (expected === 'conversation_notes' && !found.has(expected) && isPreConversationNotesSource(db)) continue;
+    if (expected === 'group_anti_forward_flags' && !found.has(expected) && isPreGroupAntiForwardSource(db)) continue;
     if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
     if (REMINDER_TABLES.has(expected) && !found.has(expected) && isPreReminderSource(db)) continue;
     if (expected === 'agenda_reminder_optout_events' && !found.has(expected) && isPreOptoutSource(db)) continue;
@@ -429,6 +465,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (INTEGRATION_LIFECYCLE_TABLES.has(expected) && !found.has(expected) && isPreIntegrationLifecycleSource(db)) continue;
     if (SETTINGS_AUDIT_TABLES.has(expected) && !found.has(expected) && isPreSettingsAuditSource(db)) continue;
     if (AUTO_ASSIGNMENT_TABLES.has(expected) && !found.has(expected) && isPreAutoAssignmentSource(db)) continue;
+    if ((expected === 'operator_notices' || expected === 'operator_notice_recipients') && !found.has(expected) && isPreNoticeSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
