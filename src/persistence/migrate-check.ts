@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { MemoryStore } from '../domain/memory-store';
 import { createBackup, restoreBackup, verifyBackup } from './backup';
-import { supportedSchemaVersions } from './upgrade-snapshot';
+import { mainStoreSchemaVersions } from './upgrade-snapshot';
 import { dataFileSpec } from './sqlite/data-files';
 import { openReadOnlyDatabase } from './sqlite/datastore';
 import { readSchemaVersions, type SchemaVersion } from './sqlite/migrations';
@@ -94,7 +94,7 @@ export async function runMigrateCheck(options: MigrateCheckOptions): Promise<Mig
   try {
     createBackup({ dataDir: options.dataDir, outDir: archiveDir, appVersion: 'migrate-check' });
     verifyBackup(archiveDir);
-    restoreBackup({ archiveDir, dataDir: copyDir, supportedVersions: supportedSchemaVersions });
+    restoreBackup({ archiveDir, dataDir: copyDir, supportedVersions: mainStoreSchemaVersions });
 
     const mainFile = join(copyDir, dataFileSpec('main').file);
     const before = openReadOnlyDatabase(mainFile);

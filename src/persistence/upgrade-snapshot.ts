@@ -10,16 +10,22 @@
  * already read and writes nothing. With the flag on, a snapshot that cannot be written fails the
  * start rather than letting the migration run without one.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MemoryStore } from '../domain/memory-store';
 import { createBackup, verifyBackup } from './backup';
+import { collectSchemaStatus } from './sqlite/db-status';
 import { dataFileSpec } from './sqlite/data-files';
 import { openReadOnlyDatabase } from './sqlite/datastore';
 import { readSchemaVersions, type SchemaVersion } from './sqlite/migrations';
+import { supportedSchemaVersions } from './supported-versions';
 
-/** Where snapshots live: beside the data directory, so a snapshot never contains earlier snapshots. */
+/**
+ * Where snapshots live: beside the data directory, never inside it, because the schema status
+ * and other tools walk the data directory recursively and would read a snapshot as live data.
+ * Container setups mount this folder as its own volume so a snapshot outlives the container.
+ */
 export const UPGRADE_SNAPSHOT_DIR = 'upgrade-snapshots';
 
 export interface PreUpgradeSnapshotResult {
@@ -36,7 +42,10 @@ export interface PreUpgradeSnapshotOptions {
   dataDir: string;
   env?: Readonly<Record<string, string | undefined>>;
   now?: number;
-  /** Test seam: the versions this build would write. Defaults to opening a store in a scratch directory. */
+  /**
+   * Test seam: the versions this build would write. Defaults to the probe runtime in
+   * supported-versions.ts, which covers every store a fresh start opens, not only the main file.
+   */
   supportedVersions?: () => readonly SchemaVersion[];
 }
 
@@ -46,10 +55,10 @@ function flagEnabled(env: Readonly<Record<string, string | undefined>>): boolean
 }
 
 /**
- * The versions this build writes, read from a store built empty in a scratch directory. The same
- * read the migrate-check preflight uses, kept here so a boot does not spawn the probe runtime.
+ * The versions the main database file is written at by this build, read from a store built empty
+ * in a scratch directory. migrate-check uses it to restore a copy of the main file.
  */
-export function supportedSchemaVersions(): SchemaVersion[] {
+export function mainStoreSchemaVersions(): SchemaVersion[] {
   const dir = mkdtempSync(join(tmpdir(), 'upgrade-snapshot-supported-'));
   try {
     new MemoryStore({ dataDir: dir }).close();
@@ -64,18 +73,32 @@ export function supportedSchemaVersions(): SchemaVersion[] {
   }
 }
 
-/** The versions already recorded in this data directory, or none when it has no main file yet. */
-export function recordedSchemaVersions(dataDir: string): SchemaVersion[] {
-  // A missing file is a fresh install. Any other failure to open it propagates, so a start with the
-  // flag on never runs its migrations past a main file it could not read.
-  const mainFile = join(dataDir, dataFileSpec('main').file);
-  if (!existsSync(mainFile)) return [];
-  const db = openReadOnlyDatabase(mainFile);
+/**
+ * True when the main file exists, even as a dangling link or one this process cannot read. Only a
+ * plain missing entry counts as a fresh install; anything else must go through the snapshot.
+ */
+export function hasMainFile(dataDir: string): boolean {
   try {
-    return readSchemaVersions(db);
-  } finally {
-    db.close();
+    lstatSync(join(dataDir, dataFileSpec('main').file));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    throw error;
   }
+}
+
+/**
+ * The versions recorded in every data file of this directory. A file whose versions cannot be read
+ * stops the check: a start with the flag on never migrates past a file it could not inspect. A
+ * populated legacy file with no version table records nothing, so all its stores count as pending.
+ */
+export function recordedSchemaVersions(dataDir: string): SchemaVersion[] {
+  const statuses = collectSchemaStatus(dataDir);
+  const unreadable = statuses.filter((status) => status.error !== undefined);
+  if (unreadable.length > 0) {
+    throw new Error(`Cannot read schema versions in ${unreadable.map((status) => `${status.file} (${status.error})`).join(', ')}`);
+  }
+  return statuses.flatMap((status) => status.stores);
 }
 
 /** The stores whose recorded version is behind what this build writes. */
@@ -90,8 +113,8 @@ export function preUpgradeSnapshot(options: PreUpgradeSnapshotOptions): PreUpgra
   const env = options.env ?? process.env;
   if (!flagEnabled(env)) return { taken: false, fromVersions: [], reason: 'flag_off' };
 
+  if (!hasMainFile(options.dataDir)) return { taken: false, fromVersions: [], reason: 'no_data' };
   const recorded = recordedSchemaVersions(options.dataDir);
-  if (recorded.length === 0) return { taken: false, fromVersions: [], reason: 'no_data' };
 
   const supported = (options.supportedVersions ?? supportedSchemaVersions)();
   if (pendingStores(recorded, supported).length === 0) {
@@ -100,7 +123,7 @@ export function preUpgradeSnapshot(options: PreUpgradeSnapshotOptions): PreUpgra
 
   const stamp = new Date(options.now ?? Date.now()).toISOString().replace(/[:.]/g, '-');
   const fromVersions = recorded.toSorted((a, b) => a.store.localeCompare(b.store));
-  const highest = Math.max(...fromVersions.map((entry) => entry.version));
+  const highest = Math.max(0, ...fromVersions.map((entry) => entry.version));
   const path = join(dirname(options.dataDir), UPGRADE_SNAPSHOT_DIR, `pre-upgrade-v${highest}-${stamp}`);
   try {
     mkdirSync(dirname(path), { recursive: true });

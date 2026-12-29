@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -7,12 +8,14 @@ import {
   formatPreUpgradeSnapshot,
   pendingStores,
   preUpgradeSnapshot,
+  hasMainFile,
   recordedSchemaVersions,
   UPGRADE_SNAPSHOT_DIR,
 } from '../src/persistence/upgrade-snapshot';
 import { dataFileSpec } from '../src/persistence/sqlite/data-files';
+import { bootRuntimeProbe } from '../src/persistence/supported-versions';
 import { openReadOnlyDatabase } from '../src/persistence/sqlite/datastore';
-import { readSchemaVersions } from '../src/persistence/sqlite/migrations';
+import { readSchemaVersions, runMigrations } from '../src/persistence/sqlite/migrations';
 import { buildAtVersion, type StoreUnderTest } from '../src/persistence/sqlite/migration-matrix';
 
 // #952: the snapshot an upgrade takes for itself, before any migration runs. Flag off by default;
@@ -83,7 +86,8 @@ describe('preUpgradeSnapshot', () => {
     const parent = scratch();
     const dataDir = join(parent, 'data');
     mkdirSync(dataDir, { recursive: true });
-    mainStore.open(dataDir);
+    // A full start writes every store this build has, in every data file.
+    bootRuntimeProbe(dataDir);
     const result = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' } });
     expect(result.taken).toBe(false);
     expect(result.reason).toBe('nothing_pending');
@@ -140,10 +144,72 @@ describe('preUpgradeSnapshot', () => {
     expect(recorded.every((entry) => entry.version >= 1)).toBe(true);
   });
 
-  it('treats only a missing main file as a fresh install, and fails on one it cannot read', () => {
-    expect(recordedSchemaVersions(scratch())).toEqual([]);
-    const dir = scratch();
-    writeFileSync(join(dir, dataFileSpec('main').file), 'not a database');
-    expect(() => recordedSchemaVersions(dir)).toThrow();
+  it('treats only a missing main file as a fresh install', () => {
+    const fresh = scratch();
+    expect(hasMainFile(fresh)).toBe(false);
+    expect(preUpgradeSnapshot({ dataDir: fresh, env: { WA_UPGRADE_SNAPSHOT: '1' }, supportedVersions: () => [] }).reason).toBe('no_data');
+    // A main file that is not a database, or a dangling link, is never mistaken for a fresh install:
+    // the start either snapshots it or stops.
+    const broken = scratch();
+    writeFileSync(join(broken, dataFileSpec('main').file), 'not a database');
+    const dangling = scratch();
+    symlinkSync(join(dangling, 'gone.db'), join(dangling, dataFileSpec('main').file));
+    for (const dataDir of [broken, dangling]) {
+      expect(hasMainFile(dataDir)).toBe(true);
+      let reason: string | undefined;
+      try {
+        reason = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' }, supportedVersions: () => [{ store: 'memory.core', version: 1 }] }).reason;
+      } catch {
+        reason = 'stopped';
+      }
+      expect(reason).not.toBe('no_data');
+    }
+  });
+
+  it('snapshots a populated legacy main file that records no versions', () => {
+    const parent = scratch();
+    const dataDir = join(parent, 'data');
+    mkdirSync(dataDir);
+    const db = new Database(join(dataDir, dataFileSpec('main').file));
+    db.run('CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT NOT NULL)');
+    db.run("INSERT INTO chats VALUES ('c1', 'Legacy')");
+    db.close();
+    const result = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' }, supportedVersions: () => [{ store: 'memory.core', version: 3 }] });
+    expect(result.taken).toBe(true);
+    expect(result.path).toContain('pre-upgrade-v0-');
+  });
+
+  it('counts stores in separate data files, not only the main file', () => {
+    const parent = scratch();
+    const dataDir = join(parent, 'data');
+    mkdirSync(dataDir);
+    mainStore.open(dataDir);
+    const side = new Database(join(dataDir, 'side-store.sqlite'));
+    runMigrations(side, 'side.store', [{ version: 1, name: 'baseline', up: (db) => { db.run('CREATE TABLE side_rows (id INTEGER PRIMARY KEY)'); } }]);
+    side.close();
+    const current = recordedSchemaVersions(dataDir);
+    expect(current).toContainEqual({ store: 'side.store', version: 1 });
+    const supported = [...current.filter((entry) => entry.store !== 'side.store'), { store: 'side.store', version: 2 }];
+    expect(preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' }, supportedVersions: () => supported }).taken).toBe(true);
+  });
+
+  it('archives the data as it was, and the directory still migrates afterwards', () => {
+    const parent = scratch();
+    const { dir, version } = olderDirectory();
+    const dataDir = join(parent, 'data');
+    mkdirSync(dataDir);
+    for (const entry of readdirSync(dir)) copyFileSync(join(dir, entry), join(dataDir, entry));
+    const result = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' } });
+    if (!result.path) throw new Error('no snapshot path returned');
+    const archived = readdirSync(result.path, { recursive: true }).map(String).find((name) => name.endsWith(dataFileSpec('main').file));
+    if (!archived) throw new Error('the snapshot holds no main file');
+    const snapshot = openReadOnlyDatabase(join(result.path, archived));
+    try {
+      expect(Math.max(...readSchemaVersions(snapshot).filter((entry) => entry.store === 'memory.core').map((entry) => entry.version))).toBe(version);
+    } finally {
+      snapshot.close();
+    }
+    mainStore.open(dataDir);
+    expect(recordedSchemaVersions(dataDir)).toContainEqual({ store: 'memory.core', version: latestVersion() });
   });
 });
