@@ -110,6 +110,26 @@ describe('approval rounds owner routes (#931)', () => {
     expect((await post(app, `/api/brands/default/deliverables/${id}/satisfaction-request`)).status).toBe(409);
   });
 
+  it('keeps one request and one rating question open per chat, and names the brand', async () => {
+    const { app, rounds } = server();
+    const first = rounds.create('default', { chatId: CHAT, title: 'Logo', includedRounds: 1 });
+    const second = rounds.create('default', { chatId: CHAT, title: 'Menu', includedRounds: 1 });
+    expect((await post(app, `/api/brands/default/deliverables/${first.id}/request`)).status).toBe(200);
+    const refused = await post(app, `/api/brands/default/deliverables/${second.id}/request`);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'another_request_waiting' });
+    rounds.apply('default', first.id, { type: 'answer', answer: { kind: 'approve' }, now: 3 });
+    expect((await post(app, `/api/brands/default/deliverables/${second.id}/request`)).status).toBe(200);
+    rounds.apply('default', second.id, { type: 'answer', answer: { kind: 'approve' }, now: 4 });
+    expect((await post(app, `/api/brands/default/deliverables/${first.id}/satisfaction-request`)).status).toBe(200);
+    const second409 = await post(app, `/api/brands/default/deliverables/${second.id}/satisfaction-request`);
+    expect(await second409.json()).toEqual({ error: 'another_question_waiting' });
+    const listed = await (await app.request(`/api/brands/default/deliverables?chatId=${encodeURIComponent(CHAT)}`, { headers })).json();
+    expect(listed).toMatchObject({ deliverables: expect.arrayContaining([expect.objectContaining({ id: first.id, ratingAsked: true }), expect.objectContaining({ id: second.id, ratingAsked: false })]) });
+    expect(await (await app.request('/api/deliverables/brand', { headers })).json()).toEqual({ brandId: 'default' });
+    expect((await app.request('/api/deliverables/brand')).status).toBeGreaterThanOrEqual(401);
+  });
+
   it('refuses bad input', async () => {
     const { app } = server();
     expect((await post(app, '/api/brands/default/deliverables', { chatId: CHAT, title: '', includedRounds: 1 })).status).toBe(400);

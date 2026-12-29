@@ -2,6 +2,8 @@ import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { registerCapabilityRoutes, type CapabilityEngine } from '../agent/capabilities-api';
 import { registerSetupRoutes } from '../server/setup-routes';
+import { registerPortableExportRoutes } from '../server/portable-export-routes';
+import { resolveDataDir } from '../domain/data-dir';
 import { setupRoutesDeps } from './setup-probes';
 import { startTimeRulesSweep, timeRulesEnabled } from '../crm/time-rules-runtime';
 import type { ProductionParticipantAuthorization } from '../agent/team-coordinator/production-participant-authorization';
@@ -35,6 +37,7 @@ import { resolveFlywheelSettings } from '../flywheel/types';
 import { planVoiceDesign } from '../ai/voice-design-planner';
 import { planFablePatch } from '../ai/fable-patch-planner';
 import type { SSEBroadcaster } from '../server/sse';
+import { announcingDrafts } from '../server/announcing-drafts';
 import type { CatalogEmission, CatalogSource } from '../domain/event-catalog';
 import type { HistoryBackfillService } from '../domain/history-backfill';
 import type { GroupAdminService } from '../agent/group-admin-service';
@@ -395,9 +398,13 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '',
     brandId,
     typeof memoryStore?.getSettingsAuditStore === 'function' ? memoryStore.getSettingsAuditStore() : undefined,
-    memoryStore,
+    memoryStore ? announcingDrafts(memoryStore, sse) : undefined,
   );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
+  // #929: the owner's secret-free export and its guarded, undoable restore.
+  registerPortableExportRoutes(app, {
+    dataDir: () => memoryStore?.getDataDir() ?? resolveDataDir(), audit: capabilities.auditChain, ownerSecret: dashboardToken || undefined,
+  });
   // #927: the first-run setup checklist, from probes run on each read.
   registerSetupRoutes(app, setupRoutesDeps({ brandId: brandId ?? 'default', capabilities, memoryStore, moderatorAgent, llmProvider, metaClient, whatsappClient: deps.whatsappClient }));
 
