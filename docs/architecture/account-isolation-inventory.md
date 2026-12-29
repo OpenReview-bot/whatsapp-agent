@@ -63,6 +63,7 @@ whose denial is exercised by a test.
 | auxiliary-stores | store | partial | medium | blocked |
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
+| meta-flows | store | partial | medium | blocked |
 
 ## Per-scope detail
 

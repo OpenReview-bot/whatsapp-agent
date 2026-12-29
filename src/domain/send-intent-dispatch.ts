@@ -236,6 +236,18 @@ export class SendIntentDispatch extends SendIntentEvents {
       this.observeStage(intent, 'sending', 'ok');
       flight.whatsappCallMayHaveStarted = true;
       sent = await transport.send(destination, intent.interactive);
+    } else if (intent.actionKind === 'flow') {
+      const transport = this.options.flowTransport;
+      if (!this.flowAvailable || !transport || !intent.flow || transport.accountId !== intent.transportAccountId) {
+        const failed = ledger.failAttempt(intent.id, attempt.id, 'flow_adapter_unavailable');
+        if (failed) this.notify(failed);
+        return this.result(failed ?? this.requireIntent(intent.id));
+      }
+      const destination = this.destinationFor(intent);
+      if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
+      this.observeStage(intent, 'sending', 'ok');
+      flight.whatsappCallMayHaveStarted = true;
+      sent = await transport.send(destination, intent.flow);
     } else if (intent.actionKind === 'poll') {
       const transport = this.options.pollTransport;
       if (!transport || !intent.poll) {
