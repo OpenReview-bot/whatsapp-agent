@@ -6,6 +6,7 @@ import {
 import {
   mapGroupInviteRevoked,
   mapGroupMetadataChanged,
+  mapGroupSettingsChanged,
   type CatalogEmission,
 } from '../domain/event-catalog';
 import {
@@ -23,6 +24,7 @@ import {
   type GroupParticipantAction,
 } from '../transport/group-admin';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
+import { verifyGroupWrite, type GroupWriteExpectation } from './group-write-verification';
 import {
   DEFAULT_APPROVAL_TTL_MS,
   DEFAULT_METADATA_TTL_MS,
@@ -36,6 +38,7 @@ import {
   type GroupConfirmationRequired,
   type GroupInviteResult,
   type GroupMetadataResult,
+  type GroupSettingsResult,
 } from './group-admin-types';
 
 /**
@@ -242,6 +245,28 @@ export class GroupAdminCore {
       if (!stored) throw error;
       return { record: stored, refreshed: false };
     }
+  }
+
+  /**
+   * #962: after a settings write, read the group back and report honestly whether the change
+   * landed. A read-back that shows other values is audited as unverified, not done.
+   */
+  protected async finishSettingsWrite(
+    groupId: string,
+    action: GroupAdminAction,
+    source: 'mcp' | 'ui',
+    changedFields: string[],
+    expected: GroupWriteExpectation,
+    detail = '',
+  ): Promise<GroupSettingsResult> {
+    const refreshed = await this.refreshAfterMutation(groupId);
+    const { verification, mismatchedFields } = verifyGroupWrite(expected, refreshed);
+    if (verification === 'not_verified') {
+      logEvent('warn', 'group_write_not_verified', { chat: hashChatId(groupId), action, fields: mismatchedFields.join(',') });
+    }
+    this.adminAudit(groupId, action, `${verification === 'not_verified' ? 'unverified' : 'done'}:${source}`, [], detail);
+    this.emit(mapGroupSettingsChanged({ groupId, changedFields, actor: 'owner' }));
+    return { ...refreshed, changedFields, verification, ...(verification === 'not_verified' ? { mismatchedFields } : {}) };
   }
 
   protected adminAudit(
