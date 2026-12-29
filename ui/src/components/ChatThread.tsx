@@ -58,6 +58,7 @@ import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { ContextCompressionModal } from './ContextCompressionModal';
+import { clearComposerDraft, useComposerDraft } from '../lib/composer-drafts';
 import { ChatManageDialog } from './ChatManageDialog';
 import { ConversationNotesPanel } from './ConversationNotesPanel';
 import { QuickRepliesPanel } from './QuickRepliesPanel';
@@ -99,7 +100,7 @@ interface ChatThreadProps {
 
 export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, reactionsEnabled = true, interactiveEnabled = false, flowEnabled = false, flowUnavailableReason, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
   const { tr, direction } = useLocale();
-  const [inputText, setInputText] = useState('');
+  const [inputText, setInputText] = useComposerDraft(chat?.id);
   const [sending, setSending] = useState(false);
   const [changingMode, setChangingMode] = useState(false);
   const [changingGroupPolicy, setChangingGroupPolicy] = useState(false);
@@ -122,6 +123,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [pollOverrides, setPollOverrides] = useState<Record<string, PollSnapshot>>({});
   const [closingPollId, setClosingPollId] = useState<string | null>(null);
   const sendMutationId = useRef(crypto.randomUUID());
+  const sendLock = useRef(false); // #922: a second Enter before React re-renders must not send twice
   const retryMutationIds = useRef(new Map<string, string>());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
@@ -205,18 +207,18 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
-    if (!inputText.trim() || sending || (showQuickReplies && inputText.startsWith('/'))) return;
-    setSending(true);
+    if (!inputText.trim() || sending || sendLock.current || (showQuickReplies && inputText.startsWith('/'))) return;
+    sendLock.current = true; setSending(true);
     setError('');
     try {
-      await onSendMessage(inputText.trim(), replyingTo?.id, sendMutationId.current);
+      const sentFrom = chat?.id; await onSendMessage(inputText.trim(), replyingTo?.id, sendMutationId.current);
       sendMutationId.current = crypto.randomUUID();
-      setInputText('');
+      setInputText(''); clearComposerDraft(sentFrom);
       setReplyingTo(null);
     } catch {
       setError(tr('تعذّر إرسال الرسالة. حاول مرة تانية', 'Could not send the message. Try again'));
     } finally {
-      setSending(false);
+      sendLock.current = false; setSending(false);
     }
   };
 

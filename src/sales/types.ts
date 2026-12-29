@@ -1,3 +1,4 @@
+import type { DeliveryEstimateWindow } from './delivery-estimate';
 export type SalesStage =
   | 'discovery'
   | 'value_framing'
@@ -222,6 +223,8 @@ export interface SalesOrder {
   brandId: string;
   provider: string;
   externalId: string;
+  /** #943: the number the store shows the customer (Shopify #1001), when it differs from the id. */
+  orderNumber?: string;
   /** Matched WhatsApp chat; absent while the order is parked for triage. */
   chatId?: string;
   phone?: string;
@@ -468,6 +471,8 @@ export interface SalesPlaybookConfig {
   followUpTemplate: string;
   valueProposition: string;
   guaranteeStatement: string;
+  /** #943: the owner's delivery window in days; absent or null means no estimate is ever stated. */
+  deliveryEstimateDays?: DeliveryEstimateWindow | null;
   updatedAt: number;
 }
 

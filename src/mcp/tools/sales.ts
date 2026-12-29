@@ -1,3 +1,4 @@
+import { parseDeliveryEstimate } from '../../sales/delivery-estimate';
 import {
   isRecurringPeriod,
   isSalesDialect,
@@ -27,7 +28,7 @@ function optionalCentsArg(value: unknown, field: string): number | undefined {
 export const salesTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_get_sales_config',
-    description: 'Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement) plus followUpConfigWarning: non-null when follow-ups cannot be scheduled with the current config (missing or invalid followUpTemplate).',
+    description: 'Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement, deliveryEstimateDays when set) plus followUpConfigWarning: non-null when follow-ups cannot be scheduled with the current config (missing or invalid followUpTemplate).',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -61,6 +62,11 @@ export const salesTools: McpToolDefinition[] = [
         },
         valueProposition: { type: 'string' },
         guaranteeStatement: { type: 'string' },
+        deliveryEstimateDays: {
+          type: ['object', 'null'],
+          properties: { minDays: { type: 'integer' }, maxDays: { type: 'integer' } },
+          description: 'Delivery window in whole days after an order is placed (0 to 60, minDays not after maxDays); null clears it. With none set, no delivery date is ever stated.',
+        },
       },
     },
     handler: async (args, ctx) => {
@@ -91,6 +97,9 @@ export const salesTools: McpToolDefinition[] = [
       if (valueProposition !== undefined) patch.valueProposition = valueProposition.slice(0, 500);
       const guaranteeStatement = optionalString(args.guaranteeStatement, 'guaranteeStatement')?.trim();
       if (guaranteeStatement !== undefined) patch.guaranteeStatement = guaranteeStatement.slice(0, 500);
+      if (args.deliveryEstimateDays !== undefined) {
+        patch.deliveryEstimateDays = parseDeliveryEstimate(args.deliveryEstimateDays);
+      }
       return { config: caps.salesPipeline.saveConfig(brandId, patch) };
     },
   },

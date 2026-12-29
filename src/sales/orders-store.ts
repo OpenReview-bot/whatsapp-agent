@@ -36,6 +36,8 @@ export const ID_ONLY_IGNORE_REASON = 'id-only delivery: fetching the order requi
 export interface StoreOrderInput {
   provider: string;
   externalId: string;
+  /** #943: the customer-visible order number, kept beside the provider's resource id. */
+  orderNumber?: string;
   status: SalesOrderStatus;
   totalCents: number;
   currency: string;
@@ -62,6 +64,7 @@ interface RawOrderRow {
   brand_id: string;
   provider: string;
   external_id: string;
+  order_number: string | null;
   chat_id: string | null;
   phone: string | null;
   customer_name: string | null;
@@ -97,6 +100,7 @@ function mapOrder(row: RawOrderRow): SalesOrder {
     brandId: row.brand_id,
     provider: row.provider,
     externalId: row.external_id,
+    ...(row.order_number ? { orderNumber: row.order_number } : {}),
     chatId: row.chat_id ?? undefined,
     phone: row.phone ?? undefined,
     customerName: row.customer_name ?? undefined,
@@ -230,6 +234,11 @@ export class SalesOrdersStore {
       { version: 3, name: 'store-api-credentials', up: (db) => {
         db.run('ALTER TABLE store_connections ADD COLUMN api_store_id TEXT');
         db.run('ALTER TABLE store_connections ADD COLUMN api_token_sealed TEXT');
+      } },
+      // #943: the number the customer sees, so "order 1001" finds a Shopify order whose id is long.
+      { version: 4, name: 'customer-order-number', up: (db) => {
+        db.run('ALTER TABLE sales_orders ADD COLUMN order_number TEXT');
+        db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_chat_number ON sales_orders(brand_id, chat_id, order_number)');
       } },
     ]);
     const key = this.db.query<{ secret: string }, []>('SELECT secret FROM store_order_privacy_key WHERE singleton = 1').get();
@@ -477,11 +486,11 @@ export class SalesOrdersStore {
         const id = `ord_${randomUUID()}`;
         this.db.query(
           `INSERT INTO sales_orders (
-            id, brand_id, provider, external_id, order_key, chat_id, phone, customer_name, status,
+            id, brand_id, provider, external_id, order_number, order_key, chat_id, phone, customer_name, status,
             total_cents, currency, items_json, parked, parked_reason, paid_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
-          id, brandId.trim(), input.provider, input.externalId.trim(), orderKey,
+          id, brandId.trim(), input.provider, input.externalId.trim(), input.orderNumber?.trim().slice(0, 64) || null, orderKey,
           chatId ?? null, matched?.phone ?? input.phone ?? null, input.customerName?.trim().slice(0, 160) ?? null,
           input.status, input.totalCents, (input.currency || 'EGP').trim().toUpperCase().slice(0, 8),
           JSON.stringify(input.items.slice(0, 100)), parked ? 1 : 0, parked ? (matched ? 'needs_owner_confirmation' : 'unknown_phone') : null,
@@ -492,8 +501,11 @@ export class SalesOrdersStore {
         return { order, created: true };
       }
 
+      if (input.orderNumber?.trim() && !existing.orderNumber) {
+        this.db.query('UPDATE sales_orders SET order_number=? WHERE id=?').run(input.orderNumber.trim().slice(0, 64), existing.id);
+      }
       if (STATUS_RANK[input.status] <= STATUS_RANK[existing.status]) {
-        return { order: existing, created: false, previousStatus: existing.status };
+        return { order: this.getOrder(brandId, existing.id) ?? existing, created: false, previousStatus: existing.status };
       }
       const paidAt = existing.paidAt ?? (STATUS_RANK[input.status] >= STATUS_RANK.paid && STATUS_RANK[input.status] < STATUS_RANK.cancelled ? now : undefined);
       this.db.query('UPDATE sales_orders SET status=?, paid_at=?, updated_at=? WHERE id=?')
@@ -563,6 +575,19 @@ export class SalesOrdersStore {
 
   latestOrderForChat(brandId: string, chatId: string): SalesOrder | null {
     return this.listOrders(brandId, { chatId, limit: 1 })[0] ?? null;
+  }
+
+  /**
+   * #943: one of this chat's own orders by the number the customer gives: the store's order
+   * number or its id. Another chat's order and a number that does not exist both come back null,
+   * so the answer never shows which is which.
+   */
+  orderForChatByExternalId(brandId: string, chatId: string, externalId: string): SalesOrder | null {
+    if (!chatId.trim() || !externalId.trim()) return null;
+    const row = this.db.query<RawOrderRow, [string, string, string, string]>(
+      'SELECT * FROM sales_orders WHERE brand_id=? AND chat_id=? AND (order_number=? OR external_id=?) ORDER BY updated_at DESC LIMIT 1'
+    ).get(brandId, chatId, externalId, externalId);
+    return row ? mapOrder(row) : null;
   }
 
   parkedOrderCount(brandId: string): number {
