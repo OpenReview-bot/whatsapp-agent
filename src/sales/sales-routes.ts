@@ -107,6 +107,8 @@ export function registerSalesRoutes(app: Hono, deps: SalesRoutesDeps): void {
       if (typeof raw.followUpTemplate !== 'string') return c.json({ error: 'followUpTemplate must be a string' }, 400);
       patch.followUpTemplate = raw.followUpTemplate;
     }
+    // #943: {minDays, maxDays} sets the delivery window, null clears it; the store validates it.
+    if (raw.deliveryEstimateDays !== undefined) patch.deliveryEstimateDays = raw.deliveryEstimateDays as SalesPlaybookConfig['deliveryEstimateDays'];
     if (typeof raw.valueProposition === 'string' && raw.valueProposition.trim().length <= 500) {
       patch.valueProposition = raw.valueProposition.trim();
     }
