@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 45;
+const VERSION = 47;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -56,6 +56,7 @@ const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversati
 const SETTINGS_AUDIT_SQL = readFileSync(new URL('./migrations/043_settings_audit.sql', import.meta.url), 'utf8');
 const CONVERSATION_SLA_SQL = readFileSync(new URL('./migrations/044_conversation_sla.sql', import.meta.url), 'utf8');
 const EXTERNAL_MCP_SQL = readFileSync(new URL('./migrations/045_external_mcp_connections.sql', import.meta.url), 'utf8');
+const CUSTOM_FIELDS_SQL = readFileSync(new URL('./migrations/047_custom_fields.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
@@ -119,6 +120,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(SETTINGS_AUDIT_SQL),
     ...getMigrationStatements(CONVERSATION_SLA_SQL),
     ...getMigrationStatements(EXTERNAL_MCP_SQL),
+    ...getMigrationStatements(CUSTOM_FIELDS_SQL),
   ];
 }
 
@@ -180,6 +182,8 @@ const VERSIONED_MIGRATIONS: ReadonlyArray<{ version: number; sql: string; marksA
   { version: 43, sql: SETTINGS_AUDIT_SQL },
   { version: 44, sql: CONVERSATION_SLA_SQL },
   { version: 45, sql: EXTERNAL_MCP_SQL },
+  // 46 is the inbound event webhooks migration (#966).
+  { version: 47, sql: CUSTOM_FIELDS_SQL },
 ];
 
 export async function migratePostgres(client: PgClient): Promise<{ applied: boolean; version: number }> {

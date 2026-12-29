@@ -53,6 +53,7 @@ import {
   isPreExternalMcpSource,
   isPreIntegrationVerificationSource,
   isPreSettingsAuditSource,
+  isPreCustomFieldSource,
   isPreLabelLinkSource,
   isPreLifecycleSource,
   isPreLiveShareSource,
@@ -165,6 +166,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   polls: ['selectable_count','created_at','expires_at','closed_at','undecryptable_votes','invalid_votes'],
   poll_votes: ['voted_at_ms','updated_at'],
   crm_label_links: ['updated_at'],
+  crm_custom_fields: ['required','position','archived_at','created_at','updated_at'],
+  crm_custom_field_values: ['updated_at'],
+  crm_custom_field_events: ['created_at'],
   chatwoot_settings: ['enabled','account_id','inbox_id','default_agent_id','media_mirror','labels_sync','assignment_sync','status_sync','group_mirror','lid_mirror','snooze_sync','updated_at'],
   chatwoot_bridge_state: ['paused_at','last_sync_at','bot_sender_id','updated_at'],
   chatwoot_mappings: ['contact_id','conversation_id','inbox_id','snooze_until','created_at','updated_at'],
@@ -239,6 +243,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if ((spec.table === 'status_posts' || spec.table === 'status_post_views') && existing.size === 0 && isPreStatusSource(db)) return;
   if ((spec.table === 'polls' || spec.table === 'poll_votes') && existing.size === 0 && isPrePollSource(db)) return;
   if (spec.table === 'crm_label_links' && existing.size === 0 && isPreLabelLinkSource(db)) return;
+  if (spec.table.startsWith('crm_custom_field') && existing.size === 0 && isPreCustomFieldSource(db)) return;
   if (spec.table.startsWith('chatwoot_') && existing.size === 0 && isPreChatwootSource(db)) return;
   if ((spec.table === 'chatwoot_media_stage' || spec.table === 'chatwoot_sync_audit') && existing.size === 0 && isPreChatwootDepthSource(db)) return;
   if (spec.table === 'chatwoot_live_sessions' && existing.size === 0 && isPreChatwootLiveSource(db)) return;
