@@ -24,11 +24,14 @@ export function SetupWizardGate() {
   }, []);
 
   if (!open || !state?.showWizard) return null;
+  // A corner card, not a modal: the cockpit stays usable while the owner works through the steps.
   return (
-    <div className="wa-modal-backdrop">
-      <dialog open className="wa-modal" aria-label={tr('أهلا، يلا نجهّز الحساب', 'Welcome, let us set things up')}>
-        <SetupChecklistPanel initialState={state} onClose={() => setOpen(false)} />
-      </dialog>
-    </div>
+    <aside
+      className="wa-setup-welcome"
+      aria-label={tr('أهلا، يلا نجهّز الحساب', 'Welcome, let us set things up')}
+      style={{ position: 'fixed', insetInlineEnd: 16, bottom: 16, maxWidth: 440, maxHeight: '80vh', overflow: 'auto', zIndex: 50 }}
+    >
+      <SetupChecklistPanel initialState={state} onClose={() => setOpen(false)} />
+    </aside>
   );
 }
