@@ -1,3 +1,5 @@
+import { liveSettingsModel } from './domain/setup-state';
+import { llmKnownModelIds } from './ai/providers/llm-provider';
 import { createInboundPlanner } from './agent/inbound-planner';
 import type { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { assertAttachAllowed } from './runtime-mode';
@@ -280,7 +282,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   });
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
-  llmProvider.setUnifiedModel(() => moderatorAgent.getPersona().model);
+  llmProvider.setUnifiedModel(() => liveSettingsModel(moderatorAgent.getPersona().model, llmKnownModelIds(llmProvider.models)));
 
   const inboundPlanner = createInboundPlanner({
     planner: capabilities.planner,

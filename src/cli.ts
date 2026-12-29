@@ -1,3 +1,5 @@
+import { liveSettingsModel } from './domain/setup-state';
+import { llmKnownModelIds } from './ai/providers/llm-provider';
 import { createLlmProvider } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
@@ -86,7 +88,7 @@ async function simulate(rawArgs: string[]) {
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
   const agent = new ModeratorAgent(llmProvider, memory, { mcpClientManager: mcpManager });
-  llmProvider.setUnifiedModel(() => agent.getPersona().model);
+  llmProvider.setUnifiedModel(() => liveSettingsModel(agent.getPersona().model, llmKnownModelIds(llmProvider.models)));
 
   const start = performance.now();
   let result;
