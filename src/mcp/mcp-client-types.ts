@@ -134,6 +134,11 @@ export interface McpToolCallResult {
   outputBytes?: number;
   /** Cap applied to the serialized tool output, in bytes. */
   outputCapBytes?: number;
+  /**
+   * False when the call was refused before it reached the server (unknown tool, not connected,
+   * approval missing, aborted). Left unset whenever it may have run, a timeout included.
+   */
+  dispatched?: false;
 }
 
 export interface McpResourceReadResult {

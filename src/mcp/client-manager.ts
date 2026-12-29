@@ -560,21 +560,21 @@ export class McpClientManager {
         tool = this.getTool(namespacedName, options.brandId);
       }
     }
-    if (!tool) return { ok: false, content: null, error: formatToolNotAvailable(namespacedName), durationMs: Math.round(performance.now() - start) };
+    if (!tool) return { ok: false, dispatched: false, content: null, error: formatToolNotAvailable(namespacedName), durationMs: Math.round(performance.now() - start) };
     const conn = this.connections.get(tool.serverName);
     if (!conn || !this.isBrandAllowed(conn.config, options.brandId)) {
-      return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
+      return { ok: false, dispatched: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
     }
     if (tool.requiresHumanApproval && options.approvalSatisfied !== true) {
-      return { ok: false, content: null, error: `External MCP tool '${namespacedName}' requires human approval before execution`, durationMs: Math.round(performance.now() - start) };
+      return { ok: false, dispatched: false, content: null, error: `External MCP tool '${namespacedName}' requires human approval before execution`, durationMs: Math.round(performance.now() - start) };
     }
     await this.ensureConnected(conn);
     if (!conn.client || conn.status !== 'connected') {
-      return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
+      return { ok: false, dispatched: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
     }
     if (tool.synthetic === true && typeof args.uri === 'string') {
       if (options.signal?.aborted) {
-        return { ok: false, content: null, error: 'MCP tool execution aborted', durationMs: Math.round(performance.now() - start) };
+        return { ok: false, dispatched: false, content: null, error: 'MCP tool execution aborted', durationMs: Math.round(performance.now() - start) };
       }
       const res = await this.readResource(tool.serverName, args.uri, options);
       const out: McpToolCallResult = { ok: res.ok, content: res.contents, error: res.error, durationMs: res.durationMs };
