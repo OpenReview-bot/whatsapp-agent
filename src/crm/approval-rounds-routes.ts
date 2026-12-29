@@ -48,8 +48,14 @@ export function approvalRequestText(title: string, round: number, dialect: Sales
   return `ممكن تراجع "${title}"${round > 1 ? ` (المراجعة رقم ${round})` : ''}؟ لو تمام ابعت "موافق"، ولو ${verb} تعديل ابعت "تعديل:" وبعدها المطلوب.`;
 }
 
-const withChanges = (deps: ApprovalRoundsRoutesDeps, brandId: string, deliverable: Deliverable) =>
-  ({ ...deliverable, changes: deps.rounds.changesFor(brandId, deliverable.id) });
+/** A draft that is waiting to be sent or already went out, so the client may be answering it. */
+const isOut = (draft: AgentDraft | undefined): boolean => draft !== undefined && draft.status !== 'rejected' && draft.status !== 'expired';
+
+const withChanges = (deps: ApprovalRoundsRoutesDeps, brandId: string, deliverable: Deliverable) => ({
+  ...deliverable,
+  changes: deps.rounds.changesFor(brandId, deliverable.id),
+  ratingAsked: deliverable.satisfaction === undefined && isOut(deps.drafts?.getDraft(satisfactionDraftId(deliverable))),
+});
 
 export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRoutesDeps): void {
   // Deliverables name a client's chat: an owner session only, like the orders routes.
@@ -63,6 +69,12 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
       return next();
     });
   }
+
+  // The cockpit asks which brand its deliverables live under, so it never guesses one.
+  app.get('/api/deliverables/brand', (c) => {
+    if (!isAppOwnerSession(app, c) && !isAppLocalOwner(app)) return c.json({ error: 'Owner access required' }, 403);
+    return c.json({ brandId: deps.brandId });
+  });
 
   app.get(BASE, (c) => {
     const brandId = c.req.param('brandId');
@@ -101,6 +113,9 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
       const sent = drafts.getDraft(approvalDraftId(current));
       if (!sent || sent.status === 'rejected' || sent.status === 'expired') deps.rounds.apply(brandId, id, { type: 'withdraw', now });
     }
+    // A reply is read only when one request waits in the chat, so a second one would leave both unanswerable.
+    const waiting = deps.rounds.listForChat(brandId, current.chatId).some((item) => item.id !== id && item.status === 'awaiting_client');
+    if (waiting) return c.json({ error: 'another_request_waiting' }, 409);
     const dialect = deps.dialect?.(brandId) ?? 'ar-EG';
     const outcome = deps.rounds.apply(brandId, id, { type: 'request', now });
     if (!outcome) return c.json({ error: 'Deliverable not found' }, 404);
@@ -137,8 +152,10 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
     if (!deliverable) return c.json({ error: 'Deliverable not found' }, 404);
     if (deliverable.status !== 'approved') return c.json({ error: 'not_approved' }, 409);
     if (deliverable.satisfaction !== undefined) return c.json({ error: 'already_rated' }, 409);
-    const existing = drafts.getDraft(satisfactionDraftId(deliverable));
-    if (existing && existing.status !== 'rejected' && existing.status !== 'expired') return c.json({ error: 'already_asked' }, 409);
+    if (isOut(drafts.getDraft(satisfactionDraftId(deliverable)))) return c.json({ error: 'already_asked' }, 409);
+    // A score is read only when one question is out in the chat, so a second one waits for the first answer.
+    const asked = deps.rounds.unratedForChat(brandId, deliverable.chatId).some((item) => item.id !== deliverable.id && isOut(drafts.getDraft(satisfactionDraftId(item))));
+    if (asked) return c.json({ error: 'another_question_waiting' }, 409);
     drafts.saveDraft({
       id: satisfactionDraftId(deliverable),
       chatId: deliverable.chatId,
