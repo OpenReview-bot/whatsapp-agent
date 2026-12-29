@@ -150,6 +150,8 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     metaConfig, accountBinding, runtimeProfile, mcpClientManager, broadcastOrchestrator, statusService
   } = deps;
   const app = createApiServer({
+    // #930: reading a customer's file or conversation is written to the audit chain.
+    auditChain: capabilities.auditChain,
     proactiveCoordinator,
     proactiveIntelligenceStore,
     ownerAgenda,

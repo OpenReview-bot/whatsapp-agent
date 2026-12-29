@@ -44,6 +44,7 @@ import { TeamConsensusEngine } from './team-coordinator/executive/team-consensus
 import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 import type { PollResults } from '../domain/poll-message';
 import { actorToolAuthMode } from './turn-actor';
+import { AuditChain } from '../security/audit-chain';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -98,6 +99,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const documents=new DocumentExtractionService();
  // #960: report-only unless WA_ACTOR_BOUND_TOOL_AUTH says enforce or off.
  const registry=new ToolRegistry(journal,actorToolAuthMode(process.env));
+ // #930: the hash-chained audit of sensitive reads and changes.
+ const auditChain=new AuditChain({dbPath:path('auditChain')});
  const webScout=model ? new WebScout(createWebSearchProvider(model)) : undefined;
  // #258 slice 3: speech slots negotiate through the capability contract —
  // transcription from the model's audio capability, synthesis from the
@@ -170,8 +173,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();promptVersions.close();}
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
