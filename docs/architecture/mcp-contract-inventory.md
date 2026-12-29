@@ -19,21 +19,21 @@ The SDK client and server communicate via an in-memory transport. The harness us
 
 | Synthetic mode | Advertised tools | Discovery JSON bytes |
 | --- | ---: | ---: |
-| Standalone managed | 257 | 161,556 |
-| Standalone none | 123 | 64,152 |
+| Standalone managed | 260 | 163,812 |
+| Standalone none | 124 | 64,753 |
 | G04 scoped reader | 8 | 10,275 |
-| Full Baileys | 258 | 162,360 |
-| Full Meta Cloud | 258 | 162,360 |
-| Core Minimal Baileys | 257 | 161,556 |
-| Core Minimal Meta Cloud | 257 | 161,556 |
+| Full Baileys | 261 | 164,616 |
+| Full Meta Cloud | 261 | 164,616 |
+| Core Minimal Baileys | 260 | 163,812 |
+| Core Minimal Meta Cloud | 260 | 163,812 |
 
 Bytes measure the serialized tools object, not the protocol envelope or an entire network exchange. These are synthetic server configurations, not a boot of each real owner profile. The G04 reader allowlist is taken from the API registration source and combined with the existing read filter; the real gateway authorization remains covered by its separate integration tests.
 
 ## Explicit gaps
 
-- All 258 unique advertised tools have a matching source entry. No source entries in the inspected handler patterns are absent from every observed mode.
-- 258 of 258 lack a declared tool-specific output schema in discovery. A successful MCP envelope alone does not establish the per-tool result structure.
-- 85 lack a sufficiently specific effect hint under this inventory's conservative classification. A read filter admitting a tool is an observed discovery property, not proof that every implementation is side-effect free.
+- All 261 unique advertised tools have a matching source entry. No source entries in the inspected handler patterns are absent from every observed mode.
+- 261 of 261 lack a declared tool-specific output schema in discovery. A successful MCP envelope alone does not establish the per-tool result structure.
+- 87 lack a sufficiently specific effect hint under this inventory's conservative classification. A read filter admitting a tool is an observed discovery property, not proof that every implementation is side-effect free.
 - 500 tool/mode pairs advertise a tool with an explicit service reference missing from the synthetic harness. This is a review queue, not evidence that the corresponding service is missing from a real production owner.
 - Source reference extraction is lexical, not a TypeScript call graph. Indirect dependencies, dynamic dispatch, conditional services and actual result shapes require further verification.
 - The full and minimal transport pairs expose identical lists within their profile. Discovery alone does not establish that a transport can execute each advertised operation.

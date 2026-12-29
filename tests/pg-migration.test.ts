@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(105);
+    expect(SQLITE_TABLES).toHaveLength(107);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(105);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(107);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'conversation_sla_notifications', 'conversation_sla_settings', 'conversation_sla_state', 'crm_custom_field_events', 'crm_custom_field_values', 'crm_custom_fields', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'meta_flow_submissions', 'meta_flow_sync_state', 'meta_flows', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
+      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'conversation_sla_notifications', 'conversation_sla_settings', 'conversation_sla_state', 'crm_custom_field_events', 'crm_custom_field_values', 'crm_custom_fields', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'meta_flow_submissions', 'meta_flow_sync_state', 'meta_flows', 'operator_notice_recipients', 'operator_notices', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -1018,6 +1018,57 @@ test('offline import carries native polls, votes and poll drafts so tallies surv
     expect(votes[0]?.selected_json).toBe('[1]');
     const drafts = pg.tables.get('drafts') ?? [];
     expect(drafts[0]?.poll_json).toContain('Which size?');
+  });
+});
+
+test('offline import carries operator notices and per-person read state (#925)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    const notices = store.getNoticeStore();
+    const { notice } = notices.raise({
+      key: 'sla:breach-3:2026-12-27', kind: 'sla', severity: 'warning',
+      title: 'SLA breach', responsible: 'owner', subscribers: ['ops-lead'],
+      now: 1760000000000,
+    });
+    notices.markRead('owner', notice.id, 1760000001000);
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+        'ai_usage_records', 'budget_policies', 'budget_incidents'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const carried = pg.tables.get('operator_notices') ?? [];
+    expect(carried).toHaveLength(1);
+    expect(carried[0]?.dedup_key).toBe('sla:breach-3:2026-12-27');
+    expect(carried[0]?.brand_id).toBe('shop-1');
+    const recipients = pg.tables.get('operator_notice_recipients') ?? [];
+    expect(recipients).toHaveLength(2);
+    expect(recipients.find(row => row.person_id === 'owner')?.read_at).toBe(1760000001000);
+    expect(recipients.find(row => row.person_id === 'ops-lead')?.read_at).toBeNull();
   });
 });
 

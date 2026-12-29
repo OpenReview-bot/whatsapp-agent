@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 257,
-      "toolListJsonBytes": 161556,
+      "count": 260,
+      "toolListJsonBytes": 163812,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -160,6 +160,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_notices",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
         "whatsapp_list_published_integration_tools",
@@ -180,6 +181,7 @@
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_manage_reminder_suppression",
+        "whatsapp_mark_notice_read",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -191,6 +193,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_raise_notice",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
@@ -275,8 +278,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 123,
-      "toolListJsonBytes": 64152,
+      "count": 124,
+      "toolListJsonBytes": 64753,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -367,6 +370,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_notices",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
         "whatsapp_list_published_integration_tools",
@@ -430,8 +434,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 258,
-      "toolListJsonBytes": 162360,
+      "count": 261,
+      "toolListJsonBytes": 164616,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -584,6 +588,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_notices",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
         "whatsapp_list_published_integration_tools",
@@ -604,6 +609,7 @@
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_manage_reminder_suppression",
+        "whatsapp_mark_notice_read",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -615,6 +621,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_raise_notice",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
@@ -701,8 +708,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 258,
-      "toolListJsonBytes": 162360,
+      "count": 261,
+      "toolListJsonBytes": 164616,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -855,6 +862,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_notices",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
         "whatsapp_list_published_integration_tools",
@@ -875,6 +883,7 @@
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_manage_reminder_suppression",
+        "whatsapp_mark_notice_read",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -886,6 +895,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_raise_notice",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
@@ -970,8 +980,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 257,
-      "toolListJsonBytes": 161556,
+      "count": 260,
+      "toolListJsonBytes": 163812,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1123,6 +1133,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_notices",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
         "whatsapp_list_published_integration_tools",
@@ -1143,6 +1154,7 @@
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_manage_reminder_suppression",
+        "whatsapp_mark_notice_read",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -1154,6 +1166,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_raise_notice",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
@@ -1238,8 +1251,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 257,
-      "toolListJsonBytes": 161556,
+      "count": 260,
+      "toolListJsonBytes": 163812,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1391,6 +1404,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
+        "whatsapp_list_notices",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
         "whatsapp_list_published_integration_tools",
@@ -1411,6 +1425,7 @@
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_manage_reminder_suppression",
+        "whatsapp_mark_notice_read",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -1422,6 +1437,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_raise_notice",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
@@ -8343,6 +8359,51 @@
       "category": "broadcasts"
     },
     {
+      "name": "whatsapp_list_notices",
+      "source": {
+        "path": "src/mcp/tools/notices.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_notices",
+        "description": "List active operator notices for one person (default owner) with their per-person read state and unread count. Notices are deduped by unique key and carry metadata only — never customer text or phone numbers.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "personId": {
+              "type": "string",
+              "description": "Person whose inbox to list (default owner)"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max notices to return (1-200, default 50)"
+            },
+            "unreadOnly": {
+              "type": "boolean",
+              "description": "Only notices this person has not read"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
+    },
+    {
       "name": "whatsapp_list_public_booking_pages",
       "source": {
         "path": "src/mcp/tools/agenda-settings-tools.ts",
@@ -9237,6 +9298,50 @@
       "category": "agenda"
     },
     {
+      "name": "whatsapp_mark_notice_read",
+      "source": {
+        "path": "src/mcp/tools/notices.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_mark_notice_read",
+        "description": "Mark one operator notice read for one person (default owner), or every active notice with all=true. Read state is per person; other recipients stay unread.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "personId": {
+              "type": "string",
+              "description": "Person marking read (default owner)"
+            },
+            "id": {
+              "type": "string",
+              "description": "Notice ID from whatsapp_list_notices"
+            },
+            "all": {
+              "type": "boolean",
+              "description": "Mark every active notice read for this person"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
+    },
+    {
       "name": "whatsapp_memory_consolidate",
       "source": {
         "path": "src/mcp/tools/team-and-tasks.ts",
@@ -9765,6 +9870,79 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
+    },
+    {
+      "name": "whatsapp_raise_notice",
+      "source": {
+        "path": "src/mcp/tools/notices.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_raise_notice",
+        "description": "Raise a deduped operator notice routed to a responsible person plus subscribers. Born-once per unique key: re-raising the same condition+date key returns the existing notice without re-notifying; a changed condition needs a new key. Phone-like text is refused.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "Unique dedup key, e.g. sla:breach-3:2026-12-27"
+            },
+            "kind": {
+              "type": "string",
+              "description": "Lowercase notice kind slug, e.g. sla, budget, held-drafts-aging"
+            },
+            "title": {
+              "type": "string",
+              "description": "Short metadata-only title (max 160 chars, no phone numbers)"
+            },
+            "body": {
+              "type": "string",
+              "description": "Optional metadata-only detail (max 1000 chars, no phone numbers)"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "critical"
+              ],
+              "description": "Default info"
+            },
+            "responsible": {
+              "type": "string",
+              "description": "Responsible person id (default owner)"
+            },
+            "subscribers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional person ids routed a copy"
+            }
+          },
+          "required": [
+            "key",
+            "kind",
+            "title"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output",
       "category": "operations"
     },
@@ -14080,6 +14258,7 @@
       "whatsapp_list_funnel_methods",
       "whatsapp_list_integration_drafts",
       "whatsapp_list_meta_templates",
+      "whatsapp_list_notices",
       "whatsapp_list_public_booking_pages",
       "whatsapp_list_public_waitlist",
       "whatsapp_list_published_integration_tools",
@@ -14100,6 +14279,7 @@
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_manage_reminder_suppression",
+      "whatsapp_mark_notice_read",
       "whatsapp_memory_consolidate",
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
@@ -14111,6 +14291,7 @@
       "whatsapp_plan_retrieval",
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
+      "whatsapp_raise_notice",
       "whatsapp_recheck_whatsapp_number",
       "whatsapp_reclone_voice",
       "whatsapp_recompute_predictive_scores",
@@ -14226,10 +14407,12 @@
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_manage_reminder_suppression",
+      "whatsapp_mark_notice_read",
       "whatsapp_memory_consolidate",
       "whatsapp_offer_booking_slots",
       "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
+      "whatsapp_raise_notice",
       "whatsapp_recheck_whatsapp_number",
       "whatsapp_reclone_voice",
       "whatsapp_recompute_predictive_scores",

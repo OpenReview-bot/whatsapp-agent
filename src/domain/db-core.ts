@@ -39,6 +39,7 @@ import { MediaCache } from './media-cache';
 import { MediaDescriptorStore } from './media-descriptor-store';
 import { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import { PollStore } from './poll-store';
+import { NoticeStore } from '../observability/notices';
 import { DossierStore } from './dossier-store';
 import { DraftStore } from './draft-store';
 import { HistoryCoverageStore } from './history-coverage-store';
@@ -127,6 +128,7 @@ export abstract class SqliteStoreCore {
   protected outboundBudgetStore: OutboundBudgetStore;
   protected whatsappVerificationStore: WhatsAppVerificationStore;
   protected pollStore: PollStore;
+  protected noticeStore: NoticeStore;
   protected dossierStore: DossierStore;
   protected draftStore: DraftStore;
   protected historyCoverageStore: HistoryCoverageStore;
@@ -201,6 +203,7 @@ export abstract class SqliteStoreCore {
       this.outboundBudgetStore = new OutboundBudgetStore(this.db);
       this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
       this.pollStore = new PollStore(this.db);
+      this.noticeStore = new NoticeStore(this.db);
       this.messageCorrectionStore = new MessageCorrectionStore(
         this.db,
         (chatId, messageId) => this.getMessage(chatId, messageId),
