@@ -147,13 +147,22 @@ function parseToolPolicyMap(value: unknown): { policies: NonNullable<UpsertMcpCo
  * so a test that names a saved connection merges those credentials under the draft, the way a
  * save would.
  */
+function sameEndpoint(saved: StoredMcpConnection, draft: UpsertMcpConnectionInput): boolean {
+  if (saved.transport !== draft.transport) return false;
+  if (draft.transport === 'stdio') return saved.command === draft.command;
+  return Boolean(saved.url) && saved.url === draft.url;
+}
+
 export function buildTestConfig(
   data: unknown,
   findSaved?: (id: string) => StoredMcpConnection | undefined,
 ): McpServerConfig | { error: string } {
   const draft = parseUpsertInput(data);
   if ('error' in draft) return draft;
-  const saved = draft.id ? findSaved?.(draft.id) : undefined;
+  const found = draft.id ? findSaved?.(draft.id) : undefined;
+  // Saved credentials go only to the saved endpoint; a draft that points elsewhere tests with what
+  // was typed, so a changed URL can never receive the stored token.
+  const saved = found && sameEndpoint(found, draft) ? found : undefined;
   const parsed: UpsertMcpConnectionInput = saved
     ? { ...draft, secrets: mergeConnectionSecrets(saved.secrets, draft.secrets, draft.replaceSecrets) }
     : draft;

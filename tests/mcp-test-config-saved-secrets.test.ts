@@ -13,10 +13,23 @@ describe('testing an edited connection uses its saved credentials', () => {
       secrets: { bearerToken: 'kept-token' },
     });
     const config = buildTestConfig(
-      { id: saved.id, name: 'docs', transport: 'streamable-http', authMode: 'bearer', url: 'https://mcp.example.com/v2' },
+      { id: saved.id, name: 'docs', transport: 'streamable-http', authMode: 'bearer', url: 'https://mcp.example.com/mcp' },
       (id) => s.getConnection(id),
     );
     expect('error' in config ? config : config.headers).toEqual({ Authorization: 'Bearer kept-token' });
+  });
+
+  test('a draft that points somewhere else does not receive the saved token', () => {
+    const s = store();
+    const saved = s.upsertConnection({
+      name: 'docs', transport: 'streamable-http', authMode: 'bearer', url: 'https://mcp.example.com/mcp',
+      secrets: { bearerToken: 'kept-token' },
+    });
+    const config = buildTestConfig(
+      { id: saved.id, name: 'docs', transport: 'streamable-http', authMode: 'bearer', url: 'https://other.example.net/mcp' },
+      (id) => s.getConnection(id),
+    );
+    expect('error' in config ? config : config.headers).toBeUndefined();
   });
 
   test('a test of an unsaved draft carries only what was typed', () => {
