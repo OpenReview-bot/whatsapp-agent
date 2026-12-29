@@ -124,6 +124,7 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_notes WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM group_anti_forward_flags WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM assignment_queue_tickets WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_sla_state WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_sla_notifications WHERE chat_id = ?').run(chatId);
@@ -189,6 +190,7 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM conversation_folds').run();
       this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       this.db.prepare('DELETE FROM conversation_notes').run();
+      this.db.prepare('DELETE FROM group_anti_forward_flags').run();
       this.db.prepare('DELETE FROM assignment_queue_tickets').run();
       this.db.prepare('DELETE FROM conversation_sla_state').run();
       this.db.prepare('DELETE FROM conversation_sla_notifications').run();
@@ -335,6 +337,7 @@ export class StoreMaintenance {
       'send_intents',
       'entity_aspects',
       'conversation_notes',
+      'group_anti_forward_flags',
       'chats'
     ];
 
@@ -354,6 +357,7 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM send_intents;').run();
       this.db.prepare('DELETE FROM entity_aspects;').run();
       this.db.prepare('DELETE FROM conversation_notes;').run();
+      this.db.prepare('DELETE FROM group_anti_forward_flags;').run();
       this.db.prepare('DELETE FROM chats;').run();
       return true;
     });

@@ -90,6 +90,20 @@ export class WhatsAppSocketOps extends WhatsAppSocketLifecycle {
    * keeps them off. A failure is logged and never blocks the reply.
    */
   /**
+   * #986: show or clear "typing" in one chat while a reply is still being generated. Best effort:
+   * with no live socket, or when WhatsApp refuses the update, it logs and returns, never throws.
+   */
+  async sendChatPresence(chatId: string, state: 'composing' | 'paused'): Promise<void> {
+    const socket = this.sock;
+    if (!socket) return;
+    try {
+      await socket.sendPresenceUpdate(state, this.transportJids.get(chatId) || chatId);
+    } catch (err) {
+      logEvent('warn', 'whatsapp_presence_failed', { presence: state, error: describeErrorDetail(err) });
+    }
+  }
+
+  /**
    * #500: reject a ringing call. Single attempt by design — a ringing call
    * will not wait for retries — and failures throw so the caller can record
    * the outcome; nothing here retries or swallows.

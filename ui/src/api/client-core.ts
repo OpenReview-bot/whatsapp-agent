@@ -21,6 +21,7 @@ import type {
   ChatMessage,
   ContactStage,
   ConversationStatus,
+  GroupAntiForwardFlag,
   GroupAuditDto,
   GroupJoinDecisionDto,
   GroupJoinPolicyDto,
@@ -332,6 +333,25 @@ export const apiCore = {
   async getOperatingLimits(): Promise<OperatingLimits> {
     const res = await fetch(`${BASE_URL}/owner/limits`, { cache: 'no-store' });
     return handleResponse(res, 'Failed to fetch the operating limits', responseContracts.operatingLimits);
+  },
+
+  /** #961: group anti-forward owner-review flags, metadata only. */
+  async getGroupAntiForwardFlags(status?: 'open' | 'resolved'): Promise<{ flags: GroupAntiForwardFlag[]; openCount: number }> {
+    const query = status ? `?status=${status}` : '';
+    const res = await fetch(`${BASE_URL}/groups/anti-forward/flags${query}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch anti-forward flags', responseContracts.groupAntiForwardFlags);
+  },
+
+  async resolveGroupAntiForwardFlag(
+    flagId: string,
+    resolution: 'dismissed' | 'exempted_sender' | 'exempted_channel',
+  ): Promise<{ flag: GroupAntiForwardFlag }> {
+    const res = await fetch(`${BASE_URL}/groups/anti-forward/flags/${encodeURIComponent(flagId)}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resolution }),
+    });
+    return handleResponse(res, 'Failed to resolve anti-forward flag', responseContracts.groupAntiForwardFlagResolved);
   },
 
   async pauseOutbound(): Promise<{ outbound: OutboundHealth }> {

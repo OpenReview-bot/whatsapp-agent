@@ -8,6 +8,7 @@ import {
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 import { McpConnectionsPanel } from './McpConnectionsPanel';
+import { EventWebhooksPanel } from './EventWebhooksPanel';
 
 /**
  * #224: integration authoring. A draft moves through fixed stages: imported, risk reviewed, sandbox
@@ -330,7 +331,7 @@ export function IntegrationsPage({ onClose }: { onClose?: () => void }) {
   const current = state.revision === revision ? state : null;
   const [selected, setSelected] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [activeTab, setActiveTab] = useState<'mcp' | 'manifests'>('mcp');
+  const [activeTab, setActiveTab] = useState<'mcp' | 'webhooks' | 'manifests'>('mcp');
   const refresh = useCallback(() => setRevision(n => n + 1), []);
 
   useEffect(() => {
@@ -368,6 +369,15 @@ export function IntegrationsPage({ onClose }: { onClose?: () => void }) {
       <button
         type="button"
         role="tab"
+        aria-selected={activeTab === 'webhooks'}
+        onClick={() => setActiveTab('webhooks')}
+        className={`rounded-md px-3 py-1.5 text-sm font-medium ${activeTab === 'webhooks' ? 'bg-[#0f766e] text-white' : 'hover:bg-black/5'}`}
+      >
+        {tr('ويب هوك الأحداث', 'Event Webhooks')}
+      </button>
+      <button
+        type="button"
+        role="tab"
         aria-selected={activeTab === 'manifests'}
         onClick={() => setActiveTab('manifests')}
         className={`rounded-md px-3 py-1.5 text-sm font-medium ${activeTab === 'manifests' ? 'bg-[#0f766e] text-white' : 'hover:bg-black/5'}`}
@@ -377,6 +387,8 @@ export function IntegrationsPage({ onClose }: { onClose?: () => void }) {
     </div>
     {activeTab === 'mcp' ? (
       <McpConnectionsPanel />
+    ) : activeTab === 'webhooks' ? (
+      <EventWebhooksPanel />
     ) : current?.phase === 'denied' || current?.phase === 'unavailable' ? <IntegrationsNotice phase={current.phase} onRetry={refresh} />
       : !current?.items ? <output className="block">{tr('جارٍ التحميل…', 'Loading…')}</output>
       : <div className="grid gap-4 md:grid-cols-[minmax(14rem,1fr)_3fr]">

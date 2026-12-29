@@ -311,7 +311,7 @@ Model fallback is provider-specific and fails closed on authentication errors. T
 
 <div align="center">
 
-**256 tools in the full runtime profile**  
+**257 tools in the full runtime profile**  
 Chat, memory, CRM, sales, approved actions, knowledge, scheduling, and team workflows
 
 </div>
@@ -329,7 +329,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 256 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 261 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -470,7 +470,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 256 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 261 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -521,6 +521,8 @@ The MCP server exposes 256 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_group_join_request_decide` | `groupId: string`, `action: string`, `participants: string[]` | Approve or reject pending join requests with per-request outcomes (ok / failed with transport status, stays pending / refused with reason). Admin-only; opted-out approvals are refused. |
 | `whatsapp_group_join_policy_get` | `groupId: string` | Read a group's join-request auto-policy (enabled, auto-approve mode, allowlist/denylist, methods, hourly cap, delay, revision). Off by default; admin-only. |
 | `whatsapp_group_join_policy_update` | `groupId: string`, `enabled?: boolean`, `autoApprove?: string`, `autoRejectDenylist?: boolean`, `allowlist?: string[]`, `denylist?: string[]`, `approveMethods?: string[]`, `maxAutoDecisionsPerHour?: number`, `autoApproveDelayMs?: number` | Save the auto-policy (fail-closed validation; denylist rejects first, opt-out always blocks auto-approve). Evaluates the pending queue on save and on every ingestion. |
+| `whatsapp_group_anti_forward_flags` | `status?: string`, `groupId?: string`, `limit?: number` | List group anti-forward owner-review flags (#961): forwarded-newsletter posts flagged in opted-in groups, metadata only. Flag-only; configure via `groupAntiForward` persona settings, off by default. |
+| `whatsapp_group_anti_forward_flag_resolve` | `flagId: string`, `resolution: string` | Resolve one anti-forward flag after owner review (dismissed / exempted_sender / exempted_channel). Records the verdict only; idempotent. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number`, `asOf?: number \| string` | Retrieve conversation history with provenance-tagged, sender-resolved message rendering; compact format renders one framed line per message. Edited messages carry `edited`/`editedAt`/`editCount` with the corrected text (compact: `[edited edits=n]`); deleted messages render as tombstones (`deleted`/`deletedAt`, compact: `[deleted]`) with text, transcription, and media affordance withheld. `asOf` (epoch ms or ISO 8601) reads state as of that instant, marked `historical`, without marking the chat read. |
 | `whatsapp_live_location_start` | `chatId: string`, `latitude: number`, `longitude: number`, `durationSeconds: number`, `caption?: string`, `accuracyInMeters?: number`, `speedInMps?: number`, `clientSequence?: number`, `mutationId?: string` | Start an owner live-location share to a chat (Baileys only); sequenced updates follow via `whatsapp_live_location_update`. |
 | `whatsapp_live_location_stop` | `chatId: string` | Stop the active owner live-location share in a chat; idempotent when no share is active. |
@@ -654,6 +656,9 @@ The MCP server exposes 256 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_delete_automation` | `id: string` | Delete a CRM automation rule by ID. |
 | `whatsapp_list_webhooks` | *(none)* | List configured CRM outbound webhook endpoints and the transport event catalog. |
 | `whatsapp_list_webhook_alerts` | *(none)* | List CRM webhook operator alerts (circuit-breaker trips and dead-letters) with active/acknowledged counts. |
+| `whatsapp_list_notices` | personId?:, limit?:, unreadOnly?: | List active deduped operator notices for one person with per-person read state and unread count. |
+| `whatsapp_raise_notice` | key:, kind:, title:, body?:, severity?:, responsible?:, subscribers?: | Raise a born-once operator notice by unique key, routed to a responsible person plus subscribers. |
+| `whatsapp_mark_notice_read` | personId?:, id?:, all?: | Mark one operator notice (or all) read for one person; other recipients stay unread. |
 | `whatsapp_acknowledge_webhook_alert` | `id: string` | Acknowledge (mute) one unresolved CRM webhook alert; recovery still resolves and re-arms it. |
 | `whatsapp_create_webhook` | `url: string`, `events: array` | Register a new CRM outbound webhook endpoint subscribed to catalog events (returns signing secret once on creation). |
 | `whatsapp_update_webhook_events` | `id: string`, `events: array` | Replace a webhook endpoint's catalog event subscriptions. |

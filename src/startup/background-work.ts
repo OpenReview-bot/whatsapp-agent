@@ -5,7 +5,9 @@ import type { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
 import type { WebhookReplayService } from '../domain/webhook-archive';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { MetaCloudApi } from '../transport/meta-cloud-api';
+import { InboundWebhookWorker } from '../webhooks/outbound-worker';
 import { describeError, logEvent } from '../observability/safe-log';
+import { raiseWebhookNotice, resolveWebhookNotice } from '../observability/notices';
 import type { FableWhatsAppAgentOptions } from '../startup/agent-options';
 
 /** Values startBackgroundWork reads from createFableWhatsAppAgent. */
@@ -36,15 +38,30 @@ export function startBackgroundWork(deps: StartBackgroundWorkDeps) {
   const crmWebhookStore = deps.memoryStore.getCrmStore();
   // #453: log sink here; registerCrmRoutes composes the live SSE broadcast
   // onto these sinks (mirroring transport_alert) when it owns the stream.
-  crmWebhookStore.onWebhookAlert = (alert) =>
+  // #925: the first notice-center producer — webhook alerts also land in
+  // the owner's deduped inbox (metadata only), resolved on recovery.
+  const noticeStore = deps.memoryStore.getNoticeStore();
+  crmWebhookStore.onWebhookAlert = (alert) => {
     logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
-  crmWebhookStore.onWebhookAlertResolved = (alert) =>
+    try { raiseWebhookNotice(noticeStore, alert); } catch (error) {
+      logEvent('warn', 'notice_raise_failed', { error: describeError(error) });
+    }
+  };
+  crmWebhookStore.onWebhookAlertResolved = (alert) => {
     logEvent('info', 'crm_webhook_alert_resolved', { endpointId: alert.endpointId, kind: alert.kind });
+    try { resolveWebhookNotice(noticeStore, alert); } catch (error) {
+      logEvent('warn', 'notice_resolve_failed', { error: describeError(error) });
+    }
+  };
   crmWebhookStore.onWebhookAlertAcknowledged = (alert) =>
     logEvent('info', 'crm_webhook_alert_acknowledged', { endpointId: alert.endpointId, kind: alert.kind });
   let webhookDrain: Promise<void> | undefined;
   let webhookDrainStopping = false;
   const drainWebhooks = () => {
+    // #925: throttled notice lifecycle sweep rides the same 30s cadence.
+    try { noticeStore.sweepIfDue(); } catch (error) {
+      logEvent('warn', 'notice_sweep_failed', { error: describeError(error) });
+    }
     if (webhookDrain || webhookDrainStopping) return;
     webhookDrain = crmWebhookStore
       .drainDueWebhookDeliveries({ shouldContinue: () => !webhookDrainStopping })
@@ -83,7 +100,16 @@ export function startBackgroundWork(deps: StartBackgroundWorkDeps) {
   };
 
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
+  let inboundWebhookWorker: InboundWebhookWorker | undefined;
   if (deps.options.autoConnect) {
+    inboundWebhookWorker = new InboundWebhookWorker({
+      store: deps.memoryStore.getInboundWebhookStore(),
+      memoryStore: deps.memoryStore,
+      getDelivery: () => deps.sendIntents,
+      whatsappClient: deps.whatsappClient,
+      isConnected: () => Boolean(deps.metaClient || deps.whatsappClient?.getState().state === 'connected'),
+    });
+    inboundWebhookWorker.start();
     // Crash-between-ack recovery: rows accepted before a restart replay now.
     void deps.webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_boot_replay_failed', { error: describeError(error) }));
     deliveryRetryTimer = setInterval(() => {
@@ -95,5 +121,11 @@ export function startBackgroundWork(deps: StartBackgroundWorkDeps) {
     deliveryRetryTimer.unref();
     if (deps.whatsappClient) void deps.whatsappClient.start();
   }
-  return { stopWebhookDrain, stopChatwootDrain, deliveryRetryTimer, proactiveAbort };
+  const stopAllWebhookWork = async () => {
+    await Promise.allSettled([
+      stopWebhookDrain(),
+      inboundWebhookWorker?.stop(),
+    ]);
+  };
+  return { stopWebhookDrain: stopAllWebhookWork, stopChatwootDrain, deliveryRetryTimer, proactiveAbort };
 }

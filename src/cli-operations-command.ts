@@ -13,6 +13,7 @@ import {
 } from './persistence/install-drills';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { formatMigrateCheck, runMigrateCheck } from './persistence/migrate-check';
+import { formatRollbackOutcome, formatUpgradeOutcome, runRollbackCommand, runUpgradeCommand } from './persistence/upgrade-command';
 import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
 import { runSecondOwnerDrill } from './persistence/second-owner-drill';
@@ -123,6 +124,34 @@ export async function archiveCommand(argv: string[]) {
  * #950: what an upgrade would change, reported on a copy of the data directory. The live
  * directory is only read; the copy is removed unless --keep is passed.
  */
+/** #953: run the preflight, then the upgrade the app already does on open, and record it. */
+export async function upgradeCommand(flags: string[]) {
+  const { dataDir, invalid } = readDataDirFlag(flags);
+  if (invalid) return;
+  const outcome = await runUpgradeCommand({ dataDir });
+  console.log(formatUpgradeOutcome(outcome));
+  if (outcome.status !== 'upgraded') process.exitCode = 1;
+}
+
+/** #953: restore the snapshot the upgrade record names, refusing when writes happened since. */
+export async function rollbackCommand(flags: string[]) {
+  const { dataDir, invalid } = readDataDirFlag(flags);
+  if (invalid) return;
+  const outcome = await runRollbackCommand({ dataDir, force: flags.includes('--force') });
+  console.log(formatRollbackOutcome(outcome));
+  if (outcome.status !== 'rolled_back') process.exitCode = 1;
+}
+
+function readDataDirFlag(flags: string[]): { dataDir: string; invalid?: boolean } {
+  const index = flags.indexOf('--data-dir');
+  if (index >= 0 && !flags[index + 1]) {
+    console.log('Usage: bun run cli <upgrade|rollback> [--data-dir PATH] [--force]');
+    process.exitCode = 1;
+    return { dataDir: '', invalid: true };
+  }
+  return { dataDir: index >= 0 ? flags[index + 1] ?? resolveDataDir() : resolveDataDir() };
+}
+
 export async function migrateCheckCommand(flags: string[]) {
   const dataDirFlag = flags.indexOf('--data-dir');
   const dataDir = dataDirFlag >= 0 ? flags[dataDirFlag + 1] : undefined;
