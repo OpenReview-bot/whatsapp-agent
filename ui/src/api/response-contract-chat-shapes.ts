@@ -351,6 +351,14 @@ export const persona = fields({
   calibratedGateIntents: optional(strings), calibratedGateTargetErrorRate: optionalNumber,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
+  businessHours: optional(fields({
+    enabled: boolean, timeZone: string, startHour: number, endHour: number,
+    days: array(number), outOfHoursText: string, greetingEnabled: boolean, greetingText: string,
+    greetingButtons: array(fields({
+      id: string, title: string, intent: oneOf('general_faq', 'booking_request', 'human_handoff'),
+    })),
+    sessionWindowMinutes: number,
+  })),
   linkPreviews: optional(boolean),
   replyDelayMinSeconds: optionalNumber, replyDelayMaxSeconds: optionalNumber,
   presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')),
@@ -390,6 +398,9 @@ export const funnelTargetResult = fields({
   data: optional(unknownElement), error: optionalString, cancelled: optional(boolean),
 });
 export const contactMemory = fields({ id: string, content: string, created_at: number });
+export const conversationNote = fields({
+  id: string, chatId: string, authorId: string, body: string, createdAt: number, updatedAt: number,
+});
 export const conversationFold = fields({
   id: string, chatId: string, tier: oneOf(1, 2, 3), topic: string, summary: string,
   startMessageId: string, endMessageId: string, directMessageIds: strings, sourceFoldIds: strings,

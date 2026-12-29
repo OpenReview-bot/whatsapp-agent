@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 41;
+const VERSION = 44;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -52,11 +52,13 @@ const BOOKING_OFFERS_SQL = readFileSync(new URL('./migrations/037_agenda_booking
 const INTEGRATION_DRAFTS_SQL = readFileSync(new URL('./migrations/038_integration_manifest_drafts.sql', import.meta.url), 'utf8');
 const INTEGRATION_VERIFICATIONS_SQL = readFileSync(new URL('./migrations/039_integration_verifications.sql', import.meta.url), 'utf8');
 const INTEGRATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/040_integration_lifecycle.sql', import.meta.url), 'utf8');
-const CONVERSATION_SLA_SQL = readFileSync(new URL('./migrations/041_conversation_sla.sql', import.meta.url), 'utf8');
+const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversation_notes.sql', import.meta.url), 'utf8');
+const CONVERSATION_SLA_SQL = readFileSync(new URL('./migrations/044_conversation_sla.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
 const LIVE_SHARE_SESSIONS_SQL = readFileSync(new URL('./migrations/034_live_share_sessions.sql', import.meta.url), 'utf8');
+const AUTO_ASSIGNMENT_SQL = readFileSync(new URL('./migrations/042_auto_assignment.sql', import.meta.url), 'utf8');
 
 const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
@@ -110,6 +112,8 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(INTEGRATION_DRAFTS_SQL),
     ...getMigrationStatements(INTEGRATION_VERIFICATIONS_SQL),
     ...getMigrationStatements(INTEGRATION_LIFECYCLE_SQL),
+    ...getMigrationStatements(CONVERSATION_NOTES_SQL),
+    ...getMigrationStatements(AUTO_ASSIGNMENT_SQL),
     ...getMigrationStatements(CONVERSATION_SLA_SQL),
   ];
 }
@@ -374,10 +378,22 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [40, Date.now()]);
       applied = true;
     }
-    // Version 41 adds conversation SLA escalation ladder tables (issue #899).
+    // Version 41 adds operator internal conversation notes (issue #905).
     if (!versions.includes(41)) {
-      for (const stmt of getMigrationStatements(CONVERSATION_SLA_SQL)) await tx.unsafe(stmt);
+      for (const stmt of getMigrationStatements(CONVERSATION_NOTES_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [41, Date.now()]);
+      applied = true;
+    }
+    // Version 42 adds auto-assignment strategies and blind pick-next queue state (issue #902).
+    if (!versions.includes(42)) {
+      for (const stmt of getMigrationStatements(AUTO_ASSIGNMENT_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [42, Date.now()]);
+      applied = true;
+    }
+    // Version 44 adds conversation SLA escalation ladder tables (issue #899).
+    if (!versions.includes(44)) {
+      for (const stmt of getMigrationStatements(CONVERSATION_SLA_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [44, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

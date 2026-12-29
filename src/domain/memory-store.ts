@@ -368,6 +368,11 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getCallLogStore();
   }
 
+  /** #905: operator internal notes on conversations (never injected into prompts or sends). */
+  getConversationNotesStore() {
+    return this.sqlite.getConversationNotesStore();
+  }
+
   /** #501: durable group metadata + invite lifecycle store. */
   getGroupStore() {
     return this.sqlite.getGroupStore();

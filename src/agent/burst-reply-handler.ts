@@ -5,9 +5,11 @@
  */
 import { runInboundAutomations } from '../crm/inbound-automations';
 import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './automation-standdown';
+import { runBusinessHoursForBurst } from './business-hours-lane';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { FusedBurst } from '../domain/burst-accumulator';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
+import { withDraftHold } from '../domain/draft-hold-explanation';
 import { deliverBubbles } from '../domain/bubble-delivery';
 import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
@@ -48,6 +50,7 @@ export interface BurstReplyHandlerDeps {
   readonly whatsappClient: WhatsAppSocketClient | undefined;
   readonly metaClient: MetaCloudApi | undefined;
   readonly voiceTransportReady: boolean;
+  readonly onHandoffDraftCreated?: (chatId: string) => void;
 }
 
 export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: FusedBurst) => Promise<void> {
@@ -236,6 +239,36 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
       });
     }
 
+    // #906: business-hours lane, after automations and before the
+    // moderator turn. A dispatched notice/greeting joins the automation
+    // signal so #415 holds the moderator's reply — never double-texted.
+    {
+      const sendIntents = deps.deferredServices.sendIntents;
+      const laneDispatch = sendIntents ? await runBusinessHoursForBurst(
+        {
+          persona: () => deps.moderatorAgent.getPersona(),
+          personaConfigured: () => deps.moderatorAgent.isPersonaConfigured(),
+          policyRevision: () => deps.moderatorAgent.getPolicy().version,
+          history: (chatId) => deps.memoryStore.getMessages(chatId, 50),
+          agentMode: (chatId) => deps.memoryStore.getChat(chatId)?.agentMode ?? 'autopilot',
+          sendText: (input) => sendIntents.sendText(input),
+          sendInteractive: (input) => sendIntents.sendInteractive(input),
+        },
+        {
+          chatId: fusedMsg.chatId,
+          messageId: fusedMsg.id,
+          messageTimestamp: fusedMsg.timestamp,
+          burstMessageIds: burst.messages.map((message) => message.id),
+          hasInteractiveSelection: Boolean(fusedMsg.interactiveSelection),
+          automationDisposition: automationSignal.disposition,
+        },
+      ) : undefined;
+      if (laneDispatch) {
+        automationSignal = summarizeAutomationDispatches([...automationSignal.dispatches, laneDispatch]);
+        deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+      }
+    }
+
     try {
 
       const inboundLedger = deps.memoryStore.getInboundJobLedger();
@@ -263,7 +296,8 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
 
         if (result.draftCreated) {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
-          deps.sse.broadcast('new_draft', result.draftCreated);
+          deps.sse.broadcast('new_draft', withDraftHold(result.draftCreated));
+          deps.onHandoffDraftCreated?.(fusedMsg.chatId);
         }
 
         // #415: the stand-down rides the agent_thought decision above; broadcast it
@@ -283,7 +317,10 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
           await deps.rateLimiter.enqueue(fusedMsg.chatId, async () => {
             const capHold = deps.coordinator.checkAutopilotReplyCap(fusedMsg);
             if (capHold) {
-              if (capHold.draftCreated) deps.sse.broadcast('new_draft', capHold.draftCreated);
+              if (capHold.draftCreated) {
+                deps.sse.broadcast('new_draft', withDraftHold(capHold.draftCreated));
+                deps.onHandoffDraftCreated?.(fusedMsg.chatId);
+              }
               deps.sse.broadcast('agent_thought', { chatId: fusedMsg.chatId, messageId: fusedMsg.id, decision: capHold.decision });
               deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;

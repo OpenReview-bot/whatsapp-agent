@@ -18,7 +18,9 @@ import { registerChatMemoryRoutes } from './chat-memory-routes';
 import { registerPollLiveRoutes } from './poll-live-routes';
 import { registerShareableSourceRoutes } from './shareable-source-routes';
 import { registerDraftRoutes } from './draft-routes';
+import { registerAssignmentRoutes } from './assignment-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
+import { registerConversationNotesRoutes } from './conversation-notes-routes';
 import { registerConversationSlaRoutes } from './conversation-sla-routes';
 import { registerApiMcpRoutes } from './api-mcp-routes';
 import { registerChatListRoutes } from './chat-list-routes';
@@ -29,6 +31,7 @@ import { registerRichSendRoutes } from './rich-send-routes';
 import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
+import { registerOwnerReportRoutes } from './owner-report-routes';
 import { registerCallLogRoutes } from './call-log-routes';
 import { registerWorkspaceRoutes } from './workspace-routes';
 import { registerStickerStudioRoutes } from './sticker-studio-routes';
@@ -452,6 +455,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     } : undefined);
 
   registerDiagnosticsRoutes(app, deps);
+  // #920: the owner's read-only daily report, behind the dashboard session like every /api route.
+  registerOwnerReportRoutes(app, deps);
   // Liveness, readiness and Meta phone health (#451, #413, #719; #270: own module).
   const { metaHealthPayload, transportHealthFacts, metaTierInput } = registerRuntimeHealthRoutes(app, deps, { isVerifiedDashboardOwner });
 
@@ -494,6 +499,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerOperationRoutes(app, deps, { getDelivery, supersedeHeldDraftsAfterHumanSend });
 
   registerChatAdminRoutes(app, deps, { idempotency, ownerScope, getDelivery });
+  registerAssignmentRoutes(app, deps);
+
+  registerConversationNotesRoutes(app, deps);
+
   registerConversationSlaRoutes(app, deps);
 
   app.get('/api/mcp/external', (c) => {

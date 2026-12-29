@@ -3,6 +3,7 @@ import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrati
 import { buildChatSearchText, chatNameSortKey } from './chat-list-query';
 import { LEGACY_EXECUTIVE_DRAFT_IDS, optionalText, textColumn } from './db-decoders';
 import { ensureDraftOutcomesSchema } from './draft-outcomes';
+import { createConversationNotesTable } from './conversation-notes-store';
 import { createLiveShareSessionsTable } from './live-share-store';
 import { createMediaDescriptorTable } from './media-descriptor-store';
 import { createConversationSlaTables } from './conversation-sla-store';
@@ -347,9 +348,13 @@ export function migrateMemoryCore(database: Database): void {
       addColumnIfMissing(db, 'drafts', 'send_as_voice_note', 'send_as_voice_note INTEGER');
       addColumnIfMissing(db, 'drafts', 'interactive_json', 'interactive_json TEXT');
     } },
+    // #905: operator internal notes on a conversation. Strictly internal (never in prompts or sends).
+    { version: 26, name: 'conversation_notes', up: (db) => {
+      createConversationNotesTable(db);
+    } },
     // #899: SLA escalation ladder settings, per-chat state, and notification dedup ledger.
-    // Mirrors PostgreSQL migration 041.
-    { version: 26, name: 'conversation_sla', up: (db) => {
+    // Mirrors PostgreSQL migration 044.
+    { version: 27, name: 'conversation_sla', up: (db) => {
       createConversationSlaTables(db);
     } },
   ]);

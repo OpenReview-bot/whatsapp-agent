@@ -12,7 +12,7 @@
  * it with the hash re-verified, and an erasure removes both copies.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -126,8 +126,8 @@ export class MediaCache {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const path = this.pathFor(sha256);
     if (!this.has(sha256)) {
-      const temp = `${path}.part-${process.pid}-${Date.now()}`;
-      writeFileSync(temp, bytes);
+      const temp = `${path}.part-${randomUUID()}`;
+      writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
       renameSync(temp, path);
     }
     this.mirror(sha256);
