@@ -8,8 +8,12 @@
  * redirect rejection apply identically to remote MCP servers (FL-091).
  */
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { checkOutboundUrlDeliverable, type DnsLookup } from '../security/ssrf-guard';
 import type { McpClientLike, McpServerConfig } from './mcp-client-types';
+
+/** Commerce API answers are small JSON pages; anything bigger is refused, not buffered. */
+const COMMERCE_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 
 type ToolListEntry = Awaited<ReturnType<McpClientLike['listTools']>>['tools'][number];
 type ResourceListEntry = { uri: string; name: string; description?: string; mimeType?: string };
@@ -414,7 +418,8 @@ export function createBuiltinConnectorClient(
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await response.text();
+    // The store's answer is read with a cap, so a huge or endless body cannot exhaust memory.
+    const text = await readRequestBodyTextWithCap(response, COMMERCE_RESPONSE_MAX_BYTES);
     if (!response.ok) {
       throw new Error(`${runtime.presetId} API returned HTTP ${response.status}`);
     }
