@@ -4,6 +4,7 @@ import {
   validateInteractivePayload,
   type InteractivePayload,
 } from './interactive-message';
+import { validateFlowSendPayload, type FlowSendPayload } from './meta-flow';
 import { validatePollPayload, type PollPayload } from './poll-message';
 import {
   renderContactSummary,
@@ -237,6 +238,22 @@ export class SendIntentService extends SendIntentDispatch {
       sourceKind: 'ui', sourceId: input.sourceId, sourceRevision: 1, actionKind: 'interactive',
       text: validated.value.body, chatId: input.chatId, interactive: validated.value,
       transportAccountId: transport.accountId, policyRevision: 1
+    }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  /** #900: routes an owner-initiated WhatsApp Flow send through the SendLedger. */
+  async sendOwnerFlow(input: { chatId: string; sourceId: string; payload: FlowSendPayload }): Promise<SendResult> {
+    const transport = this.options.flowTransport;
+    if (!transport || !this.flowAvailable) throw new Error('Flow delivery unavailable');
+    const validated = validateFlowSendPayload(input.payload);
+    if (!validated.ok) throw new Error('Invalid flow payload');
+    const ledger = this.options.memoryStore.getSendLedger();
+    const { intent, created } = ledger.createIntentWithStatus(this.captureRecipient({
+      sourceKind: 'ui', sourceId: input.sourceId, sourceRevision: 1, actionKind: 'flow',
+      text: validated.value.body, chatId: input.chatId, flow: validated.value,
+      transportAccountId: transport.accountId, policyRevision: 1,
     }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);

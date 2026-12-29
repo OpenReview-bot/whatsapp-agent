@@ -11,6 +11,7 @@ import {
   type InteractivePayload,
   type InteractiveTap,
 } from './interactive-message';
+import { validateFlowSendPayload, type FlowSendPayload } from './meta-flow';
 import { validatePollPayload, type PollPayload } from './poll-message';
 import {
   validateContactCardPayload,
@@ -88,8 +89,8 @@ export const isPacingRecord = (value: unknown): value is PacingRecord => {
     Array.isArray(value.bubbles) && value.bubbles.length <= 32 &&
     value.bubbles.every((bubble: unknown) => isRecord(bubble) && isPacingInt(bubble.typingMs, 0) && isPacingInt(bubble.gapMs, 0));
 };
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'document' | 'status' | 'poll' | 'location' | 'contact' | 'live-location';
-export const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'document', 'status', 'poll', 'location', 'contact', 'live-location'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'document' | 'status' | 'poll' | 'location' | 'contact' | 'live-location' | 'flow';
+export const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'document', 'status', 'poll', 'location', 'contact', 'live-location', 'flow'];
 
 /** #499: the one chat a status intent may address. */
 export const STATUS_BROADCAST_JID = 'status@broadcast';
@@ -195,6 +196,8 @@ export interface SendIntentInput {
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
   interactive?: InteractivePayload;
+  /** #900: validated Meta WhatsApp Flow send payload for 'flow' intents. */
+  flow?: FlowSendPayload;
   /** #499: status post shape for 'status' intents (chatId status@broadcast). */
   status?: SendStatusPayload;
   /** #497: native poll carried by a 'poll' intent; text holds the question. */
@@ -385,6 +388,10 @@ export const payloadHash = (input: SendIntentInput): string => {
   if (input.actionKind === 'status') parts.push(input.status ?? null);
   if (input.actionKind === 'interactive') {
     const validated = validateInteractivePayload(input.interactive);
+    parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
+  }
+  if (input.actionKind === 'flow') {
+    const validated = validateFlowSendPayload(input.flow);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
   }
   if (input.actionKind === 'poll') {

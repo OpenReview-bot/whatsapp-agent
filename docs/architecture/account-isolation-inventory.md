@@ -14,7 +14,7 @@ and #215 (scoped admission and budgets).
 ## Verdict at baseline
 
 - Scopes inventoried: 38
-- Proven by negative test: 13
+- Proven by negative test: 14
 - Blocking multiplexing (partial or unproven): 25
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
@@ -63,6 +63,8 @@ whose denial is exercised by a test.
 | auxiliary-stores | store | partial | medium | blocked |
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
+| meta-flows | store | partial | medium | blocked |
+| meta-analytics-cache | cache | proven | low | ready |
 | settings-audit | store | partial | medium | blocked |
 
 ## Per-scope detail
@@ -325,6 +327,13 @@ whose denial is exercised by a test.
 - Scope key today: Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.
 - Migration risk: high — Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.
 - Proof: partial — no negative test yet; blocks multiplexing
+
+### meta-analytics-cache
+
+- Owner: `src/domain/meta-analytics-cache.ts`
+- Scope key today: `PRIMARY KEY (waba_id, kind, cache_key)`; every lookup and write is scoped by WABA ID; fallback currencies and failures are never cached.
+- Migration risk: low — WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.
+- Proof: proven — negative test: `tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B`
 
 ### settings-audit
 

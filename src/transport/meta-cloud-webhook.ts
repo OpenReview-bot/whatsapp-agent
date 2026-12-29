@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { parseMetaInteractiveTap } from '../domain/interactive-message';
+import { parseMetaFlowReply } from '../domain/meta-flow';
 import { parseMetaShareable } from '../domain/shareable-sources';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
@@ -234,6 +235,8 @@ export function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[
   const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
+  const interactiveObj = messageType === 'interactive' ? record(message.interactive) : null;
+  const flowSubmission = interactiveObj?.type === 'nfm_reply' ? parseMetaFlowReply(message) : null;
   const shareable = parseMetaShareable(messageType, message);
   const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
   const reactionBody = messageType === 'reaction' ? record(message.reaction) : null;
@@ -252,6 +255,13 @@ export function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[
       ...(shareable.kind === 'contact' ? { contacts: shareable.contacts } : {}),
       ...(shareable.kind === 'contact' && shareable.droppedCount > 0 ? { droppedContactCards: shareable.droppedCount } : {}),
       ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
+    });
+  } else if (flowSubmission) {
+    events.push({
+      kind: 'flow_reply', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      ...(quoted.quotedMessageId ? { quotedMessageId: quoted.quotedMessageId } : {}),
+      submission: flowSubmission,
     });
   } else if (tap && quoted.quotedMessageId) {
     events.push({

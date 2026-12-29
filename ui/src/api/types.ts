@@ -1411,6 +1411,91 @@ export interface FablePatchGenerateResponse {
   preview: FablePatchPreviewResponse;
 }
 
+export interface MetaAnalyticsUnavailableView {
+  state: 'unavailable';
+  summary: string;
+  classification?: string;
+  nextAction?: string;
+  code?: number;
+  subcode?: number;
+  fbtraceId?: string;
+  reason?: string;
+}
+
+export type MetaBilledAnalyticsResponse =
+  | {
+    available: false;
+    reason: string;
+    summary: string;
+  }
+  | {
+    available: true;
+    range: { startSec: number; endSec: number };
+    granularity: {
+      requested?: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
+      pricing: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
+      messaging: 'HALF_HOUR' | 'DAY' | 'MONTH';
+      template: 'DAILY';
+      adjusted: boolean;
+      note?: string;
+    };
+    currency: {
+      code: string;
+      source: 'meta' | 'fallback';
+      cached: boolean;
+      fallback: boolean;
+      fetchedAtMs?: number;
+      summary?: string;
+      codeError?: number;
+      fbtraceId?: string;
+    };
+    pricing:
+      | {
+        state: 'ok';
+        cached: boolean;
+        fetchedAtMs: number;
+        expiresAtMs: number;
+        granularity: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
+        totalCost: number;
+        totalVolume: number;
+        byCategory: Array<{ category: string; volume: number; cost: number }>;
+        byCountry: Array<{ country: string; volume: number; cost: number }>;
+      }
+      | MetaAnalyticsUnavailableView;
+    templates:
+      | {
+        state: 'ok';
+        cached: boolean;
+        fetchedAtMs: number;
+        expiresAtMs: number;
+        granularity: 'DAILY';
+        clamped: boolean;
+        lookbackDays: number;
+        requestedStartSec: number;
+        effectiveStartSec: number;
+        note?: string;
+        totalCost: number;
+        items: Array<{ templateId: string; sent: number; delivered: number; read: number; cost: number }>;
+      }
+      | (MetaAnalyticsUnavailableView & {
+        clamped: boolean;
+        lookbackDays: number;
+        requestedStartSec?: number;
+        effectiveStartSec?: number;
+        note?: string;
+      });
+    messaging:
+      | {
+        state: 'ok';
+        cached: boolean;
+        fetchedAtMs: number;
+        expiresAtMs: number;
+        granularity: 'HALF_HOUR' | 'DAY' | 'MONTH';
+        sent: number;
+        delivered: number;
+      }
+      | MetaAnalyticsUnavailableView;
+  };
 export interface ConversationNoteView {
   id: string;
   chatId: string;
