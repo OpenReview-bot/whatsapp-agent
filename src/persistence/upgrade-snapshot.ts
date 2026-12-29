@@ -117,7 +117,13 @@ export function preUpgradeSnapshot(options: PreUpgradeSnapshotOptions): PreUpgra
   const recorded = recordedSchemaVersions(options.dataDir);
 
   const supported = (options.supportedVersions ?? supportedSchemaVersions)();
-  if (pendingStores(recorded, supported).length === 0) {
+  // #976: a store this build knows and the directory does not carry has never been created here,
+  // which is absent, not behind. Compare only the stores the directory actually records; a
+  // directory that records no versions at all keeps the full list, because that is the legacy
+  // populated file that must be snapshotted before it is migrated.
+  const carried = new Set(recorded.map((entry) => entry.store));
+  const comparable = recorded.length === 0 ? supported : supported.filter((entry) => carried.has(entry.store));
+  if (pendingStores(recorded, comparable).length === 0) {
     return { taken: false, fromVersions: recorded, reason: 'nothing_pending' };
   }
 
