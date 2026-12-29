@@ -50,6 +50,7 @@ import type { CancellationLaneDeps } from '../sales/order-cancellation';
 import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 import { DeliveryZonesStore } from '../sales/delivery-zones-store';
 import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
+import { deliveryQuotesEnabled, registerDeliveryQuoteTool } from '../sales/delivery-quote-tool';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -130,6 +131,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
+ // #969: the agent quotes delivery fees from the owner's zones only with WA_DELIVERY_QUOTES=1.
+ if(deliveryQuotesEnabled())registerDeliveryQuoteTool({registry,brandId:'default',zones:deliveryZones});
  // #464: scheduled feed re-sync + a safety drain for store events whose
  // intake-time processing was interrupted. Swings stay held for the owner.
  // #464: id-only store deliveries are fetched with the owner's sealed store API credentials.
