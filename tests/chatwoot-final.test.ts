@@ -384,6 +384,8 @@ describe('send-path staging + emission widening (#504)', () => {
       sourceKind: 'ui', sourceId: 's-2', sourceRevision: 1, actionKind: 'sticker',
       chatId: CHAT, text: '[Sticker]', policyRevision: 1, stickerBase64: stickerWebpBytes().toString('base64'),
     });
+    // #962: a reaction must target a message the chat holds.
+    memory.addMessage({ id: 'wamid.target1', chatId: CHAT, sender: CHAT, text: 'hi', timestamp: 1, isFromMe: false, type: 'text' });
     await service.sendReaction({
       sourceKind: 'ui', sourceId: 'r-2', sourceRevision: 1, actionKind: 'reaction',
       chatId: CHAT, text: '👍', policyRevision: 1, replyToMessageId: 'wamid.target1',
