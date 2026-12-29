@@ -365,7 +365,13 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     ...options.teamCoordinatorHost
   });
 
-  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '', brandId);
+  registerCapabilityRoutes(
+    app,
+    capabilities,
+    options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '',
+    brandId,
+    typeof memoryStore?.getSettingsAuditStore === 'function' ? memoryStore.getSettingsAuditStore() : undefined,
+  );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
 
   // Enable HTTP response compression (gzip/deflate)

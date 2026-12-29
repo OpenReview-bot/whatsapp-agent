@@ -9,6 +9,7 @@ import {
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
+  SETTINGS_AUDIT_TABLES,
   MESSAGE_DELIVERY_TABLES,
   PAYMENT_TABLES,
   PUBLIC_BOOKING_TABLES,
@@ -339,6 +340,12 @@ export function isPreIntegrationLifecycleSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'integrations.lifecycle'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+export function isPreSettingsAuditSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'settings_audit'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 export function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -401,6 +408,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (INTEGRATION_DRAFT_TABLES.has(expected) && !found.has(expected) && isPreIntegrationDraftSource(db)) continue;
     if (INTEGRATION_VERIFICATION_TABLES.has(expected) && !found.has(expected) && isPreIntegrationVerificationSource(db)) continue;
     if (INTEGRATION_LIFECYCLE_TABLES.has(expected) && !found.has(expected) && isPreIntegrationLifecycleSource(db)) continue;
+    if (SETTINGS_AUDIT_TABLES.has(expected) && !found.has(expected) && isPreSettingsAuditSource(db)) continue;
     if (AUTO_ASSIGNMENT_TABLES.has(expected) && !found.has(expected) && isPreAutoAssignmentSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }

@@ -53,6 +53,7 @@ const INTEGRATION_DRAFTS_SQL = readFileSync(new URL('./migrations/038_integratio
 const INTEGRATION_VERIFICATIONS_SQL = readFileSync(new URL('./migrations/039_integration_verifications.sql', import.meta.url), 'utf8');
 const INTEGRATION_LIFECYCLE_SQL = readFileSync(new URL('./migrations/040_integration_lifecycle.sql', import.meta.url), 'utf8');
 const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversation_notes.sql', import.meta.url), 'utf8');
+const SETTINGS_AUDIT_SQL = readFileSync(new URL('./migrations/043_settings_audit.sql', import.meta.url), 'utf8');
 const CONVERSATION_SLA_SQL = readFileSync(new URL('./migrations/044_conversation_sla.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
@@ -114,6 +115,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(INTEGRATION_LIFECYCLE_SQL),
     ...getMigrationStatements(CONVERSATION_NOTES_SQL),
     ...getMigrationStatements(AUTO_ASSIGNMENT_SQL),
+    ...getMigrationStatements(SETTINGS_AUDIT_SQL),
     ...getMigrationStatements(CONVERSATION_SLA_SQL),
   ];
 }
@@ -388,6 +390,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(42)) {
       for (const stmt of getMigrationStatements(AUTO_ASSIGNMENT_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [42, Date.now()]);
+      applied = true;
+    }
+    // Version 43 adds unified append-only settings audit diffs (issue #903).
+    if (!versions.includes(43)) {
+      for (const stmt of getMigrationStatements(SETTINGS_AUDIT_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [43, Date.now()]);
       applied = true;
     }
     // Version 44 adds conversation SLA escalation ladder tables (issue #899).

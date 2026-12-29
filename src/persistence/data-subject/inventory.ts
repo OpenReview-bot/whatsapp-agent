@@ -384,6 +384,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   integration_revisions: none('approval and activation state of integration revisions, with no contact fields'),
   integration_published_tools: none('tools of active integration revisions, with no contact fields'),
   integration_audit: none('append-only audit of integration approvals and revocations, with no contact fields'),
+  settings_audit_log: none('append-only audit of operator settings and resource changes, with allowlisted fields and no contact fields'),
   // #217: the account registry file sits outside every data directory and names business accounts only.
   account_instances: none('registered WhatsApp account instances: label, transport, the business number served and its directories; no contact fields'),
   account_audit: none('append-only audit of account lifecycle changes, with no contact fields'),

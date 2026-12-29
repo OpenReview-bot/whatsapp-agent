@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/domain/memory-store';
-import { runMigrateCheck, type MigrateCheckReport, type StoreMigrationCheck } from '../src/persistence/migrate-check';
+import { formatMigrateCheck, runMigrateCheck, type MigrateCheckReport, type StoreMigrationCheck } from '../src/persistence/migrate-check';
 import { dataFileSpec } from '../src/persistence/sqlite/data-files';
 import { openReadOnlyDatabase } from '../src/persistence/sqlite/datastore';
 import { readSchemaVersions } from '../src/persistence/sqlite/migrations';
@@ -72,8 +72,8 @@ describe('runMigrateCheck', () => {
     expect(main.fromVersion).toBe(version);
     expect(main.toVersion).toBe(latest);
     expect(main.appliedVersions).toContain(latest);
-    expect(main.lostRows).toEqual([]);
-    expect(main.integrity).toBe('ok');
+    expect(report.database?.lostRows).toEqual([]);
+    expect(report.database?.integrity).toBe('ok');
     expect(main.gaps).toEqual([]);
   });
 
@@ -81,7 +81,9 @@ describe('runMigrateCheck', () => {
     const { dir, latest } = olderDirectory();
     const report = await runMigrateCheck({ dataDir: dir });
     const main = mainStream(report);
-    const added = main.tablesAdded.length + main.columnsAdded.reduce((total, entry) => total + entry.columns.length, 0);
+    const database = report.database;
+    if (!database) throw new Error('the check reported no database');
+    const added = database.tablesAdded.length + database.columnsAdded.reduce((total, entry) => total + entry.columns.length, 0);
     expect(added).toBeGreaterThan(0);
     expect(main.toVersion).toBe(latest);
   });
@@ -119,5 +121,18 @@ describe('runMigrateCheck', () => {
     expect(report.ok).toBe(false);
     expect(report.problems.length).toBeGreaterThan(0);
     expect(report.stores).toEqual([]);
+  });
+
+  it('reports the database once and names the copy only when it was kept', async () => {
+    const { dir } = olderDirectory();
+    const removed = await runMigrateCheck({ dataDir: dir });
+    expect(removed.copyDir).toBeUndefined();
+    const text = formatMigrateCheck(removed);
+    expect(text.match(/integrity /g)).toHaveLength(1);
+    expect(text).not.toContain('copy kept at');
+    const kept = await runMigrateCheck({ dataDir: dir, keep: true });
+    if (!kept.copyDir) throw new Error('expected the kept copy');
+    dirs.push(kept.copyDir);
+    expect(formatMigrateCheck(kept)).toContain(`copy kept at: ${kept.copyDir}`);
   });
 });

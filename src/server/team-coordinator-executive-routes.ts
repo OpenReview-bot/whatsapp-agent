@@ -12,6 +12,7 @@ import { MAX_CLAIM_AUTO_ACCEPT_HOURS, MAX_CLAIM_STALE_HOURS, MAX_MEDIATION_MIN_W
 import { mapContractUpdated, type CatalogEmission } from '../domain/event-catalog';
 import type { RadarAlertRecord } from '../sales/pipeline-store';
 import { isRecord } from '../domain/sqlite-values';
+import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
 import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
 
 export interface TeamCoordinatorExecutiveRoutesConfig {
@@ -86,6 +87,8 @@ export function registerCeoExecutiveSettingsRoutes(
   radarAlerts?: () => RadarAlertRecord[],
   /** #304 remainder: catalog fanout for contract edits (metadata only). */
   emitCatalog?: (emission: CatalogEmission) => void,
+  /** #903: unified append-only audit log for CEO settings edits. */
+  settingsAudit?: AuditRecorder,
 ): void {
   const guard = async (c: Context): Promise<Response | undefined> => {
     if (!await isVerifiedOwner(c)) return c.json({ error: 'unauthorized' }, 401);
@@ -257,6 +260,7 @@ export function registerCeoExecutiveSettingsRoutes(
       : undefined;
 
     try {
+      const before = store.getSettings();
       const updated = store.updateSettings({
         ceoPhone,
         executionMode,
@@ -274,6 +278,15 @@ export function registerCeoExecutiveSettingsRoutes(
         claimStaleRemindHours,
         claimStaleEscalateHours,
         claimStaleParkHours,
+      });
+      emitAuditSafely(settingsAudit, {
+        actor: 'owner',
+        resourceType: 'settings',
+        resourceId: 'ceo-settings',
+        action: 'update',
+        before,
+        after: updated,
+        summary: 'CEO executive settings',
       });
       return c.json({
         ...updated,

@@ -9,6 +9,7 @@ import {
 import type { ConversionHealth, ConversionSuppressionCounts } from './store';
 import type { PendingClickCounts } from './types';
 import type { PaymentEvidencePreview } from '../sales/payment-evidence';
+import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
 
 export interface OwnerAttributionSettingsDeps {
   read: () => AttributionSettings;
@@ -45,6 +46,8 @@ export interface OwnerAttributionReport {
   /** #463: contact-card origins for a bounded chat list; click ids never appear. */
   origins?: (chatIds: string[]) => Record<string, AgentVisibleOrigin | undefined>;
   readPaymentPreview?: () => PaymentEvidencePreview;
+  /** #903: unified append-only audit log for attribution settings edits. */
+  settingsAudit?: AuditRecorder;
 }
 
 const MAX_SETTINGS_BODY_BYTES = 16_384;
@@ -110,7 +113,18 @@ export function registerOwnerAttributionReport(
       const parsed = parseAttributionSettingsPatch(raw);
       if ('error' in parsed) return context.json({ error: parsed.error }, 400);
       try {
-        return context.json(withWarnings(settings.save(mergeAttributionSettings(settings.read(), parsed.patch))));
+        const before = settings.read();
+        const saved = settings.save(mergeAttributionSettings(before, parsed.patch));
+        emitAuditSafely(report.settingsAudit, {
+          actor: 'owner',
+          resourceType: 'settings',
+          resourceId: `attribution:${report.brandId}`,
+          action: 'update',
+          before,
+          after: saved,
+          summary: `Attribution settings (${report.brandId})`,
+        });
+        return context.json(withWarnings(saved));
       } catch {
         return context.json({ error: 'Attribution settings unavailable' }, 503);
       }

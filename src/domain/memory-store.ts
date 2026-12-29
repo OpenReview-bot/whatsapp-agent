@@ -371,6 +371,11 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getIdempotencyReceipts();
   }
 
+  /** #903: append-only unified audit diffs for settings and operator resources. */
+  getSettingsAuditStore() {
+    return this.sqlite.getSettingsAuditStore();
+  }
+
   /** #500: durable inbound call log. */
   getCallLogStore() {
     return this.sqlite.getCallLogStore();
