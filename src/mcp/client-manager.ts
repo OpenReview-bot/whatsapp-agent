@@ -26,6 +26,8 @@ import {
 } from './mcp-client-helpers';
 import type { UpsertMcpConnectionInput } from './mcp-connection-store';
 import {
+  applyChatToolOverrideUpdate,
+  type ChatToolOverrideUpdate,
   isSessionNotFound,
   newServerConnection,
   pingConnection,
@@ -608,16 +610,7 @@ export class McpClientManager {
   getChatToolOverrides(chatId: string): McpChatToolOverride[] { return this.store?.getChatToolOverrides(chatId) ?? []; }
   setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[] { return this.store ? this.store.setChatToolOverrides(chatId, overrides) : []; }
   consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] { return this.store ? this.store.consumeOnceToolOverrides(chatId, executedToolNames) : []; }
-  /** Add or replace one override, or remove one, against the stored list (never a stale UI copy). */
-  updateChatToolOverride(chatId: string, update: { upsert?: McpChatToolOverride; remove?: string }): McpChatToolOverride[] {
-    const store = this.store;
-    if (!store) return [];
-    return store.editChatToolOverrides(chatId, (current) => {
-      const target = update.upsert?.namespacedName ?? update.remove;
-      const rest = current.filter((item) => item.namespacedName !== target);
-      return update.upsert ? [...rest, update.upsert] : rest;
-    });
-  }
+  updateChatToolOverride(chatId: string, update: ChatToolOverrideUpdate): McpChatToolOverride[] { return this.store?.editChatToolOverrides(chatId, (current) => applyChatToolOverrideUpdate(current, update)) ?? []; }
   getStoredConnection(idOrName: string) { return this.store?.getConnection(idOrName); }
   toServerConfigFromStored(conn: Parameters<McpConnectionStoreLike['toServerConfig']>[0]) { return this.store ? this.store.toServerConfig(conn) : undefined; }
   listStoredConnectionSummaries() { const store = this.store; return store ? store.listConnections().map((c) => store.toSafeSummary(c)) : []; }

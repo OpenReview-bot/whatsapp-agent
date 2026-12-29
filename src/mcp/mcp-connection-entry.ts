@@ -8,6 +8,7 @@ import { CircuitBreaker } from '../funnel/circuit-breaker';
 import type {
   DiscoveredMcpResource,
   DiscoveredMcpTool,
+  McpChatToolOverride,
   McpClientLike,
   McpServerConfig,
   McpServerHealth,
@@ -43,6 +44,16 @@ export function newServerConnection(server: McpServerConfig): ServerConnection {
     breaker: new CircuitBreaker({ targetId: `mcp:${server.name}`, failureThreshold: 3, cooldownMs: 30_000 }),
     reconnectAttempts: 0, isExplicitlyClosed: false, connectGeneration: 0,
   };
+}
+
+/** One owner edit to a chat's tool overrides: add or replace one entry, or remove one. */
+export interface ChatToolOverrideUpdate { upsert?: McpChatToolOverride; remove?: string }
+
+/** The stored list after one edit, so a stale copy held by the UI is never written back. */
+export function applyChatToolOverrideUpdate(current: McpChatToolOverride[], update: ChatToolOverrideUpdate): McpChatToolOverride[] {
+  const target = update.upsert?.namespacedName ?? update.remove;
+  const rest = current.filter((item) => item.namespacedName !== target);
+  return update.upsert ? [...rest, update.upsert] : rest;
 }
 
 /** Thrown inside a connect attempt that a disconnect or a newer attempt has replaced. */
