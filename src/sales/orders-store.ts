@@ -33,8 +33,13 @@ import {
 /** Ignore reason recorded for id-only store deliveries; counted as credentials-needed. */
 export const ID_ONLY_IGNORE_REASON = 'id-only delivery: fetching the order requires store API credentials';
 
+/** #945: orders taken in the chat itself; no store connection may use this provider name. */
+export const CHAT_ORDER_PROVIDER = 'whatsapp';
+
 export interface StoreOrderInput {
   provider: string;
+  /** #945: set only for a chat-taken order, which belongs to the chat it was taken in. */
+  chatId?: string;
   externalId: string;
   /** #943: the customer-visible order number, kept beside the provider's resource id. */
   orderNumber?: string;
@@ -258,7 +263,7 @@ export class SalesOrdersStore {
 
   createStoreConnection(brandId: string, provider: string, secret: string): StoreConnection {
     const slug = provider.trim().toLowerCase();
-    if (!brandId.trim() || !PROVIDER_SLUG.test(slug)) throw new Error('Invalid store provider');
+    if (!brandId.trim() || !PROVIDER_SLUG.test(slug) || slug === CHAT_ORDER_PROVIDER) throw new Error('Invalid store provider');
     if (typeof secret !== 'string' || secret.length < 16 || secret.length > 512) {
       throw new Error('Store webhook secret must be 16-512 characters');
     }
@@ -479,7 +484,8 @@ export class SalesOrdersStore {
       if (this.orderWasErased(orderKey)) throw new ErasedStoreOrderError();
       const existing = this.getOrderByExternalId(brandId, input.provider, input.externalId);
       const matched = input.phone ? normalizePhoneToChatId(input.phone) : null;
-      const chatId = existing?.chatId;
+      // Store events never name a recipient; only an order taken in the chat carries its own chat.
+      const chatId = existing?.chatId ?? (input.provider === CHAT_ORDER_PROVIDER ? input.chatId : undefined);
       const parked = !chatId;
 
       if (!existing) {
