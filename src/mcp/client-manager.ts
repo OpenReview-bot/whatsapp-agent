@@ -106,7 +106,12 @@ interface ServerConnection {
   reconnectTimer?: ReturnType<typeof setTimeout>;
   connectingPromise?: Promise<void>;
   isExplicitlyClosed: boolean;
+  /** Bumped by every connect attempt and every disconnect; an attempt whose number moved on stops. */
+  connectGeneration: number;
 }
+
+/** Thrown inside a connect attempt that a disconnect or a newer attempt has replaced. */
+class SupersededConnectError extends Error {}
 
 export class McpClientManager {
   private readonly configPath: string;
@@ -248,8 +253,12 @@ export class McpClientManager {
     if (server.enabled === false || !this.isBrandAllowed(server)) { conn.status = 'disabled'; return; }
     conn.isExplicitlyClosed = false;
     conn.status = conn.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
+    const generation = conn.connectGeneration + 1;
+    conn.connectGeneration = generation;
+    const superseded = (): boolean => conn.connectGeneration !== generation;
     const connectTimeout = server.connectTimeoutMs ?? this.defaultConnectTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let attemptClient: McpClientLike | undefined;
     try {
       if (server.transport !== 'stdio' && server.transport !== 'builtin' && !this.transportFactory) {
         const deliverable = await checkOutboundUrlDeliverable(server.url ?? '', {
@@ -260,7 +269,9 @@ export class McpClientManager {
           throw new Error(`MCP server '${server.name}' URL blocked by SSRF guard: ${deliverable.message}`);
         }
       }
+      if (superseded()) return;
       const client = this.createClient(server);
+      attemptClient = client;
       const transport = this.createTransport(server, this.buildOAuthProvider(server));
       conn.client = client;
       conn.transport = transport;
@@ -276,10 +287,17 @@ export class McpClientManager {
       await Promise.race([
         (async () => {
           await client.connect(transport);
+          if (superseded()) throw new SupersededConnectError();
           if (transport instanceof StreamableHTTPClientTransport && transport.sessionId && server.id && this.store) {
             this.store.updateSessionResume(server.id, transport.sessionId);
           }
           await this.discoverCatalog(conn, client);
+          if (superseded()) {
+            this.dropServerTools(server.name);
+            conn.tools = [];
+            conn.resources = [];
+            throw new SupersededConnectError();
+          }
           client.setNotificationHandler?.(ToolListChangedNotificationSchema, () => {
             if (conn.client === client) void this.refreshServer(server.name);
           });
@@ -298,6 +316,13 @@ export class McpClientManager {
       ]);
       this.emitStateChange();
     } catch (err) {
+      // A replaced attempt only cleans up its own client; the disconnect or newer attempt owns the state.
+      if (err instanceof SupersededConnectError || superseded()) {
+        try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
+        if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
+        return;
+      }
+      let retry = false;
       if (err instanceof McpOAuthRedirectRequiredError) {
         conn.status = 'needs_oauth';
         conn.authStatus = 'needs_oauth';
@@ -306,11 +331,12 @@ export class McpClientManager {
         conn.status = 'error';
         conn.lastError = describeError(err);
         this.log('warn', `[McpClientManager] External MCP server '${server.name}' unavailable (${conn.lastError}); continuing without its tools`);
-        if (this.store && server.source === 'owner' && conn.reconnectAttempts < 6) this.scheduleReconnect(conn);
+        retry = Boolean(this.store && server.source === 'owner' && conn.reconnectAttempts < 6);
       }
-      try { await conn.client?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
-      conn.client = undefined;
-      conn.transport = undefined;
+      try { await attemptClient?.close(); } catch (closeErr) { this.log('warn', `client close error: ${describeError(closeErr)}`); }
+      if (conn.client === attemptClient) { conn.client = undefined; conn.transport = undefined; }
+      // Scheduled only after cleanup, so the retry never finds this failed attempt still pending.
+      if (retry && !superseded()) this.scheduleReconnect(conn);
       this.emitStateChange();
     } finally {
       if (timer) clearTimeout(timer);
@@ -326,7 +352,7 @@ export class McpClientManager {
       authStatus: server.authMode === 'oauth2' ? 'needs_oauth' : 'ready',
       tools: [], resources: [],
       breaker: new CircuitBreaker({ targetId: `mcp:${server.name}`, failureThreshold: 3, cooldownMs: 30_000 }),
-      reconnectAttempts: 0, isExplicitlyClosed: false,
+      reconnectAttempts: 0, isExplicitlyClosed: false, connectGeneration: 0,
     };
     this.connections.set(server.name, conn);
     return conn;
@@ -343,8 +369,11 @@ export class McpClientManager {
           await client.ping({ timeout: KEEP_ALIVE_PING_TIMEOUT_MS });
           conn.lastPingAt = Date.now();
         } catch (err) {
+          // A client replaced while the ping was in flight is not this connection's problem any more.
+          if (conn.client !== client) return;
           conn.lastError = `Keep-alive ping failed: ${describeError(err)}`;
           try { await client.close(); } catch (closeErr) { this.log('warn', `keep-alive close error: ${describeError(closeErr)}`); }
+          if (conn.client !== client) return;
           conn.client = undefined;
           this.scheduleReconnect(conn);
         }
@@ -414,6 +443,7 @@ export class McpClientManager {
     const conn = this.findEntryByIdOrName(idOrName);
     if (!conn) return false;
     conn.isExplicitlyClosed = true;
+    conn.connectGeneration += 1;
     this.clearReconnectTimer(conn);
     try {
       await Promise.race([conn.client?.close() ?? Promise.resolve(), new Promise<void>((resolve) => setTimeout(resolve, 2_000))]);
