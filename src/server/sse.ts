@@ -64,7 +64,9 @@ export type SSEEventType =
   | 'poll_updated'
   // #502: label sync state for the cockpit; label.* catalog events carry
   // the integrator-facing changes.
-  | 'label_sync';
+  | 'label_sync'
+  // #900: WhatsApp Flow nfm_reply ingestion metadata (no raw form values).
+  | 'meta_flow_submitted';
 
 export interface SSEMessage {
   event: SSEEventType | SSEControlEventType;
