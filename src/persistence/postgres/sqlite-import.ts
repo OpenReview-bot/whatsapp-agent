@@ -10,6 +10,7 @@ import {
   ALLOWED_TABLES,
   AUTO_ASSIGNMENT_TABLES,
   BOOKING_OFFERS_TABLES,
+  CONVERSATION_SLA_TABLES,
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
@@ -37,6 +38,7 @@ import {
   isPreClaimBackfillSource,
   isPreClaimGateTraceSource,
   isPreConversationNotesSource,
+  isPreConversationSlaSource,
   isPreDossierProvenanceSource,
   isPreDraftOutcomeSource,
   isPreEditDeleteSource,
@@ -108,6 +110,9 @@ function numericSafe(value: unknown): unknown {
 const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chats: ['unread_count','last_timestamp','is_group','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version','first_inbound_at','first_response_at','first_human_response_at'],
   conversation_lifecycle_events: ['created_at'],
+  conversation_sla_settings: ['id','enabled','pickup_target_minutes','first_response_target_minutes','resolution_target_minutes','escalation_target_minutes','escalation_step_minutes','expiry_target_minutes','max_escalations','max_notifications_per_cycle','working_start_hour','working_end_hour','auto_resume_autopilot','auto_resume_kill_switch','updated_at'],
+  conversation_sla_state: ['started_at','anchor_message_at','last_human_reply_at','pickup_due_at','first_response_due_at','resolution_due_at','escalation_due_at','expiry_due_at','picked_up_at','first_responded_at','resolved_at','escalation_count','last_escalated_at','last_notified_at','auto_resumed_at','updated_at'],
+  conversation_sla_notifications: ['created_at'],
   messages: ['timestamp','is_from_me','edited_at','edit_count','deleted_at'],
   message_edits: ['edited_at','created_at'],
   contact_dossiers: ['updated_at'],
@@ -208,6 +213,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   }
   const existing = sourceColumns(db, spec.table);
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
+  if (CONVERSATION_SLA_TABLES.has(spec.table) && existing.size === 0 && isPreConversationSlaSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;

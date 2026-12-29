@@ -445,7 +445,8 @@ await test('settings navigation is a single section menu and general settings do
       assert.doesNotMatch(html, /wa-ps-rail|wa-ps-sidebar|wa-ps-breadcrumb/);
       assert.equal((html.match(/aria-current="page"/g)||[]).length,1);
       assert.match(html, /wa-ps-general-status/);
-      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,2);
+      assert.match(html, /wa-general-sla/);
+      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,3);
     }
   } finally { globalThis.window = previousWindow; }
 });

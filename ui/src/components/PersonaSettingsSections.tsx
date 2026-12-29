@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useLocale } from '../locale-context';
 import type { PersonaSettingsPageProps, SettingsSection } from './PersonaSettingsPage';
+import { SlaSettingsPanel } from './SlaSettingsPanel';
 
 /** The settings side navigation and the general settings section of the persona settings page. */
 
@@ -89,6 +90,7 @@ export function GeneralSettingsPage({ connectionState, onOpenConnection, ...navi
               <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={onOpenConnection} disabled={!onOpenConnection}>{tr('إدارة الاتصال', 'Manage connection')}</button>
             </div>
           </section>
+          <SlaSettingsPanel />
         </div>
       </div>
     </section>

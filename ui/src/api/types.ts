@@ -161,6 +161,47 @@ export interface MessageSearchQuery {
 /** #419: conversation lifecycle status, independent of agentMode. */
 export type ConversationStatus = 'open' | 'pending' | 'resolved';
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+export type SlaStage = 'ok' | 'pickup_breached' | 'first_response_breached' | 'resolution_breached' | 'escalated' | 'expired';
+export type SlaRung = 'pickup' | 'first_response' | 'resolution' | 'escalation' | 'expiry';
+
+export interface ChatSlaSummary {
+  stage: SlaStage;
+  breaches: SlaRung[];
+  escalationCount: number;
+  sourceReason: 'pending' | 'human_mode' | 'held_draft' | 'assigned';
+  nextDeadlineAt?: number;
+  pickupDueAt?: number;
+  firstResponseDueAt?: number;
+  resolutionDueAt?: number;
+  escalationDueAt?: number;
+  expiryDueAt?: number;
+  autoResumedAt?: number;
+  resolvedAt?: number;
+}
+
+export interface ConversationSlaSettings {
+  enabled: boolean;
+  pickupTargetMinutes: number;
+  firstResponseTargetMinutes: number;
+  resolutionTargetMinutes: number;
+  escalationTargetMinutes: number;
+  escalationStepMinutes: number;
+  expiryTargetMinutes: number;
+  maxEscalations: number;
+  maxNotificationsPerCycle: number;
+  timeZone: string | null;
+  workingHours: { startHour: number; endHour: number } | null;
+  autoResumeAutopilot: boolean;
+  autoResumeKillSwitch: boolean;
+  updatedAt: number;
+}
+
+export interface SlaFlags {
+  envAutoResumeEnabled: boolean;
+  envKillSwitchActive: boolean;
+  flagName: string;
+  killSwitchFlagName: string;
+}
 
 export interface ChatSummary {
   id: string;
@@ -184,6 +225,7 @@ export interface ChatSummary {
   firstResponseAt?: number;
   firstResponseKind?: FirstResponseKind;
   firstHumanResponseAt?: number;
+  sla?: ChatSlaSummary;
   predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
   buyProbability?: number;
   churnRisk?: number;

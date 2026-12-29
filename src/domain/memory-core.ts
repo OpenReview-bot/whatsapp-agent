@@ -237,6 +237,10 @@ export class MemoryStoreCore {
     return this.sqlite.getAssignmentStore();
   }
 
+  getConversationSlaStore() {
+    return this.sqlite.getConversationSlaStore();
+  }
+
   loadAssistantSettings(scope: string): unknown { return this.assistantSettings.load(scope); }
   saveAssistantSettings(scope: string, settings: unknown): void { this.assistantSettings.save(scope,settings); }
 

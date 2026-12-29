@@ -22,6 +22,7 @@ import { registerDraftRoutes } from './draft-routes';
 import { registerAssignmentRoutes } from './assignment-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
 import { registerConversationNotesRoutes } from './conversation-notes-routes';
+import { registerConversationSlaRoutes } from './conversation-sla-routes';
 import { registerApiMcpRoutes } from './api-mcp-routes';
 import { registerChatListRoutes } from './chat-list-routes';
 import { registerConnectionStatusRoutes } from './connection-status-routes';
@@ -518,6 +519,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerAssignmentRoutes(app, deps);
 
   registerConversationNotesRoutes(app, deps);
+
+  registerConversationSlaRoutes(app, deps);
 
   app.get('/api/mcp/external', (c) => {
     return c.json({

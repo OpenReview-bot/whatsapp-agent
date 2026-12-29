@@ -20,6 +20,15 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
       'first_inbound_at','first_response_at','first_response_kind','first_human_response_at'], ['id'], true),
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
+  table('main', 'conversation_sla_settings',
+    ['id','enabled','pickup_target_minutes','first_response_target_minutes','resolution_target_minutes','escalation_target_minutes','escalation_step_minutes','expiry_target_minutes','max_escalations','max_notifications_per_cycle','time_zone','working_start_hour','working_end_hour','auto_resume_autopilot','auto_resume_kill_switch','updated_at'],
+    ['id'], true),
+  table('main', 'conversation_sla_state',
+    ['chat_id','cycle_id','source_reason','started_at','anchor_message_at','anchor_message_id','last_human_reply_at','pickup_due_at','first_response_due_at','resolution_due_at','escalation_due_at','expiry_due_at','picked_up_at','first_responded_at','resolved_at','stage','breaches_json','escalation_count','last_escalated_at','last_notified_at','auto_resumed_at','updated_at'],
+    ['chat_id'], true),
+  table('main', 'conversation_sla_notifications',
+    ['dedup_key','chat_id','cycle_id','rung','recipient_kind','created_at'],
+    ['dedup_key'], true),
   table('main', 'messages',
     ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at','provenance','media_kind','media_mimetype','media_file_name','media_size_bytes','duration_seconds','waveform_present','location_json','contact_json','live_location_json'], ['id'], true),
   table('main', 'message_edits',
@@ -328,6 +337,9 @@ export const AGENDA_TABLES = new Set([
   'agenda_public_pages', 'agenda_public_bookings', 'agenda_public_secrets',
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
   'agenda_message_settings', 'agenda_outbound', 'agenda_booking_offers',
+]);
+export const CONVERSATION_SLA_TABLES = new Set([
+  'conversation_sla_settings', 'conversation_sla_state', 'conversation_sla_notifications',
 ]);
 // #461 remainder: booking-offer tables arrived with the moderator booking
 // lane (agenda.booking_offers), so an older source without them is

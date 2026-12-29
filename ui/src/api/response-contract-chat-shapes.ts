@@ -266,6 +266,21 @@ export const chatSummary = fields({
   reopenCount: optionalNumber, lifecycleVersion: optionalNumber, firstInboundAt: optionalNumber,
   firstResponseAt: optionalNumber, firstResponseKind: optional(oneOf('human', 'agent', 'unknown')),
   firstHumanResponseAt: optionalNumber,
+  sla: optional(fields({
+    stage: oneOf('ok', 'pickup_breached', 'first_response_breached', 'resolution_breached', 'escalated', 'expired'),
+    breaches: array((value): value is 'pickup' | 'first_response' | 'resolution' | 'escalation' | 'expiry' =>
+      value === 'pickup' || value === 'first_response' || value === 'resolution' || value === 'escalation' || value === 'expiry'),
+    escalationCount: number,
+    sourceReason: oneOf('pending', 'human_mode', 'held_draft', 'assigned'),
+    nextDeadlineAt: optionalNumber,
+    pickupDueAt: optionalNumber,
+    firstResponseDueAt: optionalNumber,
+    resolutionDueAt: optionalNumber,
+    escalationDueAt: optionalNumber,
+    expiryDueAt: optionalNumber,
+    autoResumedAt: optionalNumber,
+    resolvedAt: optionalNumber,
+  })),
   // #585: discovery enrichment on paged chat-list responses.
   contact: optional(fields({
     name: string,
