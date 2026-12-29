@@ -44,6 +44,10 @@ import { TeamConsensusEngine } from './team-coordinator/executive/team-consensus
 import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 import type { PollResults } from '../domain/poll-message';
 import { actorToolAuthMode } from './turn-actor';
+import { AuditChain } from '../security/audit-chain';
+import { OrderCancellationStore } from '../sales/order-cancellation-store';
+import type { CancellationLaneDeps } from '../sales/order-cancellation';
+import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -62,7 +66,7 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor,pollResults,pollList,tts}:{
+export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor,pollResults,pollList,tts,notices}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
@@ -75,6 +79,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  pollList?:(chatId:string,limit:number)=>PollResults[];
  /** #258 slice 3: the runtime's TTS slot; derived from the Google credential route when absent. */
  tts?:TtsProvider;
+ /** #944: where a cancellation request raises its owner notice. */
+ notices?:CancellationLaneDeps['notices'];
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
  // A store built on its own before #247 may hold this data under its older file name.
@@ -98,6 +104,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const documents=new DocumentExtractionService();
  // #960: report-only unless WA_ACTOR_BOUND_TOOL_AUTH says enforce or off.
  const registry=new ToolRegistry(journal,actorToolAuthMode(process.env));
+ // #930: the hash-chained audit of sensitive reads and changes.
+ const auditChain=new AuditChain({dbPath:path('auditChain')});
  const webScout=model ? new WebScout(createWebSearchProvider(model)) : undefined;
  // #258 slice 3: speech slots negotiate through the capability contract —
  // transcription from the model's audio capability, synthesis from the
@@ -109,7 +117,13 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const ttsSlot=tts ?? createTtsProviderFromEnv(process.env);
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
+ // #944: customer cancellation asks become owner-confirmed requests, only with WA_ORDER_CANCELLATION_REQUESTS=1.
+ const cancellationRequests=new OrderCancellationStore({dbPath:path('salesPipeline')});
+ // The lane needs somewhere to tell the owner; without the notice store it stays off.
+ const cancellationsWanted=process.env.WA_ORDER_CANCELLATION_REQUESTS==='1';
+ if(cancellationsWanted && !notices)logEvent('warn','order_cancellation_lane_unavailable',{reason:'no_notice_store'});
+ const cancellations=cancellationsWanted && notices ? {requests:cancellationRequests,notices} : undefined;
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
  // #464: scheduled feed re-sync + a safety drain for store events whose
@@ -170,8 +184,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();promptVersions.close();}
+  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
@@ -401,4 +415,5 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
    }
   } : undefined
  });
+ registerSalesCancellationRoutes(app,{requests:capabilities.cancellationRequests,orders:capabilities.salesOrders});
 }

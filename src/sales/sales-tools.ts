@@ -1,3 +1,4 @@
+import { estimatedDelivery } from './delivery-estimate';
 import { isRecord } from '../mcp/records';
 import type { ToolRegistry } from '../agent/tools';
 import type { FollowUpStore } from '../agent/follow-ups';
@@ -27,6 +28,7 @@ const optionalEpoch = optionalCents;
 // #943: a store order number as a customer types it: letters, digits, dot, dash, underscore.
 const ORDER_NUMBER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const normalizeOrderNumber = (value: string): string => value.trim().replace(/^#/, '');
+const withEstimate = (estimate: ReturnType<typeof estimatedDelivery>) => (estimate ? { estimatedDelivery: estimate } : {});
 
 export interface RegisterSalesToolsDeps {
   registry: ToolRegistry;
@@ -312,7 +314,7 @@ export function registerSalesTools({
       customerLane: 'chat_scoped',
       scopeToChat: (input, chatId) => ({ ...(isRecord(input) ? input : {}), chatId }),
       scope: 'sales:read',
-      description: 'Look up a store order for the customer in this conversation: the latest one, or the one with the order number they gave',
+      description: 'Look up a store order for the customer in this conversation: the latest one, or the one with the order number they gave. estimatedDelivery appears only when the owner set a delivery window; without it, state no delivery date',
       parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING', description: 'The order number the customer gave, without the # sign' } } },
       validate: (v): v is { chatId?: string; orderId?: string } =>
         isRecord(v) && (v.orderId === undefined || (typeof v.orderId === 'string' && ORDER_NUMBER.test(normalizeOrderNumber(v.orderId)))),
@@ -335,7 +337,9 @@ export function registerSalesTools({
             currency: order.currency,
             items: order.items,
             updatedAt: order.updatedAt
-          }
+          },
+          // #943: present only with an owner-set window and an order still on its way.
+          ...withEstimate(estimatedDelivery(order, pipeline.getConfig(brandId).deliveryEstimateDays))
         };
       }
     });

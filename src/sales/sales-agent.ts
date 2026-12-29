@@ -9,6 +9,7 @@ import { catalogItemStaleness } from './catalog-feed';
 import type { SalesOrdersStore } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { detectOrderStatusIntent, namedOrderNumber, orderStatusReply } from './store-webhooks';
+import { answerCancellation, detectCancellationIntent, type CancellationLaneDeps } from './order-cancellation';
 import { commercialClaimGate, type ClaimEvidence } from '../domain/commercial-claims';
 import { applyFloor, pragmaticIntentOf, readingOf, trajectoryFloor, type CustomerReading, type CustomerTurnHistory, type ActionFloor } from './customer-state';
 import { analyzeSalesSignals } from './signal-detector';
@@ -234,6 +235,8 @@ export class SalesAgent {
       pipeline: SalesPipelineStore;
       /** #464: store orders, for deterministic order-status answers. */
       orders?: Pick<SalesOrdersStore, 'latestOrderForChat' | 'orderForChatByExternalId'>;
+      /** #944: the cancellation-request lane; absent while WA_ORDER_CANCELLATION_REQUESTS is off. */
+      cancellations?: Pick<CancellationLaneDeps, 'requests' | 'notices'>;
       knowledge?: CustomerGroundingStore;
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       resolveFollowUpContact?: SalesFollowUpContactResolver;
@@ -256,10 +259,57 @@ export class SalesAgent {
     if (this.deps.orders && detectOrderStatusIntent(text) && this.deps.orders.latestOrderForChat(brandId, chatId)) {
       return true;
     }
+    if (this.deps.orders && this.deps.cancellations && detectCancellationIntent(text) && this.deps.orders.latestOrderForChat(brandId, chatId)) {
+      return true;
+    }
     const analysis = analyzeSalesSignals(text);
     if (analysis.isSalesRelevant) return true;
     const activeDeal = this.deps.pipeline.getDeal(brandId, chatId);
     return Boolean(activeDeal && activeDeal.stage !== 'post_sale' && activeDeal.stage !== 'lost');
+  }
+
+  /** A turn answered by code from the store's order facts: no model call, the deal left as it is. */
+  private orderFactTurn(input: {
+    brandId: string; chatId: string; agentMode: AgentMode; existingDeal: SalesDealState | null | undefined;
+    currentStage: SalesStage; analysis: SalesTurnResult['analysis']; replyText: string; intent: string; reasoning: string;
+  }): SalesTurnResult {
+    const finalAction: AgentDecision['action'] =
+      input.agentMode === 'human' ? 'ignore' : input.agentMode === 'copilot' ? 'draft' : 'reply';
+    const now = Date.now();
+    const deal: SalesDealState = input.existingDeal ?? {
+      brandId: input.brandId,
+      chatId: input.chatId,
+      stage: input.currentStage,
+      intentScore: 0,
+      detectedSignals: [],
+      recommendedSkus: [],
+      discountAppliedPct: 0,
+      nextBestAction: 'Check the existing customer order',
+      qualification: {},
+      qualified: false,
+      nextActionState: 'none',
+      turnCount: 0,
+      stageEnteredAt: now,
+      createdAt: now,
+      lastUpdatedAt: now
+    };
+    const promptStamp = this.deps.pipeline.promptStampFor(input.brandId);
+    return {
+      decision: {
+        action: finalAction,
+        intent: input.intent,
+        replyText: input.replyText,
+        reasoning: input.reasoning,
+        confidence: 1,
+        simulatedDelayMs: 600,
+        contactStage: CONTACT_STAGE_MAP[deal.stage],
+        // #459: a deterministic sales turn still records the prompt versions it ran under.
+        ...(promptStamp ? { promptStamp } : {})
+      },
+      shouldSendImmediately: finalAction === 'reply' && input.agentMode === 'autopilot',
+      deal,
+      analysis: input.analysis
+    };
   }
 
   async handleTurn(input: {
@@ -277,6 +327,20 @@ export class SalesAgent {
 
     const analysis = analyzeSalesSignals(text, currentStage);
 
+    // #944: a cancellation ask becomes a request the owner confirms, answered by code; the reply
+    // never says the order is cancelled. Off unless the runtime passes the cancellation lane.
+    if (this.deps.orders && this.deps.cancellations && detectCancellationIntent(text)) {
+      const answer = answerCancellation(
+        { orders: this.deps.orders, namedOrderNumber, ...this.deps.cancellations },
+        { brandId, chatId: message.chatId, text, dialect: config.dialect, dryRun }
+      );
+      if (answer) {
+        return this.orderFactTurn({ brandId, chatId: message.chatId, agentMode, existingDeal, currentStage, analysis,
+          replyText: answer.replyText, intent: 'sales_order_cancellation_request',
+          reasoning: `Cancellation request answered deterministically (${answer.order.provider}:${answer.order.status}=${answer.eligibility.kind})` });
+      }
+    }
+
     // #464: order-status questions are answered from sales_orders by code,
     // never by the model — a store order's state is a fact, not a generation.
     if (this.deps.orders && detectOrderStatusIntent(text)) {
@@ -287,44 +351,9 @@ export class SalesAgent {
         ? this.deps.orders.orderForChatByExternalId(brandId, message.chatId, named)
         : this.deps.orders.latestOrderForChat(brandId, message.chatId);
       if (order) {
-        const replyText = orderStatusReply(order, config.dialect);
-        const finalAction: AgentDecision['action'] =
-          agentMode === 'human' ? 'ignore' : agentMode === 'copilot' ? 'draft' : 'reply';
-        const now = Date.now();
-        const deal: SalesDealState = existingDeal ?? {
-          brandId,
-          chatId: message.chatId,
-          stage: currentStage,
-          intentScore: 0,
-          detectedSignals: [],
-          recommendedSkus: [],
-          discountAppliedPct: 0,
-          nextBestAction: 'Check the existing customer order',
-          qualification: {},
-          qualified: false,
-          nextActionState: 'none',
-          turnCount: 0,
-          stageEnteredAt: now,
-          createdAt: now,
-          lastUpdatedAt: now
-        };
-        const promptStamp = this.deps.pipeline.promptStampFor(brandId);
-        return {
-          decision: {
-            action: finalAction,
-            intent: 'sales_order_status',
-            replyText,
-            reasoning: `Order status answered deterministically from sales_orders (${order.provider}:${order.externalId}=${order.status})`,
-            confidence: 1,
-            simulatedDelayMs: 600,
-            contactStage: CONTACT_STAGE_MAP[deal.stage],
-            // #459: a deterministic sales turn still records the prompt versions it ran under.
-            ...(promptStamp ? { promptStamp } : {})
-          },
-          shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',
-          deal,
-          analysis
-        };
+        return this.orderFactTurn({ brandId, chatId: message.chatId, agentMode, existingDeal, currentStage, analysis,
+          replyText: orderStatusReply(order, config.dialect, config.deliveryEstimateDays), intent: 'sales_order_status',
+          reasoning: `Order status answered deterministically from sales_orders (${order.provider}:${order.externalId}=${order.status})` });
       }
     }
 

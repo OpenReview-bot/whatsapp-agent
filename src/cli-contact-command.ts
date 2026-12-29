@@ -17,6 +17,7 @@ import {
 } from './crm/contact-merge';
 import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
+import { AuditChain } from './security/audit-chain';
 
 /** The contact export, delete and dedupe CLI commands (bun run cli contact ...). */
 
@@ -142,6 +143,16 @@ export function contactPhone(options: string[]): string | undefined {
   return options.slice(1).find((word, index, rest) => !word.startsWith('--') && rest[index - 1] !== '--out');
 }
 
+/** #930: a contact export or erasure leaves a row in the audit chain beside the data. */
+function recordContactAudit(dataDir: string, write: (chain: AuditChain) => void): void {
+  const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
+  try {
+    write(chain);
+  } finally {
+    chain.close();
+  }
+}
+
 export async function contact(options: string[]) {
   if (contactDedupe(options)) return;
   const [action] = options;
@@ -162,6 +173,7 @@ export async function contact(options: string[]) {
     }
     const target = resolve(out ?? `contact-export-${Date.now()}.json`);
     const result = exportContact({ dataDir, phone });
+    recordContactAudit(dataDir, (chain) => chain.recordRead({ actor: 'cli', action: 'contact.export', entity: 'contact', entityId: phone }));
     // 'wx' refuses an existing file; the export holds the contact's messages, so it is private.
     writeFileSync(target, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     const rows = Object.values(result.tables).reduce((sum, tables) => sum + Object.values(tables).reduce((n, list) => n + list.length, 0), 0);
@@ -175,6 +187,7 @@ export async function contact(options: string[]) {
     return;
   }
   const result = eraseContact({ dataDir, phone });
+  recordContactAudit(dataDir, (chain) => chain.recordChange({ actor: 'cli', action: 'contact.erase', entity: 'contact', entityId: phone }, { erased: false }, { erased: true }));
   console.log(`Deleted ${plural(total(result.removed), 'row')}. Took the text and number out of ${plural(total(result.wiped), 'sent message')}.`);
   console.log(
     `Removed ${plural(result.sessionFiles, 'session key file')}, edited ${plural(result.notebooks, 'notebook')}, cleared ${plural(total(result.cleared), 'shared record')}, kept ${plural(total(result.kept), 'opt-out')}.`
