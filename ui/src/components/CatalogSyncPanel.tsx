@@ -622,7 +622,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
           <div className="bb-actions">
             <button className="bb-button" type="button" disabled={busy} onClick={() => openTimeline(order.id)}>{tr('عرض الخط الزمني', 'View timeline')}</button>
           </div>
-          {selectedOrderId === order.id && timeline && <CatalogOrderTimeline timeline={timeline} statusLabel={statusLabel} formatTime={formatTime} />}
+          {selectedOrderId === order.id && timeline && <CatalogOrderTimeline timeline={timeline} statusLabel={statusLabel} formatTime={formatTime} loadAddress={async () => (await salesAgentApi.orderDeliveryAddress(scope, order.id)).address} />}
         </div>
       ))}
     </section>
