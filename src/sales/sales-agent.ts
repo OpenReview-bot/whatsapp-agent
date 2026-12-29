@@ -352,7 +352,7 @@ export class SalesAgent {
         : this.deps.orders.latestOrderForChat(brandId, message.chatId);
       if (order) {
         return this.orderFactTurn({ brandId, chatId: message.chatId, agentMode, existingDeal, currentStage, analysis,
-          replyText: orderStatusReply(order, config.dialect), intent: 'sales_order_status',
+          replyText: orderStatusReply(order, config.dialect, config.deliveryEstimateDays), intent: 'sales_order_status',
           reasoning: `Order status answered deterministically from sales_orders (${order.provider}:${order.externalId}=${order.status})` });
       }
     }
