@@ -31,3 +31,36 @@ describe('a disconnect during an in-flight connect wins', () => {
     await manager.shutdown();
   });
 });
+
+const managerWith = (factory: () => McpClientLike) =>
+  new McpClientManager({ config: { servers: [{ name: 'docs', transport: 'streamable-http' as const, url: 'https://mcp.example.com/mcp' }] }, clientFactory: factory, transportFactory: fakeTransport, keepAliveIntervalMs: 0 });
+
+describe('a tool-policy change wins over a refresh in flight', () => {
+  test('the refresh that started under the old policy does not publish its approval flags', async () => {
+    let gateResources: Promise<void> | undefined;
+    const factory = (): McpClientLike => ({
+      async connect() {},
+      async listTools() { return { tools: [{ name: 'create_note' }] }; },
+      async listResources() {
+        const gate = gateResources;
+        gateResources = undefined;
+        if (gate) await gate;
+        return { resources: [] };
+      },
+      async callTool() { return { content: [] }; },
+      async close() {},
+    });
+    const manager = managerWith(factory);
+    await manager.initialize();
+    await manager.updateToolPolicy('docs', 'create_note', { requiresHumanApproval: false });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    gateResources = promise;
+    const refresh = manager.refreshServer('docs');
+    await Bun.sleep(5);
+    await manager.updateToolPolicy('docs', 'create_note', { requiresHumanApproval: true });
+    resolve();
+    await refresh;
+    expect(manager.getTool('docs__create_note')?.requiresHumanApproval).toBe(true);
+    await manager.shutdown();
+  });
+});

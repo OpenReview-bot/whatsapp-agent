@@ -14,6 +14,14 @@ import type {
   McpServerHealth,
 } from './mcp-client-types';
 import { describeError } from '../observability/safe-log';
+import {
+  buildNamespacedName,
+  buildReadResourceTool,
+  classifyToolRisk,
+  listAllResources,
+  listAllTools,
+  READ_RESOURCE_RAW_TOOL_NAME,
+} from './mcp-discovery-helpers';
 
 export interface ServerConnection {
   config: McpServerConfig;
@@ -34,6 +42,8 @@ export interface ServerConnection {
   isExplicitlyClosed: boolean;
   /** Bumped by every connect attempt and every disconnect; an attempt whose number moved on stops. */
   connectGeneration: number;
+  /** Bumped by every catalog discovery and policy change; an older discovery never publishes. */
+  catalogGeneration: number;
 }
 
 export function newServerConnection(server: McpServerConfig): ServerConnection {
@@ -42,7 +52,7 @@ export function newServerConnection(server: McpServerConfig): ServerConnection {
     authStatus: server.authMode === 'oauth2' ? 'needs_oauth' : 'ready',
     tools: [], resources: [],
     breaker: new CircuitBreaker({ targetId: `mcp:${server.name}`, failureThreshold: 3, cooldownMs: 30_000 }),
-    reconnectAttempts: 0, isExplicitlyClosed: false, connectGeneration: 0,
+    reconnectAttempts: 0, isExplicitlyClosed: false, connectGeneration: 0, catalogGeneration: 0,
   };
 }
 
@@ -54,6 +64,43 @@ export function applyChatToolOverrideUpdate(current: McpChatToolOverride[], upda
   const target = update.upsert?.namespacedName ?? update.remove;
   const rest = current.filter((item) => item.namespacedName !== target);
   return update.upsert ? [...rest, update.upsert] : rest;
+}
+
+/**
+ * List the server's tools and resources and publish them in the tool index. A discovery that a
+ * newer one or a tool-policy change overtook drops its result, so a stale approval flag computed
+ * under the old policy never replaces the current one.
+ */
+export async function discoverConnectionCatalog(
+  conn: ServerConnection,
+  client: McpClientLike,
+  toolIndex: Map<string, DiscoveredMcpTool>,
+): Promise<void> {
+  conn.catalogGeneration += 1;
+  const run = conn.catalogGeneration;
+  const listedTools = await listAllTools(client);
+  const resources = await listAllResources(client, conn.config).catch(() => []);
+  if (conn.catalogGeneration !== run) return;
+  const tools: DiscoveredMcpTool[] = listedTools.map((t) => {
+    const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(conn.config, t.name, t.annotations);
+    return {
+      namespacedName: buildNamespacedName(conn.config.name, t.name),
+      serverName: conn.config.name,
+      rawToolName: t.name,
+      description: t.description?.trim() || `External MCP tool ${t.name} from ${conn.config.name}`,
+      inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
+      risk, requiresHumanApproval, customerLaneScope,
+    };
+  });
+  if (resources.length > 0 && !tools.some((t) => t.rawToolName === READ_RESOURCE_RAW_TOOL_NAME)) {
+    tools.push(buildReadResourceTool(conn.config, resources));
+  }
+  for (const [key, tool] of toolIndex.entries()) {
+    if (tool.serverName === conn.config.name) toolIndex.delete(key);
+  }
+  conn.tools = tools;
+  conn.resources = resources;
+  for (const tool of tools) toolIndex.set(tool.namespacedName, tool);
 }
 
 /** Thrown inside a connect attempt that a disconnect or a newer attempt has replaced. */

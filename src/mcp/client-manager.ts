@@ -28,6 +28,7 @@ import type { UpsertMcpConnectionInput } from './mcp-connection-store';
 import {
   applyChatToolOverrideUpdate,
   type ChatToolOverrideUpdate,
+  discoverConnectionCatalog,
   isSessionNotFound,
   newServerConnection,
   pingConnection,
@@ -36,12 +37,7 @@ import {
   SupersededConnectError,
 } from './mcp-connection-entry';
 import {
-  buildNamespacedName,
-  buildReadResourceTool,
-  classifyToolRisk,
   computeReconnectDelayMs,
-  listAllResources,
-  listAllTools,
   READ_RESOURCE_RAW_TOOL_NAME,
   toolApprovalRequired,
 } from './mcp-discovery-helpers';
@@ -186,27 +182,9 @@ export class McpClientManager {
     }
   }
 
+  /** Publish a fresh catalog unless a newer refresh or a policy change replaced this one. */
   private async discoverCatalog(conn: ServerConnection, client: McpClientLike): Promise<void> {
-    const listedTools = await listAllTools(client);
-    const tools: DiscoveredMcpTool[] = listedTools.map((t) => {
-      const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(conn.config, t.name, t.annotations);
-      return {
-        namespacedName: buildNamespacedName(conn.config.name, t.name),
-        serverName: conn.config.name,
-        rawToolName: t.name,
-        description: t.description?.trim() || `External MCP tool ${t.name} from ${conn.config.name}`,
-        inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
-        risk, requiresHumanApproval, customerLaneScope,
-      };
-    });
-    const resources = await listAllResources(client, conn.config).catch(() => []);
-    this.dropServerTools(conn.config.name);
-    if (resources.length > 0 && !tools.some((t) => t.rawToolName === READ_RESOURCE_RAW_TOOL_NAME)) {
-      tools.push(buildReadResourceTool(conn.config, resources));
-    }
-    conn.tools = tools;
-    conn.resources = resources;
-    for (const tool of tools) this.toolIndex.set(tool.namespacedName, tool);
+    await discoverConnectionCatalog(conn, client, this.toolIndex);
   }
 
   private scheduleReconnect(conn: ServerConnection): void {
@@ -457,6 +435,8 @@ export class McpClientManager {
     const nextTools: Record<string, McpToolPolicyOverride> = conn.config.tools ? { ...conn.config.tools } : {};
     nextTools[rawToolName] = policy;
     conn.config = { ...conn.config, tools: nextTools };
+    // A refresh already in flight classified tools under the old policy; it must not publish.
+    conn.catalogGeneration += 1;
     if (conn.client && conn.status === 'connected') await this.discoverCatalog(conn, conn.client);
     this.emitStateChange();
     return true;
