@@ -30,7 +30,12 @@ export function migratePipelineSchema(db: Database): void {
     { version: 1, name: 'baseline', up: () => createBaselineSchema(db) },
     { version: 2, name: 'stage-machine', up: () => createStageMachineSchema(db) },
     { version: 3, name: 'pipeline-intelligence', up: () => createIntelligenceSchema(db) },
-    { version: 4, name: 'radar-alerts', up: () => createRadarAlertsSchema(db) }
+    { version: 4, name: 'radar-alerts', up: () => createRadarAlertsSchema(db) },
+    // #943: the owner's delivery window; both null means no estimate.
+    { version: 5, name: 'delivery-estimate', up: () => {
+      addColumnIfMissing(db, 'sales_configs', 'delivery_estimate_min_days', 'delivery_estimate_min_days INTEGER');
+      addColumnIfMissing(db, 'sales_configs', 'delivery_estimate_max_days', 'delivery_estimate_max_days INTEGER');
+    } }
   ]);
 }
 

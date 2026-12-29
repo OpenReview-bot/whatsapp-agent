@@ -122,6 +122,8 @@ export interface RawConfigRow {
   followup_template: string;
   value_proposition: string;
   guarantee_statement: string;
+  delivery_estimate_min_days: number | null;
+  delivery_estimate_max_days: number | null;
   updated_at: number;
 }
 

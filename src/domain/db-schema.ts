@@ -3,6 +3,7 @@ import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrati
 import { buildChatSearchText, chatNameSortKey } from './chat-list-query';
 import { LEGACY_EXECUTIVE_DRAFT_IDS, optionalText, textColumn } from './db-decoders';
 import { ensureDraftOutcomesSchema } from './draft-outcomes';
+import { createContactAgreementsTable } from './contact-agreements-store';
 import { createConversationNotesTable } from './conversation-notes-store';
 import { createGroupAntiForwardTable } from './group-anti-forward-store';
 import { createLiveShareSessionsTable } from './live-share-store';
@@ -362,6 +363,10 @@ export function migrateMemoryCore(database: Database): void {
     // per message). Mirrors PostgreSQL migration 049.
     { version: 28, name: 'group_anti_forward_flags', up: (db) => {
       createGroupAntiForwardTable(db);
+    } },
+    // #923: owner-authored standing agreements per contact. Mirrors PostgreSQL migration 051.
+    { version: 29, name: 'contact_agreements', up: (db) => {
+      createContactAgreementsTable(db);
     } },
   ]);
 }
