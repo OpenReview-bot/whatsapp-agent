@@ -65,6 +65,14 @@ await test('#948 an unwired source says so instead of showing zero', () => {
   assert.doesNotMatch(english, /0\/20/);
 });
 
+await test('#973 an unreadable budget source does not print as "no policies"', () => {
+  const unavailable = render('en', { asOf: 1000, sends: null, autopilotReplyCap: { cap: null, chatsAtCap: [] }, budgets: null });
+  const empty = render('en', { asOf: 1000, sends: null, autopilotReplyCap: { cap: null, chatsAtCap: [] }, budgets: [] });
+  assert.match(unavailable, /Budget limits are not available in this runtime/);
+  assert.match(empty, /No budget policies are set/);
+  assert.notEqual(unavailable, empty);
+});
+
 await test('#948 the view reads in Arabic too', () => {
   const arabic = render('ar', FULL);
   assert.match(arabic, /الحدود الشغالة دلوقتي/);
