@@ -565,6 +565,18 @@ export class SalesOrdersStore {
     return this.listOrders(brandId, { chatId, limit: 1 })[0] ?? null;
   }
 
+  /**
+   * #943: one of this chat's own orders by the store's order number. Another chat's order and a
+   * number that does not exist both come back null, so the answer never shows which is which.
+   */
+  orderForChatByExternalId(brandId: string, chatId: string, externalId: string): SalesOrder | null {
+    if (!chatId.trim() || !externalId.trim()) return null;
+    const row = this.db.query<RawOrderRow, [string, string, string]>(
+      'SELECT * FROM sales_orders WHERE brand_id=? AND chat_id=? AND external_id=? ORDER BY updated_at DESC LIMIT 1'
+    ).get(brandId, chatId, externalId);
+    return row ? mapOrder(row) : null;
+  }
+
   parkedOrderCount(brandId: string): number {
     const row = this.db.query<{ n: number }, [string]>(
       'SELECT COUNT(*) AS n FROM sales_orders WHERE brand_id=? AND parked=1'

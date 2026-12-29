@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'bun:test';
+import { ActionJournal, ToolRegistry } from '../src/agent/tools';
+import { SalesCatalogStore } from '../src/sales/catalog-store';
+import { SalesOrdersStore } from '../src/sales/orders-store';
+import { SalesPipelineStore } from '../src/sales/pipeline-store';
+import { registerSalesTools } from '../src/sales/sales-tools';
+
+const BRAND = 'default';
+const MINE = '201000000011@s.whatsapp.net';
+const THEIRS = '201000000012@s.whatsapp.net';
+
+function setup() {
+  const journal = new ActionJournal({ dbPath: ':memory:' });
+  const registry = new ToolRegistry(journal);
+  const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+  const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
+  const orders = new SalesOrdersStore({ dbPath: ':memory:' });
+  registerSalesTools({ registry, brandId: BRAND, catalog, pipeline, orders });
+  const place = (externalId: string, chatId: string, status: 'paid' | 'shipped' = 'paid') => {
+    const { order } = orders.upsertOrder(BRAND, { provider: 'shopify', externalId, status, totalCents: 15000, currency: 'EGP', items: [] });
+    orders.assignOrderToChat(BRAND, order.id, `+${chatId.split('@')[0]}`);
+  };
+  let seq = 0;
+  const lookup = (input: Record<string, unknown>, chatId = MINE) => {
+    seq += 1;
+    return registry.run({ brandId: BRAND, toolName: 'sales.order_status', workflowId: 'w', idempotencyKey: `k${seq}`, input, customerChatId: chatId });
+  };
+  const close = () => { journal.close(); catalog.close(); pipeline.close(); orders.close(); };
+  return { orders, place, lookup, close };
+}
+
+describe('order lookup by order number (#943)', () => {
+  it('finds the customer\'s own older order by its number, with or without the # sign', async () => {
+    const h = setup();
+    h.place('1001', MINE, 'shipped');
+    h.place('1002', MINE);
+    const byNumber = await h.lookup({ orderId: '1001' });
+    expect(byNumber.output).toMatchObject({ found: true, order: { externalId: '1001', status: 'shipped' } });
+    expect((await h.lookup({ orderId: '#1001' })).output).toEqual(byNumber.output);
+    h.close();
+  });
+
+  it('keeps the latest-order answer when no number is given', async () => {
+    const h = setup();
+    h.place('1001', MINE);
+    await Bun.sleep(5); // the latest order is the one updated last
+    h.place('1002', MINE);
+    expect((await h.lookup({})).output).toMatchObject({ found: true, order: { externalId: '1002' } });
+    h.close();
+  });
+
+  it('answers another customer\'s order and a missing number the same way', async () => {
+    const h = setup();
+    h.place('1001', MINE);
+    h.place('2001', THEIRS);
+    const other = await h.lookup({ orderId: '2001' });
+    const missing = await h.lookup({ orderId: '9999' });
+    expect(other).toEqual(missing);
+    expect(missing.output).toEqual({ found: false, reason: 'no_orders' });
+    expect(h.orders.orderForChatByExternalId(BRAND, MINE, '2001')).toBeNull();
+    h.close();
+  });
+
+  it('takes the chat from the turn, never from the model', async () => {
+    const h = setup();
+    h.place('2001', THEIRS);
+    expect(String(await h.lookup({ orderId: '2001', chatId: THEIRS }).catch((err: unknown) => err))).toContain('Invalid tool manifest arguments');
+    h.close();
+  });
+
+  it('refuses an order number that is too long or carries other characters', async () => {
+    const h = setup();
+    for (const orderId of ['x'.repeat(65), '1001; DROP', '../1001', '']) {
+      expect(String(await h.lookup({ orderId }).catch((err: unknown) => err))).toContain('Invalid tool arguments');
+    }
+    h.close();
+  });
+});
