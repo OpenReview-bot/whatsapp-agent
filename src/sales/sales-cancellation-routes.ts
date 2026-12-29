@@ -2,12 +2,21 @@ import type { Hono } from 'hono';
 import type { OrderCancellationStore } from './order-cancellation-store';
 import type { SalesOrdersStore } from './orders-store';
 import { validBrand } from './sales-feed-routes';
+import { isAppLocalOwner, isAppOwnerSession } from '../server/dashboard-auth';
 
 /**
  * #944: the owner's view of customer cancellation requests. Approving only marks the request;
  * the owner still cancels the order in the store, and the order's status follows the store.
  */
 export function registerSalesCancellationRoutes(app: Hono, deps: { requests: OrderCancellationStore; orders: Pick<SalesOrdersStore, 'getOrder'> }): void {
+  // The list holds customers' chat ids and their orders: like the orders routes, an open-local
+  // dashboard is not an owner session unless explicitly opted in.
+  for (const path of ['/api/brands/:brandId/sales/cancellation-requests', '/api/brands/:brandId/sales/cancellation-requests/*']) {
+    app.use(path, async (c, next) => {
+      if (!isAppOwnerSession(app, c) && !isAppLocalOwner(app)) return c.json({ error: 'Owner access required' }, 403);
+      return next();
+    });
+  }
   app.get('/api/brands/:brandId/sales/cancellation-requests', (c) => {
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
@@ -18,7 +27,11 @@ export function registerSalesCancellationRoutes(app: Hono, deps: { requests: Ord
       const order = deps.orders.getOrder(brandId, request.orderId);
       return [request.orderId, order ? { externalId: order.externalId, orderNumber: order.orderNumber, provider: order.provider, status: order.status } : null];
     }));
-    return c.json({ requests: requests.map((request) => Object.assign(request, { order: ordersById[request.orderId] ?? null })) });
+    // A request recorded while pending needs a refund once the order is paid.
+    return c.json({ requests: requests.map((request) => Object.assign(request, {
+      order: ordersById[request.orderId] ?? null,
+      refundNeeded: request.refundNeeded || ordersById[request.orderId]?.status === 'paid',
+    })) });
   });
 
   for (const [path, decision] of [['approve', 'approved'], ['reject', 'rejected']] as const) {
