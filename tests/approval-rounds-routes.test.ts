@@ -12,13 +12,24 @@ const headers = { authorization: `Bearer ${OWNER_TOKEN}`, 'content-type': 'appli
 const stores: ApprovalRoundsStore[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); });
 
-function server() {
+function server(options: { failSave?: () => boolean } = {}) {
   const rounds = new ApprovalRoundsStore({ dbPath: ':memory:' });
   stores.push(rounds);
   const drafts: AgentDraft[] = [];
+  const byId = (id: string) => drafts.find((draft) => draft.id === id);
   const app = new Hono();
   registerDashboardAuth(app, OWNER_TOKEN);
-  registerApprovalRoundsRoutes(app, { rounds, drafts: { saveDraft: (draft) => { drafts.push(draft); } }, dialect: () => 'ar-EG' });
+  registerApprovalRoundsRoutes(app, {
+    rounds, brandId: 'default', dialect: () => 'ar-EG',
+    drafts: {
+      saveDraft: (draft) => {
+        if (options.failSave?.()) throw new Error('disk full');
+        drafts.push(draft);
+      },
+      getDraft: byId,
+      updateDraftStatus: (id, status) => { const draft = byId(id); if (draft) draft.status = status; return draft; },
+    },
+  });
   return { app, rounds, drafts };
 }
 const post = (app: Hono, path: string, body?: unknown) =>
@@ -29,6 +40,39 @@ describe('approval rounds owner routes (#931)', () => {
     const { app } = server();
     expect((await app.request(`/api/brands/default/deliverables?chatId=${CHAT}`)).status).toBeGreaterThanOrEqual(401);
     expect((await app.request('/api/brands/bad!/deliverables?chatId=x', { headers })).status).toBe(400);
+    expect((await app.request('/api/brands/other/deliverables?chatId=x', { headers })).status).toBe(404);
+  });
+
+  it('asks again after the owner drops the request draft, and keeps a pending one from being doubled', async () => {
+    const { app, rounds, drafts } = server();
+    const { id } = rounds.create('default', { chatId: CHAT, title: 'Menu design', includedRounds: 1 });
+    expect((await post(app, `/api/brands/default/deliverables/${id}/request`)).status).toBe(200);
+    expect((await post(app, `/api/brands/default/deliverables/${id}/request`)).status).toBe(409);
+    const [first] = drafts;
+    if (!first) throw new Error('no draft');
+    first.status = 'rejected';
+    expect((await post(app, `/api/brands/default/deliverables/${id}/request`)).status).toBe(200);
+    expect(rounds.get('default', id)).toMatchObject({ status: 'awaiting_client', round: 1 });
+    expect(drafts.map((draft) => [draft.id, draft.status])).toEqual([[`draft_approval_${id}_1`, 'rejected'], [`draft_approval_${id}_1`, 'pending']]);
+  });
+
+  it('leaves the round open to retry when the draft could not be saved', async () => {
+    let fail = true;
+    const { app, rounds, drafts } = server({ failSave: () => fail });
+    const { id } = rounds.create('default', { chatId: CHAT, title: 'Menu design', includedRounds: 1 });
+    expect((await post(app, `/api/brands/default/deliverables/${id}/request`)).status).toBe(500);
+    expect(rounds.get('default', id)).toMatchObject({ status: 'draft', round: 0 });
+    fail = false;
+    expect((await post(app, `/api/brands/default/deliverables/${id}/request`)).status).toBe(200);
+    expect(drafts).toHaveLength(1);
+  });
+
+  it('expires the waiting request draft when the deliverable is cancelled', async () => {
+    const { app, rounds, drafts } = server();
+    const { id } = rounds.create('default', { chatId: CHAT, title: 'Menu design', includedRounds: 1 });
+    await post(app, `/api/brands/default/deliverables/${id}/request`);
+    expect((await post(app, `/api/brands/default/deliverables/${id}/cancel`)).status).toBe(200);
+    expect(drafts[0]?.status).toBe('expired');
   });
 
   it('creates a deliverable, drafts the request in the client chat, and lists it with its changes', async () => {

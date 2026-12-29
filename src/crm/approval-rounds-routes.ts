@@ -11,11 +11,22 @@ import { isAppLocalOwner, isAppOwnerSession } from '../server/dashboard-auth';
  * puts the request in the client's chat as a pending draft; the owner sends it, edits it or drops it,
  * so every request goes out through the send ledger and nothing is sent from here.
  */
+export interface ApprovalDrafts {
+  saveDraft(draft: AgentDraft): void;
+  getDraft(id: string): AgentDraft | undefined;
+  updateDraftStatus(id: string, status: AgentDraft['status']): AgentDraft | undefined;
+}
+
 export interface ApprovalRoundsRoutesDeps {
   rounds: ApprovalRoundsStore;
-  drafts?: { saveDraft(draft: AgentDraft): void };
+  /** The brand the runtime's drafts belong to; deliverables live under it only. */
+  brandId: string;
+  drafts?: ApprovalDrafts;
   dialect?: (brandId: string) => SalesDialect;
 }
+
+/** The pending draft that carries a round's request. */
+export const approvalDraftId = (deliverable: Pick<Deliverable, 'id' | 'round'>): string => `draft_approval_${deliverable.id}_${deliverable.round}`;
 
 const BASE = '/api/brands/:brandId/deliverables';
 const validBrand = (id: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(id);
@@ -38,7 +49,10 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
   for (const path of [BASE, `${BASE}/*`]) {
     app.use(path, async (c, next) => {
       if (!isAppOwnerSession(app, c) && !isAppLocalOwner(app)) return c.json({ error: 'Owner access required' }, 403);
-      if (!validBrand(c.req.param('brandId') ?? '')) return c.json({ error: 'Invalid brand' }, 400);
+      const brandId = c.req.param('brandId') ?? '';
+      if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+      // Drafts and their outcomes belong to the runtime brand, so deliverables can't live under another.
+      if (brandId !== deps.brandId) return c.json({ error: 'Unknown brand' }, 404);
       return next();
     });
   }
@@ -68,33 +82,55 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
 
   app.post(`${BASE}/:id/request`, (c) => {
     const brandId = c.req.param('brandId');
-    if (!deps.drafts) return c.json({ error: 'Drafts are not available in this runtime' }, 503);
-    const outcome = deps.rounds.apply(brandId, c.req.param('id'), { type: 'request', now: Date.now() });
+    const id = c.req.param('id');
+    const drafts = deps.drafts;
+    if (!drafts) return c.json({ error: 'Drafts are not available in this runtime' }, 503);
+    const current = deps.rounds.get(brandId, id);
+    if (!current) return c.json({ error: 'Deliverable not found' }, 404);
+    const now = Date.now();
+    // An open request whose draft the owner dropped (or that expired) never reached the client, so it
+    // is taken back and asked again; a draft still pending or already sent keeps the request open.
+    if (current.status === 'awaiting_client') {
+      const sent = drafts.getDraft(approvalDraftId(current));
+      if (!sent || sent.status === 'rejected' || sent.status === 'expired') deps.rounds.apply(brandId, id, { type: 'withdraw', now });
+    }
+    const dialect = deps.dialect?.(brandId) ?? 'ar-EG';
+    const outcome = deps.rounds.apply(brandId, id, { type: 'request', now });
     if (!outcome) return c.json({ error: 'Deliverable not found' }, 404);
     if (!outcome.ok) return c.json({ error: outcome.reason }, 409);
     const { deliverable } = outcome;
-    const now = Date.now();
-    deps.drafts.saveDraft({
-      id: `draft_approval_${deliverable.id}_${deliverable.round}`,
-      chatId: deliverable.chatId,
-      incomingMessageId: `approval_${deliverable.id}_${deliverable.round}`,
-      incomingText: '[Approval request]',
-      proposedReply: approvalRequestText(deliverable.title, deliverable.round, deps.dialect?.(brandId) ?? 'ar-EG'),
-      reasoning: `The owner asked the client to approve "${deliverable.title}", round ${deliverable.round}.`,
-      confidence: 1,
-      createdAt: now,
-      status: 'pending',
-      intent: 'crm_approval_request',
-      gate: { action: 'draft', reason: 'approval_request', features: { deterministic: true } },
-    });
+    try {
+      drafts.saveDraft({
+        id: approvalDraftId(deliverable),
+        chatId: deliverable.chatId,
+        incomingMessageId: `approval_${deliverable.id}_${deliverable.round}`,
+        incomingText: '[Approval request]',
+        proposedReply: approvalRequestText(deliverable.title, deliverable.round, dialect),
+        reasoning: `The owner asked the client to approve "${deliverable.title}", round ${deliverable.round}.`,
+        confidence: 1,
+        createdAt: now,
+        status: 'pending',
+        intent: 'crm_approval_request',
+        gate: { action: 'draft', reason: 'approval_request', features: { deterministic: true } },
+      });
+    } catch (error) {
+      // No draft, no request: the round is taken back so the owner can try again.
+      deps.rounds.apply(brandId, id, { type: 'withdraw', now });
+      throw error;
+    }
     return c.json({ deliverable: withChanges(deps, brandId, deliverable), drafted: true });
   });
 
   app.post(`${BASE}/:id/cancel`, (c) => {
     const brandId = c.req.param('brandId');
+    const before = deps.rounds.get(brandId, c.req.param('id'));
     const outcome = deps.rounds.apply(brandId, c.req.param('id'), { type: 'cancel', now: Date.now() });
-    if (!outcome) return c.json({ error: 'Deliverable not found' }, 404);
+    if (!outcome || !before) return c.json({ error: 'Deliverable not found' }, 404);
     if (!outcome.ok) return c.json({ error: outcome.reason }, 409);
+    // A request still waiting as a draft must not go out for a cancelled deliverable.
+    if (before.status === 'awaiting_client' && deps.drafts?.getDraft(approvalDraftId(before))?.status === 'pending') {
+      deps.drafts.updateDraftStatus(approvalDraftId(before), 'expired');
+    }
     return c.json({ deliverable: withChanges(deps, brandId, outcome.deliverable) });
   });
 }

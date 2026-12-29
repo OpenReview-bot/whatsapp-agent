@@ -1,4 +1,3 @@
-import type { AgentDraft } from '../domain/types';
 import type {Hono, Context, Next} from 'hono';
 import { isAppLocalOwner, isAppOpenLocal, isAppOwnerSession } from '../server/dashboard-auth';
 import {createHash,timingSafeEqual} from 'node:crypto';
@@ -57,7 +56,7 @@ import { registerChatOrderAddressRoute } from '../sales/chat-order-address-route
 import { TimeRulesStore } from '../crm/time-rules-store';
 import { registerTimeRulesRoutes } from '../crm/time-rules-routes';
 import { ApprovalRoundsStore } from '../domain/approval-rounds-store';
-import { registerApprovalRoundsRoutes } from '../crm/approval-rounds-routes';
+import { registerApprovalRoundsRoutes, type ApprovalDrafts } from '../crm/approval-rounds-routes';
 import { deliveryQuotesEnabled, registerDeliveryQuoteTool } from '../sales/delivery-quote-tool';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
@@ -212,7 +211,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
-export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string, settingsAudit?: AuditRecorder, drafts?: {saveDraft(draft:AgentDraft):void}) {
+export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string, settingsAudit?: AuditRecorder, drafts?: ApprovalDrafts) {
  const auth=async(c:Context,next:Next)=>{
   if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
@@ -443,6 +442,6 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  registerDeliveryZonesRoutes(app,{zones:capabilities.deliveryZones});
  registerChatOrderAddressRoute(app,{orders:capabilities.salesOrders,captures:capabilities.chatOrderCaptures});
  registerTimeRulesRoutes(app,{store:capabilities.timeRules,brandId:'default',settingsAudit});
- registerApprovalRoundsRoutes(app,{rounds:capabilities.approvalRounds,drafts,
+ registerApprovalRoundsRoutes(app,{rounds:capabilities.approvalRounds,drafts,brandId:proposalBrand ?? 'default',
   dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});
 }
