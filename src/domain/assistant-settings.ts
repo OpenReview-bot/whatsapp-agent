@@ -3,6 +3,7 @@ import { isRecord } from './sqlite-values';
 import { VERIFICATION_MAX_NEGATIVE_TTL_DAYS, VERIFICATION_MAX_POSITIVE_TTL_DAYS } from './whatsapp-verification';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
+import { isCatalogLink } from './catalog-link';
 import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
 import { isBusinessHoursConfig } from './business-hours';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
@@ -97,6 +98,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
       case 'linkPreviews': return typeof v === 'boolean';
+      case 'catalogLink': return v === '' || isCatalogLink(v);
       case 'flywheelEnabled': return typeof v === 'boolean';
       case 'flywheelSamplingRate': return numeric(v,0,1);
       case 'flywheelMaxJudgeCallsPerRun': return numeric(v,0,1000) && Number.isInteger(v);

@@ -194,6 +194,8 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   /** #500: text sent once after a call ends unanswered, redirecting the caller to messaging; empty disables it. */
   callFallbackText?: string;
+  /** #970: the owner's WhatsApp catalog link (https://wa.me/c/<digits>); empty clears it. */
+  catalogLink?: string;
   /** #500: minimum minutes between fallback texts to the same contact; 0 disables the cooldown. */
   callFallbackCooldownMinutes?: number;
   /** #503: attach SSRF-guarded link previews to outbound text; on unless the owner turns it off. */
