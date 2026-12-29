@@ -2,6 +2,8 @@ import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { registerCapabilityRoutes, type CapabilityEngine } from '../agent/capabilities-api';
 import { registerSetupRoutes } from '../server/setup-routes';
+import { registerPortableExportRoutes } from '../server/portable-export-routes';
+import { resolveDataDir } from '../domain/data-dir';
 import { setupRoutesDeps } from './setup-probes';
 import { startTimeRulesSweep, timeRulesEnabled } from '../crm/time-rules-runtime';
 import type { ProductionParticipantAuthorization } from '../agent/team-coordinator/production-participant-authorization';
@@ -398,6 +400,10 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     memoryStore,
   );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
+  // #929: the owner's secret-free export and its guarded, undoable restore.
+  registerPortableExportRoutes(app, {
+    dataDir: () => memoryStore?.getDataDir() ?? resolveDataDir(), audit: capabilities.auditChain, ownerSecret: dashboardToken || undefined,
+  });
   // #927: the first-run setup checklist, from probes run on each read.
   registerSetupRoutes(app, setupRoutesDeps({ brandId: brandId ?? 'default', capabilities, memoryStore, moderatorAgent, llmProvider, metaClient, whatsappClient: deps.whatsappClient }));
 
