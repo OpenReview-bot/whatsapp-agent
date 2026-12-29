@@ -30,6 +30,30 @@ export interface BurstAccumulatorOptions {
    */
   typingProbe?: (chatId: string) => boolean;
   maxTypingDeferMs?: number;
+  /**
+   * #959: while every buffered message is media without a caption (a photo album, a receipt
+   * shot), wait this long for the caption or the next photo instead of the normal window, so the
+   * album becomes one turn. 0 (the default) keeps today's window for every message.
+   */
+  mediaHoldMs?: number;
+}
+
+const CAPTIONABLE_MEDIA = new Set<ChatMessage['type']>(['image', 'video', 'document', 'sticker']);
+// Media text the transport writes when there is no caption: an emoji and a bracketed label.
+const PLACEHOLDER_ONLY = /^\S+\s+\[[^\]]*\]$/u;
+
+/** #959: how long an uncaptioned media burst waits; off unless WA_MEDIA_BURST_COALESCING is on. */
+export const MEDIA_BURST_HOLD_MS = 15_000;
+export function mediaBurstHoldMs(env: Readonly<Record<string, string | undefined>>): number {
+  const value = env.WA_MEDIA_BURST_COALESCING;
+  return value === '1' || value === 'true' ? MEDIA_BURST_HOLD_MS : 0;
+}
+
+/** #959: a photo, video, file or sticker the customer sent without any words of their own. */
+export function isUncaptionedMedia(message: Pick<ChatMessage, 'type' | 'text'>): boolean {
+  if (!CAPTIONABLE_MEDIA.has(message.type)) return false;
+  const text = message.text?.trim() ?? '';
+  return text === '' || PLACEHOLDER_ONLY.test(text);
 }
 
 export interface DrainOptions {
@@ -50,6 +74,7 @@ export class BurstAccumulator {
   private onBurstCallback: (burst: FusedBurst) => Promise<void> | void;
   private typingProbe?: (chatId: string) => boolean;
   private maxTypingDeferMs: number;
+  private mediaHoldMs: number;
   private buffers = new Map<string, ChatMessage[]>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private typingDeferredMs = new Map<string, number>();
@@ -62,6 +87,7 @@ export class BurstAccumulator {
     this.onBurstCallback = options.onBurst ?? options.onFlush ?? (() => {});
     this.typingProbe = options.typingProbe;
     this.maxTypingDeferMs = options.maxTypingDeferMs ?? 8_000;
+    this.mediaHoldMs = Math.max(0, options.mediaHoldMs ?? 0);
   }
 
   /**
@@ -100,6 +126,9 @@ export class BurstAccumulator {
    * through the normal debounce path.
    */
   private armTimer(chatId: string): void {
+    const buffered = this.buffers.get(chatId) ?? [];
+    const waitMs = this.mediaHoldMs > this.windowMs && buffered.length > 0 && buffered.every(isUncaptionedMedia)
+      ? this.mediaHoldMs : this.windowMs;
     const timer = setTimeout(() => {
       this.timers.delete(chatId);
       const deferred = this.typingDeferredMs.get(chatId) ?? 0;
@@ -111,7 +140,7 @@ export class BurstAccumulator {
       }
       this.typingDeferredMs.delete(chatId);
       void this.flush(chatId);
-    }, this.windowMs);
+    }, waitMs);
     this.timers.set(chatId, timer);
   }
 
