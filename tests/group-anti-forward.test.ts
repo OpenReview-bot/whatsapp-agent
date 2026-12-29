@@ -9,6 +9,8 @@ import {
 } from '../src/domain/group-anti-forward';
 import { isPersonaPatch } from '../src/domain/assistant-settings';
 import { MemoryStore } from '../src/domain/memory-store';
+import { Database } from 'bun:sqlite';
+import { GroupAntiForwardStore, createGroupAntiForwardTable } from '../src/domain/group-anti-forward-store';
 
 // #961: group anti-forward guard, flag-only v1. Forwarded-newsletter
 // provenance is detected by a bounded-depth walk; sales-guard mode needs a
@@ -241,6 +243,21 @@ describe('anti-forward flag store (#961)', () => {
     expect(Object.keys(flag)).not.toContain('text');
     expect(flag.signals).toEqual(['price', 'cta']);
     expect(flag.newsletterJid).toBe(CHANNEL);
+  });
+
+  it('refuses a flag row whose stored signals are damaged instead of showing no signals', () => {
+    const db = new Database(':memory:');
+    createGroupAntiForwardTable(db);
+    const flags = new GroupAntiForwardStore(db);
+    const { flag } = flags.createFlag({
+      chatId: GROUP, messageId: 'm3', sender: SENDER, mode: 'sales-guard',
+      reason: 'sales_signals', signals: ['price'], provenance: PROVENANCE,
+    });
+    db.query('UPDATE group_anti_forward_flags SET signals_json = ? WHERE id = ?').run('{"price":true}', flag.id);
+    expect(() => flags.getFlag(flag.id)).toThrow(/signals_json/);
+    db.query('UPDATE group_anti_forward_flags SET signals_json = ? WHERE id = ?').run('["price","lottery"]', flag.id);
+    expect(() => flags.getFlag(flag.id)).toThrow(/signal/);
+    db.close();
   });
 });
 

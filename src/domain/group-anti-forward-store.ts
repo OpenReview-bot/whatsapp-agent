@@ -70,15 +70,16 @@ export function createGroupAntiForwardTable(db: Database): void {
   );
 }
 
+// The store writes signals_json itself, so a row that does not hold a JSON
+// array of known signals is damage: fail loudly instead of showing no signals.
 function decodeSignals(raw: string): SalesSignal[] {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is SalesSignal =>
-      typeof entry === 'string' && (SALES_SIGNALS as readonly string[]).includes(entry));
-  } catch {
-    return [];
-  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error('Invalid anti-forward signals_json: expected an array');
+  return parsed.map((entry): SalesSignal => {
+    const signal = SALES_SIGNALS.find((known) => known === entry);
+    if (signal === undefined) throw new Error('Invalid anti-forward signal in signals_json');
+    return signal;
+  });
 }
 
 function optionalText(row: Record<string, unknown>, key: string): string | undefined {
