@@ -43,7 +43,8 @@ export interface OperatingLimitsInput {
   cap: number | null;
   /** Pending drafts, read for the ones the autopilot cap is holding. */
   drafts: ReadonlyArray<Pick<AgentDraft, 'chatId' | 'hold' | 'expiresAt'>>;
-  budgets: readonly BudgetFacts[];
+  /** Null when this runtime cannot read budget standing at all; empty means there are no policies. */
+  budgets: readonly BudgetFacts[] | null;
 }
 
 export interface SendLimits {
@@ -84,7 +85,7 @@ export interface OperatingLimits {
   asOf: number;
   sends: SendLimits | null;
   autopilotReplyCap: { cap: number | null; chatsAtCap: ChatAtCap[] };
-  budgets: BudgetLimit[];
+  budgets: BudgetLimit[] | null;
 }
 
 /** What is left in a window: never negative, so an overshoot reads as nothing left. */
@@ -129,7 +130,7 @@ export function buildOperatingLimits(input: OperatingLimitsInput): OperatingLimi
       heldCount: input.sends.heldCount,
     },
     autopilotReplyCap: { cap, chatsAtCap },
-    budgets: input.budgets.map((state) => ({
+    budgets: input.budgets === null ? null : input.budgets.map((state) => ({
       scopeType: state.policy.scopeType,
       scopeId: state.policy.scopeId,
       windowKind: state.policy.windowKind,

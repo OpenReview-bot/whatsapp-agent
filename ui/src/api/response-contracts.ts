@@ -435,11 +435,11 @@ export const responseContracts = {
         chatId: string, used: nullable(number), cap: number, expiresAt: optionalNumber,
       })),
     }),
-    budgets: array(fields({
+    budgets: nullable(array(fields({
       scopeType: string, scopeId: string, windowKind: string,
       limitMicroUsd: number, spentMicroUsd: number, remainingMicroUsd: nullable(number),
       status: string, resetsAt: number,
-    })),
+    }))),
   }),
   calls: fields({
     calls: array(fields({
