@@ -50,6 +50,8 @@ import type { CancellationLaneDeps } from '../sales/order-cancellation';
 import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
 import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
+import { DeliveryZonesStore } from '../sales/delivery-zones-store';
+import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -121,6 +123,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  // #944: customer cancellation asks become owner-confirmed requests, only with WA_ORDER_CANCELLATION_REQUESTS=1.
  const cancellationRequests=new OrderCancellationStore({dbPath:path('salesPipeline')});
+ // #969: the owner's delivery zones, beside the pipeline; quoting reads them by code.
+ const deliveryZones=new DeliveryZonesStore({dbPath:path('salesPipeline')});
  // The lane needs somewhere to tell the owner; without the notice store it stays off.
  const cancellationsWanted=process.env.WA_ORDER_CANCELLATION_REQUESTS==='1';
  if(cancellationsWanted && !notices)logEvent('warn','order_cancellation_lane_unavailable',{reason:'no_notice_store'});
@@ -189,8 +193,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
-  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,chatOrderCaptures,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
+  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,chatOrderCaptures,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
@@ -421,4 +425,5 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   } : undefined
  });
  registerSalesCancellationRoutes(app,{requests:capabilities.cancellationRequests,orders:capabilities.salesOrders});
+ registerDeliveryZonesRoutes(app,{zones:capabilities.deliveryZones});
 }
