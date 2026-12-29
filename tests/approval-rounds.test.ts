@@ -34,6 +34,17 @@ describe('client approval rounds (#931)', () => {
     expect(readClientAnswer('معتمد مع تكبير الخط')).toMatchObject({ kind: 'changes' });
   });
 
+  it('takes back a request that never reached the client, round and wait included', () => {
+    const first = ok(applyRoundEvent(draft, { type: 'request', now: 0 }));
+    const taken = ok(applyRoundEvent(first, { type: 'withdraw', now: 5 }));
+    expect(taken).toMatchObject({ status: 'draft', round: 0, clientWaitMs: 0 });
+    expect(taken.awaitingSince).toBeUndefined();
+    const changed = ok(applyRoundEvent(first, { type: 'answer', answer: { kind: 'changes', note: 'x' }, now: 1 }));
+    const second = ok(applyRoundEvent(changed, { type: 'request', now: 2 }));
+    expect(ok(applyRoundEvent(second, { type: 'withdraw', now: 3 }))).toMatchObject({ status: 'changes_requested', round: 1, changeRounds: 1 });
+    expect(applyRoundEvent(draft, { type: 'withdraw', now: 1 })).toEqual({ ok: false, reason: 'not_awaiting' });
+  });
+
   it('reads a 0 to 10 satisfaction answer in either digit set', () => {
     expect(readSatisfaction('9')).toBe(9);
     expect(readSatisfaction('٨ من 10')).toBe(8);
