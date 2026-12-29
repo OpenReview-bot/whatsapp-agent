@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, ArrowLeftRight, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, ListChecks, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
 import { crmApi, type ContactChatDto, type ContactStage, type LastInteractionDto, type WebhookAlertDto, type WebhookDeliveryDto, type LabelSyncReconcileDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { ChatwootPanel } from './ChatwootPanel';
+import { CrmCustomFieldsPanel } from './CrmCustomFieldsPanel';
 import { confirmDialog, confirmThen } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { buildAutomationAction, STAGES, type ActionType } from './crm-helpers';
 
-type CrmTab = 'contacts' | 'labels' | 'quickReplies' | 'automations' | 'developer';
+type CrmTab = 'contacts' | 'labels' | 'customFields' | 'quickReplies' | 'automations' | 'developer';
 const isCrmTab = (value: string): value is CrmTab =>
-  value === 'contacts' || value === 'labels' || value === 'quickReplies' || value === 'automations' || value === 'developer';
+  value === 'contacts' || value === 'labels' || value === 'customFields' || value === 'quickReplies' || value === 'automations' || value === 'developer';
 
 /** #502: sync conflict codes in owner language; the detail carries the name/chat involved. */
 const LABEL_CONFLICT_LABELS: Record<string, { ar: string; en: string }> = {
@@ -330,6 +331,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const tabItems = [
     { value: 'contacts', label: tr('جهات الاتصال', 'Contacts & Pipeline'), icon: Tag },
     { value: 'labels', label: tr('مزامنة الملصقات', 'Label sync'), icon: ArrowLeftRight },
+    { value: 'customFields', label: tr('حقول مخصصة', 'Custom Fields'), icon: ListChecks },
     { value: 'quickReplies', label: tr('الردود السريعة', 'Quick Replies'), icon: Zap },
     { value: 'automations', label: tr('الأتمتة', 'Automations'), icon: Workflow },
     { value: 'developer', label: tr('مفاتيح API والويب هوك', 'API & Webhooks'), icon: KeyRound },
@@ -429,6 +431,10 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
               {labelStatus.data.recentConflicts.map(conflict => <div className="crm-record" key={`${conflict.code}-${conflict.at}-${conflict.detail}`}><div className="crm-record-text"><p>{tr(LABEL_CONFLICT_LABELS[conflict.code]?.ar ?? conflict.code, LABEL_CONFLICT_LABELS[conflict.code]?.en ?? conflict.code)}: <bdi>{conflict.detail}</bdi></p></div></div>)}
             </div>}
           </>}
+        </TabsContent>
+
+        <TabsContent value="customFields" className="crm-panel">
+          <CrmCustomFieldsPanel />
         </TabsContent>
 
         <TabsContent value="quickReplies" className="crm-panel">

@@ -93,10 +93,11 @@ export function registerCrmV1Routes(app: Hono, deps: CrmRoutesDeps): void {
     }
     const tagIds = tag ? new Set(crmStore.listChatIdsByTag(tag)) : null;
     const tagsMap = crmStore.listAllContactTagNames();
+    const customFieldsMap = crmStore.listAllContactCustomFieldValues();
     const contacts = (phoneDigits ? memoryStore.listAllDossiers() : memoryStore.listDossiers())
       .filter((d) => !tagIds || tagIds.has(d.chatId))
       .filter((d) => !phoneDigits || samePhoneIdentity(`${phoneDigits}@s.whatsapp.net`, d.chatId) || (d.phone ? samePhoneIdentity(`${phoneDigits}@s.whatsapp.net`, d.phone) : false))
-      .map((d) => v1ContactView(auth.key, d, tagsMap.get(d.chatId) ?? []));
+      .map((d) => v1ContactView(auth.key, d, tagsMap.get(d.chatId) ?? [], customFieldsMap.get(d.chatId) ?? {}));
     return c.json(phoneDigits ? { data: contacts, canonicalChatId: `${phoneDigits}@s.whatsapp.net` } : { data: contacts });
   });
 
@@ -131,7 +132,7 @@ export function registerCrmV1Routes(app: Hono, deps: CrmRoutesDeps): void {
           return {
             status: 200,
             body: {
-              data: v1ContactView(auth.key, variantMatch, crmStore.getContactTags(variantMatch.chatId).map((t) => t.name)),
+              data: v1ContactView(auth.key, variantMatch, crmStore.getContactTags(variantMatch.chatId).map((t) => t.name), crmStore.listAllContactCustomFieldValues().get(variantMatch.chatId) ?? {}),
               possibleDuplicate: true,
               existingChatId: variantMatch.chatId,
             },
@@ -141,7 +142,7 @@ export function registerCrmV1Routes(app: Hono, deps: CrmRoutesDeps): void {
           return {
             status: 200,
             body: {
-              data: v1ContactView(auth.key, phoneFieldMatch, crmStore.getContactTags(phoneFieldMatch.chatId).map((t) => t.name)),
+              data: v1ContactView(auth.key, phoneFieldMatch, crmStore.getContactTags(phoneFieldMatch.chatId).map((t) => t.name), crmStore.listAllContactCustomFieldValues().get(phoneFieldMatch.chatId) ?? {}),
               possibleDuplicate: true,
               ambiguous: true,
               existingChatId: phoneFieldMatch.chatId,
@@ -183,7 +184,7 @@ export function registerCrmV1Routes(app: Hono, deps: CrmRoutesDeps): void {
       return {
         status: 201,
         body: {
-          data: v1ContactView(auth.key, dossier, crmStore.getContactTags(normalized.chatId).map((t) => t.name)),
+          data: v1ContactView(auth.key, dossier, crmStore.getContactTags(normalized.chatId).map((t) => t.name), crmStore.listAllContactCustomFieldValues().get(normalized.chatId) ?? {}),
         },
       };
     });

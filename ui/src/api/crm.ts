@@ -5,6 +5,7 @@ import type {
   AutomationTriggerDto, AutomationActionDto, AutomationRuleDto, ScopedApiKeyDto,
   WebhookEndpointDto, WebhookCatalogEntryDto, WebhookAlertDto, WebhookAlertSummaryDto,
   WebhookDeliveryDto, ContactChatDto, LastInteractionDto, CrmOverviewDto,
+  CustomFieldDto, ContactCustomFieldValueDto, CustomFieldEventDto, CustomFieldValueDto,
 } from './crm-types';
 
 export type * from './crm-types';
@@ -189,6 +190,61 @@ export const crmApi = {
       (v): v is LabelSyncReconcileDto =>
         record(v) && typeof v.supported === 'boolean' && typeof v.dryRun === 'boolean' && Array.isArray(v.conflicts),
       { method: 'POST', body: JSON.stringify({ dryRun }) },
+    ),
+
+  listCustomFields: () =>
+    crmJson('/api/crm/custom-fields', (v): v is { fields: CustomFieldDto[] } => hasArrayProp(v, 'fields')),
+
+  createCustomField: (input: {
+    key: string; label: string; type: CustomFieldDto['type'];
+    helpText?: string; required?: boolean; options?: string[];
+  }) =>
+    crmJson(
+      '/api/crm/custom-fields',
+      (v): v is { field: CustomFieldDto } => hasObjectProp(v, 'field'),
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+
+  updateCustomField: (id: string, patch: {
+    label?: string; helpText?: string; required?: boolean; options?: string[]; position?: number;
+  }) =>
+    crmJson(
+      `/api/crm/custom-fields/${encodeURIComponent(id)}`,
+      (v): v is { field: CustomFieldDto } => hasObjectProp(v, 'field'),
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+
+  archiveCustomField: (id: string) =>
+    crmJson(
+      `/api/crm/custom-fields/${encodeURIComponent(id)}/archive`,
+      (v): v is { field: CustomFieldDto } => hasObjectProp(v, 'field'),
+      { method: 'POST' },
+    ),
+
+  restoreCustomField: (id: string) =>
+    crmJson(
+      `/api/crm/custom-fields/${encodeURIComponent(id)}/restore`,
+      (v): v is { field: CustomFieldDto } => hasObjectProp(v, 'field'),
+      { method: 'POST' },
+    ),
+
+  getContactCustomFields: (chatId: string) =>
+    crmJson(
+      `/api/crm/contacts/${encodeURIComponent(chatId)}/custom-fields`,
+      (v): v is { values: ContactCustomFieldValueDto[] } => hasArrayProp(v, 'values'),
+    ),
+
+  setContactCustomFields: (chatId: string, values: Record<string, CustomFieldValueDto>) =>
+    crmJson(
+      `/api/crm/contacts/${encodeURIComponent(chatId)}/custom-fields`,
+      (v): v is { values: ContactCustomFieldValueDto[] } => hasArrayProp(v, 'values'),
+      { method: 'PUT', body: JSON.stringify({ values }) },
+    ),
+
+  listContactCustomFieldEvents: (chatId: string) =>
+    crmJson(
+      `/api/crm/contacts/${encodeURIComponent(chatId)}/custom-fields/events`,
+      (v): v is { events: CustomFieldEventDto[] } => hasArrayProp(v, 'events'),
     ),
 
   listQuickReplies: () =>
