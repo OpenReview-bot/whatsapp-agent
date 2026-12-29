@@ -272,7 +272,8 @@ export interface StoreEventCounts {
 }
 
 export interface OrderTimelineEntry {
-  kind: 'order_created' | 'payment_confirmed' | 'store_event' | 'order_updated';
+  /** #944: cancellation_* entries come from the customer's cancellation request for the order. */
+  kind: 'order_created' | 'payment_confirmed' | 'store_event' | 'order_updated' | 'cancellation_requested' | 'cancellation_approved' | 'cancellation_rejected';
   at: number;
   /** Store event type for store_event entries. */
   eventType?: string;
