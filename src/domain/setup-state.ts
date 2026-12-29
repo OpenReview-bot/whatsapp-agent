@@ -63,6 +63,13 @@ export function deriveSetupState(probes: SetupProbes, progress: SetupProgress): 
 /** A model the config names that this build no longer offers, and the current default to use instead. */
 export function retiredModelSwap(configured: string | undefined, supported: readonly string[], fallback: string): { from: string; to: string } | undefined {
   const model = configured?.trim();
-  if (!model || supported.includes(model)) return undefined;
+  if (!model || supported.length === 0 || supported.includes(model)) return undefined;
   return { from: model, to: fallback };
+}
+
+/** The Settings model to answer with: a retired one falls back to the provider's own choice. */
+export function liveSettingsModel(configured: string | undefined, supported: readonly string[]): string | undefined {
+  const model = configured?.trim();
+  if (!model) return undefined;
+  return supported.length === 0 || supported.includes(model) ? model : undefined;
 }
