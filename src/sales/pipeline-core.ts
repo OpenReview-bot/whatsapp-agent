@@ -1,3 +1,4 @@
+import { parseDeliveryEstimate, storedDeliveryEstimate, type DeliveryEstimateWindow } from './delivery-estimate';
 import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -118,6 +119,7 @@ export class SalesPipelineCore {
     if (!row) return defaultPlaybookConfig(brandId);
     const style: SalesPersonaStyle = isSalesPersonaStyle(row.persona_style) ? row.persona_style : 'consultative_closer';
     const dialect: SalesDialect = isSalesDialect(row.dialect) ? row.dialect : 'ar-EG';
+    const deliveryEstimateDays = storedDeliveryEstimate(row.delivery_estimate_min_days ?? null, row.delivery_estimate_max_days ?? null);
     return {
       brandId: row.brand_id,
       enabled: row.enabled === 1,
@@ -129,6 +131,7 @@ export class SalesPipelineCore {
       followUpTemplate: row.followup_template,
       valueProposition: row.value_proposition,
       guaranteeStatement: row.guarantee_statement,
+      ...(deliveryEstimateDays ? { deliveryEstimateDays } : {}),
       updatedAt: row.updated_at
     };
   }
@@ -147,7 +150,16 @@ export class SalesPipelineCore {
     if (followUpTemplate && !isMetaTemplateName(followUpTemplate)) {
       throw new InvalidSalesConfigError('followUpTemplate must be a Meta template name');
     }
+    let deliveryEstimateDays: DeliveryEstimateWindow | null;
+    try {
+      deliveryEstimateDays = patch.deliveryEstimateDays === undefined
+        ? null
+        : parseDeliveryEstimate(patch.deliveryEstimateDays);
+    } catch (error) {
+      throw new InvalidSalesConfigError(error instanceof Error ? error.message : 'Invalid deliveryEstimateDays');
+    }
     const current = this.getConfig(brandId);
+    if (patch.deliveryEstimateDays === undefined) deliveryEstimateDays = current.deliveryEstimateDays ?? null;
     const next: SalesPlaybookConfig = {
       ...current,
       ...patch,
@@ -187,8 +199,9 @@ export class SalesPipelineCore {
       .query(
         `INSERT INTO sales_configs (
           brand_id, enabled, persona_style, dialect, max_discount_pct,
-          require_approval_above_cents, auto_followup_hours, followup_template, value_proposition, guarantee_statement, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          require_approval_above_cents, auto_followup_hours, followup_template, value_proposition, guarantee_statement,
+          delivery_estimate_min_days, delivery_estimate_max_days, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(brand_id) DO UPDATE SET
           enabled=excluded.enabled,
           persona_style=excluded.persona_style,
@@ -199,6 +212,8 @@ export class SalesPipelineCore {
           followup_template=excluded.followup_template,
           value_proposition=excluded.value_proposition,
           guarantee_statement=excluded.guarantee_statement,
+          delivery_estimate_min_days=excluded.delivery_estimate_min_days,
+          delivery_estimate_max_days=excluded.delivery_estimate_max_days,
           updated_at=excluded.updated_at`
       )
       .run(
@@ -212,6 +227,8 @@ export class SalesPipelineCore {
         next.followUpTemplate,
         next.valueProposition,
         next.guaranteeStatement,
+        deliveryEstimateDays?.minDays ?? null,
+        deliveryEstimateDays?.maxDays ?? null,
         next.updatedAt
       );
     // #509: log warning transitions at the single write path, so the API,

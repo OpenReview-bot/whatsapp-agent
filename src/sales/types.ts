@@ -1,3 +1,4 @@
+import type { DeliveryEstimateWindow } from './delivery-estimate';
 export type SalesStage =
   | 'discovery'
   | 'value_framing'
@@ -468,6 +469,8 @@ export interface SalesPlaybookConfig {
   followUpTemplate: string;
   valueProposition: string;
   guaranteeStatement: string;
+  /** #943: the owner's delivery window in days; absent or null means no estimate is ever stated. */
+  deliveryEstimateDays?: DeliveryEstimateWindow | null;
   updatedAt: number;
 }
 
