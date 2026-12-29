@@ -139,10 +139,16 @@ export function McpConnectorDialog({ presets, editing, initialPresetId, initialM
     setSaving(true); setError(null);
     try {
       if (inputMode === 'json') { await externalMcpApi.importClaudeDesktopJson(jsonPayload, approvalPolicy); onSaved(); onClose(); return; }
-      const saved = editing ? await externalMcpApi.updateServer(editing.id, currentPayload()) : await externalMcpApi.createServer(currentPayload());
+      // PATCH keeps what this dialog does not show (working directory, timeouts).
+      const saved = editing ? await externalMcpApi.patchServer(editing.id, currentPayload()) : await externalMcpApi.createServer(currentPayload());
       if (authMode === 'oauth2' && saved.health.status === 'needs_oauth') {
         try { const started = await externalMcpApi.startOAuth(saved.summary.id); window.open(started.authorizeUrl, '_blank', 'noopener,noreferrer'); }
-        catch (oauthErr) { setError(oauthErr instanceof Error ? oauthErr.message : tr('تعذّر بدء OAuth.', 'Could not start OAuth.')); }
+        catch (oauthErr) {
+          // Saved, but OAuth did not start: keep the dialog open so the owner can read why.
+          setError(oauthErr instanceof Error ? oauthErr.message : tr('تعذّر بدء OAuth.', 'Could not start OAuth.'));
+          onSaved();
+          return;
+        }
       }
       onSaved(); onClose();
     } catch (err) { setError(err instanceof Error ? err.message : tr('تعذّر حفظ الاتصال.', 'Could not save connection.')); }
