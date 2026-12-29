@@ -82,7 +82,9 @@ function buildConnectorPayload(input: {
   const payload: UpsertMcpServerPayload = {
     name: input.name.trim(), presetId: input.preset?.id, transport: input.transport,
     authMode: input.authMode, approvalPolicy: input.approvalPolicy, enabled: true,
-    url, command, args, defaultRisk: 'mutating', toolPolicies: input.editing?.toolPolicies ?? input.preset?.defaultToolPolicies,
+    // A stdio edit that clears every argument sends [] so PATCH clears them; undefined would keep them.
+    url, command, args: args ?? (input.editing && input.transport === 'stdio' ? [] : undefined),
+    defaultRisk: 'mutating', toolPolicies: input.editing?.toolPolicies ?? input.preset?.defaultToolPolicies,
   };
   if (input.editing) payload.id = input.editing.id;
   if (hasSecrets) {
