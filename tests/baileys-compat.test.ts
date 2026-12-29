@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * #400 version-compat guards for @whiskeysockets/baileys ^7.3.0.
+ * #400 version-compat guards for @whiskeysockets/baileys ^7.3.1.
  * These read the installed dependency tree so a future bump that drops a
  * surface this repo (or an in-flight consumer PR) relies on fails here
  * instead of at runtime against a live WhatsApp session.
@@ -35,9 +35,9 @@ function readJsonRecord(path: string): Record<string, unknown> {
 }
 
 describe('Baileys 7.3 version compatibility (#400)', () => {
-  it('pins ^7.3.0 and installs a 7.3.x build', () => {
+  it('pins ^7.3.1 and installs a 7.3.x build', () => {
     const pkg = readJsonRecord(join(repoRoot, 'package.json'));
-    expect(stringRecord(pkg['dependencies'])['@whiskeysockets/baileys']).toBe('^7.3.0');
+    expect(stringRecord(pkg['dependencies'])['@whiskeysockets/baileys']).toBe('^7.3.1');
     const installed = readJsonRecord(join(baileysDir, 'package.json'));
     expect(String(installed['version'])).toMatch(/^7\.3\.\d+$/);
   });

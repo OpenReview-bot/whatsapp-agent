@@ -18,6 +18,7 @@ import {
 } from '../domain/outbound-budget';
 import type { WhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
+import { registerOwnerLimitsRoutes } from './owner-limits-routes';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { resolveFlowsAvailability } from './meta-flow-routes';
 
@@ -65,6 +66,10 @@ export function registerConnectionStatusRoutes(app: Hono, deps: ApiDependencies,
     const account = outboundAccount();
     return outboundGateFor().health(account.accountKey, undefined, account.metaTier);
   };
+
+  // #948: one read-only place for the limits in force, built from the same gate health the
+  // status route serves so the two can never disagree.
+  registerOwnerLimitsRoutes(app, deps, { outboundHealth });
 
   app.get('/api/outbound/health', (c) => {
     return c.json({ outbound: outboundHealth() });
