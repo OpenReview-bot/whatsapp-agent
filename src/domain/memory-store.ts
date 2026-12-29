@@ -291,6 +291,11 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getPollStore();
   }
 
+  /** #925: deduped per-person operator notice center. */
+  getNoticeStore() {
+    return this.sqlite.getNoticeStore();
+  }
+
   getWebhookArchive() {
     return this.sqlite.getWebhookArchive();
   }
@@ -371,6 +376,10 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getMcpConnectionStore();
   }
 
+  getInboundWebhookStore() {
+    return this.sqlite.getInboundWebhookStore();
+  }
+
   getIdempotencyReceipts() {
     return this.sqlite.getIdempotencyReceipts();
   }
@@ -388,6 +397,11 @@ export class MemoryStore extends MemoryStoreCore {
   /** #905: operator internal notes on conversations (never injected into prompts or sends). */
   getConversationNotesStore() {
     return this.sqlite.getConversationNotesStore();
+  }
+
+  /** #961: durable group anti-forward owner-review flags. */
+  getGroupAntiForwardStore() {
+    return this.sqlite.getGroupAntiForwardStore();
   }
 
   /** #501: durable group metadata + invite lifecycle store. */

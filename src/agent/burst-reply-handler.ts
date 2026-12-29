@@ -6,6 +6,7 @@
 import { runInboundAutomations } from '../crm/inbound-automations';
 import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './automation-standdown';
 import { runBusinessHoursForBurst } from './business-hours-lane';
+import { startReplyTyping } from './reply-typing';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { FusedBurst } from '../domain/burst-accumulator';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
@@ -269,11 +270,13 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
       }
     }
 
+    const typing = startReplyTyping(deps, fusedMsg);
     try {
 
       const inboundLedger = deps.memoryStore.getInboundJobLedger();
       const answeredIngress = inboundLedger.answeredIngress(fusedMsg.chatId, burst.messages.map((message) => message.id));
       const deliverDecision = async (result: DecisionResult) => {
+        await typing?.stop();
         // Broadcast thought & reasoning to live UI
         deps.sse.broadcast('agent_thought', {
           chatId: fusedMsg.chatId,
@@ -689,6 +692,8 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
         );
       }
       deps.webhookReplayRef.current?.refreshAlert();
+    } finally {
+      await typing?.stop();
     }
   };
 }

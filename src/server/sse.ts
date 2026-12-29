@@ -22,6 +22,7 @@ export type SSEEventType =
   | 'chat_updated'
   // #905: metadata-only internal-note change signal (never carries note text).
   | 'chat_note_updated'
+  | 'group_anti_forward_flag'
   | 'message_reaction'
   | 'inbound_archive_alert'
   | 'dossier_updated'
@@ -34,6 +35,7 @@ export type SSEEventType =
   | 'template_quality_updated'
   | 'retention_sweep'
   | 'mcp_updated'
+  | 'webhook_queue_updated'
   | 'security_alert'
   | 'transport_alert'
   | 'proactive_updated'

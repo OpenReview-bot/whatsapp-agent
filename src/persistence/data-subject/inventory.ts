@@ -165,6 +165,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
   conversation_notes: { kind: 'contact', columns: cols('chat_id') },
+  // #961: anti-forward flags name the group and the flagged sender (metadata only).
+  group_anti_forward_flags: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #902: auto-assignment strategy settings, roster rotation/opt-out state, and blind queue tickets.
   assignment_settings: none('Workspace assignment strategy setting; no contact identifiers'),
   assignment_roster_state: none('Roster rotation timestamps and opt-out flags; no contact identifiers'),
@@ -308,6 +310,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_custom_field_events: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
+  // #925: operator notices hold metadata only (phone-like text refused at write);
+  // recipients name staff person ids, never a customer chat.
+  operator_notices: none('operator notices, metadata only'),
+  operator_notice_recipients: none('staff person ids and per-person read state'),
   crm_webhook_endpoints: none('webhook settings'),
   // #504: Chatwoot bridge. Mappings and the mirror outbox name the chat (the
   // outbox payload carries message text, so erasure must stop pending mirrors);
@@ -479,6 +485,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   mcp_connections: none('owner-managed external MCP server configurations and sealed credentials; no contact data'),
   mcp_oauth_state: none('owner-managed external MCP OAuth 2.1 state and sealed tokens; no contact data'),
   mcp_chat_tool_overrides: { kind: 'contact', columns: cols('chat_id') },
+  // Inbound commerce event webhooks: endpoint configs are owner-scoped; outbound queue rows carry recipient phone_e164.
+  webhook_endpoints: none('owner-managed inbound commerce webhook endpoint configurations and templates; no contact data'),
+  outbound_event_queue: { kind: 'contact', columns: [phone('phone_e164')] },
   // #226: created only inside the rollback drill's forced-failing migration, in a throwaway
   // drill directory, and rolled back with it; never exists in an operator data directory.
   drill_partial: none('A synthetic id in a throwaway drill directory; no contact identifiers or messages'),

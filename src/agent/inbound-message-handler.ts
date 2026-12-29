@@ -26,6 +26,7 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { isWhatsAppServiceChat } from '../transport/service-chats';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { effectiveGroupPolicy, type GroupChimeInGate } from './group-chime-in-gate';
+import { evaluateAntiForward, resolveGroupAntiForwardConfig } from '../domain/group-anti-forward';
 import { describeError, describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { isBookingSelectionId } from '../domain/booking-lane';
 import type { CtwaAttribution } from '../crm/compliance-guard';
@@ -303,6 +304,50 @@ export function createInboundMessageHandler(deps: InboundMessageHandlerDeps) {
         }, catalogSource);
         if (wasNewContact) {
           deps.emitCatalog({ event: 'contact.created', data: { chatId: msg.chatId } }, catalogSource);
+        }
+        // #961: group anti-forward guard, flag-only. A forwarded-newsletter
+        // post in an opted-in group records one deduped owner-review flag
+        // (metadata only) and broadcasts it; the message, the sender, and
+        // the reply flow are untouched. A flag-store failure never breaks
+        // inbound handling.
+        if (msg.chatId.endsWith('@g.us') && msg.forwardedNewsletter) {
+          try {
+            const config = resolveGroupAntiForwardConfig(
+              deps.moderatorAgent.isPersonaConfigured() ? deps.moderatorAgent.getPersona() : {},
+            );
+            const verdict = evaluateAntiForward({
+              config,
+              chatId: msg.chatId,
+              sender: msg.sender,
+              isFromMe: msg.isFromMe,
+              provenance: msg.forwardedNewsletter,
+              text: msg.text ?? '',
+            });
+            if (verdict.action === 'flag' && verdict.mode &&
+                (verdict.reason === 'forwarded_newsletter' || verdict.reason === 'sales_signals')) {
+              const { flag, created } = deps.memoryStore.getGroupAntiForwardStore().createFlag({
+                chatId: msg.chatId,
+                messageId: msg.id,
+                sender: msg.sender,
+                mode: verdict.mode,
+                reason: verdict.reason,
+                signals: verdict.signals,
+                provenance: msg.forwardedNewsletter,
+                now: msg.timestamp,
+              });
+              if (created) {
+                logEvent('info', 'group_anti_forward_flagged', {
+                  chat: hashChatId(msg.chatId), mode: verdict.mode,
+                  reason: verdict.reason, signals: verdict.signals.join(','),
+                });
+                deps.sse.broadcast('group_anti_forward_flag', { flag });
+              }
+            }
+          } catch (error) {
+            logEvent('warn', 'group_anti_forward_failed', {
+              chat: hashChatId(msg.chatId), error: describeError(error),
+            });
+          }
         }
         // #501: live group traffic keeps the durable group snapshot fresh;
         // the service TTL-gates the fetch, so this is one store read while

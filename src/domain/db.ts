@@ -31,13 +31,16 @@ import type { MetaAnalyticsCache } from './meta-analytics-cache';
 import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import type { McpConnectionStore } from '../mcp/mcp-connection-store';
+import type { InboundWebhookStore } from '../webhooks/inbound-webhook-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
 import type { SettingsAuditStore } from '../observability/settings-audit-store';
 import type { CallLogStore } from './call-log-store';
 import type { ConversationNotesStore } from './conversation-notes-store';
+import type { GroupAntiForwardStore } from './group-anti-forward-store';
 import type { GroupStore } from './group-store';
 import type { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import type { PollStore } from './poll-store';
+import type { NoticeStore } from '../observability/notices';
 import type { StoreMaintenance } from './store-maintenance';
 export { ConversationWorkPendingError } from './store-maintenance';
 import { type ChatRecordCounts, type ContactMergeMoveCounts } from './chat-merge-store';
@@ -216,6 +219,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
     return this.mcpConnectionStore;
   }
 
+  /** Persistent inbound commerce webhook endpoints and anti-ban outbound trigger queue. */
+  getInboundWebhookStore(): InboundWebhookStore {
+    return this.inboundWebhookStore;
+  }
+
   /** #456: Jev fast-decision observations + lifecycle state. */
   getFastDecisionStore(): FastDecisionStore {
     return this.fastDecisionStore;
@@ -255,6 +263,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
     return this.conversationNotesStore;
   }
 
+  /** #961: durable group anti-forward owner-review flags. */
+  getGroupAntiForwardStore(): GroupAntiForwardStore {
+    return this.groupAntiForwardStore;
+  }
+
   /** #501: durable group metadata + invite lifecycle store. */
   getGroupStore(): GroupStore {
     return this.groupStore;
@@ -276,6 +289,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
   /** #497: durable native polls (definitions, secrets, votes). */
   getPollStore(): PollStore {
     return this.pollStore;
+  }
+
+  /** #925: deduped per-person operator notice center. */
+  getNoticeStore(): NoticeStore {
+    return this.noticeStore;
   }
 
   /**

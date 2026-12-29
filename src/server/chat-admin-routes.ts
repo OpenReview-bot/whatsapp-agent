@@ -162,6 +162,9 @@ export function registerChatAdminRoutes(app: Hono, deps: ChatAdminRouteDeps, con
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
         const name = error instanceof Error ? error.name : '';
+        if (name === 'ReplyTargetNotFoundError') {
+          return { status: 422, body: { error: msg, code: 'reply_target_not_found' }, store: false };
+        }
         const conflict = name === 'SendIntentConflictError' || name === 'RecipientBindingChangedError';
         return conflict
           ? { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false }

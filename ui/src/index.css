@@ -93,6 +93,24 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .wa-signout-error { color: var(--fy-danger-text); font-size: 11px; font-weight: 600; max-width: 160px; }
 .wa-header-agent-trigger { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; min-height: 33px; background: var(--wa-green-soft); border: 0; border-radius: 8px; color: var(--wa-green-dark); font-size: 11px; font-weight: 600; }
 .wa-count { display: inline-grid; min-width: 20px; height: 20px; padding: 0 5px; place-items: center; border-radius: 999px; color: var(--fy-on-primary); background: var(--wa-green-strong); font-size: 11px; font-weight: 600; line-height: 1; }
+.wa-notice-bell { position: relative; flex: none; }
+.wa-notice-bell-button { position: relative; }
+.wa-notice-bell-badge { position: absolute; top: -4px; inset-inline-end: -6px; min-width: 18px; height: 18px; font-size: 11px; }
+.wa-notice-panel { position: absolute; margin: 0; color: inherit; top: calc(100% + 8px); inset-inline-end: 0; width: min(340px, 90vw); max-height: min(70dvh, 520px); overflow-y: auto; background: var(--wa-surface); border: 1px solid var(--wa-line); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 18%); z-index: 40; padding: 10px; }
+.wa-notice-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 8px; font-size: 13px; color: var(--fy-text); }
+.wa-notice-mark-all { border: 0; background: transparent; color: var(--wa-green-dark); font-size: 12px; font-weight: 600; cursor: pointer; padding: 4px; }
+.wa-notice-empty { margin: 0; padding: 10px 4px; font-size: 12px; color: var(--muted-foreground); }
+.wa-notice-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.wa-notice-item { display: flex; gap: 8px; width: 100%; text-align: start; border: 0; background: transparent; border-radius: 8px; padding: 8px; cursor: pointer; color: var(--fy-text); }
+.wa-notice-item:hover { background: var(--muted); }
+.wa-notice-item.is-unread .wa-notice-title { font-weight: 700; }
+.wa-notice-severity { flex: none; width: 8px; height: 8px; border-radius: 999px; margin-top: 5px; background: var(--muted-foreground); }
+.wa-notice-severity.is-warning { background: var(--fy-warning-text); }
+.wa-notice-severity.is-critical { background: var(--fy-danger-text); }
+.wa-notice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wa-notice-title { font-size: 12.5px; line-height: 1.35; }
+.wa-notice-body { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.wa-notice-meta { font-size: 11px; color: var(--muted-foreground); }
 .wa-count-light { background: var(--wa-green-dark); color: var(--fy-on-primary); }
 .wa-count-subtle { background: var(--fy-soft); color: var(--wa-green-dark); }
 
