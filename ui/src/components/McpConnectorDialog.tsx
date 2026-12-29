@@ -51,7 +51,8 @@ function buildConnectorPayload(input: {
     else if (field.target === 'header' && field.headerName) headers[field.headerName] = val;
     else if (field.target === 'connectorConfig') connectorConfig[field.key] = val;
   }
-  for (const line of input.extraHeaders.split('\n')) {
+  // Typed only in headers mode; a value left over from another preset or mode is never sent.
+  for (const line of input.authMode === 'headers' ? input.extraHeaders.split('\n') : []) {
     const idx = line.indexOf(':');
     if (idx > 0 && line.slice(0, idx).trim() && line.slice(idx + 1).trim()) {
       headers[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
@@ -104,7 +105,7 @@ export function McpConnectorDialog({ presets, editing, initialPresetId, initialM
   const choosePreset = (next: McpConnectorPreset) => {
     setSelectedPresetId(next.id); setTransport(next.defaultTransport); setAuthMode(next.defaultAuthMode);
     if (!name.trim()) setName(next.id);
-    setFieldValues(next.defaultUrl ? { url: next.defaultUrl } : {}); setTestResult(null); setError(null);
+    setFieldValues(next.defaultUrl ? { url: next.defaultUrl } : {}); setExtraHeaders(''); setTestResult(null); setError(null);
   };
 
   const runTest = async () => {
