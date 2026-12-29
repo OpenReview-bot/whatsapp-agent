@@ -5,6 +5,7 @@ import { useLocale } from '../locale-context';
 import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { ChatwootPanel } from './ChatwootPanel';
 import { CrmCustomFieldsPanel } from './CrmCustomFieldsPanel';
+import { TimeRulesPanel } from './TimeRulesPanel';
 import { confirmDialog, confirmThen } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { buildAutomationAction, STAGES, type ActionType } from './crm-helpers';
@@ -435,6 +436,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
 
         <TabsContent value="customFields" className="crm-panel">
           <CrmCustomFieldsPanel />
+          <TimeRulesPanel />
         </TabsContent>
 
         <TabsContent value="quickReplies" className="crm-panel">
