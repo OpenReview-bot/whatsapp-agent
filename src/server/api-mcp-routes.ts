@@ -11,6 +11,7 @@ import {
   type McpHttpRouteDeps,
 } from '../mcp/http-endpoint';
 import { runtimeAttachAllowedTools } from './runtime-attach';
+import { registerInboundWebhookRoutes } from './inbound-webhook-routes';
 import type { AiUsageLedger } from '../ai/usage-ledger';
 import type { AiTrafficRadar } from './ai-traffic-radar';
 import type { ApiDependencies } from './api-dependencies';
@@ -78,6 +79,9 @@ export function registerApiMcpRoutes(app: Hono, deps: ApiDependencies, context: 
     dataDir: getWorkspaceDataDir(),
   };
   registerMcpHttpRoute(app, { ...mcpDeps, isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c) });
+  registerInboundWebhookRoutes(app, deps, {
+    isVerifiedDashboardOwner: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
+  });
   // The attach credential grants only core owner reads. Existing read-only annotations
   // also cover model calls, arbitrary SQL and administrative data; they are not grants.
   // #200: an owner who opted into writes gets the two delivery tools as well; everything else stays read-only.

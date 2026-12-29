@@ -349,11 +349,12 @@ export interface OperatingLimits {
     paused: boolean; pauseReason?: string; heldCount: number;
   };
   autopilotReplyCap: { cap: number | null; chatsAtCap: Array<{ chatId: string; used: number | null; cap: number; expiresAt?: number }> };
+  /** #973: null when this runtime cannot read budget standing, empty when there are no policies. */
   budgets: Array<{
     scopeType: string; scopeId: string; windowKind: string;
     limitMicroUsd: number; spentMicroUsd: number; remainingMicroUsd: number | null;
     status: string; resetsAt: number;
-  }>;
+  }> | null;
 }
 
 export type DraftHoldGuard =

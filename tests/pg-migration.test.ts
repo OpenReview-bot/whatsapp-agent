@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(100);
+    expect(SQLITE_TABLES).toHaveLength(105);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(100);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(105);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'conversation_sla_notifications', 'conversation_sla_settings', 'conversation_sla_state', 'crm_custom_field_events', 'crm_custom_field_values', 'crm_custom_fields', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
+      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'conversation_sla_notifications', 'conversation_sla_settings', 'conversation_sla_state', 'crm_custom_field_events', 'crm_custom_field_values', 'crm_custom_fields', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'meta_flow_submissions', 'meta_flow_sync_state', 'meta_flows', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -77,7 +77,6 @@ describe('PostgreSQL migration contract', () => {
         'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
         'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
         'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
         'memory_graph_versions', 'memory_exclusive_relations',
         'memory_relationships', 'memory_entities', 'enterprise_memories',
         'kg_edges', 'kg_entities', 'entity_aspects',
@@ -408,7 +407,6 @@ test('offline import carries the call log so call history survives cutover (#500
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -456,7 +454,6 @@ test('offline import carries the verification cache so proven verdicts survive c
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -500,7 +497,6 @@ test('a pre-#493 source without a verification cache imports as empty, but a rec
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -563,7 +559,6 @@ test('offline import carries Chatwoot bridge state so mirror mappings survive cu
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -651,7 +646,6 @@ test('offline import carries the agenda so bookings survive cutover (#461)', asy
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -699,7 +693,6 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -749,7 +742,6 @@ test('offline import carries the edit/delete audit trail so corrections survive 
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -800,7 +792,6 @@ test('offline import carries the outbound budget so windows and pause survive cu
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -846,7 +837,6 @@ test('a pre-#495 source without the audit table imports as empty, but version 8 
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -889,7 +879,6 @@ test('a pre-#625 source without dossier provenance imports as empty, but a recor
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -942,7 +931,6 @@ test('offline import carries Status posts and view receipts so history survives 
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1002,7 +990,6 @@ test('offline import carries native polls, votes and poll drafts so tallies surv
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1050,7 +1037,6 @@ test('offline import carries label links so label identity survives cutover (#50
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1095,7 +1081,6 @@ test('offline import carries custom fields, values and events so typed contact d
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1150,9 +1135,7 @@ test('a pre-#257 source without outbound tables imports as empty, but a recorded
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1195,10 +1178,8 @@ test('a pre-#499 source without Status tables imports as empty, but a recorded v
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1240,11 +1221,9 @@ test('a pre-#497 source without poll tables imports as empty, but a recorded ver
       'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
       'learning_states', 'learning_reflections',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1285,12 +1264,10 @@ test('a pre-#502 source without label links imports as empty, but crm v4 without
     for (const name of [
       'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
       'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'learning_states', 'learning_reflections',
       'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
       'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
       'meta_templates', 'meta_template_sync_state',
-      'meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions',
       'memory_graph_versions', 'memory_exclusive_relations',
       'memory_relationships', 'memory_entities', 'enterprise_memories',
       'kg_edges', 'kg_entities', 'entity_aspects',
@@ -1434,5 +1411,86 @@ test('refuses ambiguous canonical and standalone SQLite files with possible spli
     new Database(join(root,'agent-knowledge.sqlite')).close();
     new Database(join(root,'brand-knowledge.sqlite')).close();
     expect(()=>inspectSqliteSources({dataDir:root,legacyBrand:'shop-x'})).toThrow(/ambiguous|both/i);
+  });
+});
+
+// Same historical-fixture trimming as the call-log import test: the importer
+// accounts only for its contracted tables.
+function trimToContractedTables(path: string): void {
+  const historical = new Database(path);
+  historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+  historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+  for (const name of [
+    'send_receipt_buffer', 'send_intent_events', 'send_attempts', 'send_intents',
+    'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+    'learning_states', 'learning_reflections',
+    'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+    'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+    'meta_templates', 'meta_template_sync_state',
+    'memory_graph_versions', 'memory_exclusive_relations',
+    'memory_relationships', 'memory_entities', 'enterprise_memories',
+    'kg_edges', 'kg_entities', 'entity_aspects',
+    'predictive_scores', 'chat_pre_resolved_context',
+    'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+    'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+    'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+    'memory_embeddings',
+    'fast_decision_observations', 'fast_decision_task_states', 'decision_envelopes',
+    'ai_usage_records', 'budget_policies', 'budget_incidents'
+  ]) {
+    historical.run(`DROP TABLE IF EXISTS ${name}`);
+  }
+  historical.close();
+}
+
+test('offline import carries WhatsApp Flows definitions, sync state, and submissions (#900)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    const flows = store.getMetaFlowStore();
+    flows.applySync([{
+      flowId: 'flow-pg-1', name: 'Lead form', status: 'published', providerStatus: 'PUBLISHED',
+      categories: ['LEAD_GENERATION'], validationErrors: [], structureValid: true, structureErrors: [],
+      lastSyncedAt: 1760000000000,
+    }], 1760000000000, true);
+    flows.recordSubmission({
+      id: 'sub-pg-1', chatId: '123@s.whatsapp.net', nativeMessageId: 'wamid-pg-1', flowId: 'flow-pg-1',
+      fieldKeys: ['name'], fieldCount: 1, droppedFields: 0, status: 'landed', receivedAt: 1760000001000,
+    });
+    store.close();
+    trimToContractedTables(join(data, 'fable_whatsapp.db'));
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const defs = pg.tables.get('meta_flows') ?? [];
+    expect(defs).toHaveLength(1);
+    expect(defs[0]).toMatchObject({ brand_id: 'shop-1', flow_id: 'flow-pg-1', name: 'Lead form', structure_valid: 1 });
+    expect(pg.tables.get('meta_flow_sync_state')?.[0]).toMatchObject({ brand_id: 'shop-1', flow_count: 1, last_sync_complete: 1 });
+    expect(pg.tables.get('meta_flow_submissions')?.[0]).toMatchObject({
+      brand_id: 'shop-1', native_message_id: 'wamid-pg-1', status: 'landed', received_at: 1760000001000,
+    });
+  });
+});
+
+test('a pre-Flows source without the Flows tables imports, but a recorded Flows version without them fails (#900)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    trimToContractedTables(join(data, 'fable_whatsapp.db'));
+    const db = new Database(join(data, 'fable_whatsapp.db'));
+    for (const name of ['meta_flow_submissions', 'meta_flow_sync_state', 'meta_flows']) db.run(`DROP TABLE ${name}`);
+    db.close();
+    const damaged = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: false, client: new FakePg() })
+      .then(() => undefined, (cause: unknown) => cause);
+    expect(damaged).toBeInstanceOf(Error);
+    expect(String(damaged)).toContain('meta_flows');
+    const ledger = new Database(join(data, 'fable_whatsapp.db'));
+    ledger.run("DELETE FROM schema_migrations WHERE store = 'memory.meta-flows'");
+    ledger.close();
+    const report = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
+    expect(report.tables.find(t => t.table === 'meta_flows')?.count ?? 0).toBe(0);
   });
 });

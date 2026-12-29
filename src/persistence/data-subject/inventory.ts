@@ -481,6 +481,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   mcp_connections: none('owner-managed external MCP server configurations and sealed credentials; no contact data'),
   mcp_oauth_state: none('owner-managed external MCP OAuth 2.1 state and sealed tokens; no contact data'),
   mcp_chat_tool_overrides: { kind: 'contact', columns: cols('chat_id') },
+  // Inbound commerce event webhooks: endpoint configs are owner-scoped; outbound queue rows carry recipient phone_e164.
+  webhook_endpoints: none('owner-managed inbound commerce webhook endpoint configurations and templates; no contact data'),
+  outbound_event_queue: { kind: 'contact', columns: [phone('phone_e164')] },
   // #226: created only inside the rollback drill's forced-failing migration, in a throwaway
   // drill directory, and rolled back with it; never exists in an operator data directory.
   drill_partial: none('A synthetic id in a throwaway drill directory; no contact identifiers or messages'),

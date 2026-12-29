@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 41
+- Scopes inventoried: 42
 - Proven by negative test: 14
-- Blocking multiplexing (partial or unproven): 27
+- Blocking multiplexing (partial or unproven): 28
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -64,6 +64,7 @@ whose denial is exercised by a test.
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
 | external-mcp-connections | store | partial | medium | blocked |
+| inbound-event-webhooks | worker | partial | medium | blocked |
 | meta-flows | store | partial | medium | blocked |
 | meta-analytics-cache | cache | proven | low | ready |
 | chatwoot-bridge | store | partial | medium | blocked |
@@ -343,6 +344,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/meta-flow-store.ts`, `src/domain/meta-flow-ingest.ts`
 - Scope key today: Synced Meta flow definitions, sync bookkeeping, and submission audit receipts (keys/counts/status only) live in the single process data directory; sends stamp transportAccountId on the send ledger.
 - Migration risk: medium — Multiplexing needs an account key on meta_flows and meta_flow_submissions (or one data directory per account) so synced flows and submission receipts never cross accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### inbound-event-webhooks
+
+- Owner: `src/webhooks/inbound-webhook-store.ts`, `src/webhooks/outbound-worker.ts`
+- Scope key today: Inbound commerce webhook endpoints, encrypted HMAC secrets, and the persistent outbound event queue run per process data directory.
+- Migration risk: medium — Multiplexing needs per-account store directories or an account column on webhook_endpoints and outbound_event_queue so proactive sends dispatch only through the owning account transport.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### meta-analytics-cache
