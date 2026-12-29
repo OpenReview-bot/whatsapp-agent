@@ -165,6 +165,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #905: operator internal notes on a conversation; strictly internal (never sent or prompted).
   conversation_notes: { kind: 'contact', columns: cols('chat_id') },
+  // #961: anti-forward flags name the group and the flagged sender (metadata only).
+  group_anti_forward_flags: { kind: 'contact', columns: cols('chat_id', 'sender') },
   // #902: auto-assignment strategy settings, roster rotation/opt-out state, and blind queue tickets.
   assignment_settings: none('Workspace assignment strategy setting; no contact identifiers'),
   assignment_roster_state: none('Roster rotation timestamps and opt-out flags; no contact identifiers'),
@@ -308,6 +310,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_custom_field_events: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
+  // #925: operator notices hold metadata only (phone-like text refused at write);
+  // recipients name staff person ids, never a customer chat.
+  operator_notices: none('operator notices, metadata only'),
+  operator_notice_recipients: none('staff person ids and per-person read state'),
   crm_webhook_endpoints: none('webhook settings'),
   // #504: Chatwoot bridge. Mappings and the mirror outbox name the chat (the
   // outbox payload carries message text, so erasure must stop pending mirrors);

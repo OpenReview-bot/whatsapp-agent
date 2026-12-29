@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 47;
+const VERSION = 50;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -56,13 +56,16 @@ const CONVERSATION_NOTES_SQL = readFileSync(new URL('./migrations/041_conversati
 const SETTINGS_AUDIT_SQL = readFileSync(new URL('./migrations/043_settings_audit.sql', import.meta.url), 'utf8');
 const CONVERSATION_SLA_SQL = readFileSync(new URL('./migrations/044_conversation_sla.sql', import.meta.url), 'utf8');
 const EXTERNAL_MCP_SQL = readFileSync(new URL('./migrations/045_external_mcp_connections.sql', import.meta.url), 'utf8');
+const OPERATOR_NOTICES_SQL = readFileSync(new URL('./migrations/048_operator_notices.sql', import.meta.url), 'utf8');
 const INBOUND_WEBHOOKS_SQL = readFileSync(new URL('./migrations/046_inbound_event_webhooks.sql', import.meta.url), 'utf8');
 const CUSTOM_FIELDS_SQL = readFileSync(new URL('./migrations/047_custom_fields.sql', import.meta.url), 'utf8');
+const META_FLOWS_SQL = readFileSync(new URL('./migrations/050_meta_flows.sql', import.meta.url), 'utf8');
 
 const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_sources.sql', import.meta.url), 'utf8');
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
 const LIVE_SHARE_SESSIONS_SQL = readFileSync(new URL('./migrations/034_live_share_sessions.sql', import.meta.url), 'utf8');
 const AUTO_ASSIGNMENT_SQL = readFileSync(new URL('./migrations/042_auto_assignment.sql', import.meta.url), 'utf8');
+const GROUP_ANTI_FORWARD_SQL = readFileSync(new URL('./migrations/049_group_anti_forward_flags.sql', import.meta.url), 'utf8');
 
 const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
@@ -121,8 +124,11 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(SETTINGS_AUDIT_SQL),
     ...getMigrationStatements(CONVERSATION_SLA_SQL),
     ...getMigrationStatements(EXTERNAL_MCP_SQL),
+    ...getMigrationStatements(OPERATOR_NOTICES_SQL),
+    ...getMigrationStatements(GROUP_ANTI_FORWARD_SQL),
     ...getMigrationStatements(INBOUND_WEBHOOKS_SQL),
     ...getMigrationStatements(CUSTOM_FIELDS_SQL),
+    ...getMigrationStatements(META_FLOWS_SQL),
   ];
 }
 
@@ -186,6 +192,9 @@ const VERSIONED_MIGRATIONS: ReadonlyArray<{ version: number; sql: string; marksA
   { version: 45, sql: EXTERNAL_MCP_SQL },
   { version: 46, sql: INBOUND_WEBHOOKS_SQL },
   { version: 47, sql: CUSTOM_FIELDS_SQL },
+  { version: 48, sql: OPERATOR_NOTICES_SQL },
+  { version: 49, sql: GROUP_ANTI_FORWARD_SQL },
+  { version: 50, sql: META_FLOWS_SQL },
 ];
 
 export async function migratePostgres(client: PgClient): Promise<{ applied: boolean; version: number }> {

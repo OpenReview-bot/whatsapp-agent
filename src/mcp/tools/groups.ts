@@ -18,6 +18,7 @@ import {
   requiredString,
   type McpToolDefinition,
 } from '../tool-registry';
+import { groupWriteOutcome } from '../../agent/group-write-verification';
 
 // #501 slice 1: group metadata + invite lifecycle. Metadata and invite reads
 // are read-only; revoke and send mutate the group's invite state and stay
@@ -274,7 +275,7 @@ export const groupTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const service = groupAdmin(ctx);
       const result = await service.updateSubject(groupIdArg(args), requiredString(args.subject, 'subject'), 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -294,7 +295,7 @@ export const groupTools: McpToolDefinition[] = [
       const raw = args.description;
       if (raw !== null && typeof raw !== 'string') throw new Error('description must be a string or null');
       const result = await service.updateDescription(groupIdArg(args), raw, 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -312,7 +313,7 @@ export const groupTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const service = groupAdmin(ctx);
       const result = await service.updatePicture(groupIdArg(args), requiredString(args.imageBase64, 'imageBase64'), 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -340,7 +341,7 @@ export const groupTools: McpToolDefinition[] = [
         ...(optionalBoolean(args.joinApprovalMode, 'joinApprovalMode') !== undefined ? { joinApprovalMode: optionalBoolean(args.joinApprovalMode, 'joinApprovalMode') } : {}),
         ...(optionalNumber(args.ephemeralDuration, 'ephemeralDuration') !== undefined ? { ephemeralDuration: optionalNumber(args.ephemeralDuration, 'ephemeralDuration') } : {}),
       }, 'mcp');
-      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+      return { group: publicRecord(result.record), ...groupWriteOutcome(result) };
     },
   },
   {
@@ -498,6 +499,61 @@ export const groupTools: McpToolDefinition[] = [
         if (error instanceof GroupAdminError) throw new Error(`${error.code}: ${error.message}`, { cause: error });
         throw error;
       }
+    },
+  },
+  {
+    name: 'whatsapp_group_anti_forward_flags',
+    description: 'List group anti-forward owner-review flags (#961): forwarded-newsletter posts flagged in opted-in groups, metadata only (provenance, mode, sales-signal classes; never message text). Flag-only v1: nothing was deleted, muted, or sent. Configure the guard via whatsapp_update_persona_settings groupAntiForward {enabled, groups:[{groupId, mode: flag|sales-guard, exemptSenders, exemptChannels}]}; it is off by default.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['open', 'resolved'], description: 'Filter by flag status (default: all)' },
+        groupId: { type: 'string', description: 'Filter to one group id ending in @g.us' },
+        limit: { type: 'number', description: 'Max flags to return, 1-200 (default 50)' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const status = optionalString(args.status, 'status');
+      if (status !== undefined && status !== 'open' && status !== 'resolved') {
+        throw new Error('status must be open or resolved');
+      }
+      const groupId = optionalString(args.groupId, 'groupId');
+      const store = ctx.memoryStore.getGroupAntiForwardStore();
+      return {
+        flags: store.listFlags({
+          ...(status ? { status } : {}),
+          ...(groupId ? { chatId: groupId } : {}),
+          ...(optionalNumber(args.limit, 'limit') !== undefined
+            ? { limit: optionalNumber(args.limit, 'limit') } : {}),
+        }),
+        openCount: store.countOpen(),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_group_anti_forward_flag_resolve',
+    description: 'Resolve one group anti-forward flag (#961) after owner review: dismissed, exempted_sender, or exempted_channel. Resolving records the verdict only; adding the actual exemption is a groupAntiForward settings patch. Idempotent: a second resolve returns the first verdict.',
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        flagId: { type: 'string', description: 'Flag id from whatsapp_group_anti_forward_flags' },
+        resolution: { type: 'string', enum: ['dismissed', 'exempted_sender', 'exempted_channel'], description: 'How the owner settled this flag' },
+      },
+      required: ['flagId', 'resolution'],
+    },
+    handler: async (args, ctx) => {
+      const flagId = requiredString(args.flagId, 'flagId');
+      const resolution = requiredString(args.resolution, 'resolution');
+      if (resolution !== 'dismissed' && resolution !== 'exempted_sender' && resolution !== 'exempted_channel') {
+        throw new Error('resolution must be dismissed, exempted_sender, or exempted_channel');
+      }
+      const flag = ctx.memoryStore.getGroupAntiForwardStore()
+        .resolveFlag(flagId, { resolution, resolvedBy: 'mcp' });
+      if (!flag) throw new Error('Flag not found');
+      return { flag };
     },
   },
 ];

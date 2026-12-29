@@ -2,6 +2,7 @@ import { PanelRight, Wifi, WifiOff } from 'lucide-react';
 import type { SystemStatus } from '../api/types';
 import { useLocale } from '../locale-context';
 import { OwnerSignOutButton } from './OwnerAccessGate';
+import { NoticeBell } from './NoticeBell';
 import type { DashboardPage } from './dashboard-sidebar';
 
 export interface DashboardTopbarActionsProps {
@@ -34,6 +35,7 @@ export function DashboardTopbarActions({
         {status?.state === 'connected' && !transportMute ? <Wifi size={16} /> : <WifiOff size={16} />}
         <span>{status?.state === 'connected' && transportMute ? tr('متصل لكن صامت', 'Connected but silent') : status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
       </button>
+      <NoticeBell />
       {ownerAccessRequired && (
         <>
           <span className="wa-header-separator" aria-hidden="true" />

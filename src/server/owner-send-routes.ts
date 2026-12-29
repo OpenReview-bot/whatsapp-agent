@@ -89,6 +89,9 @@ export function registerOwnerSendRoutes(app: Hono, deps: ApiDependencies, contex
         };
         return { status: success ? 200 : 202, body: payload };
       } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'ReplyTargetNotFoundError') {
+        return { status: 422, body: { error: error.message, code: 'reply_target_not_found' }, store: false };
+      }
         const msg = error instanceof Error ? error.message : String(error);
         const name = error instanceof Error ? error.name : '';
         if (name === 'SendIntentConflictError') {
@@ -161,6 +164,9 @@ export function registerOwnerSendRoutes(app: Hono, deps: ApiDependencies, contex
         };
         return { status: success ? 200 : 202, body: payload };
       } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'ReplyTargetNotFoundError') {
+        return { status: 422, body: { error: error.message, code: 'reply_target_not_found' }, store: false };
+      }
         const msg = error instanceof Error ? error.message : String(error);
         if (error instanceof Error && error.name === 'SendIntentConflictError') {
           return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
@@ -220,6 +226,9 @@ export function registerOwnerSendRoutes(app: Hono, deps: ApiDependencies, contex
           },
         };
       } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'ReplyTargetNotFoundError') {
+        return { status: 422, body: { error: error.message, code: 'reply_target_not_found' }, store: false };
+      }
         const msg = error instanceof Error ? error.message : String(error);
         if (error instanceof Error && error.name === 'SendIntentConflictError') {
           return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };

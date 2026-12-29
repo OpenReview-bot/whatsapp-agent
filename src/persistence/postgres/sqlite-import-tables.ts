@@ -232,6 +232,10 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #905: operator internal conversation notes (strictly internal; never prompted or sent).
   table('main', 'conversation_notes',
     ['id','chat_id','author_id','body','created_at','updated_at'], ['id']),
+  // #961: group anti-forward owner-review flags (metadata only).
+  table('main', 'group_anti_forward_flags',
+    ['id','chat_id','message_id','sender','mode','reason','signals_json','newsletter_jid',
+      'newsletter_name','server_message_id','status','resolution','resolved_by','resolved_at','created_at'], ['id']),
   // #902: auto-assignment strategies, roster rotation/opt-out state, and blind pick-next queue tickets.
   table('main', 'assignment_settings', ['scope','strategy','updated_at'], ['scope']),
   table('main', 'assignment_roster_state', ['member_id','last_assigned_at','opted_out','updated_at'], ['member_id']),
@@ -359,7 +363,25 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #903: unified append-only audit diffs for settings and operator resources.
   table('main', 'settings_audit_log',
     ['id','created_at','actor','resource_type','resource_id','action','diffs_json','summary'],
-    ['id'])
+    ['id']),
+  // #925: operator notices and per-person read state migrate with the main
+  // store so dedup keys and the inbox survive the cutover.
+  table('main', 'operator_notices',
+    ['id','dedup_key','kind','severity','title','body','created_at','expires_at','resolved_at'],
+    ['id'], true),
+  table('main', 'operator_notice_recipients',
+    ['notice_id','person_id','role','read_at'],
+    ['notice_id','person_id'], true),
+  // #900: WhatsApp Flows definitions, sync bookkeeping, and submission receipts.
+  table('main', 'meta_flows',
+    ['flow_id','name','status','provider_status','categories_json','validation_errors_json','entry_screen',
+      'screens_json','structure_valid','structure_errors_json','target_record','field_map_json',
+      'last_synced_at','missing_since'], ['flow_id'], true),
+  table('main', 'meta_flow_sync_state',
+    ['id','last_sync_at','last_sync_complete','flow_count','last_error','last_error_at'], ['id'], true),
+  table('main', 'meta_flow_submissions',
+    ['id','chat_id','native_message_id','flow_id','flow_token_hash','target_record','target_id',
+      'field_keys_json','field_count','dropped_fields','status','reason','received_at'], ['id'], true)
 ];
 
 export const AGENDA_TABLES = new Set([
@@ -368,6 +390,9 @@ export const AGENDA_TABLES = new Set([
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
   'agenda_message_settings', 'agenda_outbound', 'agenda_booking_offers',
 ]);
+// #900: a source opened before WhatsApp Flows has neither these tables nor a
+// memory.meta-flows version; that is not damage.
+export const META_FLOW_TABLES = new Set(['meta_flows', 'meta_flow_sync_state', 'meta_flow_submissions']);
 export const CONVERSATION_SLA_TABLES = new Set([
   'conversation_sla_settings', 'conversation_sla_state', 'conversation_sla_notifications',
 ]);

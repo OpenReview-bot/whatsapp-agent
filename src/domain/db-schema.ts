@@ -4,6 +4,7 @@ import { buildChatSearchText, chatNameSortKey } from './chat-list-query';
 import { LEGACY_EXECUTIVE_DRAFT_IDS, optionalText, textColumn } from './db-decoders';
 import { ensureDraftOutcomesSchema } from './draft-outcomes';
 import { createConversationNotesTable } from './conversation-notes-store';
+import { createGroupAntiForwardTable } from './group-anti-forward-store';
 import { createLiveShareSessionsTable } from './live-share-store';
 import { createMediaDescriptorTable } from './media-descriptor-store';
 import { createConversationSlaTables } from './conversation-sla-store';
@@ -356,6 +357,11 @@ export function migrateMemoryCore(database: Database): void {
     // Mirrors PostgreSQL migration 044.
     { version: 27, name: 'conversation_sla', up: (db) => {
       createConversationSlaTables(db);
+    } },
+    // #961: group anti-forward owner-review flags (metadata only, deduped
+    // per message). Mirrors PostgreSQL migration 049.
+    { version: 28, name: 'group_anti_forward_flags', up: (db) => {
+      createGroupAntiForwardTable(db);
     } },
   ]);
 }

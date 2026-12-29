@@ -39,6 +39,7 @@ import { MediaCache } from './media-cache';
 import { MediaDescriptorStore } from './media-descriptor-store';
 import { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import { PollStore } from './poll-store';
+import { NoticeStore } from '../observability/notices';
 import { DossierStore } from './dossier-store';
 import { DraftStore } from './draft-store';
 import { HistoryCoverageStore } from './history-coverage-store';
@@ -46,6 +47,7 @@ import { AssignmentStore } from './assignment-store';
 import { ConversationLifecycleStore } from './conversation-lifecycle-store';
 import { ConversationNotesStore } from './conversation-notes-store';
 import { ConversationSlaStore } from './conversation-sla-store';
+import { GroupAntiForwardStore } from './group-anti-forward-store';
 import { MessageCorrectionStore } from './message-correction-store';
 import { StoreMaintenance, countRows } from './store-maintenance';
 import { ChatMergeStore } from './chat-merge-store';
@@ -126,6 +128,7 @@ export abstract class SqliteStoreCore {
   protected outboundBudgetStore: OutboundBudgetStore;
   protected whatsappVerificationStore: WhatsAppVerificationStore;
   protected pollStore: PollStore;
+  protected noticeStore: NoticeStore;
   protected dossierStore: DossierStore;
   protected draftStore: DraftStore;
   protected historyCoverageStore: HistoryCoverageStore;
@@ -133,6 +136,7 @@ export abstract class SqliteStoreCore {
   protected conversationLifecycleStore: ConversationLifecycleStore;
   protected conversationNotesStore: ConversationNotesStore;
   protected conversationSlaStore: ConversationSlaStore;
+  protected groupAntiForwardStore: GroupAntiForwardStore;
   protected messageCorrectionStore: MessageCorrectionStore;
   protected chatMergeStore: ChatMergeStore;
   protected maintenanceStore: StoreMaintenance;
@@ -199,6 +203,7 @@ export abstract class SqliteStoreCore {
       this.outboundBudgetStore = new OutboundBudgetStore(this.db);
       this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
       this.pollStore = new PollStore(this.db);
+      this.noticeStore = new NoticeStore(this.db);
       this.messageCorrectionStore = new MessageCorrectionStore(
         this.db,
         (chatId, messageId) => this.getMessage(chatId, messageId),
@@ -206,6 +211,7 @@ export abstract class SqliteStoreCore {
       );
       this.conversationLifecycleStore = new ConversationLifecycleStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationNotesStore = new ConversationNotesStore(this.db, (chatId) => this.getChat(chatId));
+      this.groupAntiForwardStore = new GroupAntiForwardStore(this.db);
       this.assignmentStore = new AssignmentStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationSlaStore = new ConversationSlaStore(this.db);
       this.historyCoverageStore = new HistoryCoverageStore(this.db, (chatId) => this.getChat(chatId) !== undefined);

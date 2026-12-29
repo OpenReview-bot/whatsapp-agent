@@ -17,6 +17,7 @@ import type { ChatListSort } from './chat-list-query';
 import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
 import type { KnowledgeMode, RegisterFinding } from './persona-types';
 import type { DraftDecisionFeatures } from './draft-outcome-types';
+import type { ForwardedNewsletterProvenance } from './group-anti-forward';
 export type {
   ContactDossier,
   DossierFactProvenance,
@@ -155,6 +156,13 @@ export interface ChatMessage {
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
+  /**
+   * #961: forwarded-newsletter provenance captured at ingest (transient,
+   * like mentionsMe; the durable record is the anti-forward flag row).
+   * Absent means no signal — ordinary forwards and Meta Cloud messages
+   * never carry it.
+   */
+  forwardedNewsletter?: ForwardedNewsletterProvenance;
   /** #292: the connected number is @mentioned (group chats). */
   mentionsMe?: boolean;
   /** #292: the message replies to one of the connected number's own messages. */

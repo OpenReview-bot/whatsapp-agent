@@ -168,9 +168,14 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
         await load();
       }
       const failed = outcome.results?.filter((entry) => entry.outcome !== 'ok') ?? [];
-      setNote(failed.length > 0
-        ? tr(`خلص مع ${failed.length} نتيجة مش ناجحة.`, `Done with ${failed.length} unsuccessful result(s).`)
-        : tr('تم.', 'Done.'));
+      const mismatched = (outcome.mismatchedFields ?? []).join(', ');
+      setNote(outcome.verification === 'not_verified'
+        ? tr(`واتساب لسه بيورّي القيمة القديمة في: ${mismatched}. ممكن التغيير ماحصلش.`, `WhatsApp still shows the old value for: ${mismatched}. The change may not have landed.`)
+        : outcome.verification === 'unverifiable' && outcome.refreshed === false
+          ? tr('اتبعت، بس مقدرناش نقرا الجروب تاني نتأكد.', 'Sent, but the group could not be read back to confirm it.')
+          : failed.length > 0
+            ? tr(`خلص مع ${failed.length} نتيجة مش ناجحة.`, `Done with ${failed.length} unsuccessful result(s).`)
+            : tr('تم.', 'Done.'));
       const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
       setAudit(auditResult.audit);
     } catch (error) {

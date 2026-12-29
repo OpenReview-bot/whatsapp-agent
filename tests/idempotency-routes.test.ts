@@ -536,6 +536,8 @@ describe('idempotency receipts on dashboard sends (#454)', () => {
       expect(stickerReplay.headers.get('Idempotency-Replayed')).toBe('true');
       expect(delivery.stickerCalls).toBe(1);
 
+      // #962: a reaction must target a message the chat holds.
+      store.addMessage({ id: 'msg-1', chatId, sender: chatId, text: 'hi', timestamp: 1, isFromMe: false, type: 'text' });
       const reaction = () => post(`/api/chats/${encodeURIComponent(chatId)}/reaction`, {
         messageId: 'msg-1', emoji: '👍', clientMutationId: 'reaction-1',
       });
