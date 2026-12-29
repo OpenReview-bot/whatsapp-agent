@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { MemoryStore } from '../src/domain/memory-store';
+import { SendIntentService } from '../src/domain/send-intent-service';
+import type { SendIntentInput } from '../src/domain/send-ledger';
+import { ReplyTargetNotFoundError } from '../src/domain/send-target';
+
+const CHAT = '201111111111@s.whatsapp.net';
+const OTHER = '201222222222@s.whatsapp.net';
+const stores: MemoryStore[] = [];
+afterEach(() => { for (const store of stores.splice(0)) store.close(); });
+
+function setup() {
+  const memory = new MemoryStore({ dataDir: ':memory:' });
+  stores.push(memory);
+  memory.addMessage({ id: 'in-1', chatId: CHAT, sender: CHAT, text: 'hi', timestamp: 1, isFromMe: false, type: 'text' });
+  memory.addMessage({ id: 'other-1', chatId: OTHER, sender: OTHER, text: 'hi', timestamp: 1, isFromMe: false, type: 'text' });
+  const sent: Array<{ chatId: string; replyTo?: string }> = [];
+  const service = new SendIntentService({
+    memoryStore: memory,
+    sendText: async (chatId, _text, options) => { sent.push({ chatId, replyTo: options?.replyToMessageId }); return { messageId: `native-${sent.length}` }; },
+  });
+  return { memory, service, sent };
+}
+
+const text = (overrides: Partial<SendIntentInput> = {}): SendIntentInput => ({
+  sourceKind: 'ui', sourceId: 'm-1', sourceRevision: 1, actionKind: 'text', chatId: CHAT, text: 'Hello', policyRevision: 1, ...overrides,
+});
+
+async function refusal(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(() => undefined, (error: unknown) => error);
+}
+
+describe('fail-closed reply targeting (#962)', () => {
+  it('refuses an owner send that quotes a message this chat does not hold, and records nothing', async () => {
+    const { memory, service, sent } = setup();
+    const error = await refusal(service.sendText(text({ replyToMessageId: 'missing-1' })));
+    expect(error).toBeInstanceOf(ReplyTargetNotFoundError);
+    expect(sent).toEqual([]);
+    expect(memory.getSendLedger().getBySource({ sourceKind: 'ui', sourceId: 'm-1', sourceRevision: 1, actionKind: 'text' })).toBeUndefined();
+  });
+
+  it('refuses a tool send that quotes a message from another chat', async () => {
+    const { service, sent } = setup();
+    const error = await refusal(service.sendText(text({ sourceKind: 'mcp', replyToMessageId: 'other-1' })));
+    expect(error).toBeInstanceOf(ReplyTargetNotFoundError);
+    expect(sent).toEqual([]);
+  });
+
+  it('sends a reply that quotes a message the chat holds, quoted', async () => {
+    const { service, sent } = setup();
+    const result = await service.sendText(text({ replyToMessageId: 'in-1' }));
+    expect(result.intent.state).toBe('accepted');
+    expect(sent).toEqual([{ chatId: CHAT, replyTo: 'in-1' }]);
+  });
+
+  it('leaves replies the runtime builds itself unchecked', async () => {
+    const { memory, service, sent } = setup();
+    memory.setChatMode(CHAT, 'autopilot');
+    const result = await service.sendText(text({ sourceKind: 'autopilot', sourceId: 'turn-1', replyToMessageId: 'not-stored-yet' }));
+    expect(result.intent.state).toBe('accepted');
+    expect(sent).toHaveLength(1);
+  });
+});
