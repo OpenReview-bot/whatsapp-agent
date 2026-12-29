@@ -404,7 +404,9 @@ export function assertSourceTables(db: Database, filename: string): void {
     !(filename === DATA_FILES.knowledge.file &&
       (name === 'knowledge_fts' || name.startsWith('knowledge_fts_'))) &&
     !(filename === DATA_FILES.main.file &&
-      (name === 'message_search_fts' || name.startsWith('message_search_fts_')))
+      (name === 'message_search_fts' || name.startsWith('message_search_fts_'))) &&
+    // #904: TTL cache of read-only Meta Cloud analytics is rebuildable from Graph.
+    !(filename === DATA_FILES.main.file && name === 'meta_analytics_cache')
   );
   if (unknown.length) {
     throw new Error(`Unaccounted SQLite tables in ${filename}: ${unknown.toSorted().join(', ')}; extend the PostgreSQL schema and importer before migration`);
