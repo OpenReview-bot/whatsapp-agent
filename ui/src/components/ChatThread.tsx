@@ -4,7 +4,6 @@ import {
   Bot,
   CalendarPlus,
   ChevronDown,
-  Clock3,
   Layers,
   MessageCircle,
   MoreHorizontal,
@@ -23,6 +22,7 @@ import {
   GROUP_POLICY_OPTIONS as groupPolicyOptions,
 } from './chat-thread-options';
 import { ChatAvatar } from './ChatAvatar';
+import { ChatSlaChip } from './ChatSlaChip';
 import { InteractiveComposer } from './InteractiveComposer';
 import { FlowComposer } from './FlowComposer';
 import { canComposeFlow } from '../lib/flow-composer';
@@ -360,20 +360,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           <h2><bdi dir="auto">{chat.name}</bdi> {chat.isGroup && <span className="wa-group-label">{tr('مجموعة', 'Group')}</span>}</h2>
           {chat.phoneNumber && (!/^[+\d\s().-]+$/.test(chat.name.trim()) || chat.name.replace(/[^0-9]/g,'') !== chat.phoneNumber.replace(/[^0-9]/g,'')) && <p><bdi dir="ltr">{chat.phoneNumber}</bdi></p>}
         </div>
-        {chat.sla && chat.sla.stage !== 'ok' && chat.sla.resolvedAt === undefined && (
-          <span
-            className={'wa-mode-chip wa-sla-' + (chat.sla.stage === 'expired' ? 'expired' : chat.sla.stage === 'escalated' ? 'escalated' : 'breached')}
-            title={tr('حالة SLA: ', 'SLA state: ') + chat.sla.breaches.join(', ')}
-            aria-label={tr('حالة SLA: ', 'SLA state: ') + chat.sla.stage}
-          >
-            <Clock3 size={13} aria-hidden="true" style={{ marginInlineEnd: 4 }} />
-            {chat.sla.stage === 'expired'
-              ? tr('انتهت مهلة SLA', 'SLA expired')
-              : chat.sla.stage === 'escalated'
-                ? tr(`تصعيد #${chat.sla.escalationCount}`, `Escalated #${chat.sla.escalationCount}`)
-                : tr('تجاوز SLA', 'SLA breach')}
-          </span>
-        )}
+        {chat.sla && <ChatSlaChip sla={chat.sla} />}
         {pendingDraftCount > 0 && (
           <button type="button" className="wa-review-trigger" onClick={onOpenInspector} aria-controls="wa-agent-panel"
             aria-label={tr('مراجعة ' + pendingDraftCount + ' ردود معلقة', 'Review ' + pendingDraftCount + (pendingDraftCount === 1 ? ' pending reply' : ' pending replies'))}>
