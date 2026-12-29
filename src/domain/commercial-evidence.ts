@@ -2,6 +2,8 @@ import { extractCommercialClaims, extractCommitments, type ClaimEvidence, type F
 import { isRecord } from './sqlite-values';
 
 export const CATALOG_EVIDENCE_TOOL = 'sales.catalog_search';
+/** #969: the owner's delivery zones; a found quote backs its own fee and free-above threshold. */
+export const DELIVERY_QUOTE_TOOL = 'sales.delivery_quote';
 const CATALOG_SKU = /^[A-Z0-9][A-Z0-9_-]{0,63}$/;
 const CURRENCY = /^(EGP|SAR|AED|QAR|USD|EUR|GBP)$/;
 const MAX_CATALOG_AGE_MS = 24 * 3_600_000;
@@ -39,6 +41,31 @@ function readPrice(value: unknown, now: number): { sku: string; currency: string
   return { sku, currency, value: value.priceCents / 100 };
 }
 
+const minorAmount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value / 100 : undefined;
+
+/**
+ * #969: this turn's found delivery quotes, as facts: the fee (and the free-above threshold) in the
+ * quote's currency, and "free" only when the quote says the order ships free.
+ */
+function deliveryQuoteFacts(results: readonly TurnToolResult[]): FactEvidence[] {
+  const facts: FactEvidence[] = [];
+  for (const result of results) {
+    if (!result.ok || result.trust !== 'official' || result.namespacedName !== DELIVERY_QUOTE_TOOL || !isRecord(result.content)) continue;
+    const { found, zone, feeMinor, freeAboveMinor, currency, freeApplied } = result.content;
+    const fee = minorAmount(feeMinor);
+    if (found !== true || typeof zone !== 'string' || typeof currency !== 'string' || !CURRENCY.test(currency.toUpperCase()) || fee === undefined) continue;
+    const threshold = minorAmount(freeAboveMinor);
+    facts.push({
+      source: `delivery:${zone}`,
+      amounts: [{ value: fee, currency: currency.toUpperCase() }, ...(threshold !== undefined ? [{ value: threshold, currency: currency.toUpperCase() }] : [])],
+      percents: [],
+      commitments: freeApplied === true ? ['free'] : [],
+    });
+  }
+  return facts;
+}
+
 /** Only the built-in catalog's current-turn typed rows can back a price. */
 export function evidenceFromToolResults(results: readonly TurnToolResult[], now = Date.now()): TurnClaimEvidence {
   const prices = new Map<string, { value: number; currency: string } | null>();
@@ -65,7 +92,9 @@ export function evidenceFromToolResults(results: readonly TurnToolResult[], now 
     bySku[sku] = { amounts: [price], percents: [] };
     labels.push(`${CATALOG_EVIDENCE_TOOL}: ${sku} ${price.value} ${price.currency}`);
   }
-  return { evidence: { amounts, percents: [], commitments: [], bySku, requireSku: true }, labels };
+  const facts = deliveryQuoteFacts(results);
+  for (const fact of facts) labels.push(`${DELIVERY_QUOTE_TOOL}: ${fact.source}`);
+  return { evidence: { amounts, percents: [], commitments: [], bySku, requireSku: true, ...(facts.length ? { facts } : {}) }, labels };
 }
 
 /** One BrandBrain document version offered as gate evidence, typed and versioned by its store. */

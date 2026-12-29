@@ -26,6 +26,7 @@ import type {
   DecisionRuleTrace,
 } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
+import type { ContactActivity } from './db-retrieval';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 import type {
   MessageContextResult,
@@ -138,6 +139,11 @@ export class MemoryStoreCore {
   }
 
   // --- Sender-indexed retrieval (#582) ---
+  /** #926: first-seen and last customer message times per one-to-one chat, a page at a time. */
+  listContactActivity(afterChatId?: string, limit?: number): ContactActivity[] {
+    return this.sqlite.listContactActivity(afterChatId, limit);
+  }
+
   listSenderChatActivity(senders: readonly string[]): SenderChatActivity[] {
     return this.sqlite.listSenderChatActivity(senders);
   }
