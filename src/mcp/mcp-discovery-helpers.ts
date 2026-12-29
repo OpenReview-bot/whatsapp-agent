@@ -129,7 +129,14 @@ export async function listAllResources(
     let cursor: string | undefined;
     const seen = new Set<string>();
     for (let page = 0; page < MAX_DISCOVERY_PAGES; page += 1) {
-      const res = await client.listResourceTemplates(cursor ? { cursor } : undefined);
+      let res: Awaited<ReturnType<NonNullable<McpClientLike['listResourceTemplates']>>>;
+      try {
+        res = await client.listResourceTemplates(cursor ? { cursor } : undefined);
+      } catch (error) {
+        // A server without templates answers Method Not Found; keep the static resources found above.
+        if (isMethodNotFound(error)) break;
+        throw error;
+      }
       for (const tpl of res?.resourceTemplates ?? []) {
         out.push({
           serverName: server.name,
@@ -171,6 +178,11 @@ export function buildReadResourceTool(server: McpServerConfig, resources: Discov
     customerLaneScope: override?.customerLaneScope,
     synthetic: true,
   };
+}
+
+/** JSON-RPC Method Not Found (-32601), as the SDK raises it for an unsupported list method. */
+export function isMethodNotFound(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === -32601;
 }
 
 /**
