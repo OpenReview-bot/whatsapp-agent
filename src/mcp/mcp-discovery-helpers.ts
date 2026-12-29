@@ -36,6 +36,18 @@ export function classifyToolRiskByName(rawName: string): McpToolRisk | undefined
   return undefined;
 }
 
+/**
+ * Whether a tool of this risk on this server waits for a human. An exact-tool override decides
+ * first; otherwise `always_ask` holds everything and a mutating tool always holds (FL-077):
+ * `auto_approve` only lets reads through without asking, it never opts writes out.
+ */
+export function toolApprovalRequired(server: McpServerConfig, rawName: string, risk: McpToolRisk): boolean {
+  const override = server.tools?.[rawName];
+  if (override?.requiresHumanApproval !== undefined) return override.requiresHumanApproval;
+  if ((server.approvalPolicy ?? 'write_only') === 'always_ask') return true;
+  return risk === 'mutating';
+}
+
 export function classifyToolRisk(
   server: McpServerConfig,
   rawName: string,
@@ -43,13 +55,7 @@ export function classifyToolRisk(
 ): { risk: McpToolRisk; requiresHumanApproval: boolean; customerLaneScope?: McpToolPolicyOverride['customerLaneScope'] } {
   const override = server.tools?.[rawName];
   const customerLaneScope = override?.customerLaneScope;
-  const policy = server.approvalPolicy ?? 'write_only';
-  const approvalFor = (risk: McpToolRisk): boolean => {
-    if (override?.requiresHumanApproval !== undefined) return override.requiresHumanApproval;
-    if (policy === 'always_ask') return true;
-    if (policy === 'auto_approve') return annotations?.destructiveHint === true;
-    return risk === 'mutating';
-  };
+  const approvalFor = (risk: McpToolRisk): boolean => toolApprovalRequired(server, rawName, risk);
 
   if (override?.risk === 'readOnly' || override?.risk === 'mutating') {
     return { risk: override.risk, requiresHumanApproval: approvalFor(override.risk), customerLaneScope };
@@ -61,9 +67,10 @@ export function classifyToolRisk(
   if (annotations?.readOnlyHint === true) {
     return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
   }
-  const heuristic = classifyToolRiskByName(rawName);
-  if (heuristic) {
-    return { risk: heuristic, requiresHumanApproval: approvalFor(heuristic), customerLaneScope };
+  // A name only ever raises the risk: `get_or_create_customer` reads like a read but can write, so
+  // a read-like name never lowers an unclassified tool below the server's default.
+  if (classifyToolRiskByName(rawName) === 'mutating') {
+    return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
   }
   if (server.defaultRisk === 'readOnly') {
     return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
@@ -160,8 +167,9 @@ export function buildReadResourceTool(server: McpServerConfig, resources: Discov
       required: ['uri'],
     },
     risk: 'readOnly',
-    requiresHumanApproval: override?.requiresHumanApproval ?? false,
+    requiresHumanApproval: toolApprovalRequired(server, READ_RESOURCE_RAW_TOOL_NAME, 'readOnly'),
     customerLaneScope: override?.customerLaneScope,
+    synthetic: true,
   };
 }
 

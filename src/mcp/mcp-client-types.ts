@@ -107,6 +107,8 @@ export interface DiscoveredMcpTool {
   tier?: 2 | 5;
   /** #439: proven customer-lane scoping; external MCP tools leave this unset (unproven). */
   customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded' | 'unknown';
+  /** True only for the manager's own `read_resource` tool, which dispatches to resources/read. */
+  synthetic?: true;
 }
 
 export interface DiscoveredMcpResource {

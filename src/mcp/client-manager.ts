@@ -34,6 +34,7 @@ import {
   listAllResources,
   listAllTools,
   READ_RESOURCE_RAW_TOOL_NAME,
+  toolApprovalRequired,
 } from './mcp-discovery-helpers';
 import { createMcpGuardedFetch, hostOfUrl } from './mcp-guarded-fetch';
 import {
@@ -524,7 +525,7 @@ export class McpClientManager {
     if (!client || conn.status !== 'connected' || typeof client.readResource !== 'function') {
       return { ok: false, contents: null, error: `MCP server '${serverName}' does not support resources or is disconnected`, durationMs: Math.round(performance.now() - start) };
     }
-    if (conn.config.tools?.[READ_RESOURCE_RAW_TOOL_NAME]?.requiresHumanApproval && options.approvalSatisfied !== true) {
+    if (toolApprovalRequired(conn.config, READ_RESOURCE_RAW_TOOL_NAME, 'readOnly') && options.approvalSatisfied !== true) {
       return { ok: false, contents: null, error: `Reading resources from '${serverName}' requires human approval`, durationMs: Math.round(performance.now() - start) };
     }
     const timeoutMs = options.timeoutMs ?? conn.config.timeoutMs ?? this.defaultTimeoutMs;
@@ -571,7 +572,10 @@ export class McpClientManager {
     if (!conn.client || conn.status !== 'connected') {
       return { ok: false, content: null, error: `External MCP server '${tool.serverName}' is not connected`, durationMs: Math.round(performance.now() - start) };
     }
-    if (tool.rawToolName === READ_RESOURCE_RAW_TOOL_NAME && typeof args.uri === 'string') {
+    if (tool.synthetic === true && typeof args.uri === 'string') {
+      if (options.signal?.aborted) {
+        return { ok: false, content: null, error: 'MCP tool execution aborted', durationMs: Math.round(performance.now() - start) };
+      }
       const res = await this.readResource(tool.serverName, args.uri, options);
       const out: McpToolCallResult = { ok: res.ok, content: res.contents, error: res.error, durationMs: res.durationMs };
       if (res.truncated) { out.truncated = true; out.outputBytes = res.outputBytes; out.outputCapBytes = res.outputCapBytes; }
