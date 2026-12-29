@@ -109,6 +109,7 @@ import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import { registerFlywheelRoutes } from './flywheel-routes';
 import type { ApiDependencies } from './api-dependencies';
+import { registerSensitiveReadAudit } from './sensitive-read-audit';
 export type { ApiDependencies } from './api-dependencies';
 
 function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string {
@@ -330,6 +331,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning, deps.accountId);
   // #219: a request that names another account is refused before any route runs (after the owner gate).
   registerAccountScope(app, { registry: () => deps.accountRegistry, accountId: deps.accountId });
+  if (deps.auditChain) registerSensitiveReadAudit(app, deps.auditChain);
   app.get('/api/account/current', (c) => {
     c.header('Cache-Control', 'no-store');
     const account = deps.accountId ? deps.accountRegistry?.get(deps.accountId) : undefined;
