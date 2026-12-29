@@ -43,6 +43,7 @@ import { DataDirectoryUse } from './persistence/data-directory-use';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { isAbsolute, join } from 'node:path';
 import { describeError, logEvent } from './observability/safe-log';
+import { formatPreUpgradeSnapshot, preUpgradeSnapshot } from './persistence/upgrade-snapshot';
 import { agentVisibleOrigin } from './attribution';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
@@ -88,6 +89,12 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   if (transportMode !== 'baileys' && transportMode !== 'meta-cloud') {
     throw new Error('Unsupported WhatsApp transport mode');
   }
+  // #952: with WA_UPGRADE_SNAPSHOT on, a data directory with pending migrations is snapshotted
+  // before anything opens it. Flag off by default: with the flag off this is one env read.
+  const preUpgrade = preUpgradeSnapshot({ dataDir });
+  if (preUpgrade.taken) logEvent('info', 'pre_upgrade_snapshot_taken', { path: preUpgrade.path });
+  else if (preUpgrade.reason !== 'flag_off') logEvent('info', 'pre_upgrade_snapshot_skipped', { reason: preUpgrade.reason });
+  if (preUpgrade.taken) logEvent('info', 'pre_upgrade_snapshot_detail', { line: formatPreUpgradeSnapshot(preUpgrade) });
   const runtimeProfile = resolveRuntimeProfile(options.runtimeProfile);
   const brandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID;
   const metaConfig = options.metaCloud?.config ?? {

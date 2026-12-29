@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 37
-- Proven by negative test: 13
-- Blocking multiplexing (partial or unproven): 24
+- Scopes inventoried: 40
+- Proven by negative test: 14
+- Blocking multiplexing (partial or unproven): 26
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -64,6 +64,10 @@ whose denial is exercised by a test.
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
 | external-mcp-connections | store | partial | medium | blocked |
+| meta-flows | store | partial | medium | blocked |
+| meta-analytics-cache | cache | proven | low | ready |
+| chatwoot-bridge | store | partial | medium | blocked |
+| install-drills | store | proven | low | ready |
 
 ## Per-scope detail
 
@@ -325,6 +329,27 @@ whose denial is exercised by a test.
 - Scope key today: Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.
 - Migration risk: high — Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.
 - Proof: partial — no negative test yet; blocks multiplexing
+
+### external-mcp-connections
+
+- Owner: `src/mcp/mcp-connection-store.ts`, `src/mcp/mcp-store-helpers.ts`
+- Scope key today: External MCP server configs, AES-256-GCM sealed credentials/OAuth tokens, and per-chat tool overrides live inside the single process data directory.
+- Migration risk: medium — Multiplexing needs per-account store directories or an account column on mcp_connections, mcp_oauth_state, and mcp_chat_tool_overrides so external credentials never cross accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### meta-flows
+
+- Owner: `src/domain/meta-flow-store.ts`, `src/domain/meta-flow-ingest.ts`
+- Scope key today: Synced Meta flow definitions, sync bookkeeping, and submission audit receipts (keys/counts/status only) live in the single process data directory; sends stamp transportAccountId on the send ledger.
+- Migration risk: medium — Multiplexing needs an account key on meta_flows and meta_flow_submissions (or one data directory per account) so synced flows and submission receipts never cross accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### meta-analytics-cache
+
+- Owner: `src/domain/meta-analytics-cache.ts`
+- Scope key today: `PRIMARY KEY (waba_id, kind, cache_key)`; every lookup and write is scoped by WABA ID; fallback currencies and failures are never cached.
+- Migration risk: low — WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.
+- Proof: proven — negative test: `tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B`
 
 ## How to extend
 

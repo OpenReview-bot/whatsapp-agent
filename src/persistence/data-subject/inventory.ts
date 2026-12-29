@@ -213,6 +213,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   outbound_inbound_replies: { kind: 'contact', columns: cols('chat_id') },
   outbound_pause: none('Number-level proactive-send pause state; no contact identifiers'),
   outbound_refusals: none('Budget hold bookkeeping keyed by send intent; the text lives on the send intent'),
+  // #904: read-only Meta Cloud analytics TTL cache (aggregated metrics & WABA billing currency).
+  meta_analytics_cache: none('TTL cache of aggregated read-only Meta Cloud analytics and WABA billing currency; no contact identifiers'),
   // #493: verification rows name the contact by number, chat id, and captured LID.
   whatsapp_verification: { kind: 'contact', columns: [...cols('chat_id', 'lid_jid'), phone('phone_digits')] },
   // #497: poll definitions name their chat and creator; votes name each voter.
@@ -286,6 +288,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   status_post_views: { kind: 'contact', columns: cols('viewer_jid') },
   meta_templates: none('Meta template approval statuses'),
   meta_template_sync_state: none('template sync bookkeeping'),
+  meta_flows: none('Synced Meta WhatsApp Flow definitions and validation metadata'),
+  meta_flow_sync_state: none('Meta flow sync bookkeeping'),
+  meta_flow_submissions: { kind: 'contact', columns: cols('chat_id') },
   crm_api_keys: none('API keys'),
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),

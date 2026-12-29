@@ -38,6 +38,7 @@ import type { GroupAdminService } from '../agent/group-admin-service';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { LabelSyncService } from '../crm/label-sync-service';
 import type { MetaCloudApi } from '../transport/meta-cloud-api';
+import { MetaAnalyticsClient } from '../transport/meta-analytics';
 import type { MediaRetrievalService } from '../agent/media-retrieval';
 import type { StatusService } from '../agent/status-service';
 import { registerMetaCloudWebhookRoutes } from '../server/meta-cloud-routes';
@@ -328,6 +329,16 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
     // #719: Meta sends are recorded under this number's account key; health mirrors its tier.
     metaPhoneNumberId: transportMode === 'meta-cloud' ? metaConfig.phoneNumberId : undefined,
+    metaClient,
+    metaBilledAnalytics: transportMode === 'meta-cloud'
+      ? (() => {
+        const analyticsClient = new MetaAnalyticsClient({
+          config: metaConfig,
+          cache: memoryStore.getMetaAnalyticsCache(),
+        });
+        return (query) => analyticsClient.fetchBilledAnalytics(query);
+      })()
+      : undefined,
     accountRegistry: accountBinding.registry,
     accountId: accountBinding.account?.id,
     onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
