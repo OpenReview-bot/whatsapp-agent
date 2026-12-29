@@ -1,3 +1,4 @@
+import type { GroupWriteVerification } from './group-write-verification';
 import type {
   GroupJoinAutoApprove, GroupJoinPolicyRecord, GroupJoinRequestRecord, GroupRecord, GroupStore,
 } from '../domain/group-store';
@@ -119,6 +120,10 @@ export interface GroupSettingsResult {
   record: GroupRecord;
   refreshed: boolean;
   changedFields: string[];
+  /** #962: whether the metadata read back after the write shows the change. */
+  verification: GroupWriteVerification;
+  /** Fields the read-back shows with another value; set only when verification is not_verified. */
+  mismatchedFields?: string[];
 }
 
 export interface GroupMetadataResult {

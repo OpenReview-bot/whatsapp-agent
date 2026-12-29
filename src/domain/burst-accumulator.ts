@@ -30,6 +30,37 @@ export interface BurstAccumulatorOptions {
    */
   typingProbe?: (chatId: string) => boolean;
   maxTypingDeferMs?: number;
+  /**
+   * #959: while every buffered message is media without a caption (a photo album, a receipt
+   * shot), wait this long for the caption or the next photo instead of the normal window, so the
+   * album becomes one turn. 0 (the default) keeps today's window for every message.
+   */
+  mediaHoldMs?: number;
+}
+
+const CAPTIONABLE_MEDIA = new Set<ChatMessage['type']>(['image', 'video', 'document', 'sticker']);
+// The exact text both transports write for media with no caption (baileys-inbound-parser.ts,
+// meta-inbound-media.ts). A caption the customer typed in brackets is still their words.
+const PLACEHOLDERS: Partial<Record<ChatMessage['type'], string>> = {
+  image: '📷 [صورة]', video: '🎥 [فيديو]', sticker: '🏷️ [ملصق]',
+};
+const DOCUMENT_PLACEHOLDER_START = '📄 [ملف: ';
+
+/** #959: how long an uncaptioned media burst waits; off unless WA_MEDIA_BURST_COALESCING is on. */
+export const MEDIA_BURST_HOLD_MS = 15_000;
+export function mediaBurstHoldMs(env: Readonly<Record<string, string | undefined>>): number {
+  const value = env.WA_MEDIA_BURST_COALESCING;
+  return value === '1' || value === 'true' ? MEDIA_BURST_HOLD_MS : 0;
+}
+
+/** #959: a photo, video, file or sticker the customer sent without any words of their own. */
+export function isUncaptionedMedia(message: Pick<ChatMessage, 'type' | 'text'>): boolean {
+  if (!CAPTIONABLE_MEDIA.has(message.type)) return false;
+  const text = message.text?.trim() ?? '';
+  if (text === '') return true;
+  // A file name may hold brackets of its own, so only the start and the closing bracket count.
+  if (message.type === 'document') return text.startsWith(DOCUMENT_PLACEHOLDER_START) && text.endsWith(']');
+  return text === PLACEHOLDERS[message.type];
 }
 
 export interface DrainOptions {
@@ -50,9 +81,12 @@ export class BurstAccumulator {
   private onBurstCallback: (burst: FusedBurst) => Promise<void> | void;
   private typingProbe?: (chatId: string) => boolean;
   private maxTypingDeferMs: number;
+  private mediaHoldMs: number;
   private buffers = new Map<string, ChatMessage[]>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private typingDeferredMs = new Map<string, number>();
+  /** #959: when a media-only burst must flush, set by its first message and never pushed back. */
+  private mediaHoldDeadlines = new Map<string, number>();
   private inFlight = new Map<Promise<void>, string>();
   private intakeStopped = false;
 
@@ -62,6 +96,7 @@ export class BurstAccumulator {
     this.onBurstCallback = options.onBurst ?? options.onFlush ?? (() => {});
     this.typingProbe = options.typingProbe;
     this.maxTypingDeferMs = options.maxTypingDeferMs ?? 8_000;
+    this.mediaHoldMs = Math.max(0, options.mediaHoldMs ?? 0);
   }
 
   /**
@@ -99,20 +134,37 @@ export class BurstAccumulator {
    * clears or the deferral cap is spent; a fresh message resets the budget
    * through the normal debounce path.
    */
-  private armTimer(chatId: string): void {
+  private armTimer(chatId: string, typingRetry = false): void {
     const timer = setTimeout(() => {
       this.timers.delete(chatId);
       const deferred = this.typingDeferredMs.get(chatId) ?? 0;
       if (this.typingProbe?.(chatId) && deferred < this.maxTypingDeferMs &&
           (this.buffers.get(chatId)?.length ?? 0) > 0) {
         this.typingDeferredMs.set(chatId, deferred + this.windowMs);
-        this.armTimer(chatId);
+        this.armTimer(chatId, true);
         return;
       }
       this.typingDeferredMs.delete(chatId);
       void this.flush(chatId);
-    }, this.windowMs);
+    }, typingRetry ? this.windowMs : this.waitFor(chatId));
     this.timers.set(chatId, timer);
+  }
+
+  /**
+   * #959: a media-only burst waits until a deadline fixed by its first message, so later photos
+   * and typing retries never stretch it past the durable claim of the first job. Any message with
+   * words of its own ends the hold and the normal window applies.
+   */
+  private waitFor(chatId: string): number {
+    const buffered = this.buffers.get(chatId) ?? [];
+    if (this.mediaHoldMs <= this.windowMs || buffered.length === 0 || !buffered.every(isUncaptionedMedia)) {
+      this.mediaHoldDeadlines.delete(chatId);
+      return this.windowMs;
+    }
+    const now = Date.now();
+    const deadline = this.mediaHoldDeadlines.get(chatId) ?? now + this.mediaHoldMs;
+    this.mediaHoldDeadlines.set(chatId, deadline);
+    return Math.max(0, deadline - now);
   }
 
   /** Stops accepting new messages. Buffered and in-flight work is unaffected. */
@@ -144,6 +196,7 @@ export class BurstAccumulator {
       this.timers.delete(chatId);
     }
     this.typingDeferredMs.delete(chatId);
+    this.mediaHoldDeadlines.delete(chatId);
 
     const messages = this.buffers.get(chatId);
     if (!messages || messages.length === 0) {
@@ -263,6 +316,7 @@ export class BurstAccumulator {
     }
     this.timers.clear();
     this.typingDeferredMs.clear();
+    this.mediaHoldDeadlines.clear();
     this.buffers.clear();
   }
 }
