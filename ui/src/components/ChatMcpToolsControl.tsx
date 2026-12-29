@@ -152,10 +152,15 @@ export function ChatMcpToolsControl({ chatId }: ChatMcpToolsControlProps) {
 
   const runNow = async () => {
     if (!selectedTool) return;
-    let parsedArgs: Record<string, unknown> = {};
+    let parsedArgs: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(argsJson || '{}');
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsedArgs = Object.fromEntries(Object.entries(raw));
+      // A list, null or a bare value is not a set of named arguments; never run with them dropped.
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        setError(tr('المعاملات لازم تكون JSON object.', 'Arguments must be a JSON object.'));
+        return;
+      }
+      parsedArgs = Object.fromEntries(Object.entries(raw));
     } catch { setError(tr('صيغة JSON غير صحيحة.', 'Invalid JSON arguments.')); return; }
     setBusy(true); setError(null); setRunResult(null);
     try { setRunResult(await externalMcpApi.runChatTool(chatId, selectedTool, parsedArgs)); }
