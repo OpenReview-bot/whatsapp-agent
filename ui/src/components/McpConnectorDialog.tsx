@@ -29,6 +29,21 @@ function splitArgLines(raw: string | undefined): string[] | undefined {
   return args.length > 0 ? args : undefined;
 }
 
+/** Saved non-secret connector settings (region, store URL); masked secrets stay blank. */
+function savedConnectorFields(editing: SafeMcpConnectionSummary): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(editing.maskedConfig?.connectorConfig ?? {})) {
+    if (value && !value.includes('••••')) out[key] = value;
+  }
+  return out;
+}
+
+/** A saved connection with no preset opens on the custom preset that matches its transport. */
+function fallbackPresetId(editing: SafeMcpConnectionSummary | null | undefined): string | undefined {
+  if (!editing || editing.presetId) return editing?.presetId;
+  return editing.transport === 'stdio' ? 'custom-stdio' : 'custom-http';
+}
+
 function buildConnectorPayload(input: {
   editing?: SafeMcpConnectionSummary | null;
   preset?: McpConnectorPreset;
@@ -81,16 +96,16 @@ function buildConnectorPayload(input: {
 
 export function McpConnectorDialog({ presets, editing, initialPresetId, initialMode = 'form', onClose, onSaved }: McpConnectorDialogProps) {
   const { tr } = useLocale();
-  const preferredPreset = presets.find((p) => p.id === (editing?.presetId ?? initialPresetId)) ?? presets[0];
+  const preferredPreset = presets.find((p) => p.id === (fallbackPresetId(editing) ?? initialPresetId)) ?? presets[0];
   const [inputMode, setInputMode] = useState<'form' | 'json'>(editing ? 'form' : initialMode);
-  const [selectedPresetId, setSelectedPresetId] = useState(editing?.presetId ?? preferredPreset?.id ?? 'custom-http');
+  const [selectedPresetId, setSelectedPresetId] = useState(fallbackPresetId(editing) ?? preferredPreset?.id ?? 'custom-http');
   const [name, setName] = useState(editing?.name ?? (initialPresetId && preferredPreset ? preferredPreset.id : ''));
   const [transport, setTransport] = useState<McpTransportType>(editing?.transport ?? preferredPreset?.defaultTransport ?? 'streamable-http');
   const [authMode, setAuthMode] = useState<McpAuthMode>(editing?.authMode ?? preferredPreset?.defaultAuthMode ?? 'bearer');
   const [approvalPolicy, setApprovalPolicy] = useState<McpApprovalPolicy>(editing?.approvalPolicy ?? 'write_only');
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
     if (editing) {
-      const init: Record<string, string> = {};
+      const init: Record<string, string> = savedConnectorFields(editing);
       if (editing.url) init.url = editing.url;
       if (editing.command) init.command = editing.command;
       if (editing.args?.length) init.args = editing.args.join('\n');
