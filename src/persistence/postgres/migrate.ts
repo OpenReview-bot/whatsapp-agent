@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 45;
+const VERSION = 49;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -61,6 +61,7 @@ const SHAREABLE_SOURCES_SQL = readFileSync(new URL('./migrations/032_shareable_s
 const LIVE_LOCATION_SQL = readFileSync(new URL('./migrations/033_live_location.sql', import.meta.url), 'utf8');
 const LIVE_SHARE_SESSIONS_SQL = readFileSync(new URL('./migrations/034_live_share_sessions.sql', import.meta.url), 'utf8');
 const AUTO_ASSIGNMENT_SQL = readFileSync(new URL('./migrations/042_auto_assignment.sql', import.meta.url), 'utf8');
+const GROUP_ANTI_FORWARD_SQL = readFileSync(new URL('./migrations/049_group_anti_forward_flags.sql', import.meta.url), 'utf8');
 
 const DRAFT_OUTCOMES_SQL = readFileSync(new URL('./migrations/015_draft_outcomes.sql', import.meta.url), 'utf8');
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
@@ -119,6 +120,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(SETTINGS_AUDIT_SQL),
     ...getMigrationStatements(CONVERSATION_SLA_SQL),
     ...getMigrationStatements(EXTERNAL_MCP_SQL),
+    ...getMigrationStatements(GROUP_ANTI_FORWARD_SQL),
   ];
 }
 
@@ -180,6 +182,8 @@ const VERSIONED_MIGRATIONS: ReadonlyArray<{ version: number; sql: string; marksA
   { version: 43, sql: SETTINGS_AUDIT_SQL },
   { version: 44, sql: CONVERSATION_SLA_SQL },
   { version: 45, sql: EXTERNAL_MCP_SQL },
+  // 46 to 48 are claimed by open PRs (#966, #978, #940).
+  { version: 49, sql: GROUP_ANTI_FORWARD_SQL },
 ];
 
 export async function migratePostgres(client: PgClient): Promise<{ applied: boolean; version: number }> {

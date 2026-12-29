@@ -45,6 +45,7 @@ import { AssignmentStore } from './assignment-store';
 import { ConversationLifecycleStore } from './conversation-lifecycle-store';
 import { ConversationNotesStore } from './conversation-notes-store';
 import { ConversationSlaStore } from './conversation-sla-store';
+import { GroupAntiForwardStore } from './group-anti-forward-store';
 import { MessageCorrectionStore } from './message-correction-store';
 import { StoreMaintenance, countRows } from './store-maintenance';
 import { ChatMergeStore } from './chat-merge-store';
@@ -131,6 +132,7 @@ export abstract class SqliteStoreCore {
   protected conversationLifecycleStore: ConversationLifecycleStore;
   protected conversationNotesStore: ConversationNotesStore;
   protected conversationSlaStore: ConversationSlaStore;
+  protected groupAntiForwardStore: GroupAntiForwardStore;
   protected messageCorrectionStore: MessageCorrectionStore;
   protected chatMergeStore: ChatMergeStore;
   protected maintenanceStore: StoreMaintenance;
@@ -202,6 +204,7 @@ export abstract class SqliteStoreCore {
       );
       this.conversationLifecycleStore = new ConversationLifecycleStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationNotesStore = new ConversationNotesStore(this.db, (chatId) => this.getChat(chatId));
+      this.groupAntiForwardStore = new GroupAntiForwardStore(this.db);
       this.assignmentStore = new AssignmentStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationSlaStore = new ConversationSlaStore(this.db);
       this.historyCoverageStore = new HistoryCoverageStore(this.db, (chatId) => this.getChat(chatId) !== undefined);

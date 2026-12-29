@@ -257,6 +257,16 @@ export function isPreConversationNotesSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 26;
 }
+export function isPreGroupAntiForwardSource(db: Database): boolean {
+  // Anti-forward flags arrive with memory.core version 28; an earlier
+  // recorded version without the table is a pre-flags source, not damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 28;
+}
 export function isPreAgendaSource(db: Database): boolean {
   // The agenda tables exist only after the owner agenda first ran; a source
   // with no agenda.* schema version record predates it, while a recorded
@@ -405,6 +415,7 @@ export function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'chatwoot_live_sessions' && !found.has(expected) && isPreChatwootLiveSource(db)) continue;
     if (expected === 'live_share_sessions' && !found.has(expected) && isPreLiveShareSource(db)) continue;
     if (expected === 'conversation_notes' && !found.has(expected) && isPreConversationNotesSource(db)) continue;
+    if (expected === 'group_anti_forward_flags' && !found.has(expected) && isPreGroupAntiForwardSource(db)) continue;
     if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
     if (REMINDER_TABLES.has(expected) && !found.has(expected) && isPreReminderSource(db)) continue;
     if (expected === 'agenda_reminder_optout_events' && !found.has(expected) && isPreOptoutSource(db)) continue;

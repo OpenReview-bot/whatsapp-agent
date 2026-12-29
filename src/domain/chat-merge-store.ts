@@ -37,7 +37,7 @@ export class ChatMergeStore {
         ['conversation_folds', 'chat_id'], ['conversation_fold_messages', 'chat_id'],
         ['contact_dossiers', 'chat_id'], ['dossier_fact_audit', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
-        ['conversation_notes', 'chat_id'],
+        ['conversation_notes', 'chat_id'], ['group_anti_forward_flags', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
         ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
         ['assignment_queue_tickets', 'chat_id'],
@@ -179,7 +179,7 @@ export class ChatMergeStore {
 
       const genericMoves: Array<[string, string]> = [
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
-        ['conversation_notes', 'chat_id'],
+        ['conversation_notes', 'chat_id'], ['group_anti_forward_flags', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['sales_deals', 'chat_id'],
         ['task_claims', 'chat_id'], ['initiated_conversations', 'chat_id'],
         ['inbound_planner_turns', 'chat_id'], ['rsi_transitions', 'chat_id'],
