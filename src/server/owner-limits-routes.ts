@@ -20,11 +20,12 @@ export type OwnerLimitsRouteDeps = Pick<ApiDependencies, 'memoryStore'> &
 
 export function registerOwnerLimitsRoutes(app: Hono, deps: OwnerLimitsRouteDeps, context: OwnerLimitsRouteContext): void {
   app.get('/api/owner/limits', (c) => {
-    // A budget policy only means something with a ledger to read the spend from; without one
-    // the section is empty rather than a page of zeros.
+    // #973: a budget policy only means something with a ledger to read the spend from. Without
+    // one this runtime cannot read budget standing, which is null - not an empty list, which
+    // would read as "the owner has no policies".
     const budgets = deps.budgetPolicies && deps.usageLedger
       ? budgetStateFromLedger(deps.budgetPolicies, deps.usageLedger, deps.budgetWorkspaceId ?? 'default')
-      : [];
+      : null;
     return c.json(buildOperatingLimits({
       asOf: Date.now(),
       sends: context.outboundHealth(),

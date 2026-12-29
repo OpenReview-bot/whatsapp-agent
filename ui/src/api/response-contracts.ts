@@ -64,6 +64,7 @@ import {
   shadowScope,
   statusPost,
   statusPostView,
+  groupAntiForwardFlag,
 } from './response-contract-ops-shapes';
 export { systemStatus } from './response-contract-chat-shapes';
 export {
@@ -435,12 +436,15 @@ export const responseContracts = {
         chatId: string, used: nullable(number), cap: number, expiresAt: optionalNumber,
       })),
     }),
-    budgets: array(fields({
+    budgets: nullable(array(fields({
       scopeType: string, scopeId: string, windowKind: string,
       limitMicroUsd: number, spentMicroUsd: number, remainingMicroUsd: nullable(number),
       status: string, resetsAt: number,
-    })),
+    }))),
   }),
+  // #961: group anti-forward owner-review flags (metadata only).
+  groupAntiForwardFlags: fields({ flags: array(groupAntiForwardFlag), openCount: number }),
+  groupAntiForwardFlagResolved: fields({ flag: groupAntiForwardFlag }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

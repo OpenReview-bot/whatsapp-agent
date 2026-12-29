@@ -75,6 +75,7 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
     'whatsapp_update_contact_stage',
   ],
   groups: [
+    'whatsapp_group_anti_forward_flag_resolve', 'whatsapp_group_anti_forward_flags',
     'whatsapp_group_audit', 'whatsapp_group_create', 'whatsapp_group_invite_get',
     'whatsapp_group_invite_revoke', 'whatsapp_group_invite_send', 'whatsapp_group_join_policy_get',
     'whatsapp_group_join_policy_update', 'whatsapp_group_join_request_decide', 'whatsapp_group_join_requests',

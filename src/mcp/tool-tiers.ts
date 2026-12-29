@@ -122,6 +122,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_budget_state': { tier: 'read' },
   'whatsapp_get_webhook_deliveries': { tier: 'read' },
   'whatsapp_get_workspace_stats': { tier: 'read' },
+  'whatsapp_group_anti_forward_flag_resolve': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_group_anti_forward_flags': { tier: 'read' },
   'whatsapp_group_audit': { tier: 'read' },
   'whatsapp_group_create': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_group_invite_get': { tier: 'read' },
