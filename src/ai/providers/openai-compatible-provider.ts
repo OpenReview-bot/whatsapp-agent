@@ -170,7 +170,12 @@ export function toOpenAiChatRequest(
   if (options.temperature !== undefined) body.temperature = options.temperature;
   if (options.maxOutputTokens !== undefined) body.max_tokens = options.maxOutputTokens;
   if (options.tools?.length) {
-    body.tools = options.tools.map((tool) => ({
+    // `required` alone lets the model pick any declared tool, so a request that forces several
+    // names declares only those; later requests in the loop carry no choice and declare them all.
+    const allowed = options.toolChoice?.mode === 'any' ? options.toolChoice.allowedToolNames ?? [] : [];
+    const forced = new Set(allowed);
+    const declared = allowed.length >= 2 ? options.tools.filter((tool) => forced.has(tool.name)) : options.tools;
+    body.tools = declared.map((tool) => ({
       type: 'function',
       function: {
         name: tool.name,
@@ -179,7 +184,6 @@ export function toOpenAiChatRequest(
       },
     }));
     if (options.toolChoice?.mode === 'any') {
-      const allowed = options.toolChoice.allowedToolNames ?? [];
       body.tool_choice = allowed.length === 1
         ? { type: 'function', function: { name: allowed[0] } }
         : 'required';

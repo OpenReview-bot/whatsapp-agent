@@ -10,6 +10,7 @@ import {
   type LlmProvider,
   type LlmProviderModels,
   type LlmToolCall,
+  type LlmToolDeclaration,
 } from './llm-provider';
 import {
   claudeThinkingLevelFor,
@@ -264,7 +265,7 @@ export function toClaudeMessagesRequest(
   body.max_tokens = maxTokens;
 
   const tools: ContentBlock[] = [];
-  for (const tool of options.tools ?? []) {
+  for (const tool of forcedToolSubset(options)) {
     if (!TOOL_NAME_PATTERN.test(tool.name)) {
       throw new Error(`Claude tool name '${tool.name}' is invalid: tool names must match ${TOOL_NAME_PATTERN.source}`);
     }
@@ -299,6 +300,19 @@ export function toClaudeMessagesRequest(
   }
   if (tools.length > 0) body.tools = tools;
   return body;
+}
+
+/**
+ * The tools to declare. When several names are forced, `any` alone would still let the model pick
+ * any declared tool, so only the forced ones are declared on that request; later requests in the
+ * loop carry no tool choice and declare the full set again.
+ */
+function forcedToolSubset(options: LlmGenerateOptions): LlmToolDeclaration[] {
+  const all = options.tools ?? [];
+  const allowed = options.toolChoice?.mode === 'any' ? options.toolChoice.allowedToolNames ?? [] : [];
+  if (allowed.length < 2) return all;
+  const names = new Set(allowed);
+  return all.filter((tool) => names.has(tool.name));
 }
 
 export function fromClaudeMessagesResponse(payload: unknown): LlmGenerateResult {
