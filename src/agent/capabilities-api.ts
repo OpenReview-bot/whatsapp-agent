@@ -49,6 +49,8 @@ import { AuditChain } from '../security/audit-chain';
 import { OrderCancellationStore } from '../sales/order-cancellation-store';
 import type { CancellationLaneDeps } from '../sales/order-cancellation';
 import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
+import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
+import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
 import { DeliveryZonesStore } from '../sales/delivery-zones-store';
 import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
 import { deliveryQuotesEnabled, registerDeliveryQuoteTool } from '../sales/delivery-quote-tool';
@@ -129,7 +131,10 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const cancellationsWanted=process.env.WA_ORDER_CANCELLATION_REQUESTS==='1';
  if(cancellationsWanted && !notices)logEvent('warn','order_cancellation_lane_unavailable',{reason:'no_notice_store'});
  const cancellations=cancellationsWanted && notices ? {requests:cancellationRequests,notices} : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
+ // #945: orders taken in the chat, only with WA_CHAT_ORDER_CAPTURE=1; the owner hears of each through the notices.
+ const chatOrderCaptures=new ChatOrderCaptureStore({dbPath:path('salesPipeline')});
+ const chatOrders=chatOrderCaptureEnabled() ? {captures:chatOrderCaptures,orders:salesOrders,catalog:salesCatalog,notices} : undefined;
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,chatOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
  // #969: the agent quotes delivery fees from the owner's zones only with WA_DELIVERY_QUOTES=1.
@@ -192,8 +197,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
-  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
+  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,chatOrderCaptures,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;

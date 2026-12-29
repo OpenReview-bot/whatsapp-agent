@@ -24,6 +24,7 @@ import { registerChatAdminRoutes } from './chat-admin-routes';
 import { registerContactAgreementsRoutes } from './contact-agreements-routes';
 import { registerConversationNotesRoutes } from './conversation-notes-routes';
 import { registerConversationSlaRoutes } from './conversation-sla-routes';
+import { registerOwnerSettingsRegistry } from './settings-registry-wiring';
 import { registerGroupAntiForwardRoutes } from './group-anti-forward-routes';
 import { registerApiMcpRoutes } from './api-mcp-routes';
 import { registerChatListRoutes } from './chat-list-routes';
@@ -529,7 +530,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerGroupAntiForwardRoutes(app, deps);
 
   registerExternalMcpRoutes(app, deps, { isVerifiedDashboardOwner });
-  registerConversationSlaRoutes(app, deps);
+  const installLayer = registerOwnerSettingsRegistry(app, {
+    slaStore: typeof deps.memoryStore?.getConversationSlaStore === 'function' ? () => deps.memoryStore.getConversationSlaStore() : undefined,
+    settingsAudit,
+  });
+  registerConversationSlaRoutes(app, { ...deps, installLayer });
 
   registerDraftRoutes(app, deps, { getDelivery });
 
