@@ -25,6 +25,7 @@ import { contact } from './cli-contact-command';
 import { rotateStoreKeyCommand } from './cli-store-key-command';
 import { doctor } from './cli-doctor-command';
 import { rotateVoiceKeyCommand } from './cli-voice-samples-command';
+import { auditCommand } from './security/audit-chain-command';
 import {
   archiveCommand,
   backup,
@@ -360,7 +361,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
+const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -402,6 +403,9 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       console.error(`contact ${args[0] ?? ''} failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
     }
+    break;
+  case 'audit':
+    process.exitCode = auditCommand(args, resolveDataDir(), (line) => console.log(line));
     break;
   case 'claims':
     try {
@@ -552,6 +556,7 @@ Usage:
   bun run cli claims backfill [--apply --yes] [--batch N]
                                      Pair historical claim-gate verdicts to sent replies
   bun run cli claims backfill-status Backfill audit ledger plus pending pairing counts
+  bun run cli audit verify          Check the audit chain; prints its length and the first broken row
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);

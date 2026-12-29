@@ -232,6 +232,9 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #905: operator internal conversation notes (strictly internal; never prompted or sent).
   table('main', 'conversation_notes',
     ['id','chat_id','author_id','body','created_at','updated_at'], ['id']),
+  // #923: owner-authored standing agreements per contact.
+  table('main', 'contact_agreements',
+    ['id','chat_id','kind','body','author_id','status','created_at','closed_at','closed_by'], ['id']),
   // #961: group anti-forward owner-review flags (metadata only).
   table('main', 'group_anti_forward_flags',
     ['id','chat_id','message_id','sender','mode','reason','signals_json','newsletter_jid',

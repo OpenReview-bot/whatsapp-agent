@@ -21,6 +21,7 @@ import { registerShareableSourceRoutes } from './shareable-source-routes';
 import { registerDraftRoutes } from './draft-routes';
 import { registerAssignmentRoutes } from './assignment-routes';
 import { registerChatAdminRoutes } from './chat-admin-routes';
+import { registerContactAgreementsRoutes } from './contact-agreements-routes';
 import { registerConversationNotesRoutes } from './conversation-notes-routes';
 import { registerConversationSlaRoutes } from './conversation-sla-routes';
 import { registerGroupAntiForwardRoutes } from './group-anti-forward-routes';
@@ -522,6 +523,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerAssignmentRoutes(app, deps);
 
   registerConversationNotesRoutes(app, deps);
+  registerContactAgreementsRoutes(app, deps);
   registerGroupAntiForwardRoutes(app, deps);
 
   registerExternalMcpRoutes(app, deps, { isVerifiedDashboardOwner });
