@@ -494,7 +494,7 @@ export class McpClientManager {
     return runTestServerConfig({
       rawServer, env: this.env, defaultConnectTimeoutMs: this.defaultConnectTimeoutMs,
       hasCustomTransportFactory: Boolean(this.transportFactory), dnsLookupImpl: this.dnsLookupImpl,
-      createClient: (s) => this.createClient(s), createTransport: (s) => this.createTransport(s),
+      createClient: (s) => this.createClient(s), createTransport: (s) => this.createTransport(s, this.buildOAuthProvider(s)),
     });
   }
 
