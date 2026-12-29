@@ -32,7 +32,23 @@ const PROXY_PASS = ['proxy', 'secret', '494'].join('-');
 
 const trackedSockets = new Map<Server, Set<Socket>>();
 
-function listen(server: Server): Promise<number> {
+/**
+ * Dual-stack '::' when the host has IPv6, so IPv4 and IPv6 (socks5 local resolution may pick ::1
+ * for localhost) both reach the target. A host without IPv6 refuses '::' (Bun throws, Node emits
+ * EAFNOSUPPORT); there localhost is 127.0.0.1 only, so an IPv4 bind reaches every client.
+ */
+const listenHost: Promise<string> = new Promise((resolve) => {
+  const probe = createServer();
+  probe.once('error', () => resolve('127.0.0.1'));
+  try {
+    probe.listen(0, '::', () => probe.close(() => resolve('::')));
+  } catch {
+    resolve('127.0.0.1');
+  }
+});
+
+async function listen(server: Server): Promise<number> {
+  const host = await listenHost;
   const sockets = new Set<Socket>();
   trackedSockets.set(server, sockets);
   server.on('connection', (socket: Socket) => {
@@ -40,9 +56,7 @@ function listen(server: Server): Promise<number> {
     socket.on('close', () => sockets.delete(socket));
   });
   return new Promise((resolve) => {
-    // Dual-stack bind so IPv4 and IPv6 (socks5 local resolution may pick
-    // ::1 for localhost) both reach the target.
-    server.listen(0, '::', () => {
+    server.listen(0, host, () => {
       const address = server.address();
       resolve(typeof address === 'object' && address ? address.port : 0);
     });
