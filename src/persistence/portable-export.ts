@@ -47,12 +47,12 @@ export const PORTABLE_TABLES: readonly PortableTable[] = [
   { file: 'main', table: 'crm_quick_replies', columns: ['id', 'brand_id', 'title', 'shortcut', 'content_text', 'category', 'created_at', 'updated_at'] },
   {
     file: 'salesCatalog', table: 'sales_catalog',
-    columns: ['brand_id', 'sku', 'name', 'category', 'price_cents', 'currency', 'stock_count', 'benefits_json', 'anchor_price_cents', 'active'],
+    columns: ['brand_id', 'sku', 'name', 'category', 'price_cents', 'currency', 'stock_count', 'benefits_json', 'anchor_price_cents', 'active', 'updated_at'],
     json: { benefits_json: [] },
   },
   {
     file: 'salesPipeline', table: 'sales_delivery_zones',
-    columns: ['id', 'brand_id', 'name', 'aliases_json', 'fee_minor', 'currency', 'free_above_minor', 'estimated_minutes', 'archived_at', 'created_at', 'updated_at'],
+    columns: ['id', 'brand_id', 'name', 'normalized_name', 'aliases_json', 'fee_minor', 'currency', 'free_above_minor', 'estimated_minutes', 'archived_at', 'created_at', 'updated_at'],
     json: { aliases_json: [] },
   },
 ];
