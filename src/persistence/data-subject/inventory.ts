@@ -433,6 +433,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #926: owner time rules, and the ledger of each firing for a contact.
   crm_time_rules: none('owner-authored time rules: conditions and internal actions, with no contact fields'),
   crm_time_rule_runs: { kind: 'contact', columns: cols('chat_id') },
+  // #931: a client's deliverables and their approval rounds.
+  crm_deliverables: { kind: 'contact', columns: cols('chat_id') },
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
