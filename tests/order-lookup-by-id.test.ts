@@ -4,7 +4,9 @@ import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesOrdersStore } from '../src/sales/orders-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { registerSalesTools } from '../src/sales/sales-tools';
-import { getStoreAdapter } from '../src/sales/store-webhooks';
+import { SalesAgent } from '../src/sales/sales-agent';
+import { getStoreAdapter, namedOrderNumber } from '../src/sales/store-webhooks';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const BRAND = 'default';
 const MINE = '201000000011@s.whatsapp.net';
@@ -91,5 +93,32 @@ describe('order numbers the customer sees (#943)', () => {
       expect((await h.lookup({ orderId })).output).toMatchObject({ found: true, order: { externalId: '5551234567890', orderNumber: '1001' } });
     }
     h.close();
+  });
+
+  it('reads the number named in a status question', () => {
+    expect(namedOrderNumber('where is my order #1001?')).toBe('1001');
+    expect(namedOrderNumber('فين الطلب رقم 1001')).toBe('1001');
+    expect(namedOrderNumber('فين الطلب بتاعي؟')).toBeUndefined();
+  });
+
+  it('answers a numbered status question with that order, not the latest one', async () => {
+    const h = setup();
+    const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+    const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
+    pipeline.saveConfig(BRAND, { enabled: true });
+    h.place('1001', MINE, 'shipped');
+    await Bun.sleep(5);
+    h.place('1002', MINE);
+    const agent = new SalesAgent({ model: llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), catalog, pipeline, orders: h.orders });
+    const ask = (text: string) => agent.handleTurn({
+      brandId: BRAND,
+      message: { id: `m-${text.length}`, chatId: MINE, sender: MINE, text, timestamp: Date.now(), isFromMe: false, type: 'text' },
+      agentMode: 'autopilot',
+    });
+    expect((await ask('فين الطلب رقم 1001')).decision.replyText).toContain('1001');
+    expect((await ask('فين الطلب رقم 1001')).decision.replyText).not.toContain('1002');
+    expect((await ask('فين الطلب بتاعي؟')).decision.replyText).toContain('1002');
+    expect((await ask('فين الطلب رقم 9999')).decision.intent).not.toBe('sales_order_status');
+    catalog.close(); pipeline.close(); h.close();
   });
 });

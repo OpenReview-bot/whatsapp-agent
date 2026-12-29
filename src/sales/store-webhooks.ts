@@ -352,6 +352,16 @@ const ORDER_STATUS_PATTERNS: RegExp[] = [
   /\bstatus\s+of\s+my\s+order\b/i,
 ];
 
+// #943: an order number a customer writes in a status question: "#1001", "order 1001", "طلب 1001".
+const NAMED_ORDER_NUMBER = /(?:#|\b(?:order|no\.?|number)\s*#?|(?:طلب|الطلب|أوردر|اوردر|الأوردر|الاوردر|رقم)\s*#?)\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})/iu;
+
+/** The order number named in a status question, without its # sign; undefined when none is named. */
+export function namedOrderNumber(text: string): string | undefined {
+  const match = NAMED_ORDER_NUMBER.exec(text);
+  const value = match?.[1];
+  return value && /\d/.test(value) ? value : undefined;
+}
+
 /** True when the customer is asking where their store order stands. */
 export function detectOrderStatusIntent(text: string): boolean {
   const normalized = text.trim();

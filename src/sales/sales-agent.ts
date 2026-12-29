@@ -8,7 +8,7 @@ import type { SalesCatalogStore } from './catalog-store';
 import { catalogItemStaleness } from './catalog-feed';
 import type { SalesOrdersStore } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
-import { detectOrderStatusIntent, orderStatusReply } from './store-webhooks';
+import { detectOrderStatusIntent, namedOrderNumber, orderStatusReply } from './store-webhooks';
 import { commercialClaimGate, type ClaimEvidence } from '../domain/commercial-claims';
 import { applyFloor, pragmaticIntentOf, readingOf, trajectoryFloor, type CustomerReading, type CustomerTurnHistory, type ActionFloor } from './customer-state';
 import { analyzeSalesSignals } from './signal-detector';
@@ -233,7 +233,7 @@ export class SalesAgent {
       catalog: SalesCatalogStore;
       pipeline: SalesPipelineStore;
       /** #464: store orders, for deterministic order-status answers. */
-      orders?: Pick<SalesOrdersStore, 'latestOrderForChat'>;
+      orders?: Pick<SalesOrdersStore, 'latestOrderForChat' | 'orderForChatByExternalId'>;
       knowledge?: CustomerGroundingStore;
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       resolveFollowUpContact?: SalesFollowUpContactResolver;
@@ -280,7 +280,12 @@ export class SalesAgent {
     // #464: order-status questions are answered from sales_orders by code,
     // never by the model — a store order's state is a fact, not a generation.
     if (this.deps.orders && detectOrderStatusIntent(text)) {
-      const order = this.deps.orders.latestOrderForChat(brandId, message.chatId);
+      // #943: a named order number picks that order among this chat's own; a number that is not
+      // theirs leaves the turn to the sales model and its tool, never to the latest order.
+      const named = namedOrderNumber(text);
+      const order = named
+        ? this.deps.orders.orderForChatByExternalId(brandId, message.chatId, named)
+        : this.deps.orders.latestOrderForChat(brandId, message.chatId);
       if (order) {
         const replyText = orderStatusReply(order, config.dialect);
         const finalAction: AgentDecision['action'] =
