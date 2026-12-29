@@ -172,7 +172,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'crm',
     category: 'store',
-    ownerPaths: ['src/crm/crm-store.ts', 'src/crm/crm-store-core.ts', 'src/crm/crm-store-webhooks.ts', 'src/crm/crm-store-custom-fields.ts', 'src/crm/crm-store-rows.ts', 'src/crm/crm-schema.ts'],
+    ownerPaths: ['src/crm/crm-store.ts', 'src/crm/crm-store-core.ts', 'src/crm/crm-store-webhooks.ts', 'src/crm/crm-store-custom-fields.ts', 'src/crm/crm-store-rows.ts', 'src/crm/crm-schema.ts', 'src/crm/time-rules-store.ts'],
     scopeKey: 'brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.',
@@ -192,7 +192,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'sales',
     category: 'store',
-    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/catalog-schema.ts', 'src/sales/orders-store.ts', 'src/sales/order-cancellation-store.ts', 'src/sales/delivery-zones-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/pipeline-core.ts', 'src/sales/pipeline-schema.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts', 'src/sales/store-key-rotation.ts', 'src/cli-store-key-command.ts'],
+    ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/catalog-schema.ts', 'src/sales/orders-store.ts', 'src/sales/order-cancellation-store.ts', 'src/sales/delivery-zones-store.ts', 'src/sales/chat-order-capture-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/pipeline-core.ts', 'src/sales/pipeline-schema.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts', 'src/sales/store-credentials.ts', 'src/sales/store-key-rotation.ts', 'src/cli-store-key-command.ts'],
     scopeKey: 'brand_id throughout orders, catalog, pipeline, and proposals.',
     migrationRisk: 'medium',
     migrationNote: 'Brand-complete; order confirmation sends must route through the owning account\'s transport (composes with send-ledger).',
