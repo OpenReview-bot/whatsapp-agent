@@ -23,11 +23,13 @@ export interface CancellationRequest {
   createdAt: number;
   resolvedAt?: number;
   resolvedBy?: string;
+  /** When the owner notice for this request went out; absent until it has. */
+  notifiedAt?: number;
 }
 
 type Row = {
   id: string; brand_id: string; order_id: string; chat_id: string; refund_needed: number; state: string;
-  created_at: number; resolved_at: number | null; resolved_by: string | null;
+  created_at: number; resolved_at: number | null; resolved_by: string | null; notified_at: number | null;
 };
 
 const mapRow = (row: Row): CancellationRequest => ({
@@ -36,6 +38,7 @@ const mapRow = (row: Row): CancellationRequest => ({
   createdAt: row.created_at,
   ...(row.resolved_at !== null ? { resolvedAt: row.resolved_at } : {}),
   ...(row.resolved_by !== null ? { resolvedBy: row.resolved_by } : {}),
+  ...(row.notified_at !== null ? { notifiedAt: row.notified_at } : {}),
 });
 
 export class OrderCancellationStore {
@@ -49,6 +52,8 @@ export class OrderCancellationStore {
         id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, order_id TEXT NOT NULL, chat_id TEXT NOT NULL,
         refund_needed INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending',
         created_at INTEGER NOT NULL, resolved_at INTEGER, resolved_by TEXT,
+        -- The owner notice is tracked apart from the request, so one that did not go out is retried.
+        notified_at INTEGER,
         UNIQUE (brand_id, order_id))`);
       db.run('CREATE INDEX IF NOT EXISTS idx_order_cancellations_state ON sales_order_cancellation_requests(brand_id, state, created_at DESC)');
     } }]);
@@ -58,7 +63,14 @@ export class OrderCancellationStore {
   request(input: { brandId: string; orderId: string; chatId: string; refundNeeded: boolean; now?: number }): { request: CancellationRequest; created: boolean } {
     return sqliteTransaction(this.db, 'immediate', () => {
       const existing = this.forOrder(input.brandId, input.orderId);
-      if (existing) return { request: existing, created: false };
+      if (existing) {
+        // An order that was paid after the first ask now needs a refund.
+        if (input.refundNeeded && !existing.refundNeeded && existing.state === 'pending') {
+          this.db.query('UPDATE sales_order_cancellation_requests SET refund_needed=1 WHERE id=?').run(existing.id);
+          return { request: { ...existing, refundNeeded: true }, created: false };
+        }
+        return { request: existing, created: false };
+      }
       const id = `ocr_${randomUUID()}`;
       const now = input.now ?? Date.now();
       this.db.query(`INSERT INTO sales_order_cancellation_requests (id, brand_id, order_id, chat_id, refund_needed, state, created_at)
@@ -89,6 +101,11 @@ export class OrderCancellationStore {
       const row = this.db.query<Row, [string, string]>('SELECT * FROM sales_order_cancellation_requests WHERE brand_id=? AND id=? LIMIT 1').get(input.brandId, input.id);
       return row ? mapRow(row) : null;
     });
+  }
+
+  /** Marks the owner notice as sent; a request whose notice failed stays unmarked and is retried. */
+  markNotified(id: string, now = Date.now()): void {
+    this.db.query('UPDATE sales_order_cancellation_requests SET notified_at=? WHERE id=? AND notified_at IS NULL').run(now, id);
   }
 
   close(): void {

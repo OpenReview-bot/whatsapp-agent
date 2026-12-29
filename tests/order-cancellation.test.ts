@@ -55,7 +55,9 @@ describe('order cancellation requests (#944)', () => {
     for (const text of ['عايز الغي الطلب', 'ممكن تكنسل الأوردر', 'مش عايز الطلب خلاص', 'please cancel my order', 'I want to cancel']) {
       expect(detectCancellationIntent(text)).toBe(true);
     }
-    for (const text of ['فين الطلب بتاعي؟', 'where is my order', '']) expect(detectCancellationIntent(text)).toBe(false);
+    for (const text of ['فين الطلب بتاعي؟', 'where is my order', '', 'please do not cancel my order', "don't cancel my order", 'متلغيش الطلب', 'I want to cancel my subscription', 'cancel my appointment', 'عايز الغي الحجز']) {
+      expect(detectCancellationIntent(text)).toBe(false);
+    }
   });
 
   it('records one request per order and raises one notice, however often the customer asks', () => {
@@ -103,5 +105,57 @@ describe('order cancellation requests (#944)', () => {
     h.place('1001', MINE, 'pending');
     const store = new NoticeStore(new Database(':memory:'));
     expect(() => answerCancellation({ orders: h.orders, requests: h.requests, notices: store, namedOrderNumber }, { brandId: BRAND, chatId: MINE, text: 'cancel my order', dialect: 'en' })).not.toThrow();
+  });
+
+  it('does not take an order number it could not read to mean the latest order', () => {
+    const h = setup();
+    h.place('1001', MINE, 'pending');
+    expect(h.ask('cancel my order please #9999')).toBeUndefined();
+    expect(h.ask('cancel my order #12')).toBeUndefined();
+    expect(h.requests.list(BRAND)).toEqual([]);
+  });
+
+  it('marks the refund once a pending order is paid before the owner acts', () => {
+    const h = setup();
+    const order = h.place('1001', MINE, 'pending');
+    h.ask('cancel my order');
+    h.orders.upsertOrder(BRAND, { provider: 'shopify', externalId: '1001', status: 'paid', totalCents: 15000, currency: 'EGP', items: [] });
+    expect(h.orders.getOrder(BRAND, order.id)?.status).toBe('paid');
+    h.ask('cancel my order');
+    expect(h.requests.list(BRAND)[0]?.refundNeeded).toBe(true);
+  });
+
+  it('tells the customer what the owner decided when they ask again', () => {
+    const h = setup();
+    h.place('1001', MINE, 'pending');
+    const id = h.ask('cancel my order')?.requestId ?? '';
+    h.requests.resolve({ brandId: BRAND, id, decision: 'rejected', actor: 'owner' });
+    expect(h.ask('cancel my order')?.replyText).toContain("couldn't cancel order 1001");
+  });
+
+  it('retries a notice that did not go out, and writes nothing on a dry run', () => {
+    const h = setup();
+    h.place('1001', MINE, 'pending');
+    let fail = true;
+    const raised: string[] = [];
+    const notices = { raise: (input: { key: string }) => { if (fail) throw new Error('down'); raised.push(input.key); } };
+    const ask = (dryRun = false) => answerCancellation({ orders: h.orders, requests: h.requests, notices, namedOrderNumber }, { brandId: BRAND, chatId: MINE, text: 'cancel my order', dialect: 'en', dryRun });
+    expect(ask(true)?.requestId).toBeUndefined();
+    expect(h.requests.list(BRAND)).toEqual([]);
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (line: string) => { lines.push(line); };
+    try {
+      expect(ask()?.replyText).toContain("isn't cancelled yet");
+    } finally {
+      console.error = original;
+    }
+    expect(lines.join('\n')).toContain('order_cancellation_notice_failed');
+    expect(h.requests.list(BRAND)[0]?.notifiedAt).toBeUndefined();
+    fail = false;
+    ask();
+    ask();
+    expect(raised).toHaveLength(1);
+    expect(h.requests.list(BRAND)[0]?.notifiedAt).toBeDefined();
   });
 });

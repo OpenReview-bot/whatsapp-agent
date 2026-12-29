@@ -332,7 +332,7 @@ export class SalesAgent {
     if (this.deps.orders && this.deps.cancellations && detectCancellationIntent(text)) {
       const answer = answerCancellation(
         { orders: this.deps.orders, namedOrderNumber, ...this.deps.cancellations },
-        { brandId, chatId: message.chatId, text, dialect: config.dialect }
+        { brandId, chatId: message.chatId, text, dialect: config.dialect, dryRun }
       );
       if (answer) {
         return this.orderFactTurn({ brandId, chatId: message.chatId, agentMode, existingDeal, currentStage, analysis,

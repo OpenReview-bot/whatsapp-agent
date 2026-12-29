@@ -116,7 +116,10 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  // #944: customer cancellation asks become owner-confirmed requests, only with WA_ORDER_CANCELLATION_REQUESTS=1.
  const cancellationRequests=new OrderCancellationStore({dbPath:path('salesPipeline')});
- const cancellations=process.env.WA_ORDER_CANCELLATION_REQUESTS==='1' ? {requests:cancellationRequests,notices} : undefined;
+ // The lane needs somewhere to tell the owner; without the notice store it stays off.
+ const cancellationsWanted=process.env.WA_ORDER_CANCELLATION_REQUESTS==='1';
+ if(cancellationsWanted && !notices)logEvent('warn','order_cancellation_lane_unavailable',{reason:'no_notice_store'});
+ const cancellations=cancellationsWanted && notices ? {requests:cancellationRequests,notices} : undefined;
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
