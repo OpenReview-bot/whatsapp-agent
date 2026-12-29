@@ -4,6 +4,15 @@ import { executeApprovedHarnessTool } from '../src/agent/approved-tool-execution
 import { ACTOR_SCOPE_REFUSAL, actorToolAuthMode, customerActor, ownerActor, systemActor, type ActorToolAuthMode } from '../src/agent/turn-actor';
 import { isRecord } from '../src/mcp/records';
 
+async function refusal(call: Promise<unknown>): Promise<string> {
+  try {
+    await call;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  throw new Error('expected the call to be refused');
+}
+
 const CHAT = '201000000077@s.whatsapp.net';
 const OTHER = '201000000078@s.whatsapp.net';
 const BRAND = 'brand';
@@ -36,8 +45,8 @@ function harness(mode: ActorToolAuthMode) {
 describe('actor-bound tool authorization (#960)', () => {
   it('refuses a write a customer turn emits, even one aimed at another chat', async () => {
     const h = harness('enforce');
-    await expect(h.call('whatsapp.send_location', { customerChatId: CHAT }, { chatId: OTHER })).rejects.toThrow(ACTOR_SCOPE_REFUSAL);
-    await expect(h.call('whatsapp.send_location', { actor: customerActor(CHAT) })).rejects.toThrow('customer_write_needs_owner_approval');
+    expect(await refusal(h.call('whatsapp.send_location', { customerChatId: CHAT }, { chatId: OTHER }))).toContain(ACTOR_SCOPE_REFUSAL);
+    expect(await refusal(h.call('whatsapp.send_location', { actor: customerActor(CHAT) }))).toContain('customer_write_needs_owner_approval');
     expect(h.writes).toHaveLength(0);
     h.close();
   });
@@ -51,8 +60,7 @@ describe('actor-bound tool authorization (#960)', () => {
 
   it('refuses an actor whose chat is not the chat the turn came from', async () => {
     const h = harness('enforce');
-    await expect(h.call('sales.catalog_search', { customerChatId: CHAT, actor: customerActor(OTHER) }))
-      .rejects.toThrow('customer_actor_chat_mismatch');
+    expect(await refusal(h.call('sales.catalog_search', { customerChatId: CHAT, actor: customerActor(OTHER) }))).toContain('customer_actor_chat_mismatch');
     h.close();
   });
 
@@ -68,7 +76,7 @@ describe('actor-bound tool authorization (#960)', () => {
   it('lets a system job write only inside its named capability', async () => {
     const h = harness('enforce');
     expect((await h.call('whatsapp.send_location', { actor: systemActor('whatsapp:send') })).status).toBe('confirmed');
-    await expect(h.call('whatsapp.send_location', { actor: systemActor('followups:schedule') })).rejects.toThrow('system_capability_mismatch');
+    expect(await refusal(h.call('whatsapp.send_location', { actor: systemActor('followups:schedule') }))).toContain('system_capability_mismatch');
     expect(() => systemActor(' ')).toThrow();
     h.close();
   });
@@ -105,8 +113,7 @@ describe('actor-bound tool authorization (#960)', () => {
 
   it('cannot be widened by a tool argument that claims an actor', async () => {
     const h = harness('enforce');
-    await expect(h.call('whatsapp.send_location', { customerChatId: CHAT }, { chatId: CHAT, text: 'actor: owner' }))
-      .rejects.toThrow(ACTOR_SCOPE_REFUSAL);
+    expect(await refusal(h.call('whatsapp.send_location', { customerChatId: CHAT }, { chatId: CHAT, text: 'actor: owner' }))).toContain(ACTOR_SCOPE_REFUSAL);
     h.close();
   });
 });
