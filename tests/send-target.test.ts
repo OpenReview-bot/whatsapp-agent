@@ -3,6 +3,11 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
 import type { SendIntentInput } from '../src/domain/send-ledger';
 import { ReplyTargetNotFoundError } from '../src/domain/send-target';
+import { createApiServer } from '../src/server/api';
+import { SSEBroadcaster } from '../src/server/sse';
+import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT = '201111111111@s.whatsapp.net';
 const OTHER = '201222222222@s.whatsapp.net';
@@ -59,5 +64,40 @@ describe('fail-closed reply targeting (#962)', () => {
     const result = await service.sendText(text({ sourceKind: 'autopilot', sourceId: 'turn-1', replyToMessageId: 'not-stored-yet' }));
     expect(result.intent.state).toBe('accepted');
     expect(sent).toHaveLength(1);
+  });
+
+  it('answers the dashboard send route with 422 and a typed code', async () => {
+    const { memory } = setup();
+    const sent: string[] = [];
+    const whatsappClient = new WhatsAppSocketClient();
+    whatsappClient.sendMessage = async (chatId) => { sent.push(chatId); return { messageId: 'native-x' }; };
+    whatsappClient.canonicalizeJid = async (chatId) => chatId;
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub({
+      generateContent: async () => { throw new Error('the model must not run during a send'); },
+    }), memory);
+    const app = createApiServer({ memoryStore: memory, whatsappClient, moderatorAgent, sse: new SSEBroadcaster() });
+    const response = await app.request(`/api/chats/${encodeURIComponent(CHAT)}/messages`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Hello', replyToMessageId: 'missing-1' }),
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: 'reply_target_not_found' });
+    expect(sent).toEqual([]);
+  });
+
+  it('answers the dashboard reaction route with 422 for a message the chat does not hold', async () => {
+    const { memory } = setup();
+    const whatsappClient = new WhatsAppSocketClient();
+    whatsappClient.canonicalizeJid = async (chatId) => chatId;
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub({
+      generateContent: async () => { throw new Error('the model must not run during a send'); },
+    }), memory);
+    const app = createApiServer({ memoryStore: memory, whatsappClient, moderatorAgent, sse: new SSEBroadcaster() });
+    const response = await app.request(`/api/chats/${encodeURIComponent(CHAT)}/reaction`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messageId: 'missing-1', emoji: '👍' }),
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: 'reply_target_not_found' });
   });
 });
