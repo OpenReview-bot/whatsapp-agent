@@ -464,4 +464,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'proven',
     negativeTest: 'tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B',
   },
+  {
+    id: 'settings-audit',
+    category: 'store',
+    ownerPaths: ['src/observability/settings-audit-store.ts'],
+    scopeKey: 'Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.',
+    migrationRisk: 'medium',
+    migrationNote: 'Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.',
+    proof: 'partial',
+    negativeTest: null,
+  },
 ];

@@ -841,3 +841,21 @@
 .wa-ps-share-audit li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .wa-ps-share-audit li:last-child { border-bottom: 0; padding-bottom: 0; }
 .wa-ps-share-audit time { font-size: 12px; color: var(--ps-muted); white-space: nowrap; }
+.wa-ps-audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; border: 0; padding: 0 20px 12px; border-bottom: 1px solid var(--border); min-width: 0; }
+.wa-ps-audit-pill { min-height: 28px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--foreground); font-size: 12px; font-weight: 500; cursor: pointer; }
+.wa-ps-audit-pill.is-active { background: var(--ps-tint); border-color: var(--ps-green); color: var(--fy-text); font-weight: 600; }
+.wa-ps-audit-list { list-style: none; margin: 0; padding: 0; }
+.wa-ps-audit-row { padding: 10px 0; border-bottom: 1px solid var(--border); display: grid; gap: 6px; }
+.wa-ps-audit-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.wa-ps-audit-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.wa-ps-audit-meta time { margin-inline-start: auto; color: var(--ps-muted); white-space: nowrap; font-size: 12px; }
+.wa-ps-audit-badge { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 11px; font-weight: 600; }
+.wa-ps-audit-resource { color: var(--foreground); }
+.wa-ps-audit-actor { color: var(--ps-muted); }
+.wa-ps-audit-diffs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.wa-ps-audit-diff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; }
+.wa-ps-audit-diff code { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--foreground); }
+.wa-ps-audit-from { color: var(--ps-muted); text-decoration: line-through; }
+.wa-ps-audit-to { color: var(--foreground); font-weight: 500; }
+.wa-ps-audit-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--destructive, #b91c1c); }
+.wa-ps-audit-more { margin-top: 12px; align-self: flex-start; }

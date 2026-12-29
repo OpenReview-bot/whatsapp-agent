@@ -15,7 +15,7 @@ and #215 (scoped admission and budgets).
 
 - Scopes inventoried: 38
 - Proven by negative test: 14
-- Blocking multiplexing (partial or unproven): 24
+- Blocking multiplexing (partial or unproven): 25
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -65,6 +65,7 @@ whose denial is exercised by a test.
 | voice-samples | store | partial | high | blocked |
 | meta-flows | store | partial | medium | blocked |
 | meta-analytics-cache | cache | proven | low | ready |
+| settings-audit | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -333,6 +334,13 @@ whose denial is exercised by a test.
 - Scope key today: `PRIMARY KEY (waba_id, kind, cache_key)`; every lookup and write is scoped by WABA ID; fallback currencies and failures are never cached.
 - Migration risk: low — WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.
 - Proof: proven — negative test: `tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B`
+
+### settings-audit
+
+- Owner: `src/observability/settings-audit-store.ts`
+- Scope key today: Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.
+- Migration risk: medium — Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend
 

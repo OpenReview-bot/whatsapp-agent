@@ -316,6 +316,10 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['scope_id','integration_id','tool_name']),
   table('main', 'integration_audit',
     ['id','scope_id','integration_id','draft_id','action','actor','manifest_digest','detail','at'],
+    ['id']),
+  // #903: unified append-only audit diffs for settings and operator resources.
+  table('main', 'settings_audit_log',
+    ['id','created_at','actor','resource_type','resource_id','action','diffs_json','summary'],
     ['id'])
 ];
 
@@ -343,6 +347,10 @@ export const INTEGRATION_VERIFICATION_TABLES = new Set([
 // #223: lifecycle tables arrived with the integrations.lifecycle store.
 export const INTEGRATION_LIFECYCLE_TABLES = new Set([
   'integration_revisions', 'integration_published_tools', 'integration_audit',
+]);
+// #903: unified settings audit arrived with the settings_audit store.
+export const SETTINGS_AUDIT_TABLES = new Set([
+  'settings_audit_log',
 ]);
 // #461 remainder: message-delivery tables arrived with the template
 // fallback (agenda.message_delivery), so an older source without them is

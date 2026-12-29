@@ -13,6 +13,7 @@ import {
 import { LabelSourceUnavailableError } from './label-reconcile';
 import type { LabelSyncDirection } from './label-sync-service';
 import { TagRenameError } from './crm-store';
+import { emitAuditSafely } from '../observability/settings-audit';
 import {
   type CrmRoutesDeps,
   credentialAlreadyIssued,
@@ -252,7 +253,19 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       invalidKey: keyInfo.invalid,
       identity: input,
       route: 'POST /api/crm/quick-replies',
-    }, async () => ({ status: 201, body: { quickReply: crmStore.createQuickReply(input) } }));
+    }, async () => {
+      const quickReply = crmStore.createQuickReply(input);
+      emitAuditSafely(deps.settingsAudit, {
+        actor: 'owner',
+        resourceType: 'quick_reply',
+        resourceId: quickReply.id,
+        action: 'create',
+        before: null,
+        after: quickReply,
+        summary: quickReply.title,
+      });
+      return { status: 201, body: { quickReply } };
+    });
     return respondIdempotent(c, outcome, 'dashboard');
   });
 
@@ -260,13 +273,24 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const body = await c.req.json().catch(() => null);
     if (!isRecord(body)) return c.json({ error: 'Invalid JSON body' }, 400);
     try {
-      const updated = crmStore.updateQuickReply(c.req.param('id'), {
+      const id = c.req.param('id');
+      const before = crmStore.getQuickReply(id);
+      const updated = crmStore.updateQuickReply(id, {
         title: typeof body.title === 'string' ? body.title : undefined,
         contentText: typeof body.contentText === 'string' ? body.contentText : undefined,
         shortcut: typeof body.shortcut === 'string' || body.shortcut === null ? body.shortcut : undefined,
         category: typeof body.category === 'string' || body.category === null ? body.category : undefined,
       });
       if (!updated) return c.json({ error: 'Quick reply not found' }, 404);
+      emitAuditSafely(deps.settingsAudit, {
+        actor: 'owner',
+        resourceType: 'quick_reply',
+        resourceId: updated.id,
+        action: 'update',
+        before: before ?? null,
+        after: updated,
+        summary: updated.title,
+      });
       return c.json({ quickReply: updated });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Invalid quick reply update' }, 400);
@@ -274,8 +298,19 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   });
 
   app.delete('/api/crm/quick-replies/:id', (c) => {
-    const deleted = crmStore.deleteQuickReply(c.req.param('id'));
+    const id = c.req.param('id');
+    const before = crmStore.getQuickReply(id);
+    const deleted = crmStore.deleteQuickReply(id);
     if (!deleted) return c.json({ error: 'Quick reply not found' }, 404);
+    emitAuditSafely(deps.settingsAudit, {
+      actor: 'owner',
+      resourceType: 'quick_reply',
+      resourceId: id,
+      action: 'delete',
+      before: before ?? null,
+      after: null,
+      summary: before?.title,
+    });
     return c.json({ deleted: true });
   });
 
@@ -331,7 +366,19 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       invalidKey: keyInfo.invalid,
       identity: input,
       route: 'POST /api/crm/automations',
-    }, async () => ({ status: 201, body: { automation: crmStore.createAutomation(input) } }));
+    }, async () => {
+      const automation = crmStore.createAutomation(input);
+      emitAuditSafely(deps.settingsAudit, {
+        actor: 'owner',
+        resourceType: 'automation',
+        resourceId: automation.id,
+        action: 'create',
+        before: null,
+        after: automation,
+        summary: automation.name,
+      });
+      return { status: 201, body: { automation } };
+    });
     return respondIdempotent(c, outcome, 'dashboard');
   });
 
@@ -344,7 +391,9 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (body.actions !== undefined && (!Array.isArray(body.actions) || body.actions.length === 0 || !body.actions.every(isValidAction))) {
       return c.json({ error: 'Invalid automation actions' }, 400);
     }
-    const updated = crmStore.updateAutomation(c.req.param('id'), {
+    const id = c.req.param('id');
+    const before = crmStore.getAutomation(id);
+    const updated = crmStore.updateAutomation(id, {
       name: typeof body.name === 'string' ? body.name : undefined,
       enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
       priority: typeof body.priority === 'number' && Number.isFinite(body.priority) ? body.priority : undefined,
@@ -352,12 +401,32 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       actions: Array.isArray(body.actions) ? normalizeAutomationActions(body.actions) : body.actions,
     });
     if (!updated) return c.json({ error: 'Automation not found' }, 404);
+    emitAuditSafely(deps.settingsAudit, {
+      actor: 'owner',
+      resourceType: 'automation',
+      resourceId: updated.id,
+      action: 'update',
+      before: before ?? null,
+      after: updated,
+      summary: updated.name,
+    });
     return c.json({ automation: updated });
   });
 
   app.delete('/api/crm/automations/:id', (c) => {
-    const deleted = crmStore.deleteAutomation(c.req.param('id'));
+    const id = c.req.param('id');
+    const before = crmStore.getAutomation(id);
+    const deleted = crmStore.deleteAutomation(id);
     if (!deleted) return c.json({ error: 'Automation not found' }, 404);
+    emitAuditSafely(deps.settingsAudit, {
+      actor: 'owner',
+      resourceType: 'automation',
+      resourceId: id,
+      action: 'delete',
+      before: before ?? null,
+      after: null,
+      summary: before?.name,
+    });
     return c.json({ deleted: true });
   });
 

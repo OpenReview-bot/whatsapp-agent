@@ -18,6 +18,7 @@ export function SettingsNavigation({ active, navigate, onOpenKnowledge }: Settin
     { id: 'assistant', label: tr('المساعد الذكي', 'AI assistant') },
     { id: 'models', label: tr('النماذج ومزودو الخدمة', 'Models & providers') },
     { id: 'patches', label: tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch') },
+    { id: 'audit', label: tr('سجل التعديلات', 'Audit log') },
     { id: 'data', label: tr('البيانات والخصوصية', 'Data & privacy') },
   ] as const;
   return (

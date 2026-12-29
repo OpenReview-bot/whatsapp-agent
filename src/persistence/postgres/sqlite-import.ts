@@ -13,6 +13,7 @@ import {
   INTEGRATION_DRAFT_TABLES,
   INTEGRATION_LIFECYCLE_TABLES,
   INTEGRATION_VERIFICATION_TABLES,
+  SETTINGS_AUDIT_TABLES,
   MESSAGE_DELIVERY_TABLES,
   PAYMENT_TABLES,
   PUBLIC_BOOKING_TABLES,
@@ -47,6 +48,7 @@ import {
   isPreIntegrationDraftSource,
   isPreIntegrationLifecycleSource,
   isPreIntegrationVerificationSource,
+  isPreSettingsAuditSource,
   isPreLabelLinkSource,
   isPreLifecycleSource,
   isPreLiveShareSource,
@@ -125,6 +127,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   integration_draft_verifications: ['started_at','finished_at'],
   integration_revisions: ['revision','approved_at','activated_at','revoked_at'],
   integration_audit: ['at'],
+  settings_audit_log: ['created_at'],
   agent_workflows: ['created_at','updated_at'],
   agent_tool_runs: ['created_at','updated_at'],
   brand_sheet_connectors: ['enabled','updated_at'],
@@ -240,6 +243,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (INTEGRATION_DRAFT_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationDraftSource(db)) return;
   if (INTEGRATION_VERIFICATION_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationVerificationSource(db)) return;
   if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
+  if (SETTINGS_AUDIT_TABLES.has(spec.table) && existing.size === 0 && isPreSettingsAuditSource(db)) return;
   if (AUTO_ASSIGNMENT_TABLES.has(spec.table) && existing.size === 0 && isPreAutoAssignmentSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);

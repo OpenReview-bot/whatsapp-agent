@@ -216,8 +216,8 @@ await test('Assistant settings provides a bilingual, accessible multi-section la
   assert.match(en, /Models &amp; providers/);
   assert.match(en, /Core instructions/);
   // Identity, disclosure (#251), reactions (#329), core instructions, rules,
-  // evolution (#458) and shareable sources (#622).
-  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,7);
+  // evolution (#458), shareable sources (#622), and activity history (#903).
+  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,8);
   assert.match(en, /Shareable locations &amp; contact cards/);
   assert.match(ar, /المواقع وبطاقات التواصل القابلة للمشاركة/);
   assert.match(en, /Assistant disclosure/);

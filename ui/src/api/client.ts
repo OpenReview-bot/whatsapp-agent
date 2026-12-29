@@ -25,9 +25,11 @@ export * from './sales-agent-client';
 import { apiCore } from './client-core';
 import { apiOps } from './client-ops';
 import { apiInsights } from './client-insights';
+import { auditApi } from './audit';
 
 export const api = {
   ...apiCore,
   ...apiOps,
   ...apiInsights,
+  ...auditApi,
 };

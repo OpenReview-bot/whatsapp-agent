@@ -436,6 +436,29 @@ export const idempotencyReceiptsSweep: TableSweepDef = {
   },
 };
 
+export const settingsAuditLogSweep: TableSweepDef = {
+  table: 'settings_audit_log',
+  selectDelete(db, cutoffs, _now, cursor, limit) {
+    const after = afterCursor('created_at', cursor);
+    const rows = db.prepare(`
+      SELECT id, created_at AS ts FROM settings_audit_log
+      WHERE created_at < ?${after.clause}
+      ORDER BY created_at ASC, id ASC LIMIT ?
+    `).all(cutoffs.deleteBefore, ...after.params, limit);
+    return candidateRows(rows);
+  },
+  applyDelete(db, rows, _now, cutoffs) {
+    if (rows.length === 0) return { deleted: 0, cascaded: 0 };
+    const changed = db.prepare(`
+      DELETE FROM settings_audit_log WHERE id IN (${placeholders(rows.length)}) AND created_at < ?
+    `).run(...idList(rows), cutoffs.deleteBefore);
+    return { deleted: changed.changes, cascaded: 0 };
+  },
+  countDelete(db, cutoffs, _now) {
+    return countWhere(db, 'SELECT COUNT(*) AS c FROM settings_audit_log WHERE created_at < ?', [cutoffs.deleteBefore]);
+  },
+};
+
 export const SWEEPS: Readonly<Record<RetentionTableName, TableSweepDef>> = {
   inbound_jobs: inboundJobsSweep,
   inbound_job_events: inboundJobEventsSweep,
@@ -445,6 +468,7 @@ export const SWEEPS: Readonly<Record<RetentionTableName, TableSweepDef>> = {
   crm_webhook_deliveries: crmDeliveriesSweep,
   webhook_archive: webhookArchiveSweep,
   idempotency_receipts: idempotencyReceiptsSweep,
+  settings_audit_log: settingsAuditLogSweep,
 };
 
 /** Children before parents, so a deleted intent never orphans its attempts or events mid-run. */
@@ -457,4 +481,5 @@ export const SWEEP_ORDER: readonly RetentionTableName[] = [
   'crm_webhook_deliveries',
   'webhook_archive',
   'idempotency_receipts',
+  'settings_audit_log',
 ];

@@ -4,6 +4,7 @@ import type { BroadcastOrchestrator, CreateBroadcastInput } from '../agent/broad
 import { isAudienceFilter, isRichContent, type BroadcastStore } from '../domain/broadcast-store';
 import { isTemplateVariableValuesByChatId } from '../domain/template-variables';
 import type { BroadcastFollowUpConfig, BroadcastPacingConfig } from '../domain/broadcast-types';
+import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
 
 // Boundary validation for optional partial configs: every present field must be
 // valid before the orchestrator normalizes it, so bad input never reaches a write.
@@ -41,7 +42,7 @@ function parseLimitParam(raw: string | undefined, fallback: number): { ok: true;
 
 export function registerBroadcastRoutes(
   app: Hono,
-  deps: { store: BroadcastStore; orchestrator: BroadcastOrchestrator }
+  deps: { store: BroadcastStore; orchestrator: BroadcastOrchestrator; settingsAudit?: AuditRecorder }
 ): void {
   app.get('/api/broadcasts', (c) => {
     const parsed = parseLimitParam(c.req.query('limit'), 50);
@@ -97,9 +98,25 @@ export function registerBroadcastRoutes(
   });
 
   app.post('/api/broadcasts/templates/sync', async (c) => {
+    const beforeList = deps.orchestrator.listMetaTemplates().templates;
+    const beforeByKey = new Map(beforeList.map((tpl) => [`${tpl.name}:${tpl.language}`, tpl]));
     try {
       const result = await deps.orchestrator.syncMetaTemplates();
-      return c.json({ ...result, ...deps.orchestrator.listMetaTemplates() });
+      const afterSnapshot = deps.orchestrator.listMetaTemplates();
+      for (const tpl of afterSnapshot.templates) {
+        const key = `${tpl.name}:${tpl.language}`;
+        const prev = beforeByKey.get(key);
+        emitAuditSafely(deps.settingsAudit, {
+          actor: 'owner',
+          resourceType: 'template',
+          resourceId: key,
+          action: prev ? 'update' : 'create',
+          before: prev ?? null,
+          after: tpl,
+          summary: tpl.name,
+        });
+      }
+      return c.json({ ...result, ...afterSnapshot });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Meta template sync failed' }, 502);
     }

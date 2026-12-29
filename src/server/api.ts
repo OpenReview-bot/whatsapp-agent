@@ -8,6 +8,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { registerGroupRoutes } from './group-routes';
 import { registerLearningRoutes } from './learning-routes';
 import { registerProactiveRoutes } from './proactive-routes';
+import { registerAuditRoutes } from './audit-routes';
 import { registerPersonaRoutes } from './persona-routes';
 import { registerInboundOpsRoutes } from './inbound-ops-routes';
 import { registerFunnelRoutes } from './funnel-routes';
@@ -336,8 +337,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
   if (deps.ownerIdentityReview && dashboardToken.trim()) {
     registerOwnerIdentityReview(app, deps.ownerIdentityReview, isVerifiedDashboardOwner);
   }
+  const settingsAudit = typeof deps.memoryStore?.getSettingsAuditStore === 'function'
+    ? deps.memoryStore.getSettingsAuditStore()
+    : undefined;
+  registerAuditRoutes(app, { auditStore: settingsAudit });
   if (deps.ownerAttributionReport && dashboardToken.trim()) {
-    registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
+    registerOwnerAttributionReport(app, { ...deps.ownerAttributionReport, settingsAudit }, isVerifiedDashboardOwner);
   }
   if (deps.funnelCapture) registerFunnelCaptureRoutes(app, deps.funnelCapture);
   if (deps.leadAds) registerLeadAdsRoutes(app, deps.leadAds);
@@ -378,7 +383,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       } catch (err) {
         logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
       }
-    }
+    },
+    settingsAudit,
   );
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
@@ -524,7 +530,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   registerLearningRoutes(app, deps);
 
-  registerPersonaRoutes(app, deps, isVerifiedDashboardOwner);
+  registerPersonaRoutes(app, { ...deps, settingsAudit }, isVerifiedDashboardOwner);
 
   registerContactRoutes(app, deps, { idempotency, ownerScope });
 
@@ -554,7 +560,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       defaultTransport: deps.transportMode,
       publish: (event, data) => deps.sse.broadcast(event, data),
     });
-    registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
+    registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator, settingsAudit });
   }
 
   // #320 backfill: owner-triggered historical claim-trace pairing (dry-run default).
@@ -591,6 +597,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       verification,
       labelSync: deps.labelSync,
       attribution: deps.crmAttribution,
+      settingsAudit,
     });
   }
 
@@ -602,6 +609,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       bridge: deps.chatwootBridge,
       store: deps.memoryStore.getChatwootStore(),
       isOwner: isVerifiedDashboardOwner,
+      settingsAudit,
     });
   }
 
