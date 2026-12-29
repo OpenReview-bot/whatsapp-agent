@@ -34,7 +34,31 @@ import {
 import { SqliteStoreMessages } from './db-messages';
 
 /** Sender-indexed retrieval, live shares, drafts, rule traces and rule windows of the SQLite store. */
+/** #926: when a one-to-one contact was first seen and last wrote to us, for time rules. */
+export interface ContactActivity {
+  chatId: string;
+  firstSeenAt: number;
+  lastCustomerMessageAt?: number;
+}
+
 export abstract class SqliteStoreRetrieval extends SqliteStoreMessages {
+  /**
+   * #926: one page of one-to-one chats with their first message time and last customer message
+   * time, in chat id order after `afterChatId`. Groups and chats with no messages are left out.
+   */
+  listContactActivity(afterChatId = '', limit = 500): ContactActivity[] {
+    const rows = this.db.query(
+      `SELECT chat_id, MIN(timestamp) AS first_at, MAX(CASE WHEN is_from_me = 0 THEN timestamp END) AS last_in FROM messages
+       WHERE chat_id > ? AND chat_id NOT LIKE '%@g.us' GROUP BY chat_id ORDER BY chat_id LIMIT ?;`,
+    ).all(afterChatId, Math.min(Math.max(1, limit), 1000));
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      const activity: ContactActivity = { chatId: textColumn(row, 'chat_id'), firstSeenAt: numberColumn(row, 'first_at') };
+      if (typeof row.last_in === 'number') activity.lastCustomerMessageAt = row.last_in;
+      return activity;
+    });
+  }
+
   // --- Sender-indexed retrieval (#582) ---
 
   /** Bounded placeholder list; values are always bound, never interpolated. */

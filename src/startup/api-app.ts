@@ -1,6 +1,7 @@
 import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { registerCapabilityRoutes, type CapabilityEngine } from '../agent/capabilities-api';
+import { startTimeRulesSweep, timeRulesEnabled } from '../crm/time-rules-runtime';
 import type { ProductionParticipantAuthorization } from '../agent/team-coordinator/production-participant-authorization';
 import type { ProductionTeamCoordinatorHost } from '../agent/team-coordinator/production-host';
 import type { ProductionHostState } from '../server/team-coordinator-host-routes';
@@ -149,6 +150,23 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     learningBrandId, emitCatalog, rsiLedger, rsiOrchestrator, jepaWorldModel, transportMode, webhookReplay,
     metaConfig, accountBinding, runtimeProfile, mcpClientManager, broadcastOrchestrator, statusService
   } = deps;
+  // #926: owner time rules run on a timer only with WA_TIME_RULES=1; each rule is off until enabled.
+  if (timeRulesEnabled() && memoryStore) {
+    startTimeRulesSweep({
+      store: capabilities.timeRules, brandId: 'default',
+      sources: {
+        listContactActivity: (after, limit) => memoryStore.listContactActivity(after, limit),
+        deal: (chatId) => capabilities.salesPipeline.getDeal('default', chatId),
+        lastOrderAt: (chatId) => capabilities.salesOrders.latestOrderForChat('default', chatId)?.createdAt,
+      },
+      targets: {
+        notices: memoryStore.getNoticeStore(),
+        addTagToContact: (chatId, tagName) => memoryStore.getCrmStore().addTagToContact(chatId, tagName),
+        getDossier: (chatId) => memoryStore.getDossier(chatId),
+        saveDossier: (dossier) => memoryStore.saveDossier(dossier),
+      },
+    });
+  }
   // #930: settings changes are also appended to the tamper-evident audit chain.
   if (typeof memoryStore?.getSettingsAuditStore === 'function') memoryStore.getSettingsAuditStore().mirrorTo(capabilities.auditChain);
   const app = createApiServer({
