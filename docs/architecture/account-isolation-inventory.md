@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 40
+- Scopes inventoried: 41
 - Proven by negative test: 14
-- Blocking multiplexing (partial or unproven): 26
+- Blocking multiplexing (partial or unproven): 27
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -68,6 +68,7 @@ whose denial is exercised by a test.
 | meta-analytics-cache | cache | proven | low | ready |
 | chatwoot-bridge | store | partial | medium | blocked |
 | install-drills | store | proven | low | ready |
+| settings-audit | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -87,7 +88,7 @@ whose denial is exercised by a test.
 
 ### sqlite-main-store
 
-- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/domain/media-descriptor-store.ts`, `src/domain/media-cache.ts`, `src/domain/outbound-budget.ts`, `src/domain/whatsapp-verification-store.ts`, `src/domain/status-store.ts`, `src/domain/poll-store.ts`, `src/domain/live-share-store.ts`, `src/domain/decision-trace-store.ts`, `src/domain/rule-window-store.ts`, `src/domain/contact-memory-store.ts`, `src/domain/learning-state-store.ts`, `src/domain/dossier-store.ts`, `src/domain/draft-store.ts`, `src/domain/history-coverage-store.ts`, `src/domain/conversation-lifecycle-store.ts`, `src/domain/conversation-notes-store.ts`, `src/domain/assignment-store.ts`, `src/domain/message-correction-store.ts`, `src/domain/chat-merge-store.ts`, `src/domain/store-maintenance.ts`, `src/domain/db-schema.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
+- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/domain/media-descriptor-store.ts`, `src/domain/media-cache.ts`, `src/domain/outbound-budget.ts`, `src/domain/whatsapp-verification-store.ts`, `src/domain/status-store.ts`, `src/domain/poll-store.ts`, `src/domain/live-share-store.ts`, `src/domain/decision-trace-store.ts`, `src/domain/rule-window-store.ts`, `src/domain/contact-memory-store.ts`, `src/domain/learning-state-store.ts`, `src/domain/dossier-store.ts`, `src/domain/draft-store.ts`, `src/domain/history-coverage-store.ts`, `src/domain/conversation-lifecycle-store.ts`, `src/domain/conversation-notes-store.ts`, `src/domain/assignment-store.ts`, `src/domain/message-correction-store.ts`, `src/domain/chat-merge-store.ts`, `src/domain/store-maintenance.ts`, `src/domain/db-schema.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`, `src/domain/conversation-sla-store.ts`
 - Scope key today: One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.
 - Migration risk: high — Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -350,6 +351,13 @@ whose denial is exercised by a test.
 - Scope key today: `PRIMARY KEY (waba_id, kind, cache_key)`; every lookup and write is scoped by WABA ID; fallback currencies and failures are never cached.
 - Migration risk: low — WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.
 - Proof: proven — negative test: `tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B`
+
+### settings-audit
+
+- Owner: `src/observability/settings-audit-store.ts`
+- Scope key today: Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.
+- Migration risk: medium — Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend
 

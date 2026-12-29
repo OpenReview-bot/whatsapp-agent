@@ -1,3 +1,4 @@
+import type { ChatSlaSummary } from './conversation-sla';
 import type {
   InteractivePayload,
   InteractiveSelection,
@@ -229,6 +230,8 @@ export interface ChatSummary {
   firstResponseKind?: FirstResponseKind;
   /** #419: first outbound sent by the owner (manual send or approved draft). */
   firstHumanResponseAt?: number;
+  /** #899: active SLA escalation ladder summary for held/handed-off conversations. */
+  sla?: ChatSlaSummary;
 }
 
 /** #419: where a conversation sits in its handling lifecycle, independent of agentMode. */

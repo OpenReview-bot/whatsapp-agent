@@ -124,6 +124,8 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_notes WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM assignment_queue_tickets WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM conversation_sla_state WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM conversation_sla_notifications WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
@@ -153,6 +155,8 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM conversation_sla_state WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM conversation_sla_notifications WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare(
@@ -185,6 +189,8 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       this.db.prepare('DELETE FROM conversation_notes').run();
       this.db.prepare('DELETE FROM assignment_queue_tickets').run();
+      this.db.prepare('DELETE FROM conversation_sla_state').run();
+      this.db.prepare('DELETE FROM conversation_sla_notifications').run();
       const chatRes = this.db.prepare('DELETE FROM chats').run();
       result = { deletedChats: chatRes.changes, deletedMessages: msgRes.changes };
     });

@@ -29,6 +29,7 @@ import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import { McpConnectionStore } from '../mcp/mcp-connection-store';
 import { resolveMcpSecretBox } from '../mcp/mcp-secret-box';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
+import { SettingsAuditStore } from '../observability/settings-audit-store';
 import { CallLogStore } from './call-log-store';
 import { GroupStore } from './group-store';
 import { migrateMemoryCore } from './db-schema';
@@ -43,6 +44,7 @@ import { HistoryCoverageStore } from './history-coverage-store';
 import { AssignmentStore } from './assignment-store';
 import { ConversationLifecycleStore } from './conversation-lifecycle-store';
 import { ConversationNotesStore } from './conversation-notes-store';
+import { ConversationSlaStore } from './conversation-sla-store';
 import { MessageCorrectionStore } from './message-correction-store';
 import { StoreMaintenance, countRows } from './store-maintenance';
 import { ChatMergeStore } from './chat-merge-store';
@@ -112,6 +114,7 @@ export abstract class SqliteStoreCore {
   protected usageLedger: AiUsageLedger;
   protected budgetPolicyStore: BudgetPolicyStore;
   protected idempotencyReceipts: IdempotencyReceiptStore;
+  protected settingsAuditStore: SettingsAuditStore;
   protected callLogStore: CallLogStore;
   protected groupStore: GroupStore;
   protected draftOutcomeStore: DraftOutcomeStore;
@@ -127,6 +130,7 @@ export abstract class SqliteStoreCore {
   protected assignmentStore: AssignmentStore;
   protected conversationLifecycleStore: ConversationLifecycleStore;
   protected conversationNotesStore: ConversationNotesStore;
+  protected conversationSlaStore: ConversationSlaStore;
   protected messageCorrectionStore: MessageCorrectionStore;
   protected chatMergeStore: ChatMergeStore;
   protected maintenanceStore: StoreMaintenance;
@@ -177,6 +181,7 @@ export abstract class SqliteStoreCore {
       this.usageLedger = new AiUsageLedger(undefined, { db: this.db });
       this.budgetPolicyStore = new BudgetPolicyStore({ db: this.db });
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
+      this.settingsAuditStore = new SettingsAuditStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
       this.groupStore = new GroupStore(this.db);
       this.draftOutcomeStore = new DraftOutcomeStore(this.db);
@@ -198,6 +203,7 @@ export abstract class SqliteStoreCore {
       this.conversationLifecycleStore = new ConversationLifecycleStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
       this.conversationNotesStore = new ConversationNotesStore(this.db, (chatId) => this.getChat(chatId));
       this.assignmentStore = new AssignmentStore(this.db, this.crmStore, (chatId) => this.getChat(chatId));
+      this.conversationSlaStore = new ConversationSlaStore(this.db);
       this.historyCoverageStore = new HistoryCoverageStore(this.db, (chatId) => this.getChat(chatId) !== undefined);
       // After historyCoverageStore: a chat merge recomputes the survivor's coverage.
       this.maintenanceStore = new StoreMaintenance(this.db, this.dbPath, this.mediaDescriptors, this.mediaCache);

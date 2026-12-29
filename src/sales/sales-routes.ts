@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { isRecord } from '../mcp/records';
+import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesOrdersStore } from './orders-store';
 import {
@@ -71,6 +72,8 @@ export interface SalesRoutesDeps {
   storeCredentialKey?: Buffer;
   /** #464 test seam: the HTTP client the store API fetch uses. */
   storeApiFetch?: typeof fetch;
+  /** #903: unified append-only audit log for sales pipeline settings edits. */
+  settingsAudit?: AuditRecorder;
 }
 
 export function registerSalesRoutes(app: Hono, deps: SalesRoutesDeps): void {
@@ -367,7 +370,18 @@ export function registerSalesRoutes(app: Hono, deps: SalesRoutesDeps): void {
       patch.radarAlerts = radarAlerts;
     }
     try {
-      return c.json({ settings: deps.pipeline.savePipelineSettings(brandId, patch) });
+      const before = deps.pipeline.getPipelineSettings(brandId);
+      const saved = deps.pipeline.savePipelineSettings(brandId, patch);
+      emitAuditSafely(deps.settingsAudit, {
+        actor: 'owner',
+        resourceType: 'settings',
+        resourceId: `sales-pipeline:${brandId}`,
+        action: 'update',
+        before,
+        after: saved,
+        summary: `Sales pipeline settings (${brandId})`,
+      });
+      return c.json({ settings: saved });
     } catch (error) {
       const mapped = dealErrorStatus(error);
       if (mapped) return c.json(mapped.body, mapped.status);

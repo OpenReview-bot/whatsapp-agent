@@ -32,6 +32,7 @@ import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import type { McpConnectionStore } from '../mcp/mcp-connection-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
+import type { SettingsAuditStore } from '../observability/settings-audit-store';
 import type { CallLogStore } from './call-log-store';
 import type { ConversationNotesStore } from './conversation-notes-store';
 import type { GroupStore } from './group-store';
@@ -237,6 +238,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
 
   getIdempotencyReceipts(): IdempotencyReceiptStore {
     return this.idempotencyReceipts;
+  }
+
+  /** #903: append-only unified audit diffs for settings and operator resources. */
+  getSettingsAuditStore(): SettingsAuditStore {
+    return this.settingsAuditStore;
   }
 
   /** #500: durable inbound call log. */

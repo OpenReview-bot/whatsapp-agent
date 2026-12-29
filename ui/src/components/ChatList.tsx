@@ -14,7 +14,11 @@ interface ChatListProps {
   onSelectChat: (chatId: string, chat?: ChatSummary) => void;
 }
 
-type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
+type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'sla' | 'resolved';
+
+function isSlaBreached(chat: ChatSummary): boolean {
+  return chat.sla !== undefined && chat.sla.stage !== 'ok' && chat.sla.resolvedAt === undefined;
+}
 
 export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingDraftChatIds, onSelectChat }: ChatListProps) {
   const { tr } = useLocale();
@@ -56,6 +60,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
     () => chats.filter((chat) => (chat.conversationStatus ?? 'open') !== 'resolved').length,
     [chats],
   );
+  const slaBreachCount = useMemo(() => chats.filter(isSlaBreached).length, [chats]);
 
   // #585: dashboard search reuses the server discovery query (Arabic-normalized
   // name/contact/phone/JID matching) instead of a lowercase substring scan.
@@ -95,6 +100,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
     if (filter === 'unread') return chat.unreadCount > 0;
     if (filter === 'review') return pendingDraftSet.has(chat.id);
     if (filter === 'attention') return (chat.conversationStatus ?? 'open') !== 'resolved';
+    if (filter === 'sla') return isSlaBreached(chat);
     if (filter === 'resolved') return chat.conversationStatus === 'resolved';
     return true;
   });
@@ -188,6 +194,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
           {([
             ['all', tr('الكل', 'All')],
             ['attention', tr('محتاجة متابعة', 'Needs attention')],
+            ['sla', tr('تجاوز SLA', 'SLA breach')],
             ['unread', tr('غير المقروءة', 'Unread')],
             ['review', tr('تحتاج مراجعة', 'Needs review')],
             ['resolved', tr('اتقفلت', 'Resolved')]
@@ -205,6 +212,9 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
               )}
               {key === 'attention' && attentionCount > 0 && (
                 <span className="wa-filter-count">{attentionCount}</span>
+              )}
+              {key === 'sla' && slaBreachCount > 0 && (
+                <span className="wa-filter-count">{slaBreachCount}</span>
               )}
             </button>
           ))}
@@ -245,10 +255,19 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
 
                   {chat.unreadCount > 0 && <span className="wa-count" aria-label={chat.unreadCount+' '+tr('غير مقروءة','unread')}>{chat.unreadCount}</span>}
                 </span>
-                {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk' || chat.conversationStatus === 'pending' || chat.conversationStatus === 'resolved' || chat.assignee) && <span className="wa-chat-bottom">
+                {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk' || chat.conversationStatus === 'pending' || chat.conversationStatus === 'resolved' || chat.assignee || isSlaBreached(chat)) && <span className="wa-chat-bottom">
                   {chat.agentMode !== 'autopilot' && <span className={'wa-mode-chip wa-mode-' + chat.agentMode}>{chat.agentMode === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</span>}
                   {chat.conversationStatus === 'pending' && <span className="wa-mode-chip wa-status-pending">{tr('معلّقة', 'Pending')}</span>}
                   {chat.conversationStatus === 'resolved' && <span className="wa-mode-chip wa-status-resolved">{tr('اتقفلت', 'Resolved')}</span>}
+                  {chat.sla && isSlaBreached(chat) && (
+                    <span className={'wa-mode-chip wa-sla-' + (chat.sla.stage === 'expired' ? 'expired' : chat.sla.stage === 'escalated' ? 'escalated' : 'breached')}>
+                      {chat.sla.stage === 'expired'
+                        ? tr('انتهت مهلة SLA', 'SLA expired')
+                        : chat.sla.stage === 'escalated'
+                          ? tr(`تصعيد #${chat.sla.escalationCount}`, `Escalated #${chat.sla.escalationCount}`)
+                          : tr('تجاوز SLA', 'SLA breach')}
+                    </span>
+                  )}
                   {chat.assignee === 'owner' && <span className="wa-mode-chip wa-assignee">{tr('مسندة ليك', 'Assigned to you')}</span>}
                   {chat.assignee && chat.assignee !== 'owner' && <span className="wa-mode-chip wa-assignee">{tr('مسندة', 'Assigned')}</span>}
                   {hasDraft && <span className="wa-needs-review">{tr('بانتظار موافقة', 'Awaiting approval')}</span>}

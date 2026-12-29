@@ -18,6 +18,7 @@ import {
 } from '../domain/location-contact-message';
 import type { ContactRetrievalDirectory } from './contact-retrieval';
 import type { WhatsAppVerificationService } from '../domain/whatsapp-verification';
+import type { AuditRecorder } from '../observability/settings-audit';
 /** Validation, response helpers and dependencies shared by the CRM route modules. */
 
 export const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
@@ -190,6 +191,8 @@ export interface CrmRoutesDeps {
   labelSync?: LabelSyncService;
   /** #463: ad-attribution carry across identity merges, when the runtime captures it. */
   attribution?: { brandId: string; store: AttributionStore };
+  /** #903: unified append-only audit log for quick-reply and automation mutations. */
+  settingsAudit?: AuditRecorder;
 }
 
 export function mergeErrorResponse(c: Context, err: unknown) {

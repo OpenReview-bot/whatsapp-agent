@@ -5,6 +5,7 @@ import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/execut
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from '../agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from '../agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from '../agent/team-coordinator/executive/followup-autopilot';
+import { ConversationSlaSweeper } from '../agent/conversation-sla-sweeper';
 import { TeamConsensusEngine } from '../agent/team-coordinator/executive/team-consensus-engine';
 import { RadarAlertEngine } from '../sales/radar-alerts';
 import { createExecutiveSenders } from '../agent/team-coordinator/executive/executive-sender';
@@ -91,11 +92,24 @@ export function wireExecutiveTeam(deps: WireExecutiveTeamDeps) {
     },
     emitCatalog: (emission) => emitCatalog(emission, 'crm'),
   });
+  const slaSweeper = new ConversationSlaSweeper({
+    slaStore: memoryStore.getConversationSlaStore(),
+    setChatMode: (chatId, mode) => memoryStore.setChatMode(chatId, mode),
+    notify: sendExecutiveText,
+    getOwnerChatId: () => {
+      const { ceoPhone } = ceoSettings.getSettings();
+      return ceoPhone ? `${ceoPhone}@s.whatsapp.net` : null;
+    },
+    resolveRosterChatId: (assigneeId) => ceoSettings.getRosterMemberById(assigneeId)?.chatId ?? null,
+    publishSse: (event, data) => sse.broadcast(event, data),
+    defaultTimeZone: () => ceoSettings.getSettings().timeZone,
+  });
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
     memoryStore,
     teamGovernedChat,
     consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
+    slaDeadlines: { sweep: (nowMs) => slaSweeper.sweep(nowMs) },
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
     // #304 remainder: task escalations fan out through the catalog outbox.
@@ -139,5 +153,5 @@ export function wireExecutiveTeam(deps: WireExecutiveTeamDeps) {
     enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId),
     autopilotReplyCap: resolveAutopilotReplyCap(options)
   });
-  return { coordinator, sendExecutiveText, followUpAutopilot };
+  return { coordinator, sendExecutiveText, followUpAutopilot, slaSweeper };
 }

@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(92);
+    expect(SQLITE_TABLES).toHaveLength(96);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(92);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(96);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
+      .toEqual(['call_log', 'chats', 'claim_backfill_runs', 'claim_gate_traces', 'contact_dossiers', 'conversation_lifecycle_events', 'conversation_sla_notifications', 'conversation_sla_settings', 'conversation_sla_state', 'crm_label_links', 'dossier_fact_audit', 'drafts', 'group_action_approvals', 'group_admin_audit', 'group_invite_audit', 'group_join_policies', 'group_join_requests', 'group_metadata', 'history_coverage', 'media_descriptors', 'message_edits', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'poll_votes', 'polls', 'rule_traces', 'rule_windows', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });

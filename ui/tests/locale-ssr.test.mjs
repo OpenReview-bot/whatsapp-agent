@@ -216,8 +216,8 @@ await test('Assistant settings provides a bilingual, accessible multi-section la
   assert.match(en, /Models &amp; providers/);
   assert.match(en, /Core instructions/);
   // Identity, disclosure (#251), reactions (#329), core instructions, rules,
-  // evolution (#458) and shareable sources (#622).
-  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,7);
+  // evolution (#458), shareable sources (#622), and activity history (#903).
+  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,8);
   assert.match(en, /Shareable locations &amp; contact cards/);
   assert.match(ar, /المواقع وبطاقات التواصل القابلة للمشاركة/);
   assert.match(en, /Assistant disclosure/);
@@ -445,7 +445,8 @@ await test('settings navigation is a single section menu and general settings do
       assert.doesNotMatch(html, /wa-ps-rail|wa-ps-sidebar|wa-ps-breadcrumb/);
       assert.equal((html.match(/aria-current="page"/g)||[]).length,1);
       assert.match(html, /wa-ps-general-status/);
-      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,2);
+      assert.match(html, /wa-general-sla/);
+      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,3);
     }
   } finally { globalThis.window = previousWindow; }
 });

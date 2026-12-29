@@ -22,6 +22,7 @@ import {
   GROUP_POLICY_OPTIONS as groupPolicyOptions,
 } from './chat-thread-options';
 import { ChatAvatar } from './ChatAvatar';
+import { ChatSlaChip } from './ChatSlaChip';
 import { InteractiveComposer } from './InteractiveComposer';
 import { FlowComposer } from './FlowComposer';
 import { canComposeFlow } from '../lib/flow-composer';
@@ -359,6 +360,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           <h2><bdi dir="auto">{chat.name}</bdi> {chat.isGroup && <span className="wa-group-label">{tr('مجموعة', 'Group')}</span>}</h2>
           {chat.phoneNumber && (!/^[+\d\s().-]+$/.test(chat.name.trim()) || chat.name.replace(/[^0-9]/g,'') !== chat.phoneNumber.replace(/[^0-9]/g,'')) && <p><bdi dir="ltr">{chat.phoneNumber}</bdi></p>}
         </div>
+        {chat.sla && <ChatSlaChip sla={chat.sla} />}
         {pendingDraftCount > 0 && (
           <button type="button" className="wa-review-trigger" onClick={onOpenInspector} aria-controls="wa-agent-panel"
             aria-label={tr('مراجعة ' + pendingDraftCount + ' ردود معلقة', 'Review ' + pendingDraftCount + (pendingDraftCount === 1 ? ' pending reply' : ' pending replies'))}>

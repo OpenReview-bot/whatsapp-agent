@@ -54,6 +54,7 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import type { ReflectionWorker } from '../agent/reflection-worker';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
+import type { ConversationSlaSweeper } from '../agent/conversation-sla-sweeper';
 import type { WebhookReplayService } from '../domain/webhook-archive';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
@@ -171,6 +172,8 @@ export interface ApiDependencies {
   liveShares?: LiveShareService;
   /** #504: Chatwoot bridge; routes register only when the runtime wires it. */
   chatwootBridge?: ChatwootBridge;
+  /** #899: SLA escalation ladder sweeper; routes return 503 for manual sweep when unwired. */
+  slaSweeper?: ConversationSlaSweeper;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;

@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useLocale } from '../locale-context';
 import type { PersonaSettingsPageProps, SettingsSection } from './PersonaSettingsPage';
+import { SlaSettingsPanel } from './SlaSettingsPanel';
 
 /** The settings side navigation and the general settings section of the persona settings page. */
 
@@ -18,6 +19,7 @@ export function SettingsNavigation({ active, navigate, onOpenKnowledge }: Settin
     { id: 'assistant', label: tr('المساعد الذكي', 'AI assistant') },
     { id: 'models', label: tr('النماذج ومزودو الخدمة', 'Models & providers') },
     { id: 'patches', label: tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch') },
+    { id: 'audit', label: tr('سجل التعديلات', 'Audit log') },
     { id: 'data', label: tr('البيانات والخصوصية', 'Data & privacy') },
   ] as const;
   return (
@@ -88,6 +90,7 @@ export function GeneralSettingsPage({ connectionState, onOpenConnection, ...navi
               <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={onOpenConnection} disabled={!onOpenConnection}>{tr('إدارة الاتصال', 'Manage connection')}</button>
             </div>
           </section>
+          <SlaSettingsPanel />
         </div>
       </div>
     </section>

@@ -10,10 +10,13 @@ import { VoiceCreationError } from '../ai/voice-synthesizer';
 import { cloneVoiceLifecycle, deleteDesignedVoiceLifecycle, eraseRetainedSamplesLifecycle, listDesignedVoices, recloneDesignedVoiceLifecycle, renameDesignedVoiceLifecycle, revokeDesignedVoiceLifecycle } from '../ai/designed-voice-lifecycle';
 import { decodeAssistantSettings, isVoiceProfile, replyDelayRangeError } from '../domain/assistant-settings';
 import { DesignedVoiceError, isDesignedVoiceId, isVoiceDonorRosterLink, syntheticAudioDisclosure, syntheticAudioDisclosureComment, CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES } from '../domain/designed-voices';
+import { emitAuditSafely, type AuditRecorder } from '../observability/settings-audit';
 import type { ApiDependencies } from './api';
 import type { DashboardAuth } from './dashboard-auth';
 
-export type PersonaRouteDeps = Pick<ApiDependencies, 'moderatorAgent' | 'voiceDesignPlanner' | 'voiceDonorVerifier' | 'voiceSampleStore' | 'voiceSynthesizer'>;
+export type PersonaRouteDeps = Pick<ApiDependencies, 'moderatorAgent' | 'voiceDesignPlanner' | 'voiceDonorVerifier' | 'voiceSampleStore' | 'voiceSynthesizer'> & {
+  settingsAudit?: AuditRecorder;
+};
 
 /** HTTP status for the clone and re-clone refusals that are not plain bad requests. */
 function designedVoiceErrorStatus(code: DesignedVoiceError['code'], fallback: 400): 400 | 409 | 413 | 422 | 503 {
@@ -344,6 +347,7 @@ export function registerPersonaRoutes(app: Hono, deps: PersonaRouteDeps, isVerif
       return c.json({ error: 'Verified dashboard owner session required to change customer knowledge sharing' }, 401);
     }
     const current = deps.moderatorAgent.getPersona();
+    const currentPolicy = deps.moderatorAgent.getPolicy();
     if ((updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs) > (updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs)) return c.json({error:'Minimum response delay exceeds maximum'},400);
     const replyDelayError = replyDelayRangeError(
       updates.persona?.replyDelayMinSeconds ?? current.replyDelayMinSeconds ?? 0,
@@ -355,10 +359,32 @@ export function registerPersonaRoutes(app: Hono, deps: PersonaRouteDeps, isVerif
     } catch (err) {
       return c.json({error: err instanceof Error ? err.message : 'Invalid assistant settings'},400);
     }
+    const nextPersona = deps.moderatorAgent.getPersona();
+    const nextPolicy = deps.moderatorAgent.getPolicy();
+    const scope = typeof deps.moderatorAgent.getSettingsScope === 'function'
+      ? deps.moderatorAgent.getSettingsScope()
+      : 'default';
+    emitAuditSafely(deps.settingsAudit, {
+      actor: 'owner',
+      resourceType: 'persona',
+      resourceId: scope,
+      action: 'update',
+      before: current,
+      after: nextPersona,
+      summary: nextPersona.name,
+    });
+    emitAuditSafely(deps.settingsAudit, {
+      actor: 'owner',
+      resourceType: 'policy',
+      resourceId: scope,
+      action: 'update',
+      before: currentPolicy,
+      after: nextPolicy,
+    });
     return c.json({
       success: true,
-      persona: deps.moderatorAgent.getPersona(),
-      policy: deps.moderatorAgent.getPolicy(),
+      persona: nextPersona,
+      policy: nextPolicy,
       personaConfigured: deps.moderatorAgent.isPersonaConfigured(),
       // #459: persona text edits land as drafts; the live text changes on publish.
       promptDraft: deps.moderatorAgent.getPromptDraftState()

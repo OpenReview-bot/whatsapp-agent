@@ -63,6 +63,7 @@ import type { DraftProvider } from '../ai/providers/draft';
 import type { FableFunnelEngine } from '../funnel/engine';
 import type { AiUsageLedger } from '../ai/usage-ledger';
 import type { ApiDependencies } from '../server/api-dependencies';
+import type { ConversationSlaSweeper } from '../agent/conversation-sla-sweeper';
 import type { MetaCloudApiConfig } from '../transport/meta-cloud-types';
 
 /** Values createAgentApiApp reads from createFableWhatsAppAgent. */
@@ -79,6 +80,7 @@ export interface CreateAgentApiAppDeps {
   googleConversionSender: ConversionSender | undefined;
   capabilities: CapabilityEngine;
   ceoSettings: CeoExecutiveSettingsStore;
+  slaSweeper?: ConversationSlaSweeper;
   memoryStore: MemoryStore;
   options: FableWhatsAppAgentOptions;
   runPollAutomationActions: (chatId: string, event: "poll_vote" | "poll_closed", pollSelection?: PollVoteSelection, pollResults?: PollResults) => Promise<void>;
@@ -139,7 +141,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
   const {
     proactiveCoordinator, proactiveIntelligenceStore, ownerAgenda, brandId, recipientDirectory,
     captureAttribution, funnelCaptureBrandId, attributionStore, metaConversionSender, googleConversionSender,
-    capabilities, ceoSettings, memoryStore, options, runPollAutomationActions, historyBackfill,
+    capabilities, ceoSettings, slaSweeper, memoryStore, options, runPollAutomationActions, historyBackfill,
     moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
     diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,
     voiceSampleStore, voiceDonorVerifier, llmProvider, transcriptionSlot, draftSlot, host, funnelEngine, promptUsageLedger,
@@ -243,6 +245,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     verification,
     liveShares,
     chatwootBridge,
+    slaSweeper,
     diagnostics,
     mediaRetrieval,
     retention: retentionScheduler,
@@ -362,7 +365,13 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     ...options.teamCoordinatorHost
   });
 
-  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '', brandId);
+  registerCapabilityRoutes(
+    app,
+    capabilities,
+    options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '',
+    brandId,
+    typeof memoryStore?.getSettingsAuditStore === 'function' ? memoryStore.getSettingsAuditStore() : undefined,
+  );
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
 
   // Enable HTTP response compression (gzip/deflate)

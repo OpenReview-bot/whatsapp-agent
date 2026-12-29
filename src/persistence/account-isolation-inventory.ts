@@ -72,7 +72,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'sqlite-main-store',
     category: 'store',
-    ownerPaths: ['src/domain/db.ts', 'src/domain/data-dir.ts', 'src/domain/media-descriptor-store.ts', 'src/domain/media-cache.ts', 'src/domain/outbound-budget.ts', 'src/domain/whatsapp-verification-store.ts', 'src/domain/status-store.ts', 'src/domain/poll-store.ts', 'src/domain/live-share-store.ts', 'src/domain/decision-trace-store.ts', 'src/domain/rule-window-store.ts', 'src/domain/contact-memory-store.ts', 'src/domain/learning-state-store.ts', 'src/domain/dossier-store.ts', 'src/domain/draft-store.ts', 'src/domain/history-coverage-store.ts', 'src/domain/conversation-lifecycle-store.ts', 'src/domain/conversation-notes-store.ts', 'src/domain/assignment-store.ts', 'src/domain/message-correction-store.ts', 'src/domain/chat-merge-store.ts', 'src/domain/store-maintenance.ts', 'src/domain/db-schema.ts', 'src/persistence/sqlite/datastore.ts', 'src/persistence/sqlite/migrations.ts', 'src/persistence/sqlite/data-files.ts', 'src/persistence/data-directory-use.ts'],
+    ownerPaths: ['src/domain/db.ts', 'src/domain/data-dir.ts', 'src/domain/media-descriptor-store.ts', 'src/domain/media-cache.ts', 'src/domain/outbound-budget.ts', 'src/domain/whatsapp-verification-store.ts', 'src/domain/status-store.ts', 'src/domain/poll-store.ts', 'src/domain/live-share-store.ts', 'src/domain/decision-trace-store.ts', 'src/domain/rule-window-store.ts', 'src/domain/contact-memory-store.ts', 'src/domain/learning-state-store.ts', 'src/domain/dossier-store.ts', 'src/domain/draft-store.ts', 'src/domain/history-coverage-store.ts', 'src/domain/conversation-lifecycle-store.ts', 'src/domain/conversation-notes-store.ts', 'src/domain/assignment-store.ts', 'src/domain/message-correction-store.ts', 'src/domain/chat-merge-store.ts', 'src/domain/store-maintenance.ts', 'src/domain/db-schema.ts', 'src/persistence/sqlite/datastore.ts', 'src/persistence/sqlite/migrations.ts', 'src/persistence/sqlite/data-files.ts', 'src/persistence/data-directory-use.ts', 'src/domain/conversation-sla-store.ts'],
     scopeKey: 'One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.',
     migrationRisk: 'high',
     migrationNote: 'Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).',
@@ -473,5 +473,15 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     migrationNote: 'WABA ID already partitions every cache row; multiplexing adds no cross-account leakage risk.',
     proof: 'proven',
     negativeTest: 'tests/meta-analytics.test.ts :: account isolation: cached analytics for WABA A are never served to WABA B',
+  },
+  {
+    id: 'settings-audit',
+    category: 'store',
+    ownerPaths: ['src/observability/settings-audit-store.ts'],
+    scopeKey: 'Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.',
+    migrationRisk: 'medium',
+    migrationNote: 'Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.',
+    proof: 'partial',
+    negativeTest: null,
   },
 ];

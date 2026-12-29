@@ -320,7 +320,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
       return false;
     }
     : undefined;
-  const { coordinator, sendExecutiveText, followUpAutopilot } = wireExecutiveTeam({
+  const { coordinator, sendExecutiveText, followUpAutopilot, slaSweeper } = wireExecutiveTeam({
     deferredServices, memoryStore, moderatorAgent, get executiveTeamRoute() { return executiveTeamRoute; },
     ceoSettings, meteredProvider, sse, capabilities, emitCatalog, dataDir, teamGovernedChat, options,
     inboundPlanner, brandId
@@ -439,7 +439,7 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   const { app } = createAgentApiApp({
     proactiveCoordinator, proactiveIntelligenceStore, ownerAgenda, brandId, recipientDirectory,
     captureAttribution, funnelCaptureBrandId, attributionStore, metaConversionSender, googleConversionSender,
-    capabilities, ceoSettings, memoryStore, options, runPollAutomationActions,
+    capabilities, ceoSettings, slaSweeper, memoryStore, options, runPollAutomationActions,
     get whatsappClient() { return whatsappClient; }, historyBackfill, get labelSync() { return labelSync; },
     moderatorAgent, dossierReextraction, sendIntents, groupAdmin, verification, liveShares, chatwootBridge,
     diagnostics, mediaRetrieval, retentionScheduler, sse, audioTranscriber, voiceSynthesizer,
