@@ -8,6 +8,7 @@ import {
   isToolPolicy,
   type McpApprovalPolicy,
   type McpAuthMode,
+  type McpChatToolOverride,
   type McpServerConfig,
   type McpTransportType,
 } from '../mcp/mcp-client-types';
@@ -180,6 +181,22 @@ export function buildTestConfig(
   };
   if (!isServerConfig(candidate)) return { error: 'Invalid MCP server configuration' };
   return candidate;
+}
+
+/** `{ upsert: { namespacedName, mode, note? } }` or `{ remove: namespacedName }`, never both. */
+export function parseChatToolUpdate(data: unknown): { upsert?: McpChatToolOverride; remove?: string } | { error: string } {
+  if (!isRecord(data)) return { error: 'Update payload must be a JSON object' };
+  if (typeof data.remove === 'string' && data.remove.trim() && data.upsert === undefined) return { remove: data.remove.trim() };
+  const item = data.upsert;
+  if (
+    data.remove === undefined && isRecord(item) && typeof item.namespacedName === 'string' && item.namespacedName.trim()
+    && (item.mode === 'once' || item.mode === 'always' || item.mode === 'prefer')
+  ) {
+    const upsert: McpChatToolOverride = { namespacedName: item.namespacedName.trim(), mode: item.mode };
+    if (typeof item.note === 'string' && item.note.trim()) upsert.note = item.note.trim().slice(0, 300);
+    return { upsert };
+  }
+  return { error: 'Send either upsert with namespacedName and mode, or remove with a tool name' };
 }
 
 export function oauthCallbackHtml(ok: boolean, detail: string): string {

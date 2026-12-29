@@ -559,8 +559,25 @@ export class McpConnectionStore {
   consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[] {
     if (executedToolNames.length === 0) return this.getChatToolOverrides(chatId);
     const executed = new Set(executedToolNames);
-    const current = this.getChatToolOverrides(chatId);
-    const next = current.filter((item) => !(item.mode === 'once' && executed.has(item.namespacedName)));
-    return next.length === current.length ? current : this.setChatToolOverrides(chatId, next);
+    return this.editChatToolOverrides(chatId, (current) =>
+      current.filter((item) => !(item.mode === 'once' && executed.has(item.namespacedName))));
+  }
+
+  /**
+   * Change one chat's overrides against the stored list, inside one transaction, so the owner's
+   * edit and the agent consuming a `once` override never overwrite each other with a stale copy.
+   */
+  editChatToolOverrides(
+    chatId: string, change: (current: McpChatToolOverride[]) => McpChatToolOverride[],
+  ): McpChatToolOverride[] {
+    let saved: McpChatToolOverride[] = [];
+    this.db.transaction(() => {
+      const current = this.getChatToolOverrides(chatId);
+      const next = change(current);
+      saved = next.length === current.length && next.every((item, index) => item === current[index])
+        ? current
+        : this.setChatToolOverrides(chatId, next);
+    }).immediate();
+    return saved;
   }
 }

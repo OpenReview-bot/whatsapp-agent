@@ -224,6 +224,7 @@ export interface McpConnectionStoreLike {
   getChatToolOverrides(chatId: string): McpChatToolOverride[];
   setChatToolOverrides(chatId: string, overrides: McpChatToolOverride[]): McpChatToolOverride[];
   consumeOnceToolOverrides(chatId: string, executedToolNames: readonly string[]): McpChatToolOverride[];
+  editChatToolOverrides(chatId: string, change: (current: McpChatToolOverride[]) => McpChatToolOverride[]): McpChatToolOverride[];
 }
 
 export interface McpClientManagerOptions {
