@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import { FakeSocketEvents } from './fixtures/fake-socket-events';
 import { planPacing, sampleReplyDelayMs } from '../src/domain/pacing-plan';
+import { replyDelayOrigin } from '../src/domain/reply-delay-origin';
 import { PresenceTracker } from '../src/domain/presence-tracker';
 import { BurstAccumulator } from '../src/domain/burst-accumulator';
 import { decodeAssistantSettings, isPersonaPatch, replyDelayRangeError } from '../src/domain/assistant-settings';
@@ -318,6 +319,20 @@ describe('#508 cancellation races', () => {
     expect((await service.dispatch(second.id, T0 + 6_000)).intent.state).toBe('superseded');
     await service.dispatchDue(T0 + 90_000);
     expect(sent).toEqual([]);
+  });
+
+  it('gives the next turn the withdrawn reply clock, so the wait counts from the first message (#1040)', async () => {
+    const memory = makeStore();
+    const service = new SendIntentService({ memoryStore: memory, sendText: async () => ({ messageId: 'n-1' }) });
+    const { inputs } = autopilotBatch(memory);
+    const [first] = (await service.createTextBatch(inputs, T0)).map((item) => item.intent);
+    if (!first) throw new Error('Expected a bubble');
+    memory.saveInboundMessageWithJob({
+      id: 'burst-b', chatId: CHAT, sender: CHAT, text: 'one more thing', timestamp: T0 + 5_000, isFromMe: false, type: 'text'
+    }, { createJob: true });
+    expect((await service.dispatch(first.id, T0 + 6_000)).intent.state).toBe('superseded');
+    const withdrawn = memory.getSendLedger().recentSuperseded(CHAT, T0 + 5_000 - 120_000, 20);
+    expect(replyDelayOrigin(T0 + 5_000, withdrawn, 120_000)).toBe(T0);
   });
 
   it('keeps the pending reply when the owner set cancelOnNewMessage to never', async () => {
