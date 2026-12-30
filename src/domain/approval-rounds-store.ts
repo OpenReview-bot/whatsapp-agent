@@ -100,10 +100,13 @@ export class ApprovalRoundsStore {
     return rows.length === 1 && only ? mapRow(only) : null;
   }
 
-  /** The chat's approved deliverables that have no satisfaction score yet, newest first. */
+  /**
+   * The chat's approved deliverables that have no satisfaction score yet, newest first. All of them: a
+   * rating question still out on an older one must count, or a second question could go out beside it.
+   */
   unratedForChat(brandId: string, chatId: string): Deliverable[] {
     return this.db.query<Row, [string, string]>(`SELECT * FROM crm_deliverables WHERE brand_id=? AND chat_id=? AND status='approved'
-      AND satisfaction IS NULL ORDER BY updated_at DESC LIMIT 10`).all(brandId, chatId).map(mapRow);
+      AND satisfaction IS NULL ORDER BY updated_at DESC`).all(brandId, chatId).map(mapRow);
   }
 
   /** Applies one event and saves the result, in one transaction. */
