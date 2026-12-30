@@ -214,6 +214,14 @@ Read [Architecture](docs/ARCHITECTURE.md) for the complete topology, [implementa
 
 **Before starting:** you need [Bun](https://bun.sh) 1.4.4 or later, writable local storage, an AI model credential and a dedicated WhatsApp test number. Voice features may need FFmpeg; document extraction has an optional Python worker.
 
+### Try the demo first (no WhatsApp, no API key)
+
+```bash
+bun run demo
+```
+
+This boots the real cockpit on a simulator transport with a seeded synthetic workspace (Arabic and English chats, pending drafts, a small catalog) and prints a loopback URL. It needs no WhatsApp pairing and no model credential, and nothing can be sent: the demo refuses to start on a non-loopback host, with real credentials in the environment, or against a real data directory, and its data lives in a throwaway directory deleted on exit. Pass `--empty` to skip the seed world, `--keep` to keep the demo data directory for inspection, or set `DEMO_PORT` to choose the port. The cockpit shows a persistent **DEMO** badge while it runs.
+
 ### 1. Install
 
 ```bash
@@ -329,7 +337,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 261 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 263 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -470,7 +478,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 261 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 263 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -699,7 +707,8 @@ The MCP server exposes 261 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_update_sales_deal` | `brandId?: string`, `chatId: string`, `stage?: string`, `valueCents?: number`, `currency?: string`, `expectedCloseAt?: number`, `probabilityPct?: number`, `recurringValueCents?: number`, `recurringPeriod?: string`, `nextBestAction?: string`, `nextActionDueAt?: number`, `lostReason?: string`, `wonReason?: string` | Owner update of a sales deal forecast fields (value, currency, expected close, probability, recurring, next action), or confirm an outcome: stage lost requires a taxonomy lostReason, stage post_sale records a win, stage discovery reopens a closed deal. |
 | `whatsapp_simulate_sales` | `brandId?: string`, `text: string`, `contactId?: string` | Simulate a dry-run Sales Agent turn for a prospect message. |
 | `whatsapp_list_brand_sources` | `brandId?: string` | List BrandBrain knowledge sources configured for a brand. |
-| `whatsapp_add_brand_source` | `brandId?: string`, `title: string`, `content: string`, `type?: string`, `authority?: string`, `locale?: string` | Ingest a knowledge source (text, faq, csv) into BrandBrain. |
+| `whatsapp_add_brand_source` | `brandId?: string`, `title: string`, `content: string`, `type?: string`, `authority?: string`, `locale?: string`, `chunkTemplate?: string` | Ingest a knowledge source (text, faq, csv) into BrandBrain; `chunkTemplate` picks the cut when WA_BRAND_CHUNK_TEMPLATES is on. |
+| `whatsapp_preview_brand_chunks` | `content: string`, `type?: string`, `chunkTemplate?: string` | Show how a knowledge source would be cut by a chunk template, without ingesting anything. |
 | `whatsapp_delete_brand_source` | `brandId?: string`, `sourceId: string` | Retire/delete a BrandBrain knowledge source by ID. |
 | `whatsapp_retrieve_brand_knowledge` | `brandId?: string`, `question: string`, `limit?: number` | Query BrandBrain knowledge base for grounded evidence answering a question. |
 | `whatsapp_list_brand_conflicts` | `brandId?: string` | List detected knowledge conflicts in BrandBrain. |
@@ -707,6 +716,7 @@ The MCP server exposes 261 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_connect_google_sheets` | `brandId?: string`, `sheetId: string`, `gid?: string` | Connect a Google Sheet inventory source to BrandBrain for a brand. |
 | `whatsapp_run_agent_plan` | `brandId?: string`, `contactId: string`, `goal: string`, `context?: object` | Run the bounded autonomous agent planner for a customer contact goal. |
 | `whatsapp_get_brand_quality` | `brandId?: string` | Get BrandBrain quality evaluation summary and metrics. |
+| `whatsapp_preview_brand_artifacts` | `brandId?: string`, `sourceId: string`, `versionId: string` | Preview the artifacts a compile step would produce from one BrandBrain source: an outline, FAQ pairs and case playbooks. Nothing is stored, nothing is enabled, and no model is called. |
 | `whatsapp_context_find` | `query: string`, `chatId?: string`, `brandId?: string`, `domains?: array`, `level?: number`, `limit?: number`, `eventsTimeDecayProtection?: boolean` | Search tiered WhatsApp context (memories, folds, experiences) with category-aware time-decay and hotness scoring. |
 | `whatsapp_context_inspect` | `uri: string`, `level?: number` | Load L0 abstract, L1 overview, or L2 full detail for a ctx:// virtual context URI. |
 | `whatsapp_plan_retrieval` | `messageText: string`, `hasQuotedReply?: boolean` | Run the zero-LLM Turn Intent & Retrieval Planner on a WhatsApp message to inspect whether retrieval triggers and which typed queries are planned. |

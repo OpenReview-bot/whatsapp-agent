@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 261 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 263 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -22,7 +22,7 @@ Outbound connections to operator-configured external MCP servers pass four bound
 
 The owner dashboard (`Integrations` -> `MCP Connections`) and `/api/mcp/external/*` routes manage persistent external MCP servers (`streamable-http`, `sse`, `stdio`), built-in commerce connectors (`salla`, `zid`, `shopify`, `woocommerce`, `amazon`), and OAuth 2.1 remote servers (e.g. `notion`, `linear`, `github`, `composio`).
 
-Built-in commerce connectors share one HTTP path (`src/mcp/commerce/http.ts`): a GET is retried at most twice on 429/502/503/504 within the tool timeout, failures read as a plain sentence for the owner, and list tools page (`page`, Shopify `pageInfo`, Amazon `nextToken`). The Amazon connector mints its SP-API access token from the LWA `refreshToken`, `clientId` and `clientSecret` and renews it before the hour runs out (#1046); a pasted `accessToken` is for a quick test only.
+Built-in commerce connectors share one HTTP path (`src/mcp/commerce/http.ts`): a GET is retried at most twice on 429/502/503/504 within the tool timeout, failures read as a plain sentence for the owner, and list tools page (`page`, Shopify `pageInfo`, Amazon `nextToken`). The Amazon connector mints its SP-API access token from the LWA `refreshToken`, `clientId` and `clientSecret` and renews it before the hour runs out (#1046); a pasted `accessToken` is for a quick test only. The Salla connector does the same with its `refreshToken`, `clientId` and `clientSecret` (#1047): Salla's refresh token works once, so every refresh writes the new pair into the connection's sealed config (`McpConnectionStore.mergeConnectorConfig`) before the token is used, and only while the stored refresh token is still the one the refresh replaced. Clients built from the same credentials (a connection test, a reconnect, a draft tested before it is stored) share one refresh-token lineage in memory, and a write that failed is tried again on the next call. A pasted `accessToken` alone works for its 14 days.
 
 - **Encrypted vault storage**: connection headers, bearer tokens, connector secrets, and OAuth 2.1 tokens/PKCE verifiers are stored in SQLite (`mcp_connections`, `mcp_oauth_state`, `mcp_chat_tool_overrides`, migrated under `mcp.connections`) sealed with AES-256-GCM and per-server AAD. Key precedence: `WA_MCP_CREDENTIAL_KEY` (64 hex or 32-byte base64) -> `ENCRYPTION_KEY` (hex/base64 or SHA-256 derived passphrase) -> `WA_STORE_CREDENTIAL_KEY` -> local `data/mcp-vault.key` (`0600`, with a startup warning log).
 - **Guardrails & API**: tool calls default to `MCP_TOOL_TIMEOUT_MS` (`20000` ms) and per-turn dynamic retrieval injects at most `MCP_MAX_INJECTED_TOOLS` (`8`) matching tools plus `search_external_tools`. Full CRUD is served at both `/api/mcp-servers` (`GET`, `POST`, `POST /:id/test`, `PATCH /:id`, `DELETE /:id`) and `/api/mcp/external/*` with `approval_policy` (`always_ask` | `write_only` | `auto_approve`) and masked secrets (`••••••••`).
@@ -34,7 +34,7 @@ Built-in commerce connectors share one HTTP path (`src/mcp/commerce/http.ts`): a
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (108 tools)
+### Core Messaging, Connection & System (110 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -148,6 +148,8 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_list_published_integration_tools` | List the integration tools that may run now: each tool of every active, unrevoked integration revision, with its effect and the manifest digest it was approved under. Read-only; approving, activating and revoking stay owner dashboard actions. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_accounts` | List the registered WhatsApp account instances, newest first: opaque id, label, transport, brand, the JID or phone number id it serves, its own data and session directory, and its status (active, suspended, pending_delete, deleted), plus which account this process runs as. Returns enabled false when no account registry is configured. Read-only. | includeDeleted | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_resolve_account` | Resolve an account by its opaque id or alias, or the default account when no selector is given. Returns the account, or outcome account_selection_required with a reason (no_default, unknown_selector, alias_retired, no_accounts) and the candidate accounts to pick from; it never guesses. Read-only. | selector | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_preview_brand_artifacts` | Preview the artifacts a compile step would produce from one BrandBrain source: an outline, FAQ pairs and case playbooks. Nothing is stored, nothing is enabled, and no model is called. | **sourceId***, **versionId***, brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_preview_brand_chunks` | Show how a knowledge source would be cut by a chunk template, without ingesting anything (#978). | **content***, type, chunkTemplate | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Chat Threads, Media & History (17 tools)
 
@@ -390,7 +392,7 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (123 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (125 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (28 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_offer_booking_slots`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
 - **mutate** (110 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 

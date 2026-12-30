@@ -107,11 +107,22 @@ export interface BrandFactInput {
   retired?: boolean;
   lastChecked: number;
   text: string;
+  /** #1078: where in the source this chunk sits, as the store recorded it; absent when the store has none. */
+  location?: string;
 }
 
 const FACT_SKU = /\bSKU[-_][A-Za-z0-9_-]{1,80}\b/;
 const MAX_FACT_TEXT = 4000;
 const MAX_FACTS = 12;
+
+/**
+ * #1078: whether a verified claim carries the excerpt of the fact that backed it. Off unless
+ * WA_CLAIM_CITATIONS is on, so a stored draft's claim gate is unchanged by default.
+ */
+export function claimCitationsEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const value = (env.WA_CLAIM_CITATIONS ?? '').trim().toLowerCase();
+  return value === '1' || value === 'true' || value === 'on';
+}
 
 /**
  * #320: prices, discounts and promises an approved BrandBrain document states join the gate's
@@ -120,7 +131,12 @@ const MAX_FACTS = 12;
  * future is not trusted either. Two current official facts stating different amounts for the
  * same SKU withhold both, the way conflicting catalog rows do.
  */
-export function evidenceFromBrandFacts(facts: readonly BrandFactInput[], now = Date.now()): TurnClaimEvidence {
+export function evidenceFromBrandFacts(
+  facts: readonly BrandFactInput[],
+  now = Date.now(),
+  options: { citations?: boolean } = {},
+): TurnClaimEvidence {
+  const citations = options.citations ?? claimCitationsEnabled();
   const accepted: FactEvidence[] = [];
   const labels: string[] = [];
   for (const fact of facts.slice(0, MAX_FACTS)) {
@@ -130,6 +146,7 @@ export function evidenceFromBrandFacts(facts: readonly BrandFactInput[], now = D
     if (!Number.isSafeInteger(fact.lastChecked) || fact.lastChecked <= 0 || fact.lastChecked > now) continue;
     const text = fact.text.slice(0, MAX_FACT_TEXT);
     if (!text.trim()) continue;
+    const location = fact.location?.trim().slice(0, 200) ?? '';
     const claims = extractCommercialClaims(text);
     const sku = FACT_SKU.exec(text)?.[0].toUpperCase();
     const amounts: FactEvidence['amounts'] = [];
@@ -144,6 +161,9 @@ export function evidenceFromBrandFacts(facts: readonly BrandFactInput[], now = D
       amounts,
       percents,
       commitments: extractCommitments(text).map((promise) => promise.commitment),
+      // #1078: the text and location ride along only with the flag on; the gate then trims each
+      // record's citation to the window around its own claim.
+      ...(citations ? { excerpt: text, ...(location ? { location } : {}) } : {}),
     });
   }
   // Conflicting amounts for one SKU across current official facts: neither backs a claim.

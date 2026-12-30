@@ -138,7 +138,9 @@ export function useDashboardSidebar({
   // device label says so instead of a plain "Connected".
   const transportMute = status?.transportHealth?.mute === true || status?.transportHealth?.alertActive === true;
   const deviceStatusLabel =
-    status?.state === 'connected' && transportMute
+    status?.demo === true
+      ? tr('DEMO — بيانات تجريبية', 'DEMO — synthetic data')
+      : status?.state === 'connected' && transportMute
       ? tr('متصل لكن صامت — جارٍ الإصلاح التلقائي', 'Connected but silent — auto-repair running')
       : status?.state === 'connected'
       ? tr('متصل', 'Connected')

@@ -428,6 +428,9 @@ export function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
         ...(typeof entry.currency === 'string' ? { currency: entry.currency } : {}),
         verdict: entry.verdict,
         ...(typeof entry.source === 'string' ? { source: entry.source } : {}),
+        // #1078: a citation reads back optionally; a malformed one drops the citation, not the record.
+        ...(typeof entry.excerpt === 'string' && entry.excerpt ? { excerpt: entry.excerpt } : {}),
+        ...(typeof entry.location === 'string' && entry.location ? { location: entry.location } : {}),
       });
     }
   }
