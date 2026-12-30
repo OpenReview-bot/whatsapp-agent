@@ -28,7 +28,7 @@ await test('every extra way to send is a closed disclosure inside one row', () =
   assert.ok(html.includes('<div class="wa-composer-extras">'), 'the composer extras row renders');
   const extras = html.slice(html.indexOf('<div class="wa-composer-extras">'));
   for (const summary of ['Send WhatsApp Flow (unavailable)', 'Send a poll', 'Send a location or contact card', 'Share live location']) {
-    assert.match(extras, new RegExp(`<summary>${summary.replace(/[()]/g, '\\$&')}</summary>`));
+    assert.ok(extras.includes(`<summary>${summary}</summary>`), summary);
   }
   assert.doesNotMatch(extras, /<details[^>]*\sopen/, 'nothing is open before the owner asks');
 });
