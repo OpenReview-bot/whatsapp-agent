@@ -1,4 +1,4 @@
-import { authorizeExecution, mcpPrincipal } from '../security/execution-authorization';
+import { authorizeExecution, mcpPrincipal, type AuthorizationDecision } from '../security/execution-authorization';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
@@ -58,7 +58,12 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const trifecta = deps.trifectaState ?? createTrifectaState();
   // #205: every tool listing and call asks the shared execution gate.
   const principal = mcpPrincipal(deps);
-  const authorizeTool = (name: string) => authorizeExecution(principal, { surface: 'mcp', tool: name, readOnlyTool: isReadOnlyTool(name) });
+  const authorizeTool = (name: string): AuthorizationDecision => {
+    const decision = authorizeExecution(principal, { surface: 'mcp', tool: name, readOnlyTool: isReadOnlyTool(name) });
+    // #1056: a tool profile only removes tools, after the principal gate has had its say.
+    if (!decision.allowed || !deps.toolProfile || deps.toolProfile.has(name)) return decision;
+    return { allowed: false, code: 'tool_not_granted', message: `Tool ${name} is outside this session's tool profile.` };
+  };
   const permitsTool = (name: string) => authorizeTool(name).allowed;
   // #504: catalog emissions from this process (MCP sends, CRM tools) must
   // reach the Chatwoot mirror outbox too; the main runtime owns draining.

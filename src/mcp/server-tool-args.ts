@@ -71,6 +71,8 @@ export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsa
   sendIntents?: SendIntentService;
   /** Trusted owner-side discovery and invocation restriction, never caller supplied. */
   allowedTools?: ReadonlySet<string>;
+  /** #1056: the named tool profile's tools (MCP_TOOL_PROFILE); unset keeps every tool. Narrows, never widens. */
+  toolProfile?: ReadonlySet<string>;
   /** #206: tools/list page size; unset reads MCP_TOOLS_PAGE_SIZE, and no value means one full page. */
   toolsPageSize?: number;
   /** Attached delivery calls need an explicit idempotency key; reads never mutate state. */
