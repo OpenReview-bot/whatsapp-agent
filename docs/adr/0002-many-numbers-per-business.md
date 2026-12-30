@@ -32,10 +32,11 @@ What the code enforces today:
   builds the chat id from the sender's number (`src/transport/meta-cloud-webhook.ts`). On Baileys,
   `canonicalizeJid` keeps an `@lid` JID unchanged when no phone mapping resolves
   (`src/transport/whatsapp-socket-core.ts`), so one customer can hold a `@lid` chat and a phone
-  chat. The two join only when `mergeChat` runs, which happens when the incoming message carries a
-  known LID mapping and the LID chat exists (`src/agent/inbound-message-handler.ts`,
-  `src/domain/chat-merge-store.ts`), or when the identity directory links them through provider
-  evidence or owner review (`src/identity/contact-directory.ts`).
+  chat. Their chat rows join only when `mergeChat` runs, which happens when the incoming message
+  carries a known LID mapping and the LID chat exists (`src/agent/inbound-message-handler.ts`,
+  `src/domain/chat-merge-store.ts`). The identity directory can also link the two through provider
+  evidence or owner review (`src/identity/contact-directory.ts`), but that link is a reversible
+  identity record and moves no chat rows by itself.
 - **Transport health is per process.** The mute watchdog and the transport-health rows have no
   notion of a second number.
 
@@ -84,7 +85,8 @@ Each phase ships on its own, and a single-number install sees no change in any o
   - Startup refuses a runtime `brandId` that differs from the bound account's, and the migration
     rewrites existing rows from the runtime value to the registry value so no record is orphaned.
   - Brand-shared rows key on the phone JID once a `@lid` chat is linked; until then they stay under
-    the `@lid` key, and the merge paths above move them when the link appears.
+    the `@lid` key. `mergeChat` moves them when it runs, and Phase 1 adds the step that moves them
+    when the identity directory records a link.
   - The brand directory must pass the same local-filesystem check as the session directory.
 
   A registry with one account per brand behaves exactly as today.
