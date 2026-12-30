@@ -329,7 +329,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 262 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 263 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -470,7 +470,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 262 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 263 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
