@@ -158,6 +158,8 @@ export interface ModeratorPersona {
   maxTypingDelayMs: number;
   voiceName?: string;
   voiceProfiles?: VoiceProfile[];
+  /** #1040: 'mirror' answers a customer's voice note with a voice note; 'when_asked' (default) only when the model chooses voice. */
+  voiceReplyMode?: 'when_asked' | 'mirror';
   /** WA-AUDIT-10 (#251): owner-chosen self-introduction; the never-claim-human guardrail is fixed. */
   disclosure?: DisclosurePolicy;
   /** #329: the owner can turn emoji reactions off entirely; on by default. */

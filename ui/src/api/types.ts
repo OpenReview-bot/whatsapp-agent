@@ -798,6 +798,7 @@ export interface ModeratorPersona {
   maxTypingDelayMs: number;
   voiceName?: string;
   voiceProfiles?: VoiceProfile[];
+  voiceReplyMode?: 'when_asked' | 'mirror';
   disclosure?: DisclosurePolicy;
   reactions?: 'on' | 'off';
   callAutoReject?: boolean;

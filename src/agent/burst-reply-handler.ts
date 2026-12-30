@@ -15,6 +15,8 @@ import { deliverBubbles } from '../domain/bubble-delivery';
 import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from '../domain/pacing-plan';
+import { planVoiceReply } from '../domain/voice-reply-plan';
+import { deliverVoiceReply } from './voice-reply-delivery';
 import { replyDelayOrigin } from '../domain/reply-delay-origin';
 import { markAdmissionRead } from './admission-read';
 import type { PacingRecord, SendIntentInput } from '../domain/send-ledger';
@@ -474,27 +476,24 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
               logEvent('warn', 'poll_prompt_dropped', { reason: validated.ok ? 'poll transport unavailable; sending text' : 'final reply text broke poll caps; sending text' });
             }
 
-            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
-            if (result.decision.sendAsVoiceNote && deps.voiceTransportReady) {
-              const voiceResult = await sendIntents.sendVoice({
-                sourceKind: 'autopilot',
-                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
-                sourceRevision: 1,
-                actionKind: 'voice',
-                chatId: fusedMsg.chatId,
-                text: replyText,
-                replyToMessageId: fusedMsg.id,
-                answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                // The recording indicator runs ~2.5s inside the send, so it
-                // starts that much before the sampled deadline.
+            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles. #1040: links, numbers and
+            // codes follow the voice note as text, and the owner may mirror a customer's voice note.
+            const voicePlan = deps.voiceTransportReady ? planVoiceReply({
+              modelChoseVoice: result.decision.sendAsVoiceNote === true,
+              mode: replyPersona.voiceReplyMode,
+              customerSentVoice: burst.messages.some((message) => message.mediaKind === 'voice'),
+              isGroup: fusedMsg.chatId.endsWith('@g.us'),
+              replyText,
+              hasStructuredPayload: Boolean(result.decision.shareSelection || result.decision.booking || result.decision.mediaAttachments?.length),
+            }) : undefined;
+            if (voicePlan) {
+              await deliverVoiceReply({
+                sendIntents, plan: voicePlan, chatId: fusedMsg.chatId, messageId: fusedMsg.id, answeredIngress,
+                policyRevision: deps.moderatorAgent.getPolicy().version, promptStamp: turnPromptStamp,
+                // The recording indicator runs ~2.5s inside the send, so it starts that much before the deadline.
                 ...(sampledDelayMs > 0 ? { notBeforeAt: Math.max(Date.now(), burstCloseAt + sampledDelayMs - 2500) } : {}),
                 pacing: replyPacing(burstCloseAt + sampledDelayMs, Math.max(0, burstCloseAt + sampledDelayMs - Date.now()), [{ typingMs: 2500, gapMs: 0 }]),
-                policyRevision: deps.moderatorAgent.getPolicy().version,
-                ...turnPromptStamp
               });
-              if (voiceResult.intent.state !== 'accepted') {
-                logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
-              }
               deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;
             }
