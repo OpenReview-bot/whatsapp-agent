@@ -13,6 +13,11 @@ import { isHttpsMediaUrl } from './broadcast-validation';
  */
 
 const STAGE_OPTIONS = ['lead', 'qualified', 'customer'] as const;
+const STAGE_LABELS: Record<(typeof STAGE_OPTIONS)[number], { ar: string; en: string }> = {
+  lead: { ar: 'عميل محتمل', en: 'Lead' },
+  qualified: { ar: 'مؤهل', en: 'Qualified' },
+  customer: { ar: 'عميل', en: 'Customer' },
+};
 
 /** WhatsApp's text-status font codes 0-5, named for the owner instead of shown as bare numbers. */
 function fontLabel(value: number, tr: (ar: string, en: string) => string): string {
@@ -222,11 +227,17 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
             <label className="wa-tool-field">{tr('قطاع الجمهور: موضوع أو اسم', 'Segment: topic or name')}
               <input value={query} onChange={(e) => { setQuery(e.target.value); setAudienceCount(null); }} placeholder={tr('اتركه فارغًا لكل جهات الاتصال السابقة', 'Leave empty for all previous contacts')} />
             </label>
-            <label className="wa-tool-field">{tr('المرحلة', 'Stage')}
-              <select multiple size={3} value={stages} onChange={(e) => { setStages([...e.target.selectedOptions].map((o) => o.value)); setAudienceCount(null); }}>
-                {STAGE_OPTIONS.map((stage) => <option key={stage} value={stage}>{stage}</option>)}
-              </select>
-            </label>
+            <fieldset className="wa-tool-field wa-status-stages">
+              <legend>{tr('المرحلة', 'Stage')}</legend>
+              {STAGE_OPTIONS.map((stage) => <label key={stage} className="wa-broadcast-check">
+                <input
+                  type="checkbox"
+                  checked={stages.includes(stage)}
+                  onChange={(e) => { setStages((current) => e.target.checked ? [...current, stage] : current.filter((s) => s !== stage)); setAudienceCount(null); }}
+                />
+                {tr(STAGE_LABELS[stage].ar, STAGE_LABELS[stage].en)}
+              </label>)}
+            </fieldset>
           </div>
           <div className="bs-presets">
             <button type="button" className="wa-tool-button" disabled={busy} onClick={preview}><Users size={16} />{tr('معاينة الجمهور', 'Preview audience')}</button>
