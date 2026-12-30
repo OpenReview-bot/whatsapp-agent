@@ -93,6 +93,13 @@ await test('opening an API link as a page, such as the contacts export, never re
   assert.deepEqual(worker.stored(), ['/']);
 });
 
+await test('a page opened with a query string is served but never kept as the shell', async () => {
+  const worker = loadWorker();
+  const response = await worker.dispatch('/?x=1', { mode: 'navigate' });
+  assert.equal(await response.text(), 'body of /');
+  assert.deepEqual(worker.stored(), []);
+});
+
 await test('a page that is not HTML is passed through and never kept as the shell', async () => {
   const worker = loadWorker({ typeFor: () => 'application/pdf' });
   const response = await worker.dispatch('/report.pdf', { mode: 'navigate' });

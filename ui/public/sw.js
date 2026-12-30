@@ -41,9 +41,12 @@ function storable(response) {
     && !(response.headers.get('Cache-Control') || '').includes('no-store');
 }
 
-/** Only the cockpit's HTML page is kept as the shell; any other document opened as a page is not. */
-function storablePage(response) {
-  return storable(response) && contentType(response).startsWith('text/html');
+/**
+ * Only the cockpit's HTML page is kept as the shell; any other document opened as a page is not,
+ * and neither is a page opened with a query string, whose answer may depend on that query.
+ */
+function storablePage(request, response) {
+  return !new URL(request.url).search && storable(response) && contentType(response).startsWith('text/html');
 }
 
 /** An asset URL answered with HTML is the server's page fallback for a missing file, never the file. */
@@ -70,7 +73,7 @@ async function page(request) {
     const stored = await quietly(async () => (await caches.open(PAGE_CACHE)).match('/'), undefined);
     return stored || new Response(OFFLINE_PAGE, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
-  if (storablePage(response)) {
+  if (storablePage(request, response)) {
     const copy = response.clone();
     await quietly(async () => (await caches.open(PAGE_CACHE)).put('/', copy), undefined);
   }
