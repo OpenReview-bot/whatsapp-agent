@@ -15,6 +15,8 @@ import { deliverBubbles } from '../domain/bubble-delivery';
 import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from '../domain/pacing-plan';
+import { replyDelayOrigin } from '../domain/reply-delay-origin';
+import { markAdmissionRead } from './admission-read';
 import type { PacingRecord, SendIntentInput } from '../domain/send-ledger';
 import type { MemoryStore } from '../domain/memory-store';
 import type { SendIntentService } from '../domain/send-intent-service';
@@ -72,34 +74,10 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
 
     logEvent('info', 'burst_fused', describeBurst(fusedMsg));
 
-    // #331: admission-time read receipts. The burst is admitted for agent
-    // processing, so the customer's message is marked read now — not only
-    // when a reply happens to go out. Human-mode chats stay unmarked (the
-    // owner has not seen them), and the job ledger makes the mark
-    // idempotent across recovery re-drives. Failures never block the turn.
-    let admissionReadMarkedAt: number | undefined;
-    {
-      const persona = deps.moderatorAgent.getPersona();
-      const mode = deps.memoryStore.getChat(fusedMsg.chatId)?.agentMode;
-      if (persona.readReceipts !== false && (mode === 'autopilot' || mode === 'copilot')) {
-        const jobs = deps.memoryStore.getInboundJobLedger();
-        const jobId = InboundJobLedger.jobIdFor(fusedMsg.chatId, fusedMsg.id);
-        admissionReadMarkedAt = jobs.readMarkedAt(jobId);
-        if (admissionReadMarkedAt === undefined) {
-          try {
-            const marked = deps.metaClient
-              ? await deps.metaClient.markRead(fusedMsg.id)
-              : deps.whatsappClient ? await deps.whatsappClient.markRead(fusedMsg.chatId, fusedMsg.id) : false;
-            if (marked) {
-              admissionReadMarkedAt = Date.now();
-              jobs.markReadMarked(jobId, admissionReadMarkedAt);
-            }
-          } catch (err) {
-            logEvent('warn', 'admission_read_receipt_failed', { error: describeError(err) });
-          }
-        }
-      }
-    }
+    const admissionReadMarkedAt = await markAdmissionRead({
+      readReceipts: deps.moderatorAgent.getPersona().readReceipts !== false,
+      memoryStore: deps.memoryStore, metaClient: deps.metaClient, whatsappClient: deps.whatsappClient,
+    }, fusedMsg);
 
     deps.reflectionWorker?.recordActivity(fusedMsg.chatId, fusedMsg.timestamp);
 
@@ -419,7 +397,13 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
             const sampledDelayMs = sampleReplyDelayMs(
               replyPersona.replyDelayMinSeconds ?? 0, replyPersona.replyDelayMaxSeconds ?? 0, Math.random
             );
-            const burstCloseAt = fusedMsg.timestamp;
+            // #1040: a reply withdrawn by this burst keeps its clock, so the wait counts from the
+            // customer's first unanswered message and never restarts with each new message.
+            const replyDelayMaxMs = (replyPersona.replyDelayMaxSeconds ?? 0) * 1000;
+            const burstCloseAt = sampledDelayMs > 0
+              ? replyDelayOrigin(fusedMsg.timestamp, deps.memoryStore.getSendLedger()
+                .recentSuperseded(fusedMsg.chatId, fusedMsg.timestamp - replyDelayMaxMs, 20), replyDelayMaxMs)
+              : fusedMsg.timestamp;
             const presenceCapMs = deps.transportMode === 'baileys' && replyPersona.presenceAwareTurnTaking !== false
               ? PRESENCE_DEFERRAL_CAP_MS : 0;
             const replyPacing = (deadlineAt: number, thinkMs: number, bubbles: Array<{ typingMs: number; gapMs: number }>): PacingRecord | undefined =>
@@ -522,7 +506,7 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
             // ceiling. The customer's message is marked read before the first indicator.
             // #508: when the owner set a reply-delay range, the sampled delay
             // is the plan's total budget instead of the latency ceiling.
-            const elapsedMs = Math.max(0, Date.now() - fusedMsg.timestamp);
+            const elapsedMs = Math.max(0, Date.now() - burstCloseAt);
             const pacing = planPacing({
               inboundChars: (fusedMsg.text ?? '').length,
               bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
