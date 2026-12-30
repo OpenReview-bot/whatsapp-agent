@@ -177,11 +177,13 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
     const before = deps.rounds.get(brandId, c.req.param('id'));
     const outcome = deps.rounds.apply(brandId, c.req.param('id'), { type: 'cancel', now: Date.now() });
     if (!outcome || !before) return c.json({ error: 'Deliverable not found' }, 404);
-    if (!outcome.ok) return c.json({ error: outcome.reason }, 409);
-    // A request still waiting as a draft must not go out for a cancelled deliverable.
-    if (before.status === 'awaiting_client' && deps.drafts?.getDraft(approvalDraftId(before))?.status === 'pending') {
+    // A request still waiting as a draft must not go out for a cancelled deliverable. A repeat cancel
+    // expires it too, so a failure between the two writes is mended by trying again.
+    const cancelled = outcome.ok ? outcome.deliverable : before;
+    if (cancelled.status === 'cancelled' && deps.drafts?.getDraft(approvalDraftId(before))?.status === 'pending') {
       deps.drafts.updateDraftStatus(approvalDraftId(before), 'expired');
     }
+    if (!outcome.ok) return c.json({ error: outcome.reason }, 409);
     return c.json({ deliverable: withChanges(deps, brandId, outcome.deliverable) });
   });
 }

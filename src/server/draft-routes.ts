@@ -223,6 +223,10 @@ export function registerDraftRoutes(app: Hono, deps: DraftRouteDeps, context: Dr
       deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
       return c.json({ success: true, draftId, status: 'expired', alreadyProcessed: true });
     }
+    // A draft already approved or sent went out (or is going out); rejecting it would rewrite that.
+    if (draft?.status === 'approved' || draft?.status === 'sent') {
+      return c.json({ error: 'draft_already_sent', draftId, status: draft.status }, 409);
+    }
     deps.memoryStore.updateDraftStatus(draftId, 'rejected');
     deps.sse.broadcast('draft_updated', { draftId, status: 'rejected' });
 
