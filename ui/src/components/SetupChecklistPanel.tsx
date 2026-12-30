@@ -65,10 +65,13 @@ export function SetupChecklistPanel({ initialState, onClose }: { initialState?: 
       </p>}
       {state && <ol className="wa-ps-checklist">{state.steps.map((item) => {
         const [ar, en] = STATUS_LABELS[item.status];
-        return <li key={item.id}>
-          {item.status === 'done' ? <CheckCircle2 size={16} aria-hidden="true" /> : <CircleDashed size={16} aria-hidden="true" />}
-          <strong>{stepTitle(item.id, tr)}</strong> · {tr(ar, en)}
-          <div>{stepHint(item, tr)}</div>
+        return <li key={item.id} className={`wa-ps-checklist-item is-${item.status}`}>
+          {item.status === 'done' ? <CheckCircle2 size={18} aria-hidden="true" /> : <CircleDashed size={18} aria-hidden="true" />}
+          <div className="wa-ps-checklist-body">
+            <strong>{stepTitle(item.id, tr)}</strong>
+            <span className="wa-ps-checklist-status">{tr(ar, en)}</span>
+            <p>{stepHint(item, tr)}</p>
+          </div>
           {item.status === 'skipped' && <button type="button" className="wa-ps-button wa-ps-button-quiet" disabled={busy} onClick={() => void run(() => setupApi.setSkipped(item.id, false))}>{tr('رجّعها', 'Bring back')}</button>}
           {(item.status === 'todo' || item.status === 'attention') && <button type="button" className="wa-ps-button wa-ps-button-quiet" disabled={busy} onClick={() => void run(() => setupApi.setSkipped(item.id, true))}>{tr('أجّلها', 'Skip for now')}</button>}
         </li>;
