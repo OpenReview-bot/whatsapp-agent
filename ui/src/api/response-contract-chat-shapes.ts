@@ -211,6 +211,7 @@ export const claimEvidenceRecord = fields({
   claim: string, kind: oneOf('amount', 'percent', 'commitment', 'words'),
   value: optionalNumber, currency: optionalString,
   verdict: oneOf('verified', 'unverified'), source: optionalString,
+  excerpt: optionalString, location: optionalString,
 });
 export const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings, records: optional(array(claimEvidenceRecord)) });
 export const mediaAffordance = fields({
