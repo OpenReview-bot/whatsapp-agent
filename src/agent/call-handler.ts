@@ -22,12 +22,22 @@ import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe
  *   reject, timeout, or caller hang-up), deduped by the send ledger key
  *   `call:<callId>` so restarts and duplicate events cannot double-send.
  * - handle() never throws: a call event must not take the socket loop down.
+ * - #1057: the owner can choose a voice note in the persona voice instead of, or ahead of, the
+ *   text. Text stays the default, and a voice note whose audio cannot be made is withdrawn and
+ *   replaced by the text, so the caller always hears back once.
  */
+
+/** #1057: what an unanswered call gets back. `text` is the #500 behaviour and the default. */
+export type CallFallbackMode = 'text' | 'voice' | 'voice+text';
 
 export interface CallHandlingSettings {
   autoReject: boolean;
   fallbackText: string;
   fallbackCooldownMinutes: number;
+  /** #1057: unset means `text`. */
+  fallbackMode?: CallFallbackMode;
+  /** #1057: the wording the voice note speaks; empty speaks the fallback text. */
+  fallbackVoiceText?: string;
 }
 
 export type CallPublishEvent = 'new_message' | 'chat_updated' | 'call_updated';
@@ -38,6 +48,13 @@ export interface CallHandlerDeps {
   policyRevision: () => number;
   rejectCall: (callId: string, callFrom: string) => Promise<void>;
   sendFallbackText: (input: SendIntentInput) => Promise<SendResult>;
+  /** #1057: the voice-note fallback through the send ledger; without it every fallback is text. */
+  sendFallbackVoice?: (input: SendIntentInput) => Promise<SendResult>;
+  /**
+   * #1057: withdraws a queued voice note whose audio could not be made, so the text can go in its
+   * place without the ledger's retry later sending both. True only when the note was withdrawn.
+   */
+  withdrawFallbackVoice?: (intentId: string) => boolean;
   /** Last ledger event reason for a failed intent, so suppressions stay honest. */
   sendFailureReason?: (intentId: string) => string | undefined;
   timeline: {
@@ -91,6 +108,12 @@ export function callTimelineMessage(record: CallRecord): ChatMessage {
     status: 'delivered',
   };
 }
+
+/** How one fallback send ended, before it is written to the call log. */
+type FallbackDelivery =
+  | { kind: 'sent'; intentId?: string; reason?: string }
+  | { kind: 'suppressed'; reason: string }
+  | { kind: 'failed'; reason: string; intentId?: string };
 
 function errorClass(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown';
@@ -199,61 +222,86 @@ export class CallHandler {
       }
     }
 
+    const outcome = await this.deliverFallback(record, settings, text);
+    if (outcome.kind === 'suppressed') return suppress(outcome.reason);
+    const updated = this.deps.callLog.setFallbackOutcome(record.callId, outcome.kind, {
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ...(outcome.intentId ? { intentId: outcome.intentId } : {}),
+      now: this.now(),
+    });
+    this.deps.publish('call_updated', updated);
+  }
+
+  /**
+   * #1057: a voice note when the owner chose one, with the text after it for `voice+text`. A voice
+   * note that cannot be made or sent falls back to the text, so the caller still hears back; only
+   * one of each goes out per call, deduped by the ledger keys `call:<callId>` and `call:<callId>:text`.
+   */
+  private async deliverFallback(record: CallRecord, settings: CallHandlingSettings, text: string): Promise<FallbackDelivery> {
+    const mode = settings.fallbackMode ?? 'text';
+    const sendVoice = this.deps.sendFallbackVoice;
+    if (mode === 'text') return this.sendOnce(record, 'text', text, this.deps.sendFallbackText);
+    if (!sendVoice) return this.withReason(await this.sendOnce(record, 'text', text, this.deps.sendFallbackText), 'voice_unavailable');
+    const spoken = settings.fallbackVoiceText?.trim() || text;
+    const voice = await this.sendOnce(record, 'voice', spoken, sendVoice);
+    if (voice.kind === 'suppressed') return voice;
+    if (voice.kind === 'failed') {
+      logEvent('warn', 'call_voice_fallback_failed', { chat: hashChatId(record.chatId), reason: voice.reason });
+      return this.withReason(await this.sendOnce(record, 'text', text, this.deps.sendFallbackText, ':text'), 'voice_failed');
+    }
+    if (mode === 'voice+text') {
+      const companion = await this.sendOnce(record, 'text', text, this.deps.sendFallbackText, ':text', voice.intentId);
+      if (companion.kind !== 'sent') return { ...voice, reason: `text_${companion.reason ?? 'not_sent'}` };
+    }
+    return voice;
+  }
+
+  /** A sent fallback keeps the reason it went out the way it did; anything else keeps its own. */
+  private withReason(outcome: FallbackDelivery, reason: string): FallbackDelivery {
+    return outcome.kind === 'sent' ? { ...outcome, reason: outcome.reason ?? reason } : outcome;
+  }
+
+  private async sendOnce(
+    record: CallRecord, actionKind: 'text' | 'voice', text: string,
+    send: (input: SendIntentInput) => Promise<SendResult>, keySuffix = '', afterIntentId?: string,
+  ): Promise<FallbackDelivery> {
     try {
-      const result = await this.deps.sendFallbackText({
+      const result = await send({
         sourceKind: 'autopilot',
-        sourceId: `call:${record.callId}`,
+        sourceId: `call:${record.callId}${keySuffix}`,
         sourceRevision: 1,
-        actionKind: 'text',
+        actionKind,
         chatId: record.chatId,
         text,
+        ...(afterIntentId ? { afterIntentId } : {}),
         policyRevision: this.deps.policyRevision(),
       });
       const state = result.intent.state;
-      if (SENT_STATES.has(state)) {
-        const updated = this.deps.callLog.setFallbackOutcome(record.callId, 'sent', {
-          intentId: result.intent.id, now: this.now(),
-        });
-        this.deps.publish('call_updated', updated);
-        return;
+      // #1057: a voice note whose audio could not be made waits for a retry; withdrawn, the text replaces it.
+      if (actionKind === 'voice' && state === 'queued' && this.deps.sendFailureReason?.(result.intent.id) === 'pre_network_retry'
+        && this.deps.withdrawFallbackVoice?.(result.intent.id)) {
+        return { kind: 'failed', reason: 'voice_not_prepared', intentId: result.intent.id };
       }
-      if (state === 'uncertain') {
-        // The ledger owns the ambiguity; resending could duplicate, so the
-        // fallback counts as recorded with the uncertainty named.
-        const updated = this.deps.callLog.setFallbackOutcome(record.callId, 'sent', {
-          reason: 'delivery_uncertain', intentId: result.intent.id, now: this.now(),
-        });
-        this.deps.publish('call_updated', updated);
-        return;
-      }
+      if (SENT_STATES.has(state)) return { kind: 'sent', intentId: result.intent.id };
+      // The ledger owns the ambiguity; resending could duplicate, so the
+      // fallback counts as recorded with the uncertainty named.
+      if (state === 'uncertain') return { kind: 'sent', intentId: result.intent.id, reason: 'delivery_uncertain' };
       const reason = this.deps.sendFailureReason?.(result.intent.id);
-      if (reason === 'chat_mode_revoked') return suppress('conversation_not_autopilot');
-      if (reason === 'rate_limited' || reason === 'duplicate_suppressed') return suppress(reason);
-      const updated = this.deps.callLog.setFallbackOutcome(record.callId, 'failed', {
-        reason: reason ?? 'send_failed', intentId: result.intent.id, now: this.now(),
-      });
-      this.deps.publish('call_updated', updated);
+      if (reason === 'chat_mode_revoked') return { kind: 'suppressed', reason: 'conversation_not_autopilot' };
+      if (reason === 'rate_limited' || reason === 'duplicate_suppressed') return { kind: 'suppressed', reason };
+      return { kind: 'failed', reason: reason ?? 'send_failed', intentId: result.intent.id };
     } catch (error) {
-      if (error instanceof SendIntentConflictError) {
-        // The ledger already holds this call's fallback (text edited since);
-        // the recorded intent owns delivery, so this is a dedupe, not a failure.
-        const updated = this.deps.callLog.setFallbackOutcome(record.callId, 'sent', {
-          reason: 'duplicate_intent', now: this.now(),
-        });
-        this.deps.publish('call_updated', updated);
-        return;
-      }
+      // The ledger already holds this call's fallback (text edited since);
+      // the recorded intent owns delivery, so this is a dedupe, not a failure.
+      if (error instanceof SendIntentConflictError) return { kind: 'sent', reason: 'duplicate_intent' };
       if (error instanceof Error && error.message.includes('chat mode is not autopilot')) {
-        return suppress('conversation_not_autopilot');
+        return { kind: 'suppressed', reason: 'conversation_not_autopilot' };
       }
-      const updated = this.deps.callLog.setFallbackOutcome(record.callId, 'failed', {
-        reason: errorClass(error), now: this.now(),
-      });
       logEvent('warn', 'call_fallback_failed', {
         chat: hashChatId(record.chatId),
         error: describeErrorDetail(error),
       });
-      this.deps.publish('call_updated', updated);
+      return { kind: 'failed', reason: errorClass(error) };
     }
   }
 }
