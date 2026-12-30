@@ -117,4 +117,14 @@ describe('commerce connector HTTP (#1048)', () => {
       .callTool({ name: 'search_catalog_items', arguments: { keywords: 'oud', pageToken: 'tok-2' } });
     expect(new URL(amz.calls[0] ?? '').searchParams.get('pageToken')).toBe('tok-2');
   });
+
+  test('Shopify calls a supported Admin API version, and the owner can set another (#1049)', async () => {
+    const shop = scripted([json({ orders: [] }), json({ orders: [] })]);
+    const cfg = { storeDomain: 'demo.myshopify.com', accessToken: TOKEN };
+    await createBuiltinConnectorClient({ name: 'p', presetId: 'shopify', transport: 'builtin', connectorConfig: cfg }, shop.fetcher).callTool({ name: 'list_orders', arguments: {} });
+    await createBuiltinConnectorClient({ name: 'p', presetId: 'shopify', transport: 'builtin', connectorConfig: { ...cfg, apiVersion: '2026-10' } }, shop.fetcher).callTool({ name: 'list_orders', arguments: {} });
+    expect(shop.calls[0]).toContain('/admin/api/2026-07/orders.json');
+    expect(shop.calls[1]).toContain('/admin/api/2026-10/orders.json');
+    expect(() => buildShopifyRuntime({ ...cfg, apiVersion: 'latest' })).toThrow('apiVersion');
+  });
 });

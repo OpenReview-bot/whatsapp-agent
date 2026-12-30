@@ -6,6 +6,21 @@ function shopifyPage(args: Record<string, unknown>, filters: Record<string, stri
   return pageInfo ? { page_info: pageInfo, limit: clampLimit(args.limit) } : { ...filters, limit: clampLimit(args.limit) };
 }
 
+/**
+ * #1049: Shopify supports an Admin API version for about a year, then serves the oldest
+ * supported one in its place. Pin a supported default and let the owner move it forward.
+ */
+export const SHOPIFY_DEFAULT_API_VERSION = '2026-07';
+
+export function shopifyApiVersion(raw: unknown): string {
+  const value = cleanStr(raw);
+  if (!value) return SHOPIFY_DEFAULT_API_VERSION;
+  if (!/^20\d{2}-(01|04|07|10)$/.test(value)) {
+    throw new Error('Shopify apiVersion must look like 2026-07 (a year and 01, 04, 07 or 10)');
+  }
+  return value;
+}
+
 export function buildShopifyRuntime(cfg: Record<string, string>): ConnectorRuntime {
   const domainRaw = cleanStr(cfg.storeDomain);
   const accessToken = cleanStr(cfg.accessToken);
@@ -15,7 +30,7 @@ export function buildShopifyRuntime(cfg: Record<string, string>): ConnectorRunti
   const origin = normalizeOriginUrl(domainRaw, 'Shopify storeDomain');
   return {
     presetId: 'shopify',
-    baseUrl: `${origin}/admin/api/2025-01`,
+    baseUrl: `${origin}/admin/api/${shopifyApiVersion(cfg.apiVersion)}`,
     headers: { 'X-Shopify-Access-Token': accessToken, Accept: 'application/json' },
     pingPath: '/shop.json',
     tools: [

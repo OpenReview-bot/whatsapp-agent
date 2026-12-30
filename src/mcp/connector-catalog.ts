@@ -323,6 +323,16 @@ export const MCP_CONNECTOR_PRESETS: readonly McpConnectorPreset[] = [
         target: 'connectorConfig',
       },
       {
+        key: 'apiVersion',
+        labelAr: 'إصدار Admin API (اختياري)',
+        labelEn: 'Admin API version (optional)',
+        placeholder: '2026-07',
+        kind: 'text',
+        target: 'connectorConfig',
+        helpAr: 'اتركه فاضي لاستخدام الإصدار الافتراضي المدعوم.',
+        helpEn: 'Leave empty to use the supported default.',
+      },
+      {
         key: 'url',
         labelAr: 'رابط Storefront MCP (للـ Streamable HTTP)',
         labelEn: 'Storefront MCP URL (for Streamable HTTP)',
