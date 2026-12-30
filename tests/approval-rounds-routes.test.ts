@@ -165,6 +165,27 @@ describe('approval rounds owner routes (#931)', () => {
     expect(rounds.awaitingForChat('default', CHAT)?.id).toBe(second.id);
   });
 
+  it('sees a rating question out on an older deliverable behind ten newer unrated ones', async () => {
+    const { app, rounds } = server();
+    const approve = (id: string, now: number) => {
+      rounds.apply('default', id, { type: 'request', now });
+      rounds.apply('default', id, { type: 'answer', answer: { kind: 'approve' }, now: now + 1 });
+    };
+    const oldest = rounds.create('default', { chatId: CHAT, title: 'Oldest', includedRounds: 1 });
+    approve(oldest.id, 1);
+    expect((await post(app, `/api/brands/default/deliverables/${oldest.id}/satisfaction-request`)).status).toBe(200);
+    // Approved deliverables are no longer open, so each is made and approved in turn under the open cap.
+    const newer = Array.from({ length: 11 }, (_, i) => {
+      const item = rounds.create('default', { chatId: CHAT, title: `Item ${i}`, includedRounds: 1 });
+      approve(item.id, 10 + i * 2);
+      return item;
+    });
+    const last = newer.at(-1);
+    if (!last) throw new Error('no deliverable');
+    const refused = await post(app, `/api/brands/default/deliverables/${last.id}/satisfaction-request`);
+    expect(await refused.json()).toEqual({ error: 'another_question_waiting' });
+  });
+
   it('refuses bad input', async () => {
     const { app } = server();
     expect((await post(app, '/api/brands/default/deliverables', { chatId: CHAT, title: '', includedRounds: 1 })).status).toBe(400);
