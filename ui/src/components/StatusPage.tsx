@@ -13,6 +13,16 @@ import { isHttpsMediaUrl } from './broadcast-validation';
  */
 
 const STAGE_OPTIONS = ['lead', 'qualified', 'customer'] as const;
+const STAGE_LABELS: Record<(typeof STAGE_OPTIONS)[number], { ar: string; en: string }> = {
+  lead: { ar: 'عميل محتمل', en: 'Lead' },
+  qualified: { ar: 'مؤهل', en: 'Qualified' },
+  customer: { ar: 'عميل', en: 'Customer' },
+};
+
+/** WhatsApp's text-status font codes 0-5, named for the owner instead of shown as bare numbers. */
+function fontLabel(value: number, tr: (ar: string, en: string) => string): string {
+  return value === 0 ? tr('الخط الافتراضي', 'Default font') : tr(`نمط ${value + 1}`, `Style ${value + 1}`);
+}
 
 function countdown(expiresAt: number | undefined, now: number, tr: (ar: string, en: string) => string): string {
   if (expiresAt === undefined) return tr('غير متاح', 'Unavailable');
@@ -159,17 +169,17 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
     await load();
   });
 
-  return <main className="wa-broadcast-page" aria-labelledby="status-page-title">
-    <div className="wa-broadcast-shell">
-      <header className="wa-broadcast-head">
-        <button type="button" className="wa-tool-button" onClick={onClose} aria-label={tr('رجوع', 'Back')}>
-          {direction === 'rtl' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}
-        </button>
+  return <main className="wa-broadcast-page bs-page" dir={direction} aria-labelledby="status-page-title">
+    <div className="wa-broadcast-inner bs-inner">
+      <header className="wa-broadcast-header">
         <div>
+          <button type="button" className="wa-broadcast-back" onClick={onClose}>
+            {direction === 'rtl' ? <ArrowRight size={17} /> : <ArrowLeft size={17} />} {tr('المحادثات', 'Back to chats')}
+          </button>
           <h1 id="status-page-title">{tr('حالة واتساب', 'WhatsApp Status')}</h1>
-          <p className="wa-tool-note">{tr('انشر عروضًا وإعلانات تصل لجهات اتصالك دون رسالة محادثة. تبقى الحالة ظاهرة 24 ساعة، ومن ألغوا الاشتراك مستبعدون دائمًا.', 'Post offers and announcements that reach your contacts without a chat message. A status stays visible for 24 hours; opted-out contacts are always excluded.')}</p>
+          <p>{tr('انشر عروضًا وإعلانات تصل لجهات اتصالك دون رسالة محادثة. تبقى الحالة ظاهرة 24 ساعة، ومن ألغوا الاشتراك مستبعدون دائمًا.', 'Post offers and announcements that reach your contacts without a chat message. A status stays visible for 24 hours; opted-out contacts are always excluded.')}</p>
         </div>
-        <button type="button" className="wa-tool-button" disabled={busy} onClick={() => run(load)}><RefreshCw size={15} />{tr('تحديث', 'Refresh')}</button>
+        <button type="button" className="wa-tool-button" disabled={busy} onClick={() => run(load)}><RefreshCw size={16} />{tr('تحديث', 'Refresh')}</button>
       </header>
 
       {error && <p className="wa-tool-error" role="alert">{error}</p>}
@@ -206,7 +216,7 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
             </label>
             <label className="wa-tool-field">{tr('الخط', 'Font')}
               <select value={font} onChange={(e) => setFont(Number(e.target.value))}>
-                {[0, 1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}</option>)}
+                {[0, 1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{fontLabel(value, tr)}</option>)}
               </select>
             </label>
           </div>}
@@ -217,11 +227,17 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
             <label className="wa-tool-field">{tr('قطاع الجمهور: موضوع أو اسم', 'Segment: topic or name')}
               <input value={query} onChange={(e) => { setQuery(e.target.value); setAudienceCount(null); }} placeholder={tr('اتركه فارغًا لكل جهات الاتصال السابقة', 'Leave empty for all previous contacts')} />
             </label>
-            <label className="wa-tool-field">{tr('المرحلة', 'Stage')}
-              <select multiple size={3} value={stages} onChange={(e) => { setStages([...e.target.selectedOptions].map((o) => o.value)); setAudienceCount(null); }}>
-                {STAGE_OPTIONS.map((stage) => <option key={stage} value={stage}>{stage}</option>)}
-              </select>
-            </label>
+            <fieldset className="wa-tool-field wa-status-stages">
+              <legend>{tr('المرحلة', 'Stage')}</legend>
+              {STAGE_OPTIONS.map((stage) => <label key={stage} className="wa-broadcast-check">
+                <input
+                  type="checkbox"
+                  checked={stages.includes(stage)}
+                  onChange={(e) => { setStages((current) => e.target.checked ? [...current, stage] : current.filter((s) => s !== stage)); setAudienceCount(null); }}
+                />
+                {tr(STAGE_LABELS[stage].ar, STAGE_LABELS[stage].en)}
+              </label>)}
+            </fieldset>
           </div>
           <div className="bs-presets">
             <button type="button" className="wa-tool-button" disabled={busy} onClick={preview}><Users size={16} />{tr('معاينة الجمهور', 'Preview audience')}</button>
