@@ -369,7 +369,7 @@ export const persona = fields({
   linkPreviews: optional(boolean),
   catalogLink: optionalString,
   replyDelayMinSeconds: optionalNumber, replyDelayMaxSeconds: optionalNumber,
-  presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')),
+  presenceAwareTurnTaking: optional(boolean), presenceMode: optional(oneOf('always_online', 'online_when_replying')), voiceReplyMode: optional(oneOf('when_asked', 'mirror')),
   outboundGateEnabled: optional(boolean), outboundPerMinute: optionalNumber, outboundPerHour: optionalNumber,
   outboundPerDay: optionalNumber, outboundWarmupEnabled: optional(boolean), outboundWarmupDays: optionalNumber,
   outboundWarmupStartPercent: optionalNumber, outboundAllowColdOutreach: optional(boolean),

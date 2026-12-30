@@ -184,75 +184,78 @@ export function LiveShareControl({ chatId }: { chatId: string }) {
   }
 
   return (
-    <section className="wa-live-share" aria-label={tr('مشاركة الموقع المباشر', 'Live-location share')}>
-      <div className="wa-live-share-row">
-        <MapPin size={16} aria-hidden="true" />
-        <strong dir="auto">{tr('موقع مباشر', 'Live location')}</strong>
-        <span dir="auto">{liveShareStatus(session, now, tr)}</span>
-      </div>
-      {!active && (
+    <details className="wa-live-share-composer" open={active || undefined}>
+      <summary>{active ? tr('موقع مباشر: شغّال', 'Live location: on') : tr('مشاركة الموقع المباشر', 'Share live location')}</summary>
+      <section className="wa-live-share" aria-label={tr('مشاركة الموقع المباشر', 'Live-location share')}>
         <div className="wa-live-share-row">
-          <label>
-            <span dir="auto">{tr('المدة', 'Duration')}</span>
-            <select
-              value={durationSeconds}
-              onChange={(event) => setDurationSeconds(Number(event.target.value))}
-              aria-label={tr('مدة المشاركة', 'Share duration')}
-            >
-              {LIVE_SHARE_DURATION_OPTIONS.map((option) => (
-                <option key={option.seconds} value={option.seconds}>{tr(option.labelAr, option.labelEn)}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span dir="auto">{tr('تعليق (اختياري)', 'Caption (optional)')}</span>
-            <input value={caption} onChange={(event) => setCaption(event.target.value)} maxLength={300} />
-          </label>
-          {!manualMode && (
-            <button type="button" onClick={startFromGeolocation} disabled={phase === 'starting'}>
-              {tr('بدء المشاركة', 'Start sharing')}
-            </button>
-          )}
-          <button type="button" onClick={() => setManualMode((value) => !value)}>
-            {manualMode ? tr('استخدام موقع الجهاز', 'Use device location') : tr('إدخال يدوي', 'Manual entry')}
-          </button>
+          <MapPin size={16} aria-hidden="true" />
+          <strong dir="auto">{tr('موقع مباشر', 'Live location')}</strong>
+          <span dir="auto">{liveShareStatus(session, now, tr)}</span>
         </div>
-      )}
-      {manualMode && (
-        <div className="wa-live-share-row">
-          <label>
-            <span dir="auto">{tr('خط العرض', 'Latitude')}</span>
-            <input inputMode="decimal" dir="ltr" value={manualLat} onChange={(event) => setManualLat(event.target.value)} />
-          </label>
-          <label>
-            <span dir="auto">{tr('خط الطول', 'Longitude')}</span>
-            <input inputMode="decimal" dir="ltr" value={manualLng} onChange={(event) => setManualLng(event.target.value)} />
-          </label>
-          {!active ? (
-            <button type="button" onClick={() => void start(Number(manualLat), Number(manualLng))} disabled={phase === 'starting'}>
-              {tr('بدء المشاركة', 'Start sharing')}
+        {!active && (
+          <div className="wa-live-share-row">
+            <label>
+              <span dir="auto">{tr('المدة', 'Duration')}</span>
+              <select
+                value={durationSeconds}
+                onChange={(event) => setDurationSeconds(Number(event.target.value))}
+                aria-label={tr('مدة المشاركة', 'Share duration')}
+              >
+                {LIVE_SHARE_DURATION_OPTIONS.map((option) => (
+                  <option key={option.seconds} value={option.seconds}>{tr(option.labelAr, option.labelEn)}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span dir="auto">{tr('تعليق (اختياري)', 'Caption (optional)')}</span>
+              <input value={caption} onChange={(event) => setCaption(event.target.value)} maxLength={300} />
+            </label>
+            {!manualMode && (
+              <button type="button" onClick={startFromGeolocation} disabled={phase === 'starting'}>
+                {tr('بدء المشاركة', 'Start sharing')}
+              </button>
+            )}
+            <button type="button" onClick={() => setManualMode((value) => !value)}>
+              {manualMode ? tr('استخدام موقع الجهاز', 'Use device location') : tr('إدخال يدوي', 'Manual entry')}
             </button>
-          ) : (
-            <button type="button" onClick={() => void sendTick(Number(manualLat), Number(manualLng))}>
-              {tr('إرسال تحديث', 'Send update')}
+          </div>
+        )}
+        {manualMode && (
+          <div className="wa-live-share-row">
+            <label>
+              <span dir="auto">{tr('خط العرض', 'Latitude')}</span>
+              <input inputMode="decimal" dir="ltr" value={manualLat} onChange={(event) => setManualLat(event.target.value)} />
+            </label>
+            <label>
+              <span dir="auto">{tr('خط الطول', 'Longitude')}</span>
+              <input inputMode="decimal" dir="ltr" value={manualLng} onChange={(event) => setManualLng(event.target.value)} />
+            </label>
+            {!active ? (
+              <button type="button" onClick={() => void start(Number(manualLat), Number(manualLng))} disabled={phase === 'starting'}>
+                {tr('بدء المشاركة', 'Start sharing')}
+              </button>
+            ) : (
+              <button type="button" onClick={() => void sendTick(Number(manualLat), Number(manualLng))}>
+                {tr('إرسال تحديث', 'Send update')}
+              </button>
+            )}
+          </div>
+        )}
+        {active && (
+          <div className="wa-live-share-row">
+            <span dir="ltr">{session.latitude}, {session.longitude}</span>
+            {phase !== 'watching' && !manualMode && (
+              <button type="button" onClick={() => { setPhase('watching'); beginWatch(); }}>
+                {tr('استئناف التحديثات', 'Resume updates')}
+              </button>
+            )}
+            <button type="button" onClick={() => void stop()} disabled={phase === 'stopping'}>
+              {tr('إيقاف المشاركة', 'Stop sharing')}
             </button>
-          )}
-        </div>
-      )}
-      {active && (
-        <div className="wa-live-share-row">
-          <span dir="ltr">{session.latitude}, {session.longitude}</span>
-          {phase !== 'watching' && !manualMode && (
-            <button type="button" onClick={() => { setPhase('watching'); beginWatch(); }}>
-              {tr('استئناف التحديثات', 'Resume updates')}
-            </button>
-          )}
-          <button type="button" onClick={() => void stop()} disabled={phase === 'stopping'}>
-            {tr('إيقاف المشاركة', 'Stop sharing')}
-          </button>
-        </div>
-      )}
-      {note && <output className="wa-live-share-note" dir="auto">{note}</output>}
-    </section>
+          </div>
+        )}
+        {note && <output className="wa-live-share-note" dir="auto">{note}</output>}
+      </section>
+    </details>
   );
 }

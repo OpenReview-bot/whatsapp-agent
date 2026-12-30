@@ -82,3 +82,14 @@ void test('Campaign Studio uses a readable role scale, bounded brief fields and 
   assert.match(css,/\.bs-preset-chip\s*\{[^}]*background:\s*var\(--muted\)/);
   assert.match(css,/background:\s*var\(--fy-field-surface\)/);
 });
+
+void test('the access gate headline reads as light text on the brand panel', () => {
+  const css = read('src/components/owner-access.css');
+  const tokens = read('src/components/layout/product-tokens.css');
+  // A global :where(h1) rule paints headings in the dark foreground; on the green panel that is about 3:1.
+  assert.match(css, /\.wa-owner-brand-content h1\s*\{[^}]*color:\s*var\(--fy-on-primary\)/);
+  const brand = /--brand-primary:\s*(#[\da-f]{6});/i.exec(tokens)?.[1];
+  const surface = /--bg-surface:\s*(#[\da-f]{6});/i.exec(tokens)?.[1];
+  assert.ok(brand && surface, 'missing brand or surface token');
+  assert.ok((luminance(surface) + .05) / (luminance(brand) + .05) >= 4.5, 'on-primary text on the brand fill');
+});

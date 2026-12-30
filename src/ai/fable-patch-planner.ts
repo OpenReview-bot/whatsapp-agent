@@ -52,6 +52,7 @@ export async function planFablePatch(
                   replyDelayMaxSeconds: { type: 'INTEGER' },
                   presenceAwareTurnTaking: { type: 'BOOLEAN' },
                   presenceMode: { type: 'STRING', enum: ['always_online', 'online_when_replying'] },
+                  voiceReplyMode: { type: 'STRING', enum: ['when_asked', 'mirror'] },
                   reactions: { type: 'STRING', enum: ['on', 'off'] },
                   acknowledgements: { type: 'STRING', enum: ['off', 'reaction_preferred', 'short_text_preferred'] },
                 },
