@@ -8,6 +8,7 @@ import { api } from '../api/client';
 import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
 import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
+import { syncCockpitServiceWorker } from '../pwa/service-worker';
 import type {
   AgentDraft,
   AgentMode,
@@ -174,6 +175,10 @@ export function DashboardCockpit() {
     };
   }, []);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
+  // #1058: install the shell-only service worker once the agent says whether this is a demo.
+  const statusKnown = status !== null;
+  const demo = status?.demo === true;
+  useEffect(() => { if (statusKnown) void syncCockpitServiceWorker({ demo }); }, [statusKnown, demo]);
 
   // Load initial data. WA-026: failures keep the last known good snapshot and
   // flip the dashboard to stale/error; they are never converted to empty lists.
