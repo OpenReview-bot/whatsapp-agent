@@ -55,7 +55,7 @@ describe('order cancellation requests (#944)', () => {
     for (const text of ['عايز الغي الطلب', 'ممكن تكنسل الأوردر', 'مش عايز الطلب خلاص', 'please cancel my order', 'I want to cancel']) {
       expect(detectCancellationIntent(text)).toBe(true);
     }
-    for (const text of ['فين الطلب بتاعي؟', 'where is my order', '', 'please do not cancel my order', "don't cancel my order", 'متلغيش الطلب', 'I want to cancel my subscription', 'cancel my appointment', 'عايز الغي الحجز']) {
+    for (const text of ['فين الطلب بتاعي؟', 'where is my order', '', 'please do not cancel my order', "don't cancel my order", 'متلغيش الطلب', 'I want to cancel my subscription', 'cancel my appointment', 'عايز الغي الحجز', 'I want to cancel a subscription', 'can you cancel an appointment for me', 'please cancel our booking', 'cancel your plan']) {
       expect(detectCancellationIntent(text)).toBe(false);
     }
   });

@@ -41,8 +41,7 @@ const NEGATED = [
 ];
 // Cancelling something that is not a store order belongs to another lane.
 const OTHER_SUBJECT = [
-  /\bcancel\s+(my\s+|the\s+|this\s+)?(subscription|membership|appointment|booking|reservation|meeting|plan|account)\b/i,
-  /\b(want|need)\s+to\s+cancel\s+(my\s+|the\s+|this\s+)?(subscription|membership|appointment|booking|reservation|meeting|plan|account)\b/i,
+  /\bcancel\s+((my|the|this|that|a|an|your|our)\s+)?(subscription|membership|appointment|booking|reservation|meeting|plan|account)\b/i,
   /(الغ[يى]|ألغ[يى]|إلغ[يى]|الغاء|إلغاء|كنسل|اكنسل|كانسل)\s*(ال)?(اشتراك|ميعاد|موعد|حجز|معاد)/u,
 ];
 
