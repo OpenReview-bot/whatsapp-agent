@@ -37,6 +37,7 @@ import {
 } from './cli-output';
 import { captureConsoleLines } from './cli-capture';
 import { chatsCommand, eventsCommand, messagesCommand } from './cli-read-commands';
+import { defaultSendDeps, sendCommand, sendsLookupCommand } from './cli-send-command';
 import {
   archiveCommand,
   backup,
@@ -348,7 +349,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events', 'chats', 'messages']);
+const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events', 'chats', 'messages', 'send', 'sends']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -501,6 +502,12 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       process.exitCode = 1;
     }
     break;
+  case 'send':
+    await sendCommand(args, jsonMode, defaultSendDeps());
+    break;
+  case 'sends':
+    sendsLookupCommand(args, jsonMode, resolveDataDir());
+    break;
   case 'messages':
     try {
       messagesCommand(args, jsonMode);
@@ -549,6 +556,9 @@ Usage:
   bun run cli events [--since <id>] [--all] [--watch [--cursor-file <path>] [--ack]]
   bun run cli chats list|search <query> [--limit N]
   bun run cli messages search <query> [--chat <id>] [--limit N]
+  bun run cli send <chatId> --text <msg> [--idempotency-key <key>] [--wait <seconds>]
+                                     Send via the running agent's SendLedger (CLI_SEND_ENABLED=1)
+  bun run cli sends lookup --idempotency-key <key>
                                      Tail the running agent's messages, receipts and connection state
   bun run cli db status              Show the schema version of each data file
   bun run cli fast-decisions [list|replay]
