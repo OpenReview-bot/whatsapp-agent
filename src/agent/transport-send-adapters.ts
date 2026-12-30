@@ -3,6 +3,7 @@ import { fetchGuardedImage } from './media-bounds';
 import type { LiveLocationUpdate } from '../domain/location-contact-message';
 import type { MetaCloudApi } from '../transport/meta-cloud-api';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import { recordingIndicatorMs } from '../domain/voice-reply-plan';
 
 /**
  * The send adapters SendIntentService uses on each transport: text, polls, templates, location
@@ -109,7 +110,9 @@ export function createTransportSendAdapters(deps: TransportSendAdapterDeps): Tra
       }
       if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
       return whatsappClient.sendVoiceNote(chatId, audio, {
-        replyToMessageId: sendOptions?.replyToMessageId, seconds: sendOptions?.seconds, waveform: sendOptions?.waveform
+        replyToMessageId: sendOptions?.replyToMessageId, seconds: sendOptions?.seconds, waveform: sendOptions?.waveform,
+        // #1040: "recording audio" lasts about as long as a person would need to record the note.
+        simulatedRecordingDurationMs: recordingIndicatorMs(sendOptions?.seconds)
       });
     }
     : undefined,
