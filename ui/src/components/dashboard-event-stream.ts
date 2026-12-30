@@ -1,4 +1,5 @@
 import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { cockpitNotifier } from '../pwa/notifications';
 import { api } from '../api/client';
 import type { DashboardSync, SyncHealth } from '../lib/dashboard-sync';
 import type { AgentDraft, ChatMessage, ChatSummary, SystemStatus } from '../api/types';
@@ -132,6 +133,13 @@ export function useDashboardEventStream({
     const bootstrapTimer = window.setTimeout(() => void loadInitialData(), 0);
 
     const eventSource = new EventSource('/api/events');
+    // #1058: the owner's local notifications ride the same stream; off until a switch in settings is on.
+    const notify = cockpitNotifier(() => (document.documentElement.lang === 'en' ? 'en' : 'ar'));
+    for (const name of ['new_draft', 'call_updated', 'automation_standdown', 'state_change', 'transport_alert']) {
+      eventSource.addEventListener(name, (e: MessageEvent) => {
+        try { notify(name, readEvent(e)); } catch { /* a malformed event notifies nobody */ }
+      });
+    }
     // #213: a reconnect replays missed events from Last-Event-ID; when the
     // gap is gone the server says so and the snapshot is reloaded instead.
     eventSource.addEventListener('resync_required', () => void loadInitialData());
