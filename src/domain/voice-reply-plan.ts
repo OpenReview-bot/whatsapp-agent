@@ -120,12 +120,17 @@ export function splitVoiceCompanion(text: string): VoiceCompanionSplit {
   return { spoken: tidySpoken(spoken.join(' ')), companion: [...new Set(details)].join('\n') };
 }
 
+function isPunctuationOnly(part: string): boolean {
+  for (const char of part) if (!TRAILING_PUNCTUATION.has(char)) return false;
+  return true;
+}
+
 /** Joins stray punctuation left behind by a removed detail back onto the sentence. */
 function tidySpoken(value: string): string {
   const parts = value.split(' ').filter(Boolean);
   const out: string[] = [];
   for (const part of parts) {
-    if (out.length && [...part].every((char) => TRAILING_PUNCTUATION.has(char))) {
+    if (out.length && isPunctuationOnly(part)) {
       out[out.length - 1] = `${out[out.length - 1]}${part}`;
       continue;
     }
