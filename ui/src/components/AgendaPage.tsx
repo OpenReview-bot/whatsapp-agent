@@ -321,8 +321,8 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
 
       {!loading && !unavailable && schedules.length === 0 && (
         <p className="wa-agent-hint">
-          {tr('لا توجد خدمات مجدولة بعد. انشر ساعات العمل عبر واجهة الأجندة لتبدأ الحجوزات.',
-            'No services are scheduled yet. Publish working hours through the agenda API to start booking.')}
+          {tr('لا توجد خدمات متاحة للحجز بعد. تُضاف ساعات العمل أثناء الإعداد، فاطلب إضافتها ممن جهّز لك التطبيق.',
+            'No bookable services yet. Working hours are added during setup, so ask whoever set up the app to add them.')}
         </p>
       )}
 
