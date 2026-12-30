@@ -136,6 +136,19 @@ describe('order cancellation requests (#944)', () => {
     expect(h.ask('cancel my order')?.replyText).toContain("couldn't cancel order 1001");
   });
 
+  it('previews the owner\'s decision the way a live turn answers it, and writes nothing', () => {
+    const h = setup();
+    h.place('1001', MINE, 'pending');
+    const preview = () => answerCancellation({ orders: h.orders, requests: h.requests, notices: { raise: () => undefined }, namedOrderNumber }, { brandId: BRAND, chatId: MINE, text: 'cancel my order', dialect: 'en', dryRun: true });
+    const id = h.ask('cancel my order')?.requestId ?? '';
+    expect(preview()?.replyText).toContain("isn't cancelled yet");
+    h.requests.resolve({ brandId: BRAND, id, decision: 'rejected', actor: 'owner' });
+    const before = h.requests.list(BRAND);
+    expect(preview()?.replyText).toBe(h.ask('cancel my order')?.replyText ?? 'no live reply');
+    expect(preview()?.requestId).toBeUndefined();
+    expect(h.requests.list(BRAND)).toEqual(before);
+  });
+
   it('retries a notice that did not go out, and writes nothing on a dry run', () => {
     const h = setup();
     h.place('1001', MINE, 'pending');

@@ -110,6 +110,7 @@ export interface CancellationLaneDeps {
       created: boolean;
     };
     markNotified(id: string, now?: number): void;
+    forOrder(brandId: string, orderId: string): { id: string; state: 'pending' | 'approved' | 'rejected' } | null;
   };
   /** #925 notice substrate, when the runtime has one. */
   notices?: { raise(input: { key: string; kind: string; severity?: 'info' | 'warning' | 'critical'; title: string; body?: string; now?: number }): unknown };
@@ -141,8 +142,13 @@ export function answerCancellation(
   if (!order) return undefined;
   const eligibility = cancellationEligibility(order.status);
   const replyText = cancellationReply(order, eligibility, input.dialect);
-  // A preview (a dry run) answers the same way and writes nothing.
-  if (!isRecordableEligibility(eligibility) || input.dryRun) return { replyText, eligibility, order };
+  if (!isRecordableEligibility(eligibility)) return { replyText, eligibility, order };
+  // A preview (a dry run) answers as a live turn would, from what is already stored, and writes nothing.
+  if (input.dryRun) {
+    const existing = deps.requests.forOrder(input.brandId, order.id);
+    if (existing && existing.state !== 'pending') return { replyText: decidedReply(order, existing.state, input.dialect), eligibility, order };
+    return { replyText, eligibility, order };
+  }
   // The request is stored before the notice, so a crash never leaves a notice with no request.
   const { request } = deps.requests.request({
     brandId: input.brandId, orderId: order.id, chatId: input.chatId, refundNeeded: eligibility.kind === 'eligible_refund', now: input.now,
