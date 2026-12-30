@@ -28,6 +28,7 @@ import { rotateStoreKeyCommand } from './cli-store-key-command';
 import { doctor } from './cli-doctor-command';
 import { rotateVoiceKeyCommand } from './cli-voice-samples-command';
 import { auditCommand } from './security/audit-chain-command';
+import { CLI_EXIT, cliError, cliOk, emitCliResult, parseGlobalJsonFlag } from './cli-output';
 import {
   archiveCommand,
   backup,
@@ -42,7 +43,8 @@ import {
 
 resolveRuntimeDatastore();
 
-const [command, ...args] = process.argv.slice(2);
+const { json: jsonMode, rest: argvRest } = parseGlobalJsonFlag(process.argv.slice(2));
+const [command, ...args] = argvRest;
 
 function parseAsOfFlag(raw: string): number {
   const numeric = Number(raw);
@@ -374,8 +376,9 @@ function cliAuthorized(name: string): boolean {
   });
   const decision = authorizeExecution(principal, { surface: 'cli', command: name });
   if (decision.allowed) return true;
-  console.error(`${name} refused: ${decision.message}`);
-  process.exitCode = 1;
+  if (jsonMode) emitCliResult(cliError(name, 'access_refused', decision.message), (line) => console.log(line));
+  else console.error(`${name} refused: ${decision.message}`);
+  process.exitCode = CLI_EXIT.accessRefused;
   return false;
 }
 
@@ -519,8 +522,17 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
   default:
     // Help and no command succeed; a mistyped command must fail so scripts notice.
     if (command && !['help', '--help', '-h'].includes(command)) {
+      if (jsonMode) {
+        emitCliResult(cliError(command, 'invalid_input', `Unknown command: ${command}`), (line) => console.log(line));
+        process.exitCode = CLI_EXIT.invalidInput;
+        break;
+      }
       console.error(`Unknown command: ${command}`);
-      process.exitCode = 1;
+      process.exitCode = CLI_EXIT.invalidInput;
+    }
+    if (jsonMode) {
+      emitCliResult(cliOk('help', { commands: [...CLI_COMMANDS].toSorted(), exitCodes: CLI_EXIT }), (line) => console.log(line));
+      break;
     }
     console.log(`
 Fable Agentic WhatsApp CLI
@@ -561,5 +573,10 @@ Usage:
   bun run cli audit verify          Check the audit chain; prints its length and the first broken row
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
+
+Global flag: --json emits one structured result {ok, command, data|error} on stdout.
+Exit codes: 0 ok, 2 invalid input, 3 unavailable, 4 access refused, 5 login needed,
+  6 human action required, 7 wait deadline, 8 uncertain outcome (never auto-resend),
+  9 terminal failure.
 `);
 }
