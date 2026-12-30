@@ -859,3 +859,22 @@
 .wa-ps-audit-to { color: var(--foreground); font-weight: 500; }
 .wa-ps-audit-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--destructive, #b91c1c); }
 .wa-ps-audit-more { margin-top: 12px; align-self: flex-start; }
+
+/* Setup checklist: one row per step, icon, title with its state, the hint, and the step's action. */
+.wa-ps-checklist { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 0; }
+.wa-ps-checklist-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 14px 0; border-block-start: 1px solid var(--ps-line); }
+.wa-ps-checklist-item:first-child { border-block-start: 0; padding-block-start: 4px; }
+.wa-ps-checklist-item > svg { margin-block-start: 2px; color: var(--ps-muted); }
+.wa-ps-checklist-item.is-done > svg { color: var(--fy-text); }
+.wa-ps-checklist-item.is-attention > svg { color: var(--fy-warning-text); }
+.wa-ps-checklist-body { min-width: 0; }
+.wa-ps-checklist-body strong { font-size: 14px; font-weight: 600; color: var(--foreground); }
+.wa-ps-checklist-status { display: inline-block; margin-inline-start: 8px; padding: 1px 8px; border-radius: 999px; background: var(--muted); color: var(--ps-muted); font-size: 12px; font-weight: 500; line-height: 1.6; vertical-align: 1px; }
+.wa-ps-checklist-item.is-done .wa-ps-checklist-status { background: var(--fy-soft); color: var(--fy-text); }
+.wa-ps-checklist-item.is-attention .wa-ps-checklist-status { color: var(--fy-warning-text); }
+.wa-ps-checklist-body p { margin: 4px 0 0; color: var(--ps-muted); font-size: 13px; line-height: 1.6; max-inline-size: 64ch; }
+.wa-ps-checklist-item > .wa-ps-button { align-self: center; white-space: nowrap; }
+@media (max-width: 600px) {
+  .wa-ps-checklist-item { grid-template-columns: auto minmax(0, 1fr); }
+  .wa-ps-checklist-item > .wa-ps-button { grid-column: 2; justify-self: start; }
+}
