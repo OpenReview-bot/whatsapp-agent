@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'bun:test';
-import { createReplyTextPreparation, type ReplyTextLedger } from '../src/agent/reply-text-preparation';
+import { createReplyTextPreparation, type ReplyTextBubble, type ReplyTextLedger } from '../src/agent/reply-text-preparation';
 import { replyDelayDefersTyping } from '../src/agent/reply-typing';
-import type { SendIntent } from '../src/domain/send-ledger';
+import type { PacingRecord } from '../src/domain/send-ledger';
 
 const CHAT = '201000000088@s.whatsapp.net';
 
-function bubble(overrides: Partial<SendIntent> = {}): SendIntent {
-  return { id: 'intent-1', chatId: CHAT, batchOrdinal: 0, simulatedDelayMs: 3_000, ...overrides } as SendIntent;
+function bubble(overrides: Partial<ReplyTextBubble> = {}): ReplyTextBubble {
+  return { id: 'intent-1', chatId: CHAT, batchOrdinal: 0, simulatedDelayMs: 3_000, ...overrides };
 }
+
+const readTimeline = (readMarkedAt: number): PacingRecord => ({
+  v: 1, sampledDelayMs: 0, burstCloseAt: 0, deadlineAt: 0, thinkMs: 0, bubbles: [], presenceCapMs: 0, deferralUsedMs: 0, readMarkedAt
+});
 
 function ledger(log: string[], readMarkedAt?: number): ReplyTextLedger {
   return {
-    batchFirst: () => (readMarkedAt === undefined ? undefined : { pacing: { readMarkedAt } } as SendIntent),
+    batchFirst: () => (readMarkedAt === undefined ? undefined : { id: 'intent-0', pacing: readTimeline(readMarkedAt) }),
     markPacingRead: (id) => { log.push(`ledger-read:${id}`); },
   };
 }

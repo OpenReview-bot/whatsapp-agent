@@ -6,8 +6,11 @@ import { describeErrorDetail, logEvent } from '../observability/safe-log';
  * and run the bubble's planned typing wait. On Baileys the wait shows "typing…" for its whole
  * length, because the transport's own composing signal only flashes once the wait is over.
  */
+/** The fields of a reply bubble the preparation reads. */
+export type ReplyTextBubble = Pick<SendIntent, 'id' | 'chatId' | 'batchOrdinal' | 'batchId' | 'simulatedDelayMs' | 'pacing'>;
+
 export interface ReplyTextLedger {
-  batchFirst(id: string): SendIntent | undefined;
+  batchFirst(id: string): Pick<SendIntent, 'id' | 'pacing'> | undefined;
   markPacingRead(id: string, atMs: number): unknown;
 }
 
@@ -33,7 +36,7 @@ export interface ReplyTextPreparationDeps {
 export function createReplyTextPreparation(deps: ReplyTextPreparationDeps) {
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = deps.now ?? Date.now;
-  return async (intent: SendIntent, inboundId: string): Promise<void> => {
+  return async (intent: ReplyTextBubble, inboundId: string): Promise<void> => {
     const readReceipts = deps.readReceipts();
     const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
     // #331: the durable timeline records the read mark, so a resume after
