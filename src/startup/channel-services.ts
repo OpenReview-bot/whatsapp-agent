@@ -61,11 +61,16 @@ export function wireChannelServices(deps: WireChannelServicesDeps) {
           autoReject: persona.callAutoReject === true,
           fallbackText: persona.callFallbackText ?? CALL_FALLBACK_DEFAULT_TEXT,
           fallbackCooldownMinutes: persona.callFallbackCooldownMinutes ?? CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+          fallbackMode: persona.callFallbackMode ?? 'text',
+          fallbackVoiceText: persona.callFallbackVoiceText ?? '',
         };
       },
       policyRevision: () => moderatorAgent.getPolicy().version,
       rejectCall: (callId, callFrom) => client.rejectCall(callId, callFrom),
       sendFallbackText: (input) => sendIntents.sendText(input),
+      // #1057: the voice-note fallback rides the same ledger; an unprepared note is withdrawn for the text.
+      sendFallbackVoice: (input) => sendIntents.sendVoice(input),
+      withdrawFallbackVoice: (intentId) => memoryStore.getSendLedger().supersede(intentId, 'call_voice_fallback_text') !== undefined,
       sendFailureReason: (intentId) => memoryStore.getSendLedger().getEvents(intentId).at(-1)?.reason,
       timeline: {
         save: (message) => memoryStore.addCallTimelineMessage(message),
