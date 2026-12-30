@@ -7,7 +7,14 @@ import { openDatabase } from '../persistence/sqlite/datastore';
 import { existingDataFilePath } from '../persistence/sqlite/data-files';
 
 import { isCustomerKnowledgeSources } from '../domain/assistant-settings';
+import { chunkByTemplate, isChunkTemplate, type ChunkTemplate } from '../domain/chunk-templates';
 import type { CustomerKnowledgeSource, KnowledgeMode } from '../domain/types';
+
+/** #978: the template path is off by default; without the flag every source is cut as before. */
+function chunkTemplateEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const value = env.WA_BRAND_CHUNK_TEMPLATES;
+  return value === '1' || value === 'true';
+}
 
 export interface CustomerKnowledgeResult {
   available: boolean;
@@ -24,6 +31,8 @@ export interface KnowledgeInput {
   content: string;
   authority: SourceAuthority;
   locale?: string;
+  /** #978: how to cut this source. Absent is the cut that shipped before templates existed. */
+  chunkTemplate?: ChunkTemplate;
 }
 export interface SourceConflict {
   field:'returns_days';
@@ -142,19 +151,19 @@ export class BrandKnowledgeStore {
     const hash = sha(input.content);
     const current = this.db.query<{version_id:string;hash:string;retired:number;authority:string;locale:string|null}, [string]>('SELECT v.version_id, v.hash, s.retired, s.authority, s.locale FROM brand_source_versions v JOIN brand_sources s ON s.source_id=v.source_id WHERE v.source_id=? AND v.current=1').get(sourceId);
     if (current && current.hash === hash && !current.retired && current.authority === input.authority && current.locale === (input.locale ?? null)) return {sourceId,versionId:current.version_id,changed:false};
-    const lines = input.type==='csv' ? input.content.split(/\r?\n/).filter(Boolean).slice(0,5000) : input.content.match(/[\s\S]{1,1000}/g) ?? [];
+    // #978: a template the owner chose cuts the source; without one (or with the flag off) this is
+    // exactly the cut that shipped before templates existed.
+    const template = chunkTemplateEnabled() && isChunkTemplate(input.chunkTemplate) ? input.chunkTemplate : 'prose';
+    const pieces = chunkByTemplate({ content: input.content, type: input.type, template });
     const chunks: Array<{ text: string; location: string; embedding: string | null }> = [];
     const batchSize = 10;
-    for (let i = 0; i < lines.length; i += batchSize) {
-      const batch = lines.slice(i, i + batchSize);
-      const batchChunks = await Promise.all(batch.map(async (text, batchIdx) => {
-        const lineIdx = i + batchIdx;
-        return {
-          text,
-          location: input.type === 'csv' ? 'row:' + String(lineIdx + 1) : 'section:' + String(lineIdx + 1),
-          embedding: this.embed ? JSON.stringify(await this.embed(text)) : null
-        };
-      }));
+    for (let i = 0; i < pieces.length; i += batchSize) {
+      const batch = pieces.slice(i, i + batchSize);
+      const batchChunks = await Promise.all(batch.map(async (piece) => ({
+        text: piece.text,
+        location: piece.location,
+        embedding: this.embed ? JSON.stringify(await this.embed(piece.text)) : null
+      })));
       chunks.push(...batchChunks);
     }
     const versionId = randomUUID();
