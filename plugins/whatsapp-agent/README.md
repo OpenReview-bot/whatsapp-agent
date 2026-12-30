@@ -27,9 +27,16 @@ declaration plus three skills that tell the agent how to read the inbox without 
 The marketplace file is `.claude-plugin/marketplace.json` at the repository root and the plugin is
 `plugins/whatsapp-agent`, so a clone of this repository is already a marketplace.
 
+Claude Code installs a plugin by copying its own folder, so the server entry cannot reach the
+agent's code through a relative path. Set `WHATSAPP_AGENT_DIR` to the folder where the agent is
+installed and running (the one that holds `src/` and `data/`) before you start Claude Code, for
+example `export WHATSAPP_AGENT_DIR=/opt/whatsapp-agent`. The entry runs that copy's MCP server and
+points `DATA_DIR` at its `data/` folder, so it reads the real inbox and never creates a new one in
+your project.
+
 **Cursor**: copy the `mcpServers` entry from `plugins/whatsapp-agent/.mcp.json` into `.cursor/mcp.json`
-at the project root (or `~/.cursor/mcp.json` for every project), replacing `${CLAUDE_PLUGIN_ROOT}/../..`
-with the absolute path to your clone, because Cursor does not expand that variable:
+at the project root (or `~/.cursor/mcp.json` for every project), replacing `${WHATSAPP_AGENT_DIR}`
+with the absolute path to the agent's folder:
 
 ```json
 {
@@ -37,7 +44,7 @@ with the absolute path to your clone, because Cursor does not expand that variab
     "whatsapp-agent": {
       "command": "bun",
       "args": ["run", "/absolute/path/to/whatsapp-agent/src/mcp/cli.ts"],
-      "env": { "WA_RUNTIME_MODE": "owner", "MCP_WHATSAPP_CHANNEL": "none" }
+      "env": { "WA_RUNTIME_MODE": "owner", "MCP_WHATSAPP_CHANNEL": "none", "DATA_DIR": "/absolute/path/to/whatsapp-agent/data" }
     }
   }
 }
@@ -49,7 +56,7 @@ with the absolute path to your clone, because Cursor does not expand that variab
 [mcp_servers.whatsapp-agent]
 command = "bun"
 args = ["run", "/absolute/path/to/whatsapp-agent/src/mcp/cli.ts"]
-env = { WA_RUNTIME_MODE = "owner", MCP_WHATSAPP_CHANNEL = "none" }
+env = { WA_RUNTIME_MODE = "owner", MCP_WHATSAPP_CHANNEL = "none", DATA_DIR = "/absolute/path/to/whatsapp-agent/data" }
 ```
 
 Either way the client starts the server over stdio. It needs a Bun runtime and a clone of this

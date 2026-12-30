@@ -13,8 +13,8 @@ Each shape below is the vendor's own, taken from their current documentation rat
 
 | Client | File | Shape |
 | --- | --- | --- |
-| Claude Code | `.claude-plugin/marketplace.json` at the repository root, `.claude-plugin/plugin.json` inside the plugin | A marketplace with one entry whose relative `source` is `./plugins/whatsapp-agent`, and a manifest that points `mcpServers` at `./.mcp.json` and `skills` at `./skills`. A clone of this repository is therefore already a marketplace. |
-| Cursor | `.cursor/mcp.json` at the project root, or `~/.cursor/mcp.json` | A top-level `mcpServers` map with one stdio entry. Cursor does not expand `${CLAUDE_PLUGIN_ROOT}`, so the entry carries the absolute path to the clone. |
+| Claude Code | `.claude-plugin/marketplace.json` at the repository root, `.claude-plugin/plugin.json` inside the plugin | A marketplace with one entry whose relative `source` is `./plugins/whatsapp-agent`, and a manifest that points `mcpServers` at `./.mcp.json` and `skills` at `./skills`. A clone of this repository is therefore already a marketplace. An installed plugin is a copy of its own folder, so the server entry reaches the agent through `WHATSAPP_AGENT_DIR` (the agent's folder) and sets `DATA_DIR` to its `data/`. |
+| Cursor | `.cursor/mcp.json` at the project root, or `~/.cursor/mcp.json` | A top-level `mcpServers` map with one stdio entry. The entry carries the absolute path to the agent's folder and its `data/`. |
 | Codex | `config.toml` | `[mcp_servers.whatsapp-agent]` with `command`, `args` and `env`. |
 | Any other MCP client | its own stdio server config | The same command, args and env as the Codex entry. |
 

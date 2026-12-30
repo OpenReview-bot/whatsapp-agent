@@ -2,10 +2,14 @@
   "mcpServers": {
     "whatsapp-agent": {
       "command": "bun",
-      "args": ["run", "${CLAUDE_PLUGIN_ROOT}/../../src/mcp/cli.ts"],
+      "args": [
+        "run",
+        "${WHATSAPP_AGENT_DIR}/src/mcp/cli.ts"
+      ],
       "env": {
         "WA_RUNTIME_MODE": "owner",
-        "MCP_WHATSAPP_CHANNEL": "none"
+        "MCP_WHATSAPP_CHANNEL": "none",
+        "DATA_DIR": "${WHATSAPP_AGENT_DIR}/data"
       }
     }
   }
