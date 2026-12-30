@@ -65,3 +65,12 @@ export function startReplyTyping(deps: ReplyTypingDeps, message: Pick<ChatMessag
   void send('composing');
   return { stop };
 }
+
+/**
+ * #508: with an owner reply delay the reply is scheduled for later, so "typing" shown while the
+ * model works would stop and leave the customer looking at silence for up to the whole range.
+ * The planned typing wait right before the first bubble shows "typing" instead.
+ */
+export function replyDelayDefersTyping(persona: { replyDelayMaxSeconds?: number }): boolean {
+  return (persona.replyDelayMaxSeconds ?? 0) > 0;
+}
