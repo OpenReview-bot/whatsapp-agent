@@ -107,6 +107,8 @@ export interface TailOptions {
   since?: string;
   all?: boolean;
   write: (line: string) => void;
+  /** #1055: raw event hook for NDJSON watch + cursor tracking. */
+  onEvent?: (event: SseEvent) => void;
   fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
   signal?: AbortSignal;
 }
@@ -137,7 +139,10 @@ export async function tailEvents(options: TailOptions): Promise<string | undefin
       const chunk = await reader.read();
       if (chunk.done) break;
       for (const event of parser.push(decoder.decode(chunk.value, { stream: true }))) {
-        if (options.all || DEFAULT_TAIL_EVENTS.has(event.event)) options.write(formatTailEvent(event));
+        if (options.all || DEFAULT_TAIL_EVENTS.has(event.event)) {
+          options.onEvent?.(event);
+          options.write(formatTailEvent(event));
+        }
       }
     }
   } catch (error) {

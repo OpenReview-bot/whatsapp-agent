@@ -17,8 +17,7 @@ import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
 import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { claimBackfillStatus, runClaimGateBackfill } from './domain/claim-gate-backfill';
-import { localOwnerAddress, pairRefusal, probeOwner } from './observability/owner-probe';
-import { tailEvents } from './observability/event-tail';
+import { pairRefusal, probeOwner } from './observability/owner-probe';
 import { authorizeExecution, cliPrincipal } from './security/execution-authorization';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
 import { FastDecisionRunner } from './ai/fast-decision/runner';
@@ -37,6 +36,7 @@ import {
   parseGlobalJsonFlag,
 } from './cli-output';
 import { captureConsoleLines } from './cli-capture';
+import { chatsCommand, eventsCommand, messagesCommand } from './cli-read-commands';
 import {
   archiveCommand,
   backup,
@@ -141,31 +141,6 @@ async function simulate(rawArgs: string[]) {
     console.log(`Suggested Reaction: ${result.decision.suggestedReaction}`);
   }
   console.log(`\n(Execution time: ${elapsed}ms)`);
-}
-
-/** #201: tail the running agent's event stream; message text and pairing material never print. */
-async function eventsCommand(flags: string[]) {
-  const sinceIndex = flags.indexOf('--since');
-  const since = sinceIndex === -1 ? undefined : flags[sinceIndex + 1];
-  if (sinceIndex !== -1 && !since) {
-    console.error('Usage: bun run cli events [--since <id>] [--all]');
-    process.exitCode = 1;
-    return;
-  }
-  const controller = new AbortController();
-  process.once('SIGINT', () => controller.abort());
-  const error = await tailEvents({
-    address: localOwnerAddress(process.env),
-    token: process.env.AGENT_DASHBOARD_TOKEN?.trim() || undefined,
-    ...(since ? { since } : {}),
-    all: flags.includes('--all'),
-    write: (line) => console.log(`${new Date().toISOString()} ${line}`),
-    signal: controller.signal,
-  });
-  if (error) {
-    console.error(error);
-    process.exitCode = 1;
-  }
 }
 
 /** #201 slice 3: pairing through the running agent over the pinned-TLS attach channel. */
@@ -373,7 +348,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events']);
+const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events', 'chats', 'messages']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -518,6 +493,22 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
   case 'events':
     await eventsCommand(args);
     break;
+  case 'chats':
+    try {
+      chatsCommand(args, jsonMode);
+    } catch (error) {
+      console.error(`chats failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
+  case 'messages':
+    try {
+      messagesCommand(args, jsonMode);
+    } catch (error) {
+      console.error(`messages failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'db':
     if (args[0] === 'status') {
       // #248: read-only; prints each data file's schema versions for support.
@@ -555,7 +546,9 @@ Usage:
   bun run cli templates [list|sync]  Show or refresh synced Meta template approval statuses
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
-  bun run cli events [--since <id>] [--all]
+  bun run cli events [--since <id>] [--all] [--watch [--cursor-file <path>] [--ack]]
+  bun run cli chats list|search <query> [--limit N]
+  bun run cli messages search <query> [--chat <id>] [--limit N]
                                      Tail the running agent's messages, receipts and connection state
   bun run cli db status              Show the schema version of each data file
   bun run cli fast-decisions [list|replay]
@@ -596,7 +589,10 @@ Exit codes: 0 ok, 2 invalid input, 3 unavailable, 4 access refused, 5 login need
 
 }
 
-if (jsonMode && command && CLI_COMMANDS.has(command)) {
+// Watch mode streams NDJSON lines directly; the one-object envelope
+// would swallow them until the stream ends.
+const watchMode = command === 'events' && args.includes('--watch');
+if (jsonMode && command && CLI_COMMANDS.has(command) && !watchMode) {
   const lines = await captureConsoleLines(dispatch);
   const { result, exitCode } = cliResultFromCapture(command, lines, Number(process.exitCode ?? 0));
   process.exitCode = exitCode;

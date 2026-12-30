@@ -78,6 +78,7 @@
       "files": [
         "src/cli.ts",
         "src/cli-capture.ts",
+        "src/cli-read-commands.ts",
         "src/cli-contact-command.ts",
         "src/cli-doctor-command.ts",
         "src/cli-operations-command.ts",
