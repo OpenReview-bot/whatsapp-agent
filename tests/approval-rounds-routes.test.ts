@@ -12,7 +12,7 @@ const headers = { authorization: `Bearer ${OWNER_TOKEN}`, 'content-type': 'appli
 const stores: ApprovalRoundsStore[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); });
 
-function server(options: { failSave?: () => boolean } = {}) {
+function server(options: { failSave?: () => boolean; failExpire?: () => boolean } = {}) {
   const rounds = new ApprovalRoundsStore({ dbPath: ':memory:' });
   stores.push(rounds);
   const drafts: AgentDraft[] = [];
@@ -27,7 +27,12 @@ function server(options: { failSave?: () => boolean } = {}) {
         drafts.push(draft);
       },
       getDraft: byId,
-      updateDraftStatus: (id, status) => { const draft = byId(id); if (draft) draft.status = status; return draft; },
+      updateDraftStatus: (id, status) => {
+        if (options.failExpire?.()) throw new Error('disk full');
+        const draft = byId(id);
+        if (draft) draft.status = status;
+        return draft;
+      },
     },
   });
   return { app, rounds, drafts };
@@ -72,6 +77,19 @@ describe('approval rounds owner routes (#931)', () => {
     const { id } = rounds.create('default', { chatId: CHAT, title: 'Menu design', includedRounds: 1 });
     await post(app, `/api/brands/default/deliverables/${id}/request`);
     expect((await post(app, `/api/brands/default/deliverables/${id}/cancel`)).status).toBe(200);
+    expect(drafts[0]?.status).toBe('expired');
+  });
+
+  it('expires the request draft on a repeat cancel when the first one failed to', async () => {
+    let fail = true;
+    const { app, rounds, drafts } = server({ failExpire: () => fail });
+    const { id } = rounds.create('default', { chatId: CHAT, title: 'Menu design', includedRounds: 1 });
+    await post(app, `/api/brands/default/deliverables/${id}/request`);
+    expect((await post(app, `/api/brands/default/deliverables/${id}/cancel`)).status).toBe(500);
+    expect(rounds.get('default', id)?.status).toBe('cancelled');
+    expect(drafts[0]?.status).toBe('pending');
+    fail = false;
+    expect((await post(app, `/api/brands/default/deliverables/${id}/cancel`)).status).toBe(409);
     expect(drafts[0]?.status).toBe('expired');
   });
 
