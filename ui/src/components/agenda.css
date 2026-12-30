@@ -25,6 +25,31 @@
   gap: 8px;
 }
 
+.wa-agenda-unavailable {
+  display: block;
+  margin-block-start: 16px;
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--fy-card-radius, 12px);
+  background: var(--card);
+  max-inline-size: 640px;
+}
+
+.wa-agenda-unavailable strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.wa-agenda-unavailable span {
+  display: block;
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--fy-readable-muted);
+}
+
 .wa-agenda-notice {
   font-size: 12px;
   color: #146c43;
