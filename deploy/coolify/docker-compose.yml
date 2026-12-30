@@ -26,8 +26,12 @@ services:
       - AGENT_ALLOWED_ORIGINS=${SERVICE_URL_FABLE}
       - AGENT_ALLOWED_HOSTS=${SERVICE_FQDN_FABLE}
       - REDIS_URL=redis://redis:6379
+      - WA_UPGRADE_SNAPSHOT=${WA_UPGRADE_SNAPSHOT:-0}
     volumes:
       - fable-data:/app/data
+      # Pre-upgrade snapshots (#952) sit beside the data directory; their own volume keeps them
+      # when the container is replaced, so a rollback can still use one.
+      - fable-upgrade-snapshots:/app/upgrade-snapshots
     healthcheck:
       test: [CMD, bun, -e, "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -50,4 +54,5 @@ services:
 
 volumes:
   fable-data:
+  fable-upgrade-snapshots:
   redis-data:
