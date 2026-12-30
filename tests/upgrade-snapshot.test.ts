@@ -194,6 +194,21 @@ describe('preUpgradeSnapshot', () => {
     }
   });
 
+  it('stops on a dangling main link even when a side file is up to date', () => {
+    // A side file at the latest version records stores, so without the main check the start
+    // would see nothing pending and the store would create a fresh main file behind the link.
+    const parent = scratch();
+    const dataDir = join(parent, 'data');
+    mkdirSync(dataDir);
+    bootRuntimeProbe(dataDir);
+    const main = join(dataDir, dataFileSpec('main').file);
+    rmSync(main, { force: true });
+    symlinkSync(join(parent, 'gone.db'), main);
+    expect(recordedSchemaVersions(dataDir).length).toBeGreaterThan(0);
+    expect(() => preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' } })).toThrow(/cannot be read; no migration was run/);
+    expect(existsSync(join(parent, 'gone.db'))).toBe(false);
+  });
+
   it('snapshots a populated legacy main file that records no versions', () => {
     const parent = scratch();
     const dataDir = join(parent, 'data');
