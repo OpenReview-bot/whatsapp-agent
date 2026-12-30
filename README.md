@@ -476,8 +476,6 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 <details>
 <summary>Complete MCP tool reference and typed parameters</summary>
 
-### Available MCP tools
-
 ### Use the server from another agent
 
 A pack for outside agents (Claude Code, Cursor, Codex, any stdio MCP client) lives in
@@ -485,6 +483,8 @@ A pack for outside agents (Claude Code, Cursor, Codex, any stdio MCP client) liv
 read-only server entry, and three skills for reading the inbox, the drafts and the brand sources.
 [External agent pack](docs/EXTERNAL_AGENT_PACK.md) explains the shapes it follows, what is unsafe and
 what is out of bounds.
+
+### Available MCP tools
 
 The MCP server exposes 263 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
