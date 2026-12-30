@@ -1,4 +1,5 @@
 import type { ChatSlaSummary } from './conversation-sla';
+import type { ClaimGateTrace } from './claim-gate-types';
 import type {
   InteractivePayload,
   InteractiveSelection,
@@ -672,34 +673,8 @@ export interface AutomationStandDownTrace {
   handoffNote: string;
 }
 
-/**
- * #320: one claim's verdict, so the dashboard shows not only what held a reply but what backed
- * each claim that passed: the catalog row, the composed bundle, the official BrandBrain fact
- * (source and version), or the owner rule that approved it.
- */
-export interface ClaimEvidenceRecord {
-  claim: string;
-  kind: 'amount' | 'percent' | 'commitment' | 'words';
-  /** Amounts in major units; percents as 0 to 100. Absent for promises and prices in words. */
-  value?: number;
-  currency?: string;
-  verdict: 'verified' | 'unverified';
-  /** What backed the claim: `catalog:<SKU>`, `bundle:<SKU>+<SKU>`, `brandbrain:<source>@<version>`, `owner-rule:<id>`. */
-  source?: string;
-}
-
-/**
- * #320: what the code check read out of a reply before it was sent. `claims` is every price,
- * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
- * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
- */
-export interface ClaimGateTrace {
-  claims: string[];
-  unverified: string[];
-  evidence: string[];
-  /** Per-claim fact/value/verdict records; absent on traces written before they existed. */
-  records?: ClaimEvidenceRecord[];
-}
+/** #320: the commercial-claim trace, kept in its own module; see `claim-gate-types.ts`. */
+export type { ClaimEvidenceRecord, ClaimGateTrace } from './claim-gate-types';
 
 /** #320 backfill: one audited run of the historical claim-trace backfill. Counts only —
  * the per-turn detail is returned live by the run and never stored. */

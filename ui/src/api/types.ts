@@ -440,6 +440,10 @@ export interface ClaimEvidenceRecord {
   currency?: string;
   verdict: 'verified' | 'unverified';
   source?: string;
+  /** #1078: the line of the backing source around this claim, when the source is a stored document. */
+  excerpt?: string;
+  /** #1078: where in that source the excerpt sits, as the store recorded it. */
+  location?: string;
 }
 
 /** #321: one rule that fired for a turn, with the condition that fired it. */
