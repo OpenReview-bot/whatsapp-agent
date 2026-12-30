@@ -8,6 +8,7 @@ import { capabilityMatrix, resolveRuntimeProfile, type RuntimeProfileName, type 
 import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 import { applyInventoryObservations } from './mcp-inventory-doc';
 import { mcpToolCategory } from '../src/mcp/tool-categories';
+import { MCP_TOOL_PROFILE_NAMES, mcpToolProfileTools } from '../src/mcp/tool-profiles';
 
 type ListedTool = Awaited<ReturnType<Client['listTools']>>['tools'][number];
 type SourceInfo = {
@@ -164,6 +165,13 @@ export async function captureMcpContractInventory() {
         names: sortedUnique(tools.map(tool => tool.name)),
       });
     }
+    // #1056: what each named tool profile lists on a standalone runner, measured like the modes.
+    const toolProfiles = [];
+    for (const name of MCP_TOOL_PROFILE_NAMES) {
+      const keep = mcpToolProfileTools(name);
+      const tools = await listActualTools({ ...base, ...(keep ? { toolProfile: keep } : {}) });
+      toolProfiles.push({ id: name, count: tools.length, toolListJsonBytes: Buffer.byteLength(JSON.stringify({ tools })) });
+    }
     const readNames = new Set(modes.find(mode => mode.id === 'standalone-none')?.names ?? []);
     const contracts = [...allTools.values()].toSorted((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).map(tool => ({
       name: tool.name,
@@ -188,6 +196,7 @@ export async function captureMcpContractInventory() {
     return {
       schemaVersion: 1,
       modes,
+      toolProfiles,
       contracts,
       gaps: {
         sourceDefinitionsNotAdvertised: sortedUnique([...sources.keys()].filter(name => !allTools.has(name))),
@@ -222,6 +231,7 @@ if (import.meta.main) {
     throw new Error('MCP contract inventory doc is stale; run with --write');
   }
   for (const entry of inventory.modes) console.log(entry.id + ': ' + entry.count + ' tools, ' + entry.toolListJsonBytes + ' JSON bytes');
+  for (const entry of inventory.toolProfiles) console.log('MCP_TOOL_PROFILE=' + entry.id + ': ' + entry.count + ' tools, ' + entry.toolListJsonBytes + ' JSON bytes');
   console.log('Unclassified effect hints: ' + inventory.gaps.unclassifiedEffectSemantics.length);
   console.log('Missing output schemas: ' + inventory.gaps.missingDeclaredOutputSchemas.length);
 }
