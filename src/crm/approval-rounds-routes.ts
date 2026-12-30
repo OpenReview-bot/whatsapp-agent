@@ -51,10 +51,15 @@ export function approvalRequestText(title: string, round: number, dialect: Sales
 /** A draft that is waiting to be sent or already went out, so the client may be answering it. */
 const isOut = (draft: AgentDraft | undefined): boolean => draft !== undefined && draft.status !== 'rejected' && draft.status !== 'expired';
 
+/** A request the client may be answering; one whose draft was dropped or expired never reached them. */
+const requestOut = (deps: ApprovalRoundsRoutesDeps, deliverable: Deliverable): boolean =>
+  deliverable.status === 'awaiting_client' && (!deps.drafts || isOut(deps.drafts.getDraft(approvalDraftId(deliverable))));
+
 const withChanges = (deps: ApprovalRoundsRoutesDeps, brandId: string, deliverable: Deliverable) => ({
   ...deliverable,
   changes: deps.rounds.changesFor(brandId, deliverable.id),
   ratingAsked: deliverable.satisfaction === undefined && isOut(deps.drafts?.getDraft(satisfactionDraftId(deliverable))),
+  requestOut: requestOut(deps, deliverable),
 });
 
 export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRoutesDeps): void {
@@ -114,8 +119,10 @@ export function registerApprovalRoundsRoutes(app: Hono, deps: ApprovalRoundsRout
       if (!sent || sent.status === 'rejected' || sent.status === 'expired') deps.rounds.apply(brandId, id, { type: 'withdraw', now });
     }
     // A reply is read only when one request waits in the chat, so a second one would leave both unanswerable.
-    const waiting = deps.rounds.listForChat(brandId, current.chatId).some((item) => item.id !== id && item.status === 'awaiting_client');
-    if (waiting) return c.json({ error: 'another_request_waiting' }, 409);
+    // Another deliverable's request whose draft was dropped never reached the client, so it is taken back.
+    const others = deps.rounds.listForChat(brandId, current.chatId).filter((item) => item.id !== id && item.status === 'awaiting_client');
+    if (others.some((item) => requestOut(deps, item))) return c.json({ error: 'another_request_waiting' }, 409);
+    for (const item of others) deps.rounds.apply(brandId, item.id, { type: 'withdraw', now });
     const dialect = deps.dialect?.(brandId) ?? 'ar-EG';
     const outcome = deps.rounds.apply(brandId, id, { type: 'request', now });
     if (!outcome) return c.json({ error: 'Deliverable not found' }, 404);
