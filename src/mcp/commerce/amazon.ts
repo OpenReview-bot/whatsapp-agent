@@ -1,3 +1,4 @@
+import { createLwaTokenSource } from './amazon-lwa';
 import { clampLimit, cleanCursor, cleanStr, type ConnectorRuntime } from './runtime';
 
 const AMAZON_REGION_HOSTS: Record<string, string> = {
@@ -6,16 +7,34 @@ const AMAZON_REGION_HOSTS: Record<string, string> = {
   fe: 'https://sellingpartnerapi-fe.amazon.com',
 };
 
-export function buildAmazonRuntime(cfg: Record<string, string>): ConnectorRuntime {
+/** The auth half of the runtime: a minted LWA token when the app credentials are saved, else the pasted token. */
+function amazonAuth(cfg: Record<string, string>, fetcher: typeof fetch): Pick<ConnectorRuntime, 'headers' | 'authHeaders' | 'onAuthRejected'> {
+  const refreshToken = cleanStr(cfg.refreshToken);
+  const clientId = cleanStr(cfg.clientId);
+  const clientSecret = cleanStr(cfg.clientSecret);
+  if (refreshToken && clientId && clientSecret) {
+    const source = createLwaTokenSource({ refreshToken, clientId, clientSecret }, { fetch: fetcher });
+    return {
+      headers: { Accept: 'application/json' },
+      authHeaders: async () => ({ 'x-amz-access-token': await source.token() }),
+      onAuthRejected: () => source.invalidate(),
+    };
+  }
+  const accessToken = cleanStr(cfg.accessToken);
+  if (!accessToken) {
+    throw new Error('Amazon connector requires refreshToken, clientId and clientSecret (or a short-lived accessToken for a quick test)');
+  }
+  return { headers: { 'x-amz-access-token': accessToken, Accept: 'application/json' } };
+}
+
+export function buildAmazonRuntime(cfg: Record<string, string>, fetcher: typeof fetch = fetch): ConnectorRuntime {
   const region = (cleanStr(cfg.region) || 'eu').toLowerCase();
   const baseUrl = AMAZON_REGION_HOSTS[region] ?? 'https://sellingpartnerapi-eu.amazon.com';
   const marketplaceId = cleanStr(cfg.marketplaceId) || 'A17E79C6D8DWNP';
-  const accessToken = cleanStr(cfg.accessToken);
-  if (!accessToken) throw new Error('Amazon connector requires accessToken');
   return {
     presetId: 'amazon',
     baseUrl,
-    headers: { 'x-amz-access-token': accessToken, Accept: 'application/json' },
+    ...amazonAuth(cfg, fetcher),
     pingPath: `/orders/v0/orders?MarketplaceIds=${encodeURIComponent(marketplaceId)}&CreatedAfter=${encodeURIComponent(new Date(Date.now() - 86_400_000).toISOString())}&MaxResultsPerPage=1`,
     tools: [
       {

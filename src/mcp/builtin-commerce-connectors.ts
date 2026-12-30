@@ -18,7 +18,7 @@ import { buildShopifyRuntime } from './commerce/shopify';
 import { buildWooCommerceRuntime } from './commerce/woocommerce';
 import { buildZidRuntime } from './commerce/zid';
 
-function resolveRuntime(server: McpServerConfig): ConnectorRuntime {
+function resolveRuntime(server: McpServerConfig, guardedFetch: typeof fetch): ConnectorRuntime {
   const cfg = server.connectorConfig ?? {};
   switch (server.presetId) {
     case 'salla':
@@ -30,7 +30,7 @@ function resolveRuntime(server: McpServerConfig): ConnectorRuntime {
     case 'woocommerce':
       return buildWooCommerceRuntime(cfg);
     case 'amazon':
-      return buildAmazonRuntime(cfg);
+      return buildAmazonRuntime(cfg, guardedFetch);
     default:
       throw new Error(`Unsupported built-in connector preset '${server.presetId ?? ''}'`);
   }
@@ -41,7 +41,7 @@ export function createBuiltinConnectorClient(
   guardedFetch: typeof fetch,
   dnsLookupImpl?: DnsLookup,
 ): McpClientLike {
-  const runtime = resolveRuntime(server);
+  const runtime = resolveRuntime(server, guardedFetch);
   const timeoutMs = server.timeoutMs ?? 15_000;
 
   const http = createCommerceHttp({ runtime, guardedFetch, timeoutMs });
