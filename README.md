@@ -329,7 +329,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 261 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 262 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
