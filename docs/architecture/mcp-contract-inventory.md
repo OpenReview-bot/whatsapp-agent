@@ -29,7 +29,7 @@ The SDK client and server communicate via an in-memory transport. The harness us
 
 | `MCP_TOOL_PROFILE` on a standalone runner | Advertised tools | Discovery JSON bytes |
 | --- | ---: | ---: |
-| `full` | 262 | 165,793 |
+| `full` | 262 | 166,050 |
 | `core` | 20 | 12,690 |
 | `support` | 37 | 19,552 |
 | `sales` | 44 | 24,181 |
