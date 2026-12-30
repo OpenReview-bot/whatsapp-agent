@@ -57,6 +57,16 @@ function olderDirectory(): { dir: string; version: number } {
   return { dir, version };
 }
 
+/** The canary rows a test wrote into a main file, in insert order. */
+function canary(file: string): string[] {
+  const db = openReadOnlyDatabase(file);
+  try {
+    return db.query<{ note: string }, []>('SELECT note FROM upgrade_canary ORDER BY id').all().map((row) => row.note);
+  } finally {
+    db.close();
+  }
+}
+
 const snapshotsOf = (dir: string): string[] => {
   const root = join(dir, '..', UPGRADE_SNAPSHOT_DIR);
   return existsSync(root) ? readdirSync(root) : [];
@@ -242,6 +252,11 @@ describe('preUpgradeSnapshot', () => {
     const dataDir = join(parent, 'data');
     mkdirSync(dataDir);
     for (const entry of readdirSync(dir)) copyFileSync(join(dir, entry), join(dataDir, entry));
+    // Rows written before the upgrade must be in the snapshot and must survive the migration.
+    const seed = new Database(join(dataDir, dataFileSpec('main').file));
+    seed.run('CREATE TABLE upgrade_canary (id INTEGER PRIMARY KEY, note TEXT NOT NULL)');
+    seed.run("INSERT INTO upgrade_canary (note) VALUES ('before-1'), ('before-2')");
+    seed.close();
     const result = preUpgradeSnapshot({ dataDir, env: { WA_UPGRADE_SNAPSHOT: '1' } });
     if (!result.path) throw new Error('no snapshot path returned');
     const archived = readdirSync(result.path, { recursive: true }).map(String).find((name) => name.endsWith(dataFileSpec('main').file));
@@ -252,7 +267,9 @@ describe('preUpgradeSnapshot', () => {
     } finally {
       snapshot.close();
     }
+    expect(canary(join(result.path, archived))).toEqual(['before-1', 'before-2']);
     mainStore.open(dataDir);
     expect(recordedSchemaVersions(dataDir)).toContainEqual({ store: 'memory.core', version: latestVersion() });
+    expect(canary(join(dataDir, dataFileSpec('main').file))).toEqual(['before-1', 'before-2']);
   });
 });
