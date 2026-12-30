@@ -1,3 +1,4 @@
+import { brandCompilePreviewEnabled, compileBrandArtifacts } from '../../domain/brand-compile';
 import { chunkByTemplate, isChunkTemplate } from '../../domain/chunk-templates';
 import {
   type McpToolDefinition,
@@ -253,6 +254,31 @@ export const brandBrainTools: McpToolDefinition[] = [
       const caps = requireService(ctx.capabilities, 'Capabilities engine');
       const brandId = resolveBrandId(args.brandId);
       return caps.quality.scorecard(brandId);
+    },
+  },
+  {
+    name: 'whatsapp_preview_brand_artifacts',
+    description: 'Preview the artifacts a compile step would produce from one BrandBrain source: an outline, FAQ pairs and case playbooks. Nothing is stored, nothing is enabled, and no model is called.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        sourceId: { type: 'string', description: 'Source id from whatsapp_list_brand_sources' },
+        versionId: { type: 'string', description: 'Version id from whatsapp_list_brand_sources' },
+      },
+      required: ['sourceId', 'versionId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const sourceId = requiredString(args.sourceId, 'sourceId').trim();
+      const versionId = requiredString(args.versionId, 'versionId').trim();
+      if (!brandCompilePreviewEnabled()) return { enabled: false, note: 'WA_BRAND_COMPILE_PREVIEW is off, so no preview was built.' };
+      const read = caps.knowledge.readSourceChunks({ brandId, sourceId, versionId });
+      if (!read.available) return { enabled: true, available: false, note: 'That source or version is not in BrandBrain for this brand.' };
+      return { enabled: true, available: true, sourceId, versionId, ...compileBrandArtifacts(read.chunks) };
     },
   },
 ];
