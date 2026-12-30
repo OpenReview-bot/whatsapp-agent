@@ -31,6 +31,8 @@ export interface FableWhatsAppAgentOptions {
   salesCustomerStateFloor?: boolean;
   capabilityModel?: LlmProvider;
   transport?: 'baileys' | 'meta-cloud';
+  /** #1054: demo mode — status reports demo:true and the cockpit shows a DEMO badge. */
+  demoMode?: boolean;
   /** #217: the shared account registry directory; unset keeps today's single-account runtime. */
   accountRegistryDir?: string;
   /** #217: the registered account this process runs as; needs accountRegistryDir. */
