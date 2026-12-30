@@ -318,7 +318,7 @@ export async function observeSales(testCase: EvaluationCase, snapshot: ReplaySna
         available: true,
         facts: facts.map(text => ({
           sourceId: 'eval-fixture', versionId: 'v1', authority: 'official' as const,
-          current: true as const, lastChecked: 1_700_000_000_000, text
+          current: true as const, lastChecked: 1_700_000_000_000, text, location: ''
         }))
       })
     } : undefined;
