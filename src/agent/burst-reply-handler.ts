@@ -6,7 +6,7 @@
 import { runInboundAutomations } from '../crm/inbound-automations';
 import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './automation-standdown';
 import { runBusinessHoursForBurst } from './business-hours-lane';
-import { startReplyTyping } from './reply-typing';
+import { replyDelayDefersTyping, startReplyTyping } from './reply-typing';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { FusedBurst } from '../domain/burst-accumulator';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
@@ -270,7 +270,7 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
       }
     }
 
-    const typing = startReplyTyping(deps, fusedMsg);
+    const typing = replyDelayDefersTyping(deps.moderatorAgent.getPersona()) ? undefined : startReplyTyping(deps, fusedMsg);
     try {
 
       const inboundLedger = deps.memoryStore.getInboundJobLedger();
