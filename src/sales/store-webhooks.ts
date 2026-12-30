@@ -92,7 +92,8 @@ function parseOrderItems(raw: unknown): StoreOrderInput['items'] {
   return raw.filter(isRecord).slice(0, 100).map((entry) => {
     const qtyRaw = entry.qty ?? entry.quantity ?? entry.count;
     const priceRaw = entry.price_cents ?? entry.priceCents ?? entry.price ?? entry.unit_price;
-    const priceKey = entry.price_cents !== undefined ? 'price_cents' : entry.priceCents !== undefined ? 'priceCents' : 'price';
+    // parseFeedPriceToCents reads only a snake_case `_cents` key as minor units, so camelCase maps to it.
+    const priceKey = entry.price_cents !== undefined || entry.priceCents !== undefined ? 'price_cents' : 'price';
     return {
       sku: asText(entry.sku ?? entry.product_id ?? entry.id),
       name: asText(entry.name ?? entry.title) ?? 'item',
@@ -107,7 +108,7 @@ function parseGenericOrder(order: Record<string, unknown>, provider: string, eve
   if (!externalId) return undefined;
   const customer = isRecord(order.customer) ? order.customer : {};
   const totalRaw = order.total_cents ?? order.totalCents ?? order.total ?? order.amount;
-  const totalKey = order.total_cents !== undefined ? 'total_cents' : order.totalCents !== undefined ? 'totalCents' : 'total';
+  const totalKey = order.total_cents !== undefined || order.totalCents !== undefined ? 'total_cents' : 'total';
   const statusHint = asText(order.status ?? order.payment_status) ?? eventType.split(/[./]/).pop();
   // #943: Shopify's order_number/name and Nuvemshop's number are what the customer sees.
   const orderNumber = asText(order.order_number ?? order.number ?? order.name)?.replace(/^#/, '');

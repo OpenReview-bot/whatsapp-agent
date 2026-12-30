@@ -217,6 +217,21 @@ describe('store webhook intake (#464)', () => {
     expect(list[0]?.totalCents).toBe(19990);
     expect(list[0]?.phone).toBe('+201112223334');
     expect(list[0]?.parked).toBe(true);
+    expect(list[0]?.items[0]?.priceCents).toBe(9995);
+    orders.close(); pipeline.close();
+  });
+
+  test('camelCase cents fields are read as minor units, not multiplied by 100', async () => {
+    const { orders, pipeline } = makeStores();
+    const body = JSON.stringify({
+      event_id: 'evt-camel', type: 'order.paid',
+      order: { id: 'ord-camel', status: 'paid', totalCents: 12_500, currency: 'EGP', items: [{ sku: 'p1', name: 'Cap', qty: 1, priceCents: 12_500 }] },
+    });
+    expect(intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: body, signature: sign(body) }).status).toBe(200);
+    await processPendingStoreEvents({ orders, pipeline });
+    const [order] = orders.listOrders('default');
+    expect(order?.totalCents).toBe(12_500);
+    expect(order?.items[0]?.priceCents).toBe(12_500);
     orders.close(); pipeline.close();
   });
 
