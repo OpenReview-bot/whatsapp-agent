@@ -821,6 +821,26 @@ bun run cli pair
 # Show the schema version of each SQLite data file (read-only, for support)
 bun run cli db status
 
+# Operator reads (redacted projections: no phone numbers or raw message text)
+bun run cli chats list --limit 20
+bun run cli chats search "Ahmed"
+bun run cli messages search "invoice" --chat <chatId>
+
+# Stream agent events as NDJSON with a resumable cursor (advances only with --ack)
+bun run cli events --watch --cursor-file ./events.cursor --ack
+
+# Send through the running agent's SendLedger (default off: CLI_SEND_ENABLED=1,
+# kill switch CLI_SEND_KILL_SWITCH=1). Receipt-before-submit idempotency:
+# replaying a key never resends; uncertain outcomes exit 8, never auto-resend.
+bun run cli send <chatId> --text "Hello" --idempotency-key order-42
+bun run cli sends lookup --idempotency-key order-42
+
+# Every command accepts --json: exactly one {ok, command, data|error} object
+# on stdout (watch: NDJSON). Semantic exit codes: 0 ok, 2 invalid input,
+# 3 unavailable, 4 access refused, 5 login needed, 6 human action required,
+# 7 wait deadline, 8 uncertain outcome, 9 terminal failure.
+bun run cli chats list --json
+
 # Show or refresh synced Meta template approval statuses (Meta Cloud transport)
 bun run cli templates list
 bun run cli templates sync
