@@ -160,16 +160,16 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
   });
 
   return <main className="wa-broadcast-page" aria-labelledby="status-page-title">
-    <div className="wa-broadcast-shell">
-      <header className="wa-broadcast-head">
-        <button type="button" className="wa-tool-button" onClick={onClose} aria-label={tr('رجوع', 'Back')}>
-          {direction === 'rtl' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}
-        </button>
+    <div className="wa-broadcast-inner">
+      <header className="wa-broadcast-header">
         <div>
+          <button type="button" className="wa-broadcast-back" onClick={onClose}>
+            {direction === 'rtl' ? <ArrowRight size={17} /> : <ArrowLeft size={17} />} {tr('المحادثات', 'Back to chats')}
+          </button>
           <h1 id="status-page-title">{tr('حالة واتساب', 'WhatsApp Status')}</h1>
-          <p className="wa-tool-note">{tr('انشر عروضًا وإعلانات تصل لجهات اتصالك دون رسالة محادثة. تبقى الحالة ظاهرة 24 ساعة، ومن ألغوا الاشتراك مستبعدون دائمًا.', 'Post offers and announcements that reach your contacts without a chat message. A status stays visible for 24 hours; opted-out contacts are always excluded.')}</p>
+          <p>{tr('انشر عروضًا وإعلانات تصل لجهات اتصالك دون رسالة محادثة. تبقى الحالة ظاهرة 24 ساعة، ومن ألغوا الاشتراك مستبعدون دائمًا.', 'Post offers and announcements that reach your contacts without a chat message. A status stays visible for 24 hours; opted-out contacts are always excluded.')}</p>
         </div>
-        <button type="button" className="wa-tool-button" disabled={busy} onClick={() => run(load)}><RefreshCw size={15} />{tr('تحديث', 'Refresh')}</button>
+        <button type="button" className="wa-tool-button" disabled={busy} onClick={() => run(load)}><RefreshCw size={16} />{tr('تحديث', 'Refresh')}</button>
       </header>
 
       {error && <p className="wa-tool-error" role="alert">{error}</p>}
