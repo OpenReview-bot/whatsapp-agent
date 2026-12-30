@@ -1,0 +1,214 @@
+/**
+ * #1055 Part 3: operator read commands (`chats`, `messages`) and the
+ * events-watch cursor contract. Default projections are redacted: no
+ * phone numbers, no raw customer text, no transport fields. Search
+ * hits carry a bounded excerpt because the operator asked for the
+ * match; logs never see it (stdout only, owner-authenticated CLI).
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { MemoryStore } from './domain/memory-store';
+import { resolveDataDir } from './domain/data-dir';
+import type { ChatSummary } from './domain/types';
+import type { MessageSearchHit } from './domain/message-search';
+import { cliOk, emitCliResult } from './cli-output';
+import { formatTailEvent, tailEvents } from './observability/event-tail';
+import { localOwnerAddress } from './observability/owner-probe';
+
+export const READ_USAGE =
+  'Usage: bun run cli chats list [--limit N] | chats search <query> [--limit N] | messages search <query> [--chat <id>] [--limit N]';
+
+export interface ChatProjection {
+  id: string;
+  name: string;
+  unreadCount: number;
+  lastTimestamp?: number;
+  isGroup: boolean;
+  agentMode: string;
+  conversationStatus?: string;
+}
+
+export function projectChat(chat: ChatSummary): ChatProjection {
+  return {
+    id: chat.id,
+    name: chat.name,
+    unreadCount: chat.unreadCount,
+    ...(chat.lastTimestamp !== undefined ? { lastTimestamp: chat.lastTimestamp } : {}),
+    isGroup: chat.isGroup,
+    agentMode: chat.agentMode,
+    ...(chat.conversationStatus ? { conversationStatus: chat.conversationStatus } : {}),
+  };
+}
+
+export interface MessageProjection {
+  messageId: string;
+  chatId: string;
+  chatName?: string;
+  timestamp: string;
+  isFromMe: boolean;
+  type: string;
+  excerpt: string;
+}
+
+const EXCERPT_LIMIT = 160;
+
+export function projectMessage(hit: MessageSearchHit): MessageProjection {
+  return {
+    messageId: hit.messageId,
+    chatId: hit.chatId,
+    ...(hit.chatName ? { chatName: hit.chatName } : {}),
+    timestamp: hit.timestamp,
+    isFromMe: hit.isFromMe,
+    type: hit.type,
+    excerpt: hit.text.length > EXCERPT_LIMIT ? `${hit.text.slice(0, EXCERPT_LIMIT)}…` : hit.text,
+  };
+}
+
+function parseLimit(args: string[]): number | undefined {
+  const index = args.indexOf('--limit');
+  if (index === -1) return 50;
+  const value = Number(args[index + 1]);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 500) return undefined;
+  return value;
+}
+
+function positional(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (arg === '--limit' || arg === '--chat') i++;
+    else if (!arg.startsWith('--')) out.push(arg);
+  }
+  return out;
+}
+
+function emit(command: string, jsonMode: boolean, data: unknown, human: string[]): void {
+  if (jsonMode) emitCliResult(cliOk(command, data), (line) => console.log(line));
+  else for (const line of human) console.log(line);
+}
+
+export function chatsCommand(args: string[], jsonMode: boolean): void {
+  const [action, ...rest] = args;
+  const limit = parseLimit(rest);
+  const query = positional(rest).join(' ').trim();
+  if ((action !== 'list' && action !== 'search') || limit === undefined || (action === 'search' && !query)) {
+    console.error(READ_USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  try {
+    const chats = memory
+      .listChats(action === 'search' ? { query } : {})
+      .slice(0, limit)
+      .map(projectChat);
+    emit('chats', jsonMode, { chats }, chats.map((chat) =>
+      `${chat.id}  ${chat.name}  unread=${chat.unreadCount}${chat.isGroup ? '  group' : ''}`));
+  } finally {
+    memory.close();
+  }
+}
+
+export function messagesCommand(args: string[], jsonMode: boolean): void {
+  const [action, ...rest] = args;
+  const limit = parseLimit(rest);
+  const chatIndex = rest.indexOf('--chat');
+  const chatId = chatIndex === -1 ? undefined : rest[chatIndex + 1];
+  const query = positional(rest).join(' ').trim();
+  if (action !== 'search' || limit === undefined || !query || (chatIndex !== -1 && !chatId)) {
+    console.error(READ_USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  try {
+    const page = memory.searchMessages({ query, limit, ...(chatId ? { chatId } : {}) });
+    const messages = page.hits.map(projectMessage);
+    emit('messages', jsonMode, { messages, hasMore: page.hasMore, nextCursor: page.nextCursor },
+      messages.map((message) => `${message.timestamp}  ${message.chatId}  ${message.excerpt}`));
+  } finally {
+    memory.close();
+  }
+}
+
+/** Cursor file: one JSON object {lastEventId}. Absent file = start fresh. */
+export function readEventCursor(path: string): string | undefined {
+  if (!existsSync(path)) return undefined;
+  const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (parsed === null || typeof parsed !== 'object') throw new Error(`Invalid cursor file: ${path}`);
+  const record: Record<string, unknown> = { ...parsed };
+  if (typeof record.lastEventId !== 'string' || !record.lastEventId) {
+    throw new Error(`Invalid cursor file: ${path}`);
+  }
+  return record.lastEventId;
+}
+
+export function writeEventCursor(path: string, lastEventId: string): void {
+  writeFileSync(path, `${JSON.stringify({ lastEventId })}\n`, { mode: 0o600 });
+}
+
+/** One NDJSON watch line. Summary only — never message text. */
+export function formatWatchLine(event: { event: string; id?: string }, summary: string): string {
+  return JSON.stringify({ id: event.id ?? null, event: event.event, summary });
+}
+
+/** #201: tail the running agent's event stream; message text and pairing material never print. */
+export async function eventsCommand(flags: string[]) {
+  const watch = flags.includes('--watch');
+  const ack = flags.includes('--ack');
+  const cursorIndex = flags.indexOf('--cursor-file');
+  const cursorFile = cursorIndex === -1 ? undefined : flags[cursorIndex + 1];
+  if (cursorIndex !== -1 && !cursorFile) {
+    console.error('Usage: bun run cli events [--watch] [--cursor-file <path>] [--ack] [--since <id>] [--all]');
+    process.exitCode = 2;
+    return;
+  }
+  let cursor: string | undefined;
+  if (cursorFile) {
+    try {
+      cursor = readEventCursor(cursorFile);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 2;
+      return;
+    }
+  }
+  const sinceIndex = flags.indexOf('--since');
+  const since = sinceIndex === -1 ? undefined : flags[sinceIndex + 1];
+  if (sinceIndex !== -1 && !since) {
+    console.error('Usage: bun run cli events [--since <id>] [--all]');
+    process.exitCode = 1;
+    return;
+  }
+  const controller = new AbortController();
+  process.once('SIGINT', () => controller.abort());
+  const error = await tailEvents({
+    address: localOwnerAddress(process.env),
+    token: process.env.AGENT_DASHBOARD_TOKEN?.trim() || undefined,
+    ...(since ?? cursor ? { since: since ?? cursor } : {}),
+    all: flags.includes('--all'),
+    write: watch
+      ? () => undefined
+      : (line) => console.log(`${new Date().toISOString()} ${line}`),
+    ...(watch
+      ? {
+          onEvent: (event: { event: string; data: string; id?: string }) => {
+            if (event.event === 'resync_required') {
+              console.error('Event cursor expired: rebuild required, no silent gap. Delete the cursor file to restart.');
+              process.exitCode = 3;
+              controller.abort();
+              return;
+            }
+            console.log(formatWatchLine(event, formatTailEvent(event)));
+            // Emission is not consumption: the cursor only advances with --ack.
+            if (ack && cursorFile && event.id) writeEventCursor(cursorFile, event.id);
+          },
+        }
+      : {}),
+    signal: controller.signal,
+  });
+  if (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
+}
+

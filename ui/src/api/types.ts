@@ -533,6 +533,8 @@ export interface SystemStatus {
   pendingDraftsCount?: number;
   updatedAt?: number;
   transportMode?: string;
+  /** #1054: demo mode — cockpit shows a persistent DEMO badge. */
+  demo?: boolean;
   metaCloudConfigured?: boolean;
   reason?: string;
   /** #453: CRM webhook alert counts — active needs the owner's attention. */
