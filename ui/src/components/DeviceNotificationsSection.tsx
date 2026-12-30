@@ -1,0 +1,54 @@
+import { useState } from 'react';
+import { useLocale } from '../locale-context';
+import {
+  NOTIFICATION_KINDS, notificationPermission, readNotificationPrefs, requestNotificationPermission, saveNotificationPrefs,
+  type NotificationKind, type NotificationPrefs,
+} from '../pwa/notifications';
+
+/**
+ * #1058: this device's notification switches. Each kind is off until the owner turns it on, and
+ * turning the first one on is the only place the browser is asked for permission.
+ */
+export function DeviceNotificationsSection() {
+  const { tr } = useLocale();
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() => readNotificationPrefs());
+  const [permission, setPermission] = useState(() => notificationPermission());
+  const labels: Record<NotificationKind, { title: string; help: string }> = {
+    drafts: { title: tr('ردود مستنية موافقتك', 'Replies waiting for approval'), help: tr('لما المساعد يجهّز رد ومستني توافق عليه', 'When the assistant prepares a reply for you to approve') },
+    calls: { title: tr('مكالمات فائتة', 'Missed calls'), help: tr('لما مكالمة في محادثة فردية تخلص من غير رد', 'When a call in a direct chat ends unanswered') },
+    handoffs: { title: tr('محادثات محتاجاك', 'Conversations that need you'), help: tr('لما المساعد يقف ويسيب الرد ليك', 'When the assistant stands down and leaves the reply to you') },
+    connection: { title: tr('انقطاع واتساب', 'WhatsApp disconnected'), help: tr('لما الاتصال بواتساب يقع أو يسكت', 'When the WhatsApp connection drops or goes silent') },
+  };
+
+  const toggle = async (kind: NotificationKind, on: boolean) => {
+    let current = permission;
+    if (on && current === 'default') {
+      current = await requestNotificationPermission();
+      setPermission(current);
+    }
+    if (on && current !== 'granted') return;
+    const next = { ...prefs, [kind]: on };
+    setPrefs(next);
+    saveNotificationPrefs(next);
+  };
+
+  const blocked = permission === 'denied' || permission === 'unsupported';
+  return (
+    <section className="wa-ps-general-section" aria-labelledby="wa-general-notifications">
+      <div className="wa-ps-section-intro">
+        <h2 id="wa-general-notifications">{tr('إشعارات الجهاز ده', 'Notifications on this device')}</h2>
+        <p>{tr('بتظهر وانت فاتح لوحة التحكم، حتى لو في الخلفية. مفيهاش نص رسايل العملاء ولا أرقامهم.', 'Shown while the cockpit is open, in the background too. They never include customer messages or numbers.')}</p>
+      </div>
+      {blocked && <output className="wa-ps-general-copy">{permission === 'unsupported'
+        ? tr('المتصفح ده مش بيدعم الإشعارات.', 'This browser does not support notifications.')
+        : tr('الإشعارات مقفولة للموقع ده من إعدادات المتصفح. افتحها من هناك الأول.', 'Notifications are blocked for this site in the browser settings. Allow them there first.')}</output>}
+      {NOTIFICATION_KINDS.map((kind) => (
+        <label key={kind} className="wa-ps-switch-row" htmlFor={`wa-notify-${kind}`} aria-labelledby={`wa-notify-${kind}-label`}>
+          <span><strong id={`wa-notify-${kind}-label`}>{labels[kind].title}</strong><small>{labels[kind].help}</small></span>
+          <input id={`wa-notify-${kind}`} type="checkbox" role="switch" disabled={blocked} aria-checked={prefs[kind] && !blocked}
+            checked={prefs[kind] && !blocked} onChange={(event) => void toggle(kind, event.target.checked)} />
+        </label>
+      ))}
+    </section>
+  );
+}

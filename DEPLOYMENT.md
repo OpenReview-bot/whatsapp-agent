@@ -33,6 +33,8 @@ The cockpit can be installed like an app from the browser: an install icon in th
 
 Once installed, the cockpit opens in its own window and keeps only its app shell (the page, its scripts and styles, icons) for offline starts. API answers, the live event stream and media are never stored. When the agent cannot be reached, the cockpit says so and shows no data. Demo mode (`bun run demo`) never installs the shell.
 
+Under **Settings → General → Notifications on this device**, each kind of alert (replies waiting for approval, missed calls, conversations that need you, WhatsApp disconnected) can be turned on for that device. All are off until you turn one on, which is when the browser asks for permission. Alerts show while the cockpit is open, in the background too, and never include customer messages or numbers.
+
 ## Runtime properties (verified on a clean Linux daemon)
 
 - Non-root: the process runs as the `bun` user (uid 1000).
