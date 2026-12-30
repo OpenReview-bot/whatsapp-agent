@@ -69,6 +69,10 @@ export interface FactEvidence {
   amounts: Array<{ value: number; currency?: string }>;
   percents: number[];
   commitments: Commitment[];
+  /** #1078: the fact's own text, carried only when citations are on, so a claim can quote it. */
+  excerpt?: string;
+  /** #1078: where in the source that text sits; absent when the store recorded none. */
+  location?: string;
 }
 
 /** A computed bundle offer: documented lines, their subtotal, and the discounted total. */
@@ -338,6 +342,32 @@ function soundBundle(bundle: BundleEvidence | undefined, bySku: Record<string, S
   return { ...bundle, skus, lines, subtotal };
 }
 
+const CITATION_CHARS = 240;
+
+/**
+ * #1078: the part of a backing fact around the claim it backs, so the owner reads the line rather
+ * than the whole document. Boundaries fall on whitespace, so no word is cut in half.
+ */
+function citationWindow(text: string, claim: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= CITATION_CHARS) return flat;
+  const at = flat.toLowerCase().indexOf(claim.toLowerCase());
+  if (at < 0) return `${flat.slice(0, CITATION_CHARS).trimEnd()}…`;
+  let start = Math.max(0, at - Math.floor((CITATION_CHARS - claim.length) / 2));
+  let end = Math.min(flat.length, start + CITATION_CHARS);
+  start = Math.max(0, end - CITATION_CHARS);
+  if (start > 0) {
+    const forward = flat.indexOf(' ', start);
+    const back = flat.lastIndexOf(' ', start);
+    start = forward >= 0 && forward < at ? forward + 1 : back >= 0 ? back + 1 : start;
+  }
+  if (end < flat.length) {
+    const space = flat.lastIndexOf(' ', end);
+    if (space > at + claim.length) end = space;
+  }
+  return `${start > 0 ? '…' : ''}${flat.slice(start, end).trim()}${end < flat.length ? '…' : ''}`;
+}
+
 /**
  * #320: the same check, keeping both halves so the owner can see what was read and what held it.
  * The moderator path has no owner-approved values yet, so it passes no evidence and every claim is
@@ -459,6 +489,14 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
   }
   for (const entry of evidence.commitmentSources ?? []) commitmentBacking.set(entry.commitment, entry.source);
 
+  // #1078: only a BrandBrain fact carries a document excerpt and a location; a catalog row, a
+  // composed bundle and an owner rule keep their label, and nothing is invented for them.
+  const citationFor = (source: string | undefined, claim: string): { excerpt?: string; location?: string } => {
+    if (!source?.startsWith('brandbrain:')) return {};
+    const fact = (evidence.facts ?? []).find((entry) => entry.source === source);
+    if (!fact?.excerpt?.trim()) return {};
+    return { excerpt: citationWindow(fact.excerpt, claim), ...(fact.location ? { location: fact.location } : {}) };
+  };
   const records: NonNullable<ClaimGateTrace['records']> = [];
   const unverified: string[] = [];
   for (const claim of amounts) {
@@ -467,6 +505,7 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
       claim: claim.text, kind: claim.kind, value: claim.value,
       ...(claim.currency ? { currency: claim.currency } : {}),
       verdict: source ? 'verified' : 'unverified', ...(source ? { source } : {}),
+      ...citationFor(source, claim.text),
     });
     if (!source) unverified.push(claim.text);
   }
@@ -479,6 +518,7 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
     records.push({
       claim: promise.text, kind: 'commitment',
       verdict: source ? 'verified' : 'unverified', ...(source ? { source } : {}),
+      ...citationFor(source, promise.text),
     });
     if (!source) unverified.push(promise.text);
   }

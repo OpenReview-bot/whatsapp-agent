@@ -49,6 +49,12 @@ export function ClaimGateNote({ trace, tr }: { trace: ClaimGateTrace; tr: Transl
             ? <span className="wa-rule-trace-badge">{tr('مؤكد', 'verified')}</span>
             : <span className="wa-rule-trace-badge is-late">{tr('غير مؤكد — اتحجز للمراجعة', 'unverified — held for review')}</span>}
           {record.source && <span className="wa-rule-trace-via" dir="auto">{sourceLabel(record, tr)}</span>}
+          {record.excerpt && (
+            <span className="wa-rule-trace-cite">
+              <span className="wa-rule-trace-cite-text" dir="auto">{record.excerpt}</span>
+              {record.location && <span className="wa-rule-trace-cite-loc" dir="ltr">{record.location}</span>}
+            </span>
+          )}
         </div>
       ))}
     </div>
