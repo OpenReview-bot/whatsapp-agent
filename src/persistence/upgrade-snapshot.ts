@@ -10,7 +10,7 @@
  * already read and writes nothing. With the flag on, a snapshot that cannot be written fails the
  * start rather than letting the migration run without one.
  */
-import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MemoryStore } from '../domain/memory-store';
@@ -88,6 +88,24 @@ export function hasMainFile(dataDir: string): boolean {
 }
 
 /**
+ * Stops the start when the main entry exists but is no readable regular file, such as a dangling
+ * link. The schema scan only reads regular files, so without this a dangling main link beside an
+ * up-to-date side file would pass as nothing pending, and the store would then create a fresh
+ * main database at the link target and migrate it with no snapshot of the main data.
+ */
+export function assertMainIsFile(dataDir: string): void {
+  const main = join(dataDir, dataFileSpec('main').file);
+  let isFile: boolean;
+  try {
+    isFile = statSync(main).isFile();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Main data file ${main} cannot be read; no migration was run. ${detail}`, { cause: error });
+  }
+  if (!isFile) throw new Error(`Main data file ${main} is not a regular file; no migration was run.`);
+}
+
+/**
  * The versions recorded in every data file of this directory. A file whose versions cannot be read
  * stops the check: a start with the flag on never migrates past a file it could not inspect. A
  * populated legacy file with no version table records nothing, so all its stores count as pending.
@@ -114,6 +132,7 @@ export function preUpgradeSnapshot(options: PreUpgradeSnapshotOptions): PreUpgra
   if (!flagEnabled(env)) return { taken: false, fromVersions: [], reason: 'flag_off' };
 
   if (!hasMainFile(options.dataDir)) return { taken: false, fromVersions: [], reason: 'no_data' };
+  assertMainIsFile(options.dataDir);
   const recorded = recordedSchemaVersions(options.dataDir);
 
   const supported = (options.supportedVersions ?? supportedSchemaVersions)();
