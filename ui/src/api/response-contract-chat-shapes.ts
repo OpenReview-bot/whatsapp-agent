@@ -352,6 +352,7 @@ export const persona = fields({
   calibratedGateIntents: optional(strings), calibratedGateTargetErrorRate: optionalNumber,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
+  callFallbackMode: optional(oneOf('text', 'voice', 'voice+text')), callFallbackVoiceText: optionalString,
   businessHours: optional(fields({
     enabled: boolean, timeZone: string, startHour: number, endHour: number,
     days: array(number), outOfHoursText: string, greetingEnabled: boolean, greetingText: string,
