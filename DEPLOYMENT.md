@@ -85,9 +85,9 @@ Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsap
 
 ## GitHub Codespaces (`.devcontainer/devcontainer.json`)
 
-Opening the repository in GitHub Codespaces installs Bun `1.4.4` (matching `.bun-version`) and Node.js 22, runs frozen installs for root and `ui/`, builds the cockpit UI, creates `.env` from `.env.example` with `HOST=0.0.0.0` and `PORT=3000`, and forwards port `3000` labeled `Fable Cockpit`.
+Opening the repository in GitHub Codespaces installs Bun `1.4.4` (matching `.bun-version`) and Node.js 22, runs frozen installs for root and `ui/` with `CI=1` (so no git hooks are installed), and forwards port `3000` labeled `Fable Cockpit`. Creating the Codespace builds nothing and writes no `.env`; both are your call.
 
-Once attached, set `GEMINI_API_KEY` (or another `LLM_PROVIDER`) in `.env`, test locally with `bun run cli simulate "السلام عليكم، المنتج متوفر وبكام؟"`, or launch the cockpit with `bun run start`.
+Once attached, copy `.env.example` to `.env`, set `HOST=0.0.0.0`, `PORT=3000` and `GEMINI_API_KEY` (or another `LLM_PROVIDER`), then test with `bun run cli simulate "السلام عليكم، المنتج متوفر وبكام؟"` or build and launch the cockpit with `bun run build && bun run start`. A repository admin can turn on Codespaces prebuilds (Settings, Codespaces, Set up prebuild) so new Codespaces start with the dependencies already installed.
 
 ## Additional Docker & Volumes Hosting Options
 
