@@ -112,7 +112,10 @@ describe('order cancellation requests (#944)', () => {
     h.place('1001', MINE, 'pending');
     expect(h.ask('cancel my order please #9999')).toBeUndefined();
     expect(h.ask('cancel my order #12')).toBeUndefined();
+    expect(h.ask('cancel my order 7')).toBeUndefined();
+    expect(h.ask('الغي الطلب ١٢')).toBeUndefined();
     expect(h.requests.list(BRAND)).toEqual([]);
+    expect(h.ask('cancel my order')?.order.externalId).toBe('1001');
   });
 
   it('marks the refund once a pending order is paid before the owner acts', () => {

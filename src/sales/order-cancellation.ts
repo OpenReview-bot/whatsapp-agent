@@ -133,8 +133,9 @@ export function answerCancellation(
   input: { brandId: string; chatId: string; text: string; dialect: SalesDialect; now?: number; dryRun?: boolean },
 ): CancellationLaneAnswer | undefined {
   const named = deps.namedOrderNumber(input.text);
-  // A number the customer wrote that could not be read is never taken to mean the latest order.
-  if (!named && /#\s*\S|\d{2,}/u.test(input.text)) return undefined;
+  // A number the customer wrote that could not be read is never taken to mean the latest order,
+  // even one digit or one written in Arabic-Indic digits.
+  if (!named && /#\s*\S|\p{Nd}/u.test(input.text)) return undefined;
   const order = named
     ? deps.orders.orderForChatByExternalId(input.brandId, input.chatId, named)
     : deps.orders.latestOrderForChat(input.brandId, input.chatId);
