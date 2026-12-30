@@ -151,6 +151,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_automations': { tier: 'read' },
   'whatsapp_list_brand_conflicts': { tier: 'read' },
   'whatsapp_list_brand_sources': { tier: 'read' },
+  'whatsapp_preview_brand_artifacts': { tier: 'read' },
   'whatsapp_list_broadcasts': { tier: 'read' },
   'whatsapp_list_calls': { tier: 'read' },
   'whatsapp_list_catalog_feed_sources': { tier: 'read' },
