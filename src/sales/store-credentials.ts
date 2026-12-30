@@ -24,7 +24,7 @@ const API_BASE: Record<string, string> = {
 
 export class StoreCredentialError extends Error {
   constructor(
-    readonly code: 'credential_store_unavailable' | 'invalid_credentials' | 'store_api_auth_failed' | 'store_order_not_found' | 'store_api_unavailable' | 'store_api_bad_response',
+    readonly code: 'credential_store_unavailable' | 'invalid_credentials' | 'store_api_auth_failed' | 'store_order_not_found' | 'store_api_unavailable' | 'store_api_rate_limited' | 'store_api_bad_response',
     message: string,
   ) {
     super(message);
@@ -119,6 +119,7 @@ export async function fetchStoreOrder(input: {
   }
   if (response.status === 401 || response.status === 403) throw new StoreCredentialError('store_api_auth_failed', `Store API refused the credentials (${response.status})`);
   if (response.status === 404) throw new StoreCredentialError('store_order_not_found', 'Store API has no such order');
+  if (response.status === 429) throw new StoreCredentialError('store_api_rate_limited', 'Store API is rate limiting requests (429)');
   if (!response.ok) throw new StoreCredentialError('store_api_unavailable', `Store API answered ${response.status}`);
   const body: unknown = await response.json().catch(() => null);
   if (!isRecord(body)) throw new StoreCredentialError('store_api_bad_response', 'Store API answered with no order object');

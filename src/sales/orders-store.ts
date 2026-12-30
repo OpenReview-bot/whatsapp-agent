@@ -62,6 +62,8 @@ export interface StoreWebhookEventRecord {
   error?: string;
   receivedAt: number;
   processedAt?: number;
+  /** #1050: drain attempts that ended in a passing store API failure. */
+  attempts: number;
 }
 
 interface RawOrderRow {
@@ -132,6 +134,7 @@ interface RawEventRow {
   error: string | null;
   received_at: number;
   processed_at: number | null;
+  attempts?: number | null;
 }
 
 function mapEvent(row: RawEventRow): StoreWebhookEventRecord {
@@ -146,6 +149,7 @@ function mapEvent(row: RawEventRow): StoreWebhookEventRecord {
     error: row.error ?? undefined,
     receivedAt: row.received_at,
     processedAt: row.processed_at ?? undefined,
+    attempts: row.attempts ?? 0,
   };
 }
 
@@ -244,6 +248,11 @@ export class SalesOrdersStore {
       { version: 4, name: 'customer-order-number', up: (db) => {
         db.run('ALTER TABLE sales_orders ADD COLUMN order_number TEXT');
         db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_chat_number ON sales_orders(brand_id, chat_id, order_number)');
+      } },
+      // #1050: a passing store API failure waits and is tried again instead of failing for good.
+      { version: 5, name: 'store-event-backoff', up: (db) => {
+        db.run('ALTER TABLE store_webhook_events ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+        db.run('ALTER TABLE store_webhook_events ADD COLUMN next_attempt_at INTEGER');
       } },
     ]);
     const key = this.db.query<{ secret: string }, []>('SELECT secret FROM store_order_privacy_key WHERE singleton = 1').get();
@@ -361,12 +370,18 @@ export class SalesOrdersStore {
     });
   }
 
-  listPendingEvents(limit = 50): StoreWebhookEventRecord[] {
+  listPendingEvents(limit = 50, now = Date.now()): StoreWebhookEventRecord[] {
     const bounded = Math.max(1, Math.min(limit, 200));
-    const rows = this.db.query<RawEventRow, [number]>(
-      "SELECT * FROM store_webhook_events WHERE status='pending' ORDER BY received_at ASC LIMIT ?"
-    ).all(bounded);
+    const rows = this.db.query<RawEventRow, [number, number]>(
+      "SELECT * FROM store_webhook_events WHERE status='pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY received_at ASC LIMIT ?"
+    ).all(now, bounded);
     return rows.map(mapEvent);
+  }
+
+  /** #1050: keep the event pending and try it again at `nextAttemptAt`. */
+  deferEvent(id: string, error: string, nextAttemptAt: number): void {
+    this.db.query("UPDATE store_webhook_events SET attempts=attempts+1, error=?, next_attempt_at=? WHERE id=? AND status='pending'")
+      .run(error.slice(0, 300), nextAttemptAt, id);
   }
 
   markEventProcessed(id: string, status: 'processed' | 'ignored' | 'failed', error?: string): void {
@@ -430,7 +445,7 @@ export class SalesOrdersStore {
   /** Re-queues one failed delivery for the drain; only a failed event can be retried. */
   retryStoreEvent(brandId: string, id: string): boolean {
     const res = this.db.query(
-      "UPDATE store_webhook_events SET status='pending', error=NULL, processed_at=NULL WHERE brand_id=? AND id=? AND status='failed'"
+      "UPDATE store_webhook_events SET status='pending', error=NULL, processed_at=NULL, attempts=0, next_attempt_at=NULL WHERE brand_id=? AND id=? AND status='failed'"
     ).run(brandId, id);
     return res.changes === 1;
   }
