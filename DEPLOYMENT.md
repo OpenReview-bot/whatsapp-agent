@@ -27,6 +27,12 @@ The image sets `GEMINI_PROVIDER=api_key`, so every model call authenticates with
 the server uses. Vertex AI (`GEMINI_PROVIDER=vertex`) is not supported in the
 stock image, and voice notes (which use Google Cloud TTS) need Vertex credentials.
 
+## Installing the cockpit as an app
+
+The cockpit can be installed like an app from the browser: an install icon in the address bar on desktop Chrome or Edge, **Add to Home Screen** in Safari on iPhone and iPad, or **Install app** in Chrome on Android. The browser only offers this on HTTPS, or on `localhost` on the machine that runs the agent, so a remote cockpit needs the HTTPS reverse proxy described above.
+
+Once installed, the cockpit opens in its own window and keeps only its app shell (the page, its scripts and styles, icons) for offline starts. API answers, the live event stream and media are never stored. When the agent cannot be reached, the cockpit says so and shows no data. Demo mode (`bun run demo`) never installs the shell.
+
 ## Runtime properties (verified on a clean Linux daemon)
 
 - Non-root: the process runs as the `bun` user (uid 1000).
