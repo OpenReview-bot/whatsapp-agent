@@ -164,8 +164,8 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
     await load();
   });
 
-  return <main className="wa-broadcast-page" aria-labelledby="status-page-title">
-    <div className="wa-broadcast-inner">
+  return <main className="wa-broadcast-page bs-page" dir={direction} aria-labelledby="status-page-title">
+    <div className="wa-broadcast-inner bs-inner">
       <header className="wa-broadcast-header">
         <div>
           <button type="button" className="wa-broadcast-back" onClick={onClose}>
