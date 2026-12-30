@@ -179,3 +179,26 @@ export function raiseCancellationNotice(
     return false;
   }
 }
+
+/**
+ * #998: raises the notices that failed on a customer's turn, so a request never waits on the
+ * customer asking again. Stops at the first failure and leaves the rest for the next sweep.
+ */
+export function sweepUnnotifiedCancellations(
+  deps: {
+    requests: Pick<CancellationLaneDeps['requests'], 'markNotified'> & { unnotifiedPending(limit?: number): Array<{ id: string; refundNeeded: boolean }> };
+    notices: NonNullable<CancellationLaneDeps['notices']>;
+  },
+  now?: number,
+): number {
+  let raised = 0;
+  try {
+    for (const request of deps.requests.unnotifiedPending()) {
+      if (!raiseCancellationNotice(deps, request, now)) break;
+      raised += 1;
+    }
+  } catch (error) {
+    logEvent('error', 'order_cancellation_sweep_failed', { error: error instanceof Error ? error.name : 'unknown' });
+  }
+  return raised;
+}
