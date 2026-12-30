@@ -87,3 +87,31 @@ await test('#500 settings expose the call controls with saved values', () => {
     delete globalThis.window;
   }
 });
+
+await test('#1057 settings offer the voice-note fallback and show its wording only when a voice mode is chosen', () => {
+  globalThis.window = {
+    location: { pathname: '/settings/models' },
+    history: { pushState: noop },
+    addEventListener: noop,
+    removeEventListener: noop,
+  };
+  const renderWith = (overrides) => render('en', PersonaSettingsPage, {
+    onClose: noop,
+    onSave: async (next) => next,
+    initialPersona: { ...persona, ...overrides },
+    personaConfigured: true,
+  });
+  try {
+    const textOnly = renderWith({});
+    assert.match(textOnly, /How to answer a missed call/);
+    assert.match(textOnly, /Voice note in the assistant voice/);
+    assert.doesNotMatch(textOnly, /What the voice note says/);
+    const voice = renderWith({ callFallbackMode: 'voice+text', callFallbackVoiceText: 'أهلاً، ده المساعد الآلي' });
+    assert.match(voice, /What the voice note says/);
+    assert.match(voice, /أهلاً، ده المساعد الآلي/);
+    assert.match(voice, /maxLength="240"/);
+    assert.match(voice, /<option value="voice\+text" selected="">/);
+  } finally {
+    delete globalThis.window;
+  }
+});
