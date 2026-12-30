@@ -520,7 +520,12 @@ export interface AgentDecision {
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
   claimGate?: ClaimGateTrace;
-  grounding?: { mode: KnowledgeMode; state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean };
+  grounding?: {
+    mode: KnowledgeMode; state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean;
+    /** #1098: the search depth this turn earned, and the chunk budget it bought; absent when the flag is off. */
+    depth?: 'low' | 'medium' | 'high';
+    chunks?: number;
+  };
   /** #335: what the register check found in the reply that goes out or waits as a draft. */
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
