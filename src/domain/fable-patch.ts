@@ -564,6 +564,7 @@ export function getFablePatchJsonSchema(): Record<string, unknown> {
               rules: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 100 },
               model: { type: 'string', maxLength: 160 },
               voiceName: { type: 'string', maxLength: 160 },
+              voiceReplyMode: { enum: ['when_asked', 'mirror'] },
               temperature: { type: 'number', minimum: 0, maximum: 2 },
               minConfidence: { type: 'number', minimum: 0, maximum: 1 },
               simulateTypingDelay: { type: 'boolean' },

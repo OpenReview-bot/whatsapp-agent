@@ -87,6 +87,7 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   minTypingDelayMs: 2000,
   maxTypingDelayMs: 5000,
   voiceName: 'kore',
+  voiceReplyMode: 'when_asked',
   reactions: 'on',
   // #500: calls keep ringing until the owner opts in; the fallback text is prefilled so enabling reject is one switch.
   callAutoReject: false,

@@ -19,13 +19,13 @@ The SDK client and server communicate via an in-memory transport. The harness us
 
 | Synthetic mode | Advertised tools | Discovery JSON bytes |
 | --- | ---: | ---: |
-| Standalone managed | 260 | 164,290 |
+| Standalone managed | 260 | 164,402 |
 | Standalone none | 124 | 64,784 |
 | G04 scoped reader | 8 | 10,275 |
-| Full Baileys | 261 | 165,094 |
-| Full Meta Cloud | 261 | 165,094 |
-| Core Minimal Baileys | 260 | 164,290 |
-| Core Minimal Meta Cloud | 260 | 164,290 |
+| Full Baileys | 261 | 165,206 |
+| Full Meta Cloud | 261 | 165,206 |
+| Core Minimal Baileys | 260 | 164,402 |
+| Core Minimal Meta Cloud | 260 | 164,402 |
 
 Bytes measure the serialized tools object, not the protocol envelope or an entire network exchange. These are synthetic server configurations, not a boot of each real owner profile. The G04 reader allowlist is taken from the API registration source and combined with the existing read filter; the real gateway authorization remains covered by its separate integration tests.
 
