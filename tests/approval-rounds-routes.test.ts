@@ -148,6 +148,23 @@ describe('approval rounds owner routes (#931)', () => {
     expect((await app.request('/api/deliverables/brand')).status).toBeGreaterThanOrEqual(401);
   });
 
+  it('reports a request whose draft was dropped as not out, and lets another deliverable ask instead', async () => {
+    const { app, rounds, drafts } = server();
+    const first = rounds.create('default', { chatId: CHAT, title: 'Logo', includedRounds: 1 });
+    const second = rounds.create('default', { chatId: CHAT, title: 'Menu', includedRounds: 1 });
+    await post(app, `/api/brands/default/deliverables/${first.id}/request`);
+    const list = async (): Promise<unknown> => (await app.request(`/api/brands/default/deliverables?chatId=${encodeURIComponent(CHAT)}`, { headers })).json();
+    const firstIs = (requestOut: boolean) => ({ deliverables: expect.arrayContaining([expect.objectContaining({ id: first.id, status: 'awaiting_client', requestOut })]) });
+    expect(await list()).toMatchObject(firstIs(true));
+    const [draft] = drafts;
+    if (!draft) throw new Error('no draft');
+    draft.status = 'rejected';
+    expect(await list()).toMatchObject(firstIs(false));
+    expect((await post(app, `/api/brands/default/deliverables/${second.id}/request`)).status).toBe(200);
+    expect(rounds.get('default', first.id)?.status).toBe('draft');
+    expect(rounds.awaitingForChat('default', CHAT)?.id).toBe(second.id);
+  });
+
   it('refuses bad input', async () => {
     const { app } = server();
     expect((await post(app, '/api/brands/default/deliverables', { chatId: CHAT, title: '', includedRounds: 1 })).status).toBe(400);

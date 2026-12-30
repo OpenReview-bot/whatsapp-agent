@@ -8,7 +8,7 @@ const change = fields({ changeRound: number, note: string, at: number });
 const deliverable = fields({
   id: string, chatId: string, title: string, includedRounds: number, status: oneOf(...DELIVERABLE_STATUSES),
   round: number, changeRounds: number, awaitingSince: optionalNumber, clientWaitMs: number, satisfaction: optionalNumber,
-  updatedAt: number, changes: array(change), ratingAsked: boolean,
+  updatedAt: number, changes: array(change), ratingAsked: boolean, requestOut: boolean,
 });
 const list = fields({ deliverables: array(deliverable) });
 const one = fields({ deliverable });

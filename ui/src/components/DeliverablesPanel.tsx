@@ -88,7 +88,8 @@ export function DeliverablesPanel({ chatId, initialState }: { chatId: string; in
           ? <p className="wa-internal-notes-status">{tr('مفيش شغل مستني موافقة.', 'Nothing waiting for approval.')}</p>
           : <ul className="wa-internal-notes-list">{state.items.map((item, _index, items) => {
             // A reply is read against the one open request, and a score against the one open question.
-            const requestWaiting = items.some((other) => other.status === 'awaiting_client');
+            // A request whose draft was dropped never reached the client, so it can be asked again.
+            const requestWaiting = items.some((other) => other.requestOut);
             const questionOut = items.some((other) => other.ratingAsked);
             const [ar, en] = STATUS_LABELS[item.status];
             const open = item.status !== 'approved' && item.status !== 'cancelled';
