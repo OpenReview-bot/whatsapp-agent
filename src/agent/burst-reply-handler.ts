@@ -15,6 +15,7 @@ import { deliverBubbles } from '../domain/bubble-delivery';
 import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from '../domain/pacing-plan';
+import { planVoiceReply } from '../domain/voice-reply-plan';
 import type { PacingRecord, SendIntentInput } from '../domain/send-ledger';
 import type { MemoryStore } from '../domain/memory-store';
 import type { SendIntentService } from '../domain/send-intent-service';
@@ -490,15 +491,24 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
               logEvent('warn', 'poll_prompt_dropped', { reason: validated.ok ? 'poll transport unavailable; sending text' : 'final reply text broke poll caps; sending text' });
             }
 
-            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
-            if (result.decision.sendAsVoiceNote && deps.voiceTransportReady) {
+            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles. #1040: links, numbers and
+            // codes follow the voice note as text, and the owner may mirror a customer's voice note.
+            const voicePlan = deps.voiceTransportReady ? planVoiceReply({
+              modelChoseVoice: result.decision.sendAsVoiceNote === true,
+              mode: replyPersona.voiceReplyMode,
+              customerSentVoice: burst.messages.some((message) => message.mediaKind === 'voice'),
+              isGroup: fusedMsg.chatId.endsWith('@g.us'),
+              replyText,
+              hasStructuredPayload: Boolean(result.decision.shareSelection || result.decision.booking || result.decision.mediaAttachments?.length),
+            }) : undefined;
+            if (voicePlan) {
               const voiceResult = await sendIntents.sendVoice({
                 sourceKind: 'autopilot',
                 sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
                 sourceRevision: 1,
                 actionKind: 'voice',
                 chatId: fusedMsg.chatId,
-                text: replyText,
+                text: voicePlan.spoken,
                 replyToMessageId: fusedMsg.id,
                 answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
                 // The recording indicator runs ~2.5s inside the send, so it
@@ -510,6 +520,22 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
               });
               if (voiceResult.intent.state !== 'accepted') {
                 logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
+              }
+              if (voicePlan.companion) {
+                const companionResult = await sendIntents.sendText({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice-companion`,
+                  sourceRevision: 1,
+                  actionKind: 'text',
+                  chatId: fusedMsg.chatId,
+                  text: voicePlan.companion,
+                  answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                  afterIntentId: voiceResult.intent.id,
+                  policyRevision: deps.moderatorAgent.getPolicy().version
+                });
+                if (!['accepted', 'delivered', 'read', 'queued'].includes(companionResult.intent.state)) {
+                  logEvent('warn', 'voice_companion_delivery_pending', { state: companionResult.intent.state });
+                }
               }
               deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;
