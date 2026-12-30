@@ -810,6 +810,9 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  /** #1057: text (default), voice or voice+text for an unanswered call. */
+  callFallbackMode?: 'text' | 'voice' | 'voice+text';
+  callFallbackVoiceText?: string;
   /** #906: business-hours lane; absent or disabled keeps today's behavior. */
   businessHours?: BusinessHoursConfig;
   /** #961: group anti-forward guard (flag-only); absent or disabled keeps today's behavior. */

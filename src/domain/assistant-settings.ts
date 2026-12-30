@@ -28,6 +28,13 @@ export function replyDelayRangeError(minSeconds: number, maxSeconds: number): st
 export const CALL_FALLBACK_COOLDOWN_MAX_MINUTES = 1440;
 export const CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES = 60;
 export const CALL_FALLBACK_DEFAULT_TEXT = 'أهلاً بيك! إحنا بنرد على الرسايل النصية هنا، ابعتلنا رسالتك وهنرد عليك على طول.';
+/**
+ * #1057: the voice note is synthesized once per missed call, so its wording is capped well below the
+ * text's: 240 characters is about fifteen seconds of speech. The default says it is the business
+ * assistant and promises no person tried to answer.
+ */
+export const CALL_FALLBACK_VOICE_TEXT_MAX_LENGTH = 240;
+export const CALL_FALLBACK_DEFAULT_VOICE_TEXT = 'أهلاً بيك، معاك المساعد الآلي. مقدرناش نرد على المكالمة دلوقتي، ابعتلنا رسالة أو فويس نوت بطلبك وهنرد عليك في أقرب وقت.';
 const numeric = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const action = (value: unknown): value is AutonomyAction => value === 'reply' || value === 'draft' || value === 'ignore' || value === 'human' || value === 'act';
 const rule = (value: unknown): value is PolicyRule => isRecord(value) && bounded(value.id, 120) && typeof value.intent === 'string' && POLICY_RULE_INTENTS.includes(value.intent) &&
@@ -99,6 +106,8 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callAutoReject': return typeof v === 'boolean';
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
+      case 'callFallbackMode': return v === 'text' || v === 'voice' || v === 'voice+text';
+      case 'callFallbackVoiceText': return typeof v === 'string' && v.length <= CALL_FALLBACK_VOICE_TEXT_MAX_LENGTH;
       case 'linkPreviews': return typeof v === 'boolean';
       case 'catalogLink': return v === '' || isCatalogLink(v);
       case 'flywheelEnabled': return typeof v === 'boolean';
