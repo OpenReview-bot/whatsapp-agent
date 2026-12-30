@@ -708,6 +708,7 @@ The MCP server exposes 262 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_connect_google_sheets` | `brandId?: string`, `sheetId: string`, `gid?: string` | Connect a Google Sheet inventory source to BrandBrain for a brand. |
 | `whatsapp_run_agent_plan` | `brandId?: string`, `contactId: string`, `goal: string`, `context?: object` | Run the bounded autonomous agent planner for a customer contact goal. |
 | `whatsapp_get_brand_quality` | `brandId?: string` | Get BrandBrain quality evaluation summary and metrics. |
+| `whatsapp_preview_brand_artifacts` | `brandId?: string`, `sourceId: string`, `versionId: string` | Preview the artifacts a compile step would produce from one BrandBrain source: an outline, FAQ pairs and case playbooks. Nothing is stored, nothing is enabled, and no model is called. |
 | `whatsapp_context_find` | `query: string`, `chatId?: string`, `brandId?: string`, `domains?: array`, `level?: number`, `limit?: number`, `eventsTimeDecayProtection?: boolean` | Search tiered WhatsApp context (memories, folds, experiences) with category-aware time-decay and hotness scoring. |
 | `whatsapp_context_inspect` | `uri: string`, `level?: number` | Load L0 abstract, L1 overview, or L2 full detail for a ctx:// virtual context URI. |
 | `whatsapp_plan_retrieval` | `messageText: string`, `hasQuotedReply?: boolean` | Run the zero-LLM Turn Intent & Retrieval Planner on a WhatsApp message to inspect whether retrieval triggers and which typed queries are planned. |

@@ -95,7 +95,8 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   ],
   knowledge: [
     'whatsapp_add_brand_source', 'whatsapp_delete_brand_source', 'whatsapp_get_brand_quality',
-    'whatsapp_list_brand_conflicts', 'whatsapp_list_brand_sources', 'whatsapp_preview_brand_chunks',
+    'whatsapp_list_brand_conflicts', 'whatsapp_list_brand_sources', 'whatsapp_preview_brand_artifacts',
+    'whatsapp_preview_brand_chunks',
     'whatsapp_retrieve_brand_knowledge',
   ],
   learning: [
