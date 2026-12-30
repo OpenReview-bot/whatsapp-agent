@@ -35,3 +35,10 @@ await test('#927 as the first-run wizard it can be closed, in both languages', (
   assert.match(render('en', () => undefined), /Close for now/);
   assert.match(render('ar', () => undefined), /خطوات الإعداد/);
 });
+
+await test('each step is one row: state on the row, the title, a state badge and the hint as a paragraph', () => {
+  const html = render('en');
+  assert.match(html, /<li class="wa-ps-checklist-item is-attention">/);
+  assert.match(html, /<strong>AI provider<\/strong><span class="wa-ps-checklist-status">Needs a look<\/span><p>/);
+  assert.doesNotMatch(html, /<\/strong> · /);
+});

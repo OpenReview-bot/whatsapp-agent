@@ -261,6 +261,78 @@
 .saas-shell .wa-live-share-row input, .saas-shell .wa-live-share-row select { min-height: 32px; }
 .saas-shell .wa-live-share-note { margin: 0; color: var(--fy-readable-muted); font-size: 12px; }
 .saas-shell .wa-live-share :focus-visible { outline: 2px solid var(--fy-700); outline-offset: 1px; }
+/* The composer extras (choices, Flow, poll, location, live location) sit in one row of compact
+   disclosures under the composer; the one that is open takes the full width below the row. */
+.saas-shell .wa-composer-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 clamp(12px, 2vw, 24px) 10px;
+  background: var(--card);
+}
+.saas-shell .wa-composer-extras:empty { display: none; }
+.saas-shell .wa-composer-extras > details {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  max-inline-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.saas-shell .wa-composer-extras > details[open] { flex-basis: 100%; }
+.saas-shell .wa-composer-extras > details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fy-readable-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+}
+.saas-shell .wa-composer-extras > details > summary::-webkit-details-marker { display: none; }
+.saas-shell .wa-composer-extras > details > summary::after {
+  content: '';
+  inline-size: 6px;
+  block-size: 6px;
+  /* Physical borders on purpose: a down chevron reads the same in RTL and LTR. */
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.saas-shell .wa-composer-extras > details[open] > summary {
+  color: var(--foreground);
+  border-color: var(--fy-field-border);
+  background: var(--muted);
+}
+.saas-shell .wa-composer-extras > details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.saas-shell .wa-composer-extras > details > summary:hover { color: var(--foreground); }
+.saas-shell .wa-composer-extras > details > summary:focus-visible { outline: 2px solid var(--fy-700); outline-offset: 2px; }
+.saas-shell .wa-composer-extras > details > :not(summary) {
+  margin-block-start: 8px;
+  max-block-size: min(32vh, 300px);
+  overflow-y: auto;
+}
+.saas-shell .wa-composer-extras output { display: block; color: var(--fy-readable-muted); font-size: 12.5px; }
+.saas-shell .wa-composer-extras .wa-live-share { max-inline-size: none; margin: 8px 0 0; padding: 0; }
+.saas-shell .wa-live-share-row input,
+.saas-shell .wa-live-share-row select,
+.saas-shell .wa-live-share-row button {
+  min-block-size: 36px;
+  padding: 6px 12px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--fy-field-border);
+  border-radius: 8px;
+}
 .saas-shell .wa-location-note,
 .saas-shell .wa-contact-note {
   display: flex;

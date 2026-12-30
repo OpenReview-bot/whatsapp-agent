@@ -77,6 +77,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'rules': return Array.isArray(v) && v.length <= 100 && v.every((item: unknown) => bounded(item,2000));
       case 'model': case 'voiceName': return bounded(v,160);
       case 'voiceProfiles': return isVoiceProfiles(v);
+      case 'voiceReplyMode': return v === 'when_asked' || v === 'mirror';
       case 'disclosure': return isDisclosurePolicy(v);
       case 'reactions': return v === 'on' || v === 'off';
       case 'acknowledgements': return v === 'off' || v === 'reaction_preferred' || v === 'short_text_preferred';

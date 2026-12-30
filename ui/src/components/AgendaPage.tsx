@@ -98,6 +98,8 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  // A 404 on the first load means this install has no agenda routes: say so instead of a raw API error.
+  const [unavailable, setUnavailable] = useState(false);
 
   const schedule = useMemo(
     () => schedules.find(s => `${s.serviceId}:${s.providerId}` === selected) ?? schedules[0],
@@ -180,7 +182,9 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
           await loadPayments();
         }
       } catch (err) {
-        if (active) setError(describeError(err));
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 404) setUnavailable(true);
+        else setError(describeError(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -307,10 +311,18 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
       {notice && <output className="wa-agenda-notice">{notice}</output>}
       {oauthResult && <OAuthTokenOncePanel result={oauthResult} onDismiss={() => setOauthResult(null)} />}
 
-      {!loading && schedules.length === 0 && (
+      {!loading && unavailable && (
+        <output className="wa-agenda-unavailable">
+          <strong>{tr('الأجندة غير مفعّلة في هذا الإعداد', 'The agenda is not turned on in this setup')}</strong>
+          <span>{tr('ستظهر المواعيد وساعات العمل هنا بعد تفعيلها. اطلب تفعيلها ممن جهّز لك WhatsApp Agent.',
+            'Bookings and working hours show here once it is on. Ask whoever set up WhatsApp Agent for you to turn it on.')}</span>
+        </output>
+      )}
+
+      {!loading && !unavailable && schedules.length === 0 && (
         <p className="wa-agent-hint">
-          {tr('لا توجد خدمات مجدولة بعد. انشر ساعات العمل عبر واجهة الأجندة لتبدأ الحجوزات.',
-            'No services are scheduled yet. Publish working hours through the agenda API to start booking.')}
+          {tr('لا توجد خدمات متاحة للحجز بعد. تُضاف ساعات العمل أثناء الإعداد، فاطلب إضافتها ممن جهّز لك التطبيق.',
+            'No bookable services yet. Working hours are added during setup, so ask whoever set up the app to add them.')}
         </p>
       )}
 

@@ -4,6 +4,7 @@ import type { ExecutiveSend } from '../agent/team-coordinator/executive/executiv
 import type { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import { selectVoiceProfile } from '../ai/voice-synthesizer';
+import { createReplyTextPreparation } from '../agent/reply-text-preparation';
 import type { TtsProvider } from '../ai/providers/speech';
 import { InboundJobLedger } from '../domain/inbound-job-ledger';
 import type { OwnerAgenda } from '../agenda/owner-agenda';
@@ -232,34 +233,12 @@ export function wireSendIntents(deps: WireSendIntentsDeps) {
         return verifyProactiveTemplateAuthorization(intent, now);
       }
       : undefined,
-    prepareText: async (intent, inboundId) => {
-      const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
-      const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
-      // #331: the durable timeline records the read mark, so a resume after
-      // admission marking (or an earlier bubble) never marks read twice.
-      const ledger = memoryStore.getSendLedger();
-      const timeline = intent.pacing ?? (intent.batchId ? ledger.batchFirst(intent.id)?.pacing : undefined);
-      const alreadyRead = timeline?.readMarkedAt !== undefined;
-      if (metaClient) {
-        const startedAt = Date.now();
-        // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
-        if (readReceipts) {
-          if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
-          else if (intent.batchOrdinal === 0 && !alreadyRead) await metaClient.markRead(inboundId);
-          if (!alreadyRead && (typingMs > 0 || intent.batchOrdinal === 0)) {
-            ledger.markPacingRead(intent.batchId ? ledger.batchFirst(intent.id)?.id ?? intent.id : intent.id, Date.now());
-          }
-        }
-        const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
-        if (remaining > 0) await Bun.sleep(remaining);
-      } else {
-        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient && !alreadyRead) {
-          const marked = await whatsappClient.markRead(intent.chatId, inboundId);
-          if (marked) ledger.markPacingRead(intent.id, Date.now());
-        }
-        if (typingMs > 0) await Bun.sleep(typingMs);
-      }
-    },
+    prepareText: createReplyTextPreparation({
+      readReceipts: () => moderatorAgent.getPersona().readReceipts !== false,
+      ledger: () => memoryStore.getSendLedger(),
+      metaClient,
+      whatsappClient,
+    }),
     prepareLinkPreview: (text) => linkPreviewResolver.resolve(text),
     sendReaction: sendChatReaction,
     prepareVoice: voiceSynthesizer?.available && voiceTransportReady
