@@ -353,6 +353,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     rsiOrchestrator,
     jepaWorldModel,
     transportMode,
+    demoMode: options.demoMode === true,
     webhookReplay,
     // #413: phone quality + messaging tier on the status surface, with
     // transitions pushed to the operator cockpit as they happen.

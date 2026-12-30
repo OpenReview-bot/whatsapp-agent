@@ -177,6 +177,8 @@ export interface ApiDependencies {
   slaSweeper?: ConversationSlaSweeper;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
+  /** #1054: demo mode flag for the status payload and cockpit badge. */
+  demoMode?: boolean;
   webhookReplay?: WebhookReplayService;
   /** #413: Meta phone quality + messaging tier for the status surface (meta-cloud mode only). */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
