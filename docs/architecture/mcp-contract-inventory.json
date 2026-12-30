@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 261,
-      "toolListJsonBytes": 164971,
+      "count": 262,
+      "toolListJsonBytes": 165793,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -192,6 +192,7 @@
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_brand_artifacts",
+        "whatsapp_preview_brand_chunks",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_raise_notice",
@@ -279,8 +280,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 125,
-      "toolListJsonBytes": 65353,
+      "count": 126,
+      "toolListJsonBytes": 65938,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -391,6 +392,7 @@
         "whatsapp_order_timeline",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_brand_artifacts",
+        "whatsapp_preview_brand_chunks",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_render_quick_reply",
@@ -436,8 +438,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 262,
-      "toolListJsonBytes": 165775,
+      "count": 263,
+      "toolListJsonBytes": 166597,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -622,6 +624,7 @@
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_brand_artifacts",
+        "whatsapp_preview_brand_chunks",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_raise_notice",
@@ -711,8 +714,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 262,
-      "toolListJsonBytes": 165775,
+      "count": 263,
+      "toolListJsonBytes": 166597,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -897,6 +900,7 @@
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_brand_artifacts",
+        "whatsapp_preview_brand_chunks",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_raise_notice",
@@ -984,8 +988,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 261,
-      "toolListJsonBytes": 164971,
+      "count": 262,
+      "toolListJsonBytes": 165793,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1169,6 +1173,7 @@
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_brand_artifacts",
+        "whatsapp_preview_brand_chunks",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_raise_notice",
@@ -1256,8 +1261,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 261,
-      "toolListJsonBytes": 164971,
+      "count": 262,
+      "toolListJsonBytes": 165793,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1441,6 +1446,7 @@
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_brand_artifacts",
+        "whatsapp_preview_brand_chunks",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_raise_notice",
@@ -1612,6 +1618,17 @@
             "locale": {
               "type": "string",
               "description": "Optional locale code"
+            },
+            "chunkTemplate": {
+              "type": "string",
+              "enum": [
+                "prose",
+                "price_table",
+                "return_policy",
+                "qa_pairs",
+                "product_sheet"
+              ],
+              "description": "How to cut the source (#978). Omit for the default prose cut. Honoured only when WA_BRAND_CHUNK_TEMPLATES is on."
             }
           },
           "required": [
@@ -9842,6 +9859,64 @@
       "category": "knowledge"
     },
     {
+      "name": "whatsapp_preview_brand_chunks",
+      "source": {
+        "path": "src/mcp/tools/brand-brain.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_preview_brand_chunks",
+        "description": "Show how a knowledge source would be cut by a chunk template, without ingesting anything (#978).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string",
+              "description": "Knowledge text content"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "text",
+                "faq",
+                "csv"
+              ],
+              "description": "Source type (default: text)"
+            },
+            "chunkTemplate": {
+              "type": "string",
+              "enum": [
+                "prose",
+                "price_table",
+                "return_policy",
+                "qa_pairs",
+                "product_sheet"
+              ],
+              "description": "Template to preview (default: prose)"
+            }
+          },
+          "required": [
+            "content"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "knowledge"
+    },
+    {
       "name": "whatsapp_preview_broadcast_audience",
       "source": {
         "path": "src/mcp/tools/broadcasts.ts",
@@ -14361,6 +14436,7 @@
       "whatsapp_plan_catalog_feed",
       "whatsapp_plan_retrieval",
       "whatsapp_preview_brand_artifacts",
+      "whatsapp_preview_brand_chunks",
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
       "whatsapp_raise_notice",
