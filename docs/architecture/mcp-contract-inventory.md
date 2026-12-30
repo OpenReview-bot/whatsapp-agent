@@ -27,6 +27,14 @@ The SDK client and server communicate via an in-memory transport. The harness us
 | Core Minimal Baileys | 262 | 165,793 |
 | Core Minimal Meta Cloud | 262 | 165,793 |
 
+| `MCP_TOOL_PROFILE` on a standalone runner | Advertised tools | Discovery JSON bytes |
+| --- | ---: | ---: |
+| `full` | 262 | 165,793 |
+| `core` | 20 | 12,690 |
+| `support` | 37 | 19,552 |
+| `sales` | 44 | 24,181 |
+| `readonly` | 125 | 64,921 |
+
 Bytes measure the serialized tools object, not the protocol envelope or an entire network exchange. These are synthetic server configurations, not a boot of each real owner profile. The G04 reader allowlist is taken from the API registration source and combined with the existing read filter; the real gateway authorization remains covered by its separate integration tests.
 
 ## Explicit gaps
