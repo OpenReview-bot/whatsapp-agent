@@ -22,6 +22,14 @@ import { FETCHABLE_STORE_PROVIDERS, STORE_CREDENTIAL_KEY_ENV, StoreCredentialErr
 
 export const MAX_STORE_WEBHOOK_BYTES = 256 * 1024;
 
+/** #1050: waits before trying a store API fetch again; after the last one the event fails. */
+export const STORE_EVENT_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
+
+/** A store API failure that can pass on its own: the store was down, slow or rate limiting. */
+function isPassingStoreFailure(error: unknown): error is StoreCredentialError {
+  return error instanceof StoreCredentialError && (error.code === 'store_api_unavailable' || error.code === 'store_api_rate_limited');
+}
+
 /**
  * Constant-time HMAC-SHA256 verification over the raw body. Accepts
  * `sha256=<hex>` (GitHub/generic style) or a bare hex digest (Nuvemshop).
@@ -282,13 +290,15 @@ export function createStoreOrderFetcher(deps: {
  * part of the conversation instead of a parallel universe.
  */
 export async function processPendingStoreEvents(
-  deps: { orders: SalesOrdersStore; pipeline: SalesPipelineStore; fetchOrder?: StoreOrderFetcher },
+  deps: { orders: SalesOrdersStore; pipeline: SalesPipelineStore; fetchOrder?: StoreOrderFetcher; now?: () => number },
   limit = 50
-): Promise<{ processed: number; ignored: number; failed: number }> {
+): Promise<{ processed: number; ignored: number; failed: number; deferred: number }> {
   let processed = 0;
   let ignored = 0;
   let failed = 0;
-  for (const event of deps.orders.listPendingEvents(limit)) {
+  let deferred = 0;
+  const now = deps.now ?? Date.now;
+  for (const event of deps.orders.listPendingEvents(limit, now())) {
     try {
       let payload: unknown = JSON.parse(event.payloadJson);
       if (!isRecord(payload)) throw new Error('stored payload is not an object');
@@ -333,11 +343,17 @@ export async function processPendingStoreEvents(
         ignored += 1;
         continue;
       }
+      const delay = STORE_EVENT_RETRY_DELAYS_MS[event.attempts];
+      if (isPassingStoreFailure(error) && delay !== undefined) {
+        deps.orders.deferEvent(event.id, `${error.code}: ${error.message}`, now() + delay);
+        deferred += 1;
+        continue;
+      }
       deps.orders.markEventProcessed(event.id, 'failed', error instanceof StoreCredentialError ? `${error.code}: ${error.message}` : describeError(error));
       failed += 1;
     }
   }
-  return { processed, ignored, failed };
+  return { processed, ignored, failed, deferred };
 }
 
 // --- Order-status intelligence ----------------------------------------------

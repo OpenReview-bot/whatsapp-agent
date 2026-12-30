@@ -9,7 +9,7 @@ import { registerSalesRoutes } from '../src/sales/sales-routes';
 import {
   fetchStoreOrder, openStoreToken, resolveStoreCredentialKey, sealStoreToken, StoreCredentialError, validateStoreCredentialInput,
 } from '../src/sales/store-credentials';
-import { createStoreOrderFetcher, intakeStoreWebhook, processPendingStoreEvents } from '../src/sales/store-webhooks';
+import { createStoreOrderFetcher, intakeStoreWebhook, processPendingStoreEvents, STORE_EVENT_RETRY_DELAYS_MS } from '../src/sales/store-webhooks';
 
 // #464 decision A: per-brand Nuvemshop/Tiendanube API credentials, sealed
 // write-only beside the webhook secret, used to fetch id-only deliveries.
@@ -104,7 +104,7 @@ describe('#464 id-only deliveries', () => {
     expect(orders.listStoreEvents('default')[0]?.status).toBe('pending');
     const api = fakeStoreApi();
     const result = await processPendingStoreEvents({ orders, pipeline, fetchOrder: createStoreOrderFetcher({ orders, key: KEY, fetcher: api.fetcher }) });
-    expect(result).toEqual({ processed: 1, ignored: 0, failed: 0 });
+    expect(result).toEqual({ processed: 1, ignored: 0, failed: 0, deferred: 0 });
     expect(orders.getOrderByExternalId('default', 'nuvemshop', '987654')?.status).toBe('paid');
     expect(api.calls).toHaveLength(1);
   });
@@ -119,6 +119,31 @@ describe('#464 id-only deliveries', () => {
     expect(event?.status).toBe('failed');
     expect(event?.error).toContain('store_api_auth_failed');
     expect(event?.error).not.toContain(TOKEN);
+  });
+
+  test('a store outage or rate limit waits and is tried again, then fails after the last wait (#1050)', async () => {
+    const { orders, pipeline } = stores();
+    orders.setStoreApiCredentials('default', 'nuvemshop', '42', sealStoreToken(KEY, TOKEN));
+    const body = JSON.stringify({ event: 'order/paid', id: 6 });
+    intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'nuvemshop', rawBody: body, signature: signed(body) });
+    let clock = 1_000_000;
+    const drain = (status: number) => processPendingStoreEvents({
+      orders, pipeline, now: () => clock, fetchOrder: createStoreOrderFetcher({ orders, key: KEY, fetcher: fakeStoreApi(status).fetcher }),
+    });
+    expect(await drain(429)).toMatchObject({ deferred: 1, failed: 0 });
+    expect(orders.listStoreEvents('default')[0]?.status).toBe('pending');
+    expect(await drain(503)).toMatchObject({ deferred: 0, failed: 0 });
+    for (const wait of STORE_EVENT_RETRY_DELAYS_MS.slice(0, 2)) {
+      clock += wait;
+      expect(await drain(503)).toMatchObject({ deferred: 1 });
+    }
+    clock += STORE_EVENT_RETRY_DELAYS_MS[2];
+    expect(await drain(503)).toMatchObject({ failed: 1 });
+    const event = orders.listStoreEvents('default')[0];
+    expect(event?.status).toBe('failed');
+    expect(event?.error).toContain('store_api_unavailable');
+    expect(orders.retryStoreEvent('default', event?.id ?? '')).toBe(true);
+    expect(await drain(200)).toMatchObject({ processed: 1 });
   });
 });
 
