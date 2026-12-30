@@ -5,7 +5,7 @@ import { resolveMcpChannel } from '../runtime-mode';
 /** The standalone runtime's share of its data directory, held until the process exits. */
 let dataDirectoryUse: { release(): void } | undefined;
 
-async function createStandaloneRuntime(channel: 'managed' | 'none') {
+async function createStandaloneRuntime(channel: 'managed' | 'none', toolProfile: ReadonlySet<string> | undefined) {
   // Reject an unavailable datastore before loading provider/transport modules:
   // the cutover guard must fail fast and write nothing.
   const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
@@ -53,6 +53,7 @@ async function createStandaloneRuntime(channel: 'managed' | 'none') {
     moderatorAgent,
     mediaRetrieval,
     channelMode: channel,
+    ...(toolProfile ? { toolProfile } : {}),
     createClient: (onStateChange) => {
       socketClient = new WhatsAppSocketClient({
       sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir, dataDir),
@@ -85,10 +86,17 @@ async function main() {
   // #202: owner mode never starts a fallback socket; legacy mode is the explicit opt-in.
   const { channel, note } = resolveMcpChannel(process.env);
   if (note) console.error(`[MCP channel] ${note}`);
+  // #1056: an unknown MCP_TOOL_PROFILE stops the process here, before any store or socket opens.
+  const { mcpToolProfileTools, resolveMcpToolProfile } = await import('./tool-profiles');
+  const profile = resolveMcpToolProfile(process.env);
+  if (channel === 'attach' && profile !== 'full') {
+    // An attached session's tools come from its attach grant; refusing beats serving more than asked.
+    throw new Error(`MCP_TOOL_PROFILE=${profile} applies to the standalone runner only; an attached session's tools come from its attach grant.`);
+  }
   const runtime = channel === 'attach'
     ? await import('./runtime-attach-client').then(({ createAttachedMcpRuntime, readRuntimeAttachClientConfig }) =>
         createAttachedMcpRuntime(readRuntimeAttachClientConfig(process.env)))
-    : await createStandaloneRuntime(channel);
+    : await createStandaloneRuntime(channel, mcpToolProfileTools(profile));
   const transport = new StdioServerTransport();
   await runtime.server.connect(transport);
   // A host that closes stdio without a signal must not leave the WhatsApp socket running.
