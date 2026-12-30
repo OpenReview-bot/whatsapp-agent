@@ -100,7 +100,7 @@ const NUMBER_WORDS: Record<string, number> = {
 };
 
 // Words that start a number past ten; a reply with one is never read as its last unit ("twenty one" is not 1).
-const LARGER_NUMBERS = /(^|[^\p{L}])(و|ب)?(عشرين|ثلاثين|تلاتين|اربعين|خمسين|ستين|سبعين|تمانين|ثمانين|تسعين|ميه|مايه|مية|الف|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|eleven|twelve|dozen|[a-z]+teen)([^\p{L}]|$)/u;
+const LARGER_NUMBERS = /(^|[^\p{L}])(و|ب)?((عشر|ثلاث|تلات|اربع|خمس|ست|سبع|تمان|ثمان|تسع)(ين|ون)|ميه|مايه|مية|مائه|مئه|الف|احد\s+عشر|اثن[اي]\s+عشر|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|eleven|twelve|dozen|[a-z]+teen)([^\p{L}]|$)/u;
 
 /** A quantity from 1 to MAX_QUANTITY, in digits or words; signs, fractions and two different numbers read as none. */
 export function parseQuantity(text: string): number | undefined {
