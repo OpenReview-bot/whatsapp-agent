@@ -83,6 +83,19 @@ test.describe('error and stale states', () => {
   });
 });
 
+test.describe('features this install does not run', () => {
+  test.beforeEach(async ({ page }) => signIn(page));
+
+  test('the Agenda says it is not turned on instead of showing a raw API error', async ({ page }) => {
+    // The fixture runs the CORE_MINIMAL profile, which mounts no /api/agenda routes.
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Agenda', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'The agenda is not turned on in this setup' })).toBeVisible();
+    await expect(page.getByText('API endpoint not found')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+});
+
 test.describe('Integrations surface from the keyboard', () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
