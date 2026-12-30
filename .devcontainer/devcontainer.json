@@ -16,6 +16,6 @@
       "onAutoForward": "openPreview"
     }
   },
-  "postCreateCommand": "bun install --frozen-lockfile && (cd ui && bun install --frozen-lockfile) && bun run build && if [ ! -f .env ]; then cp .env.example .env && sed -i 's/^HOST=.*/HOST=0.0.0.0/' .env && sed -i 's/^PORT=.*/PORT=3000/' .env; fi",
-  "postAttachCommand": "printf '\\n=== Fable Agentic WhatsApp ===\\n1. Set GEMINI_API_KEY (or another LLM_PROVIDER) in .env\\n2. Try the simulator:\\n   bun run cli simulate \"السلام عليكم، المنتج متوفر وبكام؟\"\\n3. Start the cockpit (port 3000):\\n   bun run start\\n\\n'"
+  "postCreateCommand": "CI=1 bun install --frozen-lockfile && (cd ui && CI=1 bun install --frozen-lockfile)",
+  "postAttachCommand": "printf '\\n=== Fable Agentic WhatsApp ===\\nDependencies are installed. Nothing else was set up for you.\\n1. Create your env file: cp .env.example .env\\n   then set HOST=0.0.0.0, PORT=3000 and GEMINI_API_KEY (or another LLM_PROVIDER)\\n2. Try the simulator:\\n   bun run cli simulate \"السلام عليكم، المنتج متوفر وبكام؟\"\\n3. Build and start the cockpit (port 3000):\\n   bun run build && bun run start\\n\\n'"
 }

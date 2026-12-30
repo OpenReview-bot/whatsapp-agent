@@ -402,6 +402,10 @@ A session sees only the tools its scope allows (#206). Calling a tool outside th
 
 `tools/list` returns one full page by default. Setting `MCP_TOOLS_PAGE_SIZE` to a positive number turns paging on (#206): each page ends with an opaque `nextCursor` bound to this server instance and to the session's scope. A cursor that is malformed, came from another session or server, was minted under a different scope or tool catalog, or points past the end is refused as `Invalid cursor` with no partial page, and while paging is off every cursor is refused. Paging stays off by default: the #207 benchmark ([discovery-baseline-207.md](architecture/discovery-baseline-207.md)) found the cursor contract safe on every scope and page size, but a client that must see every tool to choose still walks all pages, and live-model task success under paging has not been measured.
 
+### Tool profiles (#1056)
+
+A standalone runner can serve a named bundle in place of the whole catalog: `MCP_TOOL_PROFILE=core` (20 chat, draft and status tools), `support`, `sales` or `readonly`; unset or `full` keeps every tool. The profile is applied after the principal gate, so it only removes tools: a read-only runner with a profile still hides writes, and every tool the profile keeps runs through the same approvals and send ledger. A tool outside the profile is listed nowhere and is refused exactly like a name that does not exist. Profiles are built from the tool categories and tiers (`src/mcp/tool-profiles.ts`); `core` holds no exfil-tier tool and no whole-account search or archive tool. An unknown profile name stops the runner at start, and an attached session refuses any profile other than `full` because its attach grant decides its tools.
+
 ### Untrusted framing on reads
 
 One serializer frames every JSON tool result before it leaves the server. Customer-originated text is wrapped with the canonical #444 breakout-proof tags and carries structured provenance (`origin: customer|owner|agent|system`, `chatId`, `messageId`):
