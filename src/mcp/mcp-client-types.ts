@@ -207,6 +207,8 @@ export interface McpConnectionStoreLike {
   updateToolPolicy(idOrName: string, toolName: string, policy: McpToolPolicyOverride): StoredMcpConnection | undefined;
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void;
   clearSessionResume(idOrName: string): void;
+  /** Merge rotated credentials into a built-in connector's sealed config (#1047). */
+  mergeConnectorConfig?(idOrName: string, patch: Record<string, string>, expected?: Record<string, string>): boolean;
   toServerConfig(conn: StoredMcpConnection): McpServerConfig;
   toSafeSummary(conn: StoredMcpConnection): SafeMcpConnectionSummary;
   getOAuthState(serverId: string): StoredMcpOAuthState | undefined;

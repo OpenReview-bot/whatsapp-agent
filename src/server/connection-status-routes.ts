@@ -116,6 +116,7 @@ export function registerConnectionStatusRoutes(app: Hono, deps: ApiDependencies,
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
+        demo: deps.demoMode === true,
         transportMode: deps.transportMode ?? 'baileys',
         metaCloudConfigured: deps.transportMode === 'meta-cloud',
         reason: 'Baileys transport is not enabled in this runtime profile',
@@ -131,6 +132,7 @@ export function registerConnectionStatusRoutes(app: Hono, deps: ApiDependencies,
     const pendingDrafts = deps.memoryStore.getPendingDrafts();
     return c.json({
       ...state,
+      demo: deps.demoMode === true,
       transportMode: deps.transportMode ?? 'baileys',
       metaCloudConfigured: deps.transportMode === 'meta-cloud',
       pendingDraftsCount: pendingDrafts.length,
