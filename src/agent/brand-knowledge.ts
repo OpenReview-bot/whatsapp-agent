@@ -7,7 +7,14 @@ import { openDatabase } from '../persistence/sqlite/datastore';
 import { existingDataFilePath } from '../persistence/sqlite/data-files';
 
 import { isCustomerKnowledgeSources } from '../domain/assistant-settings';
+import { chunkByTemplate, isChunkTemplate, type ChunkTemplate } from '../domain/chunk-templates';
 import type { CustomerKnowledgeSource, KnowledgeMode } from '../domain/types';
+
+/** #978: the template path is off by default; without the flag every source is cut as before. */
+function chunkTemplateEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const value = env.WA_BRAND_CHUNK_TEMPLATES;
+  return value === '1' || value === 'true';
+}
 
 export interface CustomerKnowledgeResult {
   available: boolean;
@@ -24,6 +31,8 @@ export interface KnowledgeInput {
   content: string;
   authority: SourceAuthority;
   locale?: string;
+  /** #978: how to cut this source. Absent is the cut that shipped before templates existed. */
+  chunkTemplate?: ChunkTemplate;
 }
 export interface SourceConflict {
   field:'returns_days';
@@ -142,19 +151,19 @@ export class BrandKnowledgeStore {
     const hash = sha(input.content);
     const current = this.db.query<{version_id:string;hash:string;retired:number;authority:string;locale:string|null}, [string]>('SELECT v.version_id, v.hash, s.retired, s.authority, s.locale FROM brand_source_versions v JOIN brand_sources s ON s.source_id=v.source_id WHERE v.source_id=? AND v.current=1').get(sourceId);
     if (current && current.hash === hash && !current.retired && current.authority === input.authority && current.locale === (input.locale ?? null)) return {sourceId,versionId:current.version_id,changed:false};
-    const lines = input.type==='csv' ? input.content.split(/\r?\n/).filter(Boolean).slice(0,5000) : input.content.match(/[\s\S]{1,1000}/g) ?? [];
+    // #978: a template the owner chose cuts the source; without one (or with the flag off) this is
+    // exactly the cut that shipped before templates existed.
+    const template = chunkTemplateEnabled() && isChunkTemplate(input.chunkTemplate) ? input.chunkTemplate : 'prose';
+    const pieces = chunkByTemplate({ content: input.content, type: input.type, template });
     const chunks: Array<{ text: string; location: string; embedding: string | null }> = [];
     const batchSize = 10;
-    for (let i = 0; i < lines.length; i += batchSize) {
-      const batch = lines.slice(i, i + batchSize);
-      const batchChunks = await Promise.all(batch.map(async (text, batchIdx) => {
-        const lineIdx = i + batchIdx;
-        return {
-          text,
-          location: input.type === 'csv' ? 'row:' + String(lineIdx + 1) : 'section:' + String(lineIdx + 1),
-          embedding: this.embed ? JSON.stringify(await this.embed(text)) : null
-        };
-      }));
+    for (let i = 0; i < pieces.length; i += batchSize) {
+      const batch = pieces.slice(i, i + batchSize);
+      const batchChunks = await Promise.all(batch.map(async (piece) => ({
+        text: piece.text,
+        location: piece.location,
+        embedding: this.embed ? JSON.stringify(await this.embed(piece.text)) : null
+      })));
       chunks.push(...batchChunks);
     }
     const versionId = randomUUID();
@@ -259,7 +268,7 @@ export class BrandKnowledgeStore {
     brandId: string;
     sourceVersions: readonly CustomerKnowledgeSource[];
     question: string;
-  }): { available: boolean; facts: Array<{ sourceId: string; versionId: string; authority: 'official'; current: true; lastChecked: number; text: string }> } {
+  }): { available: boolean; facts: Array<{ sourceId: string; versionId: string; authority: 'official'; current: true; lastChecked: number; text: string; location: string }> } {
     if (!input.brandId.trim() || !isCustomerKnowledgeSources(input.sourceVersions) || !input.sourceVersions.length) {
       return { available: false, facts: [] };
     }
@@ -275,8 +284,8 @@ export class BrandKnowledgeStore {
     const lexical = terms(input.question.slice(0, 1600)).slice(0, 24).filter((term) => term.length >= 2)
       .map((term) => '"' + term.replaceAll('"', '""') + '"').join(' OR ');
     if (!lexical) return { available: true, facts: [] };
-    const rows = this.db.query<{ source_id: string; version_id: string; last_checked: number; content: string }, string[]>(
-      `SELECT s.source_id, v.version_id, v.last_checked, substr(c.content,1,801) AS content
+    const rows = this.db.query<{ source_id: string; version_id: string; last_checked: number; content: string; location: string }, string[]>(
+      `SELECT s.source_id, v.version_id, v.last_checked, substr(c.content,1,801) AS content, c.location AS location
        FROM knowledge_fts JOIN knowledge_chunks c ON knowledge_fts.rowid=c.id
        JOIN brand_source_versions v ON v.version_id=c.version_id AND v.current=1
        JOIN brand_sources s ON s.source_id=v.source_id
@@ -290,6 +299,8 @@ export class BrandKnowledgeStore {
       facts: rows.map((row) => ({
         sourceId: row.source_id, versionId: row.version_id, authority: 'official' as const,
         current: true as const, lastChecked: row.last_checked, text: row.content.slice(0, 800),
+        // #1078: where in the source this chunk sits, so a verified claim can cite the line.
+        location: typeof row.location === 'string' ? row.location.slice(0, 200) : '',
       })),
     };
   }

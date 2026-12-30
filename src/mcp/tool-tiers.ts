@@ -206,6 +206,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_reset_workspace': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_resume_outbound': { tier: 'mutate' },
   'whatsapp_resume_webhook': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_preview_brand_chunks': { tier: 'read' },
   'whatsapp_retrieve_brand_knowledge': { tier: 'read' },
   'whatsapp_revert_flywheel_lesson': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_retry_send_intent': { tier: 'mutate' },

@@ -1,3 +1,4 @@
+import { chunkByTemplate, isChunkTemplate } from '../../domain/chunk-templates';
 import {
   type McpToolDefinition,
   optionalNumber,
@@ -25,6 +26,35 @@ export const brandBrainTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_preview_brand_chunks',
+    description: 'Show how a knowledge source would be cut by a chunk template, without ingesting anything (#978).',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: 'Knowledge text content' },
+        type: { type: 'string', enum: ['text', 'faq', 'csv'], description: 'Source type (default: text)' },
+        chunkTemplate: {
+          type: 'string',
+          enum: ['prose', 'price_table', 'return_policy', 'qa_pairs', 'product_sheet'],
+          description: 'Template to preview (default: prose)',
+        },
+      },
+      required: ['content'],
+    },
+    handler: async (args) => {
+      const content = requiredString(args.content, 'content').trim();
+      const rawType = optionalString(args.type, 'type') ?? 'text';
+      const type = (['text', 'faq', 'csv'] as const).find((value) => value === rawType);
+      if (!type) throw new Error(`Invalid source type: ${rawType}`);
+      const rawTemplate = optionalString(args.chunkTemplate, 'chunkTemplate') ?? 'prose';
+      if (!isChunkTemplate(rawTemplate)) throw new Error(`Invalid chunk template: ${rawTemplate}`);
+      const chunks = chunkByTemplate({ content, type, template: rawTemplate });
+      return { template: rawTemplate, type, count: chunks.length, chunks };
+    },
+  },
+  {
     name: 'whatsapp_add_brand_source',
     description: 'Ingest a knowledge source (text, faq, csv) into BrandBrain.',
     readOnly: false,
@@ -38,6 +68,11 @@ export const brandBrainTools: McpToolDefinition[] = [
         type: { type: 'string', enum: ['text', 'faq', 'csv'], description: 'Source type (default: text)' },
         authority: { type: 'string', enum: ['official', 'working', 'external'], description: 'Source authority level (default: official)' },
         locale: { type: 'string', description: 'Optional locale code' },
+        chunkTemplate: {
+          type: 'string',
+          enum: ['prose', 'price_table', 'return_policy', 'qa_pairs', 'product_sheet'],
+          description: 'How to cut the source (#978). Omit for the default prose cut. Honoured only when WA_BRAND_CHUNK_TEMPLATES is on.',
+        },
       },
       required: ['title', 'content'],
     },
@@ -53,6 +88,10 @@ export const brandBrainTools: McpToolDefinition[] = [
       const authority = (['official', 'working', 'external'] as const).find((v) => v === rawAuthority);
       if (!authority) throw new Error(`Invalid source authority: ${rawAuthority}`);
       const locale = optionalString(args.locale, 'locale');
+      const rawTemplate = optionalString(args.chunkTemplate, 'chunkTemplate');
+      if (rawTemplate !== undefined && !isChunkTemplate(rawTemplate)) {
+        throw new Error(`Invalid chunk template: ${rawTemplate}`);
+      }
       return caps.knowledge.ingest({
         brandId,
         type,
@@ -60,6 +99,7 @@ export const brandBrainTools: McpToolDefinition[] = [
         content,
         authority,
         locale,
+        ...(rawTemplate === undefined ? {} : { chunkTemplate: rawTemplate }),
       });
     },
   },
