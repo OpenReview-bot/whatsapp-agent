@@ -35,3 +35,8 @@ void test('fonts and initial locale match the product contract', () => {
   assert.doesNotMatch(css+read('src/fernly-tokens.css')+read('src/components/layout/product-tokens.css')+read('package.json'),/ibm[ -]plex/i);
   assert.match(read('index.html'),/<html lang="en" dir="ltr">/);
 });
+void test('the chat filters wrap onto a second line instead of clipping behind a hidden scrollbar', () => {
+  const css=read('src/components/layout/inbox-saas.css');
+  assert.match(css,/\.wa-app \.saas-shell \.wa-filters\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css,/\.wa-app \.saas-shell \.wa-filters\s*\{[^}]*overflow:\s*visible/);
+});
