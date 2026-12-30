@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 262 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 263 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -34,7 +34,7 @@ Built-in commerce connectors share one HTTP path (`src/mcp/commerce/http.ts`): a
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (109 tools)
+### Core Messaging, Connection & System (110 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -148,6 +148,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_list_published_integration_tools` | List the integration tools that may run now: each tool of every active, unrevoked integration revision, with its effect and the manifest digest it was approved under. Read-only; approving, activating and revoking stay owner dashboard actions. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_accounts` | List the registered WhatsApp account instances, newest first: opaque id, label, transport, brand, the JID or phone number id it serves, its own data and session directory, and its status (active, suspended, pending_delete, deleted), plus which account this process runs as. Returns enabled false when no account registry is configured. Read-only. | includeDeleted | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_resolve_account` | Resolve an account by its opaque id or alias, or the default account when no selector is given. Returns the account, or outcome account_selection_required with a reason (no_default, unknown_selector, alias_retired, no_accounts) and the candidate accounts to pick from; it never guesses. Read-only. | selector | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_preview_brand_artifacts` | Preview the artifacts a compile step would produce from one BrandBrain source: an outline, FAQ pairs and case playbooks. Nothing is stored, nothing is enabled, and no model is called. | **sourceId***, **versionId***, brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_preview_brand_chunks` | Show how a knowledge source would be cut by a chunk template, without ingesting anything (#978). | **content***, type, chunkTemplate | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Chat Threads, Media & History (17 tools)
@@ -391,7 +392,7 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (124 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (125 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (28 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_send_file`, `whatsapp_send_voice_note`, `whatsapp_send_location`, `whatsapp_send_contact`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`, `whatsapp_download_media`, `whatsapp_group_invite_send`, `whatsapp_live_location_start`, `whatsapp_live_location_stop`, `whatsapp_live_location_update`, `whatsapp_offer_booking_slots`, `whatsapp_send_shareable_contact`, `whatsapp_send_shareable_location`, `whatsapp_status_create`, `whatsapp_status_repost`, `whatsapp_test_reminder_channel`.
 - **mutate** (110 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 

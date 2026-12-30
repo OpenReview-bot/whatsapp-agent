@@ -305,6 +305,26 @@ export class BrandKnowledgeStore {
     };
   }
 
+  /**
+   * #1084: the chunks of one source version, for the compile preview. `available` is false when the
+   * source or that version is not there; a read that found nothing is not the same as no source.
+   */
+  readSourceChunks(input: { brandId: string; sourceId: string; versionId: string }): { available: boolean; chunks: Array<{ content: string; location: string }> } {
+    if (!input.brandId.trim() || !input.sourceId.trim() || !input.versionId.trim()) return { available: false, chunks: [] };
+    const active = this.db.query<{ ok: number }, string[]>(
+      `SELECT 1 AS ok FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.version_id=?
+       WHERE s.brand_id=? AND s.source_id=? AND s.retired=0 LIMIT 1`,
+    ).get(input.versionId, input.brandId, input.sourceId);
+    if (!active) return { available: false, chunks: [] };
+    const rows = this.db.query<{ content: string; location: string }, string[]>(
+      'SELECT content, location FROM knowledge_chunks WHERE source_id=? AND version_id=? ORDER BY id LIMIT 400',
+    ).all(input.sourceId, input.versionId);
+    return {
+      available: true,
+      chunks: rows.map((row) => ({ content: row.content, location: typeof row.location === 'string' ? row.location : '' })),
+    };
+  }
+
   /** Active-source policy conflicts, never an instruction to silently override an approved policy. */
   listConflicts(brandId:string):SourceConflict[] {
     const rows=this.db.query<{source_id:string;version_id:string;content:string}, [string]>("SELECT s.source_id,v.version_id,c.content FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.current=1 JOIN knowledge_chunks c ON c.version_id=v.version_id WHERE s.brand_id=? AND s.retired=0").all(brandId);
