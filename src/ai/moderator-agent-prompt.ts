@@ -303,7 +303,7 @@ ${commitmentsList}${staleNote}\n`;
 
     const isGroup = message.chatId.endsWith('@g.us');
     const grounding = retrievalPlan.shouldRetrieve && agentMode !== 'human' && !isGroup
-      ? consultCustomerGrounding(this.knowledge, this.persona, this.brandId ?? 'default', inboundText)
+      ? consultCustomerGrounding(this.knowledge, this.persona, this.brandId ?? 'default', inboundText, { intentClass: retrievalPlan.intentClass })
       : { prompt: '' };
     const dynamicsInput = extractDynamicsInput(inboundText, 1);
     const conversationPlan = planConversation(dynamicsInput);
