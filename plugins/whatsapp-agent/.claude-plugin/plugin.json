@@ -1,0 +1,13 @@
+{
+  "name": "whatsapp-agent",
+  "displayName": "WhatsApp Agent",
+  "version": "1.0.0",
+  "description": "Read a WhatsApp business inbox through the whatsapp-agent MCP server: chats, messages, search, folds, drafts and the owner's approved brand sources. Read-only by default; sending and approving are the owner's acts.",
+  "author": { "name": "Mamdouh Aboammar" },
+  "homepage": "https://github.com/imMamdouhaboammar/whatsapp-agent",
+  "repository": "https://github.com/imMamdouhaboammar/whatsapp-agent",
+  "license": "MIT",
+  "keywords": ["whatsapp", "mcp", "inbox", "drafts", "brand-knowledge"],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills"
+}

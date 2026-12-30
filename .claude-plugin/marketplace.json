@@ -1,0 +1,14 @@
+{
+  "name": "whatsapp-agent",
+  "owner": { "name": "Mamdouh Aboammar", "url": "https://github.com/imMamdouhaboammar/whatsapp-agent" },
+  "description": "The whatsapp-agent pack: a read-only MCP server for a WhatsApp business inbox, with skills that tell an outside agent how to read it without overstepping.",
+  "plugins": [
+    {
+      "name": "whatsapp-agent",
+      "source": "./plugins/whatsapp-agent",
+      "description": "Read a WhatsApp business inbox through the whatsapp-agent MCP server: chats, messages, search, folds, drafts and the owner's approved brand sources. Read-only by default.",
+      "category": "communication",
+      "tags": ["whatsapp", "mcp", "inbox", "read-only"]
+    }
+  ]
+}
