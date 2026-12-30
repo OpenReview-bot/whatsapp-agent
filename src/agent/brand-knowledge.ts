@@ -268,7 +268,7 @@ export class BrandKnowledgeStore {
     brandId: string;
     sourceVersions: readonly CustomerKnowledgeSource[];
     question: string;
-  }): { available: boolean; facts: Array<{ sourceId: string; versionId: string; authority: 'official'; current: true; lastChecked: number; text: string }> } {
+  }): { available: boolean; facts: Array<{ sourceId: string; versionId: string; authority: 'official'; current: true; lastChecked: number; text: string; location: string }> } {
     if (!input.brandId.trim() || !isCustomerKnowledgeSources(input.sourceVersions) || !input.sourceVersions.length) {
       return { available: false, facts: [] };
     }
@@ -284,8 +284,8 @@ export class BrandKnowledgeStore {
     const lexical = terms(input.question.slice(0, 1600)).slice(0, 24).filter((term) => term.length >= 2)
       .map((term) => '"' + term.replaceAll('"', '""') + '"').join(' OR ');
     if (!lexical) return { available: true, facts: [] };
-    const rows = this.db.query<{ source_id: string; version_id: string; last_checked: number; content: string }, string[]>(
-      `SELECT s.source_id, v.version_id, v.last_checked, substr(c.content,1,801) AS content
+    const rows = this.db.query<{ source_id: string; version_id: string; last_checked: number; content: string; location: string }, string[]>(
+      `SELECT s.source_id, v.version_id, v.last_checked, substr(c.content,1,801) AS content, c.location AS location
        FROM knowledge_fts JOIN knowledge_chunks c ON knowledge_fts.rowid=c.id
        JOIN brand_source_versions v ON v.version_id=c.version_id AND v.current=1
        JOIN brand_sources s ON s.source_id=v.source_id
@@ -299,6 +299,8 @@ export class BrandKnowledgeStore {
       facts: rows.map((row) => ({
         sourceId: row.source_id, versionId: row.version_id, authority: 'official' as const,
         current: true as const, lastChecked: row.last_checked, text: row.content.slice(0, 800),
+        // #1078: where in the source this chunk sits, so a verified claim can cite the line.
+        location: typeof row.location === 'string' ? row.location.slice(0, 200) : '',
       })),
     };
   }
