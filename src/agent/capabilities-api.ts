@@ -46,7 +46,7 @@ import type { PollResults } from '../domain/poll-message';
 import { actorToolAuthMode } from './turn-actor';
 import { AuditChain } from '../security/audit-chain';
 import { OrderCancellationStore } from '../sales/order-cancellation-store';
-import type { CancellationLaneDeps } from '../sales/order-cancellation';
+import { sweepUnnotifiedCancellations, type CancellationLaneDeps } from '../sales/order-cancellation';
 import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
 import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
@@ -142,6 +142,10 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const cancellationsWanted=process.env.WA_ORDER_CANCELLATION_REQUESTS==='1';
  if(cancellationsWanted && !notices)logEvent('warn','order_cancellation_lane_unavailable',{reason:'no_notice_store'});
  const cancellations=cancellationsWanted && notices ? {requests:cancellationRequests,notices} : undefined;
+ // #998: a notice that failed on a customer's turn goes out on the next sweep, not on the customer's next ask.
+ if(cancellations)sweepUnnotifiedCancellations(cancellations);
+ const cancellationNoticeTimer=cancellations ? setInterval(()=>sweepUnnotifiedCancellations(cancellations),5*60_000) : undefined;
+ cancellationNoticeTimer?.unref();
  // #945: orders taken in the chat, only with WA_CHAT_ORDER_CAPTURE=1; the owner hears of each through the notices.
  const chatOrderCaptures=new ChatOrderCaptureStore({dbPath:path('salesPipeline')});
  const chatOrders=chatOrderCaptureEnabled() ? {captures:chatOrderCaptures,orders:salesOrders,catalog:salesCatalog,notices} : undefined;
@@ -209,7 +213,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
   return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,setupProgress,chatOrderCaptures,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
+   close:()=>{clearInterval(catalogSyncTimer);clearInterval(cancellationNoticeTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;

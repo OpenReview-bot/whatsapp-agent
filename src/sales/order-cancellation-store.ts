@@ -107,6 +107,12 @@ export class OrderCancellationStore {
     });
   }
 
+  /** Pending requests, of any brand, whose owner notice never went out; oldest first. */
+  unnotifiedPending(limit = 50): CancellationRequest[] {
+    return this.db.query<Row, [number]>(`SELECT * FROM sales_order_cancellation_requests
+      WHERE state='pending' AND notified_at IS NULL ORDER BY created_at ASC LIMIT ?`).all(limit).map(mapRow);
+  }
+
   /** Marks the owner notice as sent; a request whose notice failed stays unmarked and is retried. */
   markNotified(id: string, now = Date.now()): void {
     this.db.query('UPDATE sales_order_cancellation_requests SET notified_at=? WHERE id=? AND notified_at IS NULL').run(now, id);

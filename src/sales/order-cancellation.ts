@@ -157,22 +157,54 @@ export function answerCancellation(
     return { replyText: decidedReply(order, request.state, input.dialect), eligibility, order, requestId: request.id };
   }
   // A notice that did not go out (a crash, a failure) is retried on the next ask; its key is born once.
-  if (request.notifiedAt === undefined && deps.notices) {
-    try {
-      deps.notices.raise({
-        key: `order-cancellation:${request.id}:once`,
-        kind: 'order-cancellation',
-        severity: 'warning',
-        title: 'A customer asked to cancel an order',
-        body: request.refundNeeded
-          ? 'The order is paid, so a refund is involved. Approve or reject the request in Sales, then cancel the order in the store.'
-          : 'Approve or reject the request in Sales, then cancel the order in the store.',
-        now: input.now,
-      });
-      deps.requests.markNotified(request.id, input.now);
-    } catch (error) {
-      logEvent('error', 'order_cancellation_notice_failed', { requestId: request.id, error: error instanceof Error ? error.name : 'unknown' });
-    }
-  }
+  if (request.notifiedAt === undefined && deps.notices) raiseCancellationNotice({ requests: deps.requests, notices: deps.notices }, request, input.now);
   return { replyText, eligibility, order, requestId: request.id };
+}
+
+/** Raises the owner notice for one request and marks it sent; false when the notice did not go out. */
+export function raiseCancellationNotice(
+  deps: { requests: Pick<CancellationLaneDeps['requests'], 'markNotified'>; notices: NonNullable<CancellationLaneDeps['notices']> },
+  request: { id: string; refundNeeded: boolean },
+  now?: number,
+): boolean {
+  try {
+    deps.notices.raise({
+      key: `order-cancellation:${request.id}:once`,
+      kind: 'order-cancellation',
+      severity: 'warning',
+      title: 'A customer asked to cancel an order',
+      body: request.refundNeeded
+        ? 'The order is paid, so a refund is involved. Approve or reject the request in Sales, then cancel the order in the store.'
+        : 'Approve or reject the request in Sales, then cancel the order in the store.',
+      now,
+    });
+    deps.requests.markNotified(request.id, now);
+    return true;
+  } catch (error) {
+    logEvent('error', 'order_cancellation_notice_failed', { requestId: request.id, error: error instanceof Error ? error.name : 'unknown' });
+    return false;
+  }
+}
+
+/**
+ * #998: raises the notices that failed on a customer's turn, so a request never waits on the
+ * customer asking again. Stops at the first failure and leaves the rest for the next sweep.
+ */
+export function sweepUnnotifiedCancellations(
+  deps: {
+    requests: Pick<CancellationLaneDeps['requests'], 'markNotified'> & { unnotifiedPending(limit?: number): Array<{ id: string; refundNeeded: boolean }> };
+    notices: NonNullable<CancellationLaneDeps['notices']>;
+  },
+  now?: number,
+): number {
+  let raised = 0;
+  try {
+    for (const request of deps.requests.unnotifiedPending()) {
+      if (!raiseCancellationNotice(deps, request, now)) break;
+      raised += 1;
+    }
+  } catch (error) {
+    logEvent('error', 'order_cancellation_sweep_failed', { error: error instanceof Error ? error.name : 'unknown' });
+  }
+  return raised;
 }
