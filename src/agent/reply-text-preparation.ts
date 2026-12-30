@@ -33,6 +33,16 @@ export interface ReplyTextPreparationDeps {
   readonly now?: () => number;
 }
 
+async function presence(client: ReplyTextBaileysClient, chatId: string, state: 'composing' | 'paused'): Promise<boolean> {
+  try {
+    await client.sendChatPresence(chatId, state);
+    return true;
+  } catch (err) {
+    logEvent('warn', 'reply_typing_presence_failed', { error: describeErrorDetail(err) });
+    return false;
+  }
+}
+
 export function createReplyTextPreparation(deps: ReplyTextPreparationDeps) {
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = deps.now ?? Date.now;
@@ -65,13 +75,13 @@ export function createReplyTextPreparation(deps: ReplyTextPreparationDeps) {
       if (marked) ledger.markPacingRead(intent.id, now());
     }
     if (typingMs <= 0) return;
-    if (client) {
-      try {
-        await client.sendChatPresence(intent.chatId, 'composing');
-      } catch (err) {
-        logEvent('warn', 'reply_typing_presence_failed', { error: describeErrorDetail(err) });
-      }
+    const typing = client ? await presence(client, intent.chatId, 'composing') : false;
+    try {
+      await sleep(typingMs);
+    } finally {
+      // A newer customer message can withdraw the bubble after this wait, before any send runs,
+      // so typing is cleared here instead of being left to the transport.
+      if (typing && client) await presence(client, intent.chatId, 'paused');
     }
-    await sleep(typingMs);
   };
 }

@@ -35,7 +35,7 @@ describe('reply text preparation on Baileys', () => {
       sleep: async (ms) => { log.push(`wait:${ms}`); },
     });
     await prepare(bubble(), 'inbound-1');
-    expect(log).toEqual(['read', 'ledger-read:intent-1', 'composing', 'wait:3000']);
+    expect(log).toEqual(['read', 'ledger-read:intent-1', 'composing', 'wait:3000', 'paused']);
   });
 
   it('marks read once and still types for a later bubble', async () => {
@@ -45,7 +45,7 @@ describe('reply text preparation on Baileys', () => {
       sleep: async (ms) => { log.push(`wait:${ms}`); },
     });
     await prepare(bubble({ batchOrdinal: 1, batchId: 'batch-1', simulatedDelayMs: 1_200 }), 'inbound-1');
-    expect(log).toEqual(['composing', 'wait:1200']);
+    expect(log).toEqual(['composing', 'wait:1200', 'paused']);
   });
 
   it('sends no typing when the bubble has no wait', async () => {
