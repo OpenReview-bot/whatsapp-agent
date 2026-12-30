@@ -55,7 +55,7 @@ describe('order cancellation requests (#944)', () => {
     for (const text of ['عايز الغي الطلب', 'ممكن تكنسل الأوردر', 'مش عايز الطلب خلاص', 'please cancel my order', 'I want to cancel']) {
       expect(detectCancellationIntent(text)).toBe(true);
     }
-    for (const text of ['فين الطلب بتاعي؟', 'where is my order', '', 'please do not cancel my order', "don't cancel my order", 'متلغيش الطلب', 'I want to cancel my subscription', 'cancel my appointment', 'عايز الغي الحجز']) {
+    for (const text of ['فين الطلب بتاعي؟', 'where is my order', '', 'please do not cancel my order', "don't cancel my order", 'متلغيش الطلب', 'I want to cancel my subscription', 'cancel my appointment', 'عايز الغي الحجز', 'I want to cancel a subscription', 'can you cancel an appointment for me', 'please cancel our booking', 'cancel your plan']) {
       expect(detectCancellationIntent(text)).toBe(false);
     }
   });
@@ -112,7 +112,10 @@ describe('order cancellation requests (#944)', () => {
     h.place('1001', MINE, 'pending');
     expect(h.ask('cancel my order please #9999')).toBeUndefined();
     expect(h.ask('cancel my order #12')).toBeUndefined();
+    expect(h.ask('cancel my order 7')).toBeUndefined();
+    expect(h.ask('الغي الطلب ١٢')).toBeUndefined();
     expect(h.requests.list(BRAND)).toEqual([]);
+    expect(h.ask('cancel my order')?.order.externalId).toBe('1001');
   });
 
   it('marks the refund once a pending order is paid before the owner acts', () => {
@@ -131,6 +134,19 @@ describe('order cancellation requests (#944)', () => {
     const id = h.ask('cancel my order')?.requestId ?? '';
     h.requests.resolve({ brandId: BRAND, id, decision: 'rejected', actor: 'owner' });
     expect(h.ask('cancel my order')?.replyText).toContain("couldn't cancel order 1001");
+  });
+
+  it('previews the owner\'s decision the way a live turn answers it, and writes nothing', () => {
+    const h = setup();
+    h.place('1001', MINE, 'pending');
+    const preview = () => answerCancellation({ orders: h.orders, requests: h.requests, notices: { raise: () => undefined }, namedOrderNumber }, { brandId: BRAND, chatId: MINE, text: 'cancel my order', dialect: 'en', dryRun: true });
+    const id = h.ask('cancel my order')?.requestId ?? '';
+    expect(preview()?.replyText).toContain("isn't cancelled yet");
+    h.requests.resolve({ brandId: BRAND, id, decision: 'rejected', actor: 'owner' });
+    const before = h.requests.list(BRAND);
+    expect(preview()?.replyText).toBe(h.ask('cancel my order')?.replyText ?? 'no live reply');
+    expect(preview()?.requestId).toBeUndefined();
+    expect(h.requests.list(BRAND)).toEqual(before);
   });
 
   it('retries a notice that did not go out, and writes nothing on a dry run', () => {
