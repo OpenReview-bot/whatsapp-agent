@@ -1529,6 +1529,33 @@
       ]
     }
   ],
+  "toolProfiles": [
+    {
+      "id": "full",
+      "count": 262,
+      "toolListJsonBytes": 165793
+    },
+    {
+      "id": "core",
+      "count": 20,
+      "toolListJsonBytes": 12690
+    },
+    {
+      "id": "support",
+      "count": 37,
+      "toolListJsonBytes": 19552
+    },
+    {
+      "id": "sales",
+      "count": 44,
+      "toolListJsonBytes": 24181
+    },
+    {
+      "id": "readonly",
+      "count": 125,
+      "toolListJsonBytes": 64921
+    }
+  ],
   "contracts": [
     {
       "name": "whatsapp_acknowledge_webhook_alert",
