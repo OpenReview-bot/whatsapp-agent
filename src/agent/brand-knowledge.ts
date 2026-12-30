@@ -225,6 +225,8 @@ export class BrandKnowledgeStore {
     sourceVersions: readonly CustomerKnowledgeSource[];
     mode: KnowledgeMode;
     question: string;
+    /** #1098: how many approved chunks this turn may read; the retrieval depth decides it. */
+    limit?: number;
   }): CustomerKnowledgeResult {
     if (!input.brandId.trim() || !isCustomerKnowledgeSources(input.sourceVersions) || !input.sourceVersions.length) {
       return { available: false, chunks: [], truncated: false };
@@ -243,18 +245,22 @@ export class BrandKnowledgeStore {
     const lexical = terms(input.question.slice(0, 1600)).slice(0, 24).filter((term) => term.length >= 2)
       .map((term) => '"' + term.replaceAll('"', '""') + '"').join(' OR ');
     if (input.mode !== 'direct_read' && !lexical) return { available: true, chunks: [], truncated: false };
+    // #1098: the caller's budget bounds the read; unset keeps the established five. One extra row
+    // is fetched so a read that stopped at the budget can still say it was truncated.
+    const keep = Math.max(1, Math.min(10, Math.trunc(input.limit ?? 5)));
+    const fetch = keep + 1;
     const sql = input.mode === 'direct_read'
       ? `SELECT substr(c.content,1,801) AS content FROM knowledge_chunks c
-         WHERE c.version_id IN (${approvedVersions}) ORDER BY c.id LIMIT 6`
+         WHERE c.version_id IN (${approvedVersions}) ORDER BY c.id LIMIT ${fetch}`
       : `SELECT substr(c.content,1,801) AS content FROM knowledge_fts
          JOIN knowledge_chunks c ON knowledge_fts.rowid=c.id
          WHERE c.version_id IN (${approvedVersions}) AND knowledge_fts.normalized_content MATCH ?
-         ORDER BY bm25(knowledge_fts),c.id LIMIT 6`;
+         ORDER BY bm25(knowledge_fts),c.id LIMIT ${fetch}`;
     const rows = this.db.query<{ content: string }, string[]>(sql).all(...args, ...(input.mode === 'direct_read' ? [] : [lexical]));
     return {
       available: true,
-      chunks: rows.slice(0, 5).map((row) => row.content.slice(0, 800)),
-      truncated: rows.length > 5 || rows.some((row) => row.content.length > 800),
+      chunks: rows.slice(0, keep).map((row) => row.content.slice(0, 800)),
+      truncated: rows.length > keep || rows.some((row) => row.content.length > 800),
     };
   }
 
