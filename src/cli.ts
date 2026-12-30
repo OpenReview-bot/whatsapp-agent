@@ -28,7 +28,15 @@ import { rotateStoreKeyCommand } from './cli-store-key-command';
 import { doctor } from './cli-doctor-command';
 import { rotateVoiceKeyCommand } from './cli-voice-samples-command';
 import { auditCommand } from './security/audit-chain-command';
-import { CLI_EXIT, cliError, cliOk, emitCliResult, parseGlobalJsonFlag } from './cli-output';
+import {
+  CLI_EXIT,
+  cliError,
+  cliOk,
+  cliResultFromCapture,
+  emitCliResult,
+  parseGlobalJsonFlag,
+} from './cli-output';
+import { captureConsoleLines } from './cli-capture';
 import {
   archiveCommand,
   backup,
@@ -382,6 +390,7 @@ function cliAuthorized(name: string): boolean {
   return false;
 }
 
+async function dispatch(): Promise<void> {
 switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refused' : command) {
   case 'refused':
     break;
@@ -513,7 +522,11 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
     if (args[0] === 'status') {
       // #248: read-only; prints each data file's schema versions for support.
       const dataDir = resolveDataDir();
-      console.log(formatSchemaStatus(dataDir, collectSchemaStatus(dataDir)));
+      if (jsonMode) {
+        emitCliResult(cliOk('db', { status: collectSchemaStatus(dataDir) }), (line) => console.log(line));
+      } else {
+        console.log(formatSchemaStatus(dataDir, collectSchemaStatus(dataDir)));
+      }
     } else {
       console.log('Usage: bun run cli db status');
       process.exitCode = 1;
@@ -579,4 +592,15 @@ Exit codes: 0 ok, 2 invalid input, 3 unavailable, 4 access refused, 5 login need
   6 human action required, 7 wait deadline, 8 uncertain outcome (never auto-resend),
   9 terminal failure.
 `);
+}
+
+}
+
+if (jsonMode && command && CLI_COMMANDS.has(command)) {
+  const lines = await captureConsoleLines(dispatch);
+  const { result, exitCode } = cliResultFromCapture(command, lines, Number(process.exitCode ?? 0));
+  process.exitCode = exitCode;
+  emitCliResult(result, (line) => console.log(line));
+} else {
+  await dispatch();
 }
