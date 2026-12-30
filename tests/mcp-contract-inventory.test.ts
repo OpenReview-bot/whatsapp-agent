@@ -22,6 +22,13 @@ describe('G08 MCP contract inventory', () => {
     expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(263);
     expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(262);
     expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(262);
+    // #1056: the named tool profiles on a standalone runner; full is the standalone-managed listing.
+    expect(inventory.toolProfiles.map(profile => [profile.id, profile.count])).toEqual([
+      ['full', 262], ['core', 20], ['support', 37], ['sales', 44], ['readonly', 125],
+    ]);
+    const core = inventory.toolProfiles.find(profile => profile.id === 'core');
+    const full = inventory.toolProfiles.find(profile => profile.id === 'full');
+    expect((core?.toolListJsonBytes ?? Infinity) * 10).toBeLessThan(full?.toolListJsonBytes ?? 0);
     expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
       'whatsapp_download_media', 'whatsapp_get_chat_history_coverage', 'whatsapp_get_message_context', 'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory', 'whatsapp_search_messages',
     ]);
