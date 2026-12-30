@@ -16,6 +16,7 @@ import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from '../domain/pacing-plan';
 import { planVoiceReply } from '../domain/voice-reply-plan';
+import { deliverVoiceReply } from './voice-reply-delivery';
 import type { PacingRecord, SendIntentInput } from '../domain/send-ledger';
 import type { MemoryStore } from '../domain/memory-store';
 import type { SendIntentService } from '../domain/send-intent-service';
@@ -502,41 +503,13 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
               hasStructuredPayload: Boolean(result.decision.shareSelection || result.decision.booking || result.decision.mediaAttachments?.length),
             }) : undefined;
             if (voicePlan) {
-              const voiceResult = await sendIntents.sendVoice({
-                sourceKind: 'autopilot',
-                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
-                sourceRevision: 1,
-                actionKind: 'voice',
-                chatId: fusedMsg.chatId,
-                text: voicePlan.spoken,
-                replyToMessageId: fusedMsg.id,
-                answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                // The recording indicator runs ~2.5s inside the send, so it
-                // starts that much before the sampled deadline.
+              await deliverVoiceReply({
+                sendIntents, plan: voicePlan, chatId: fusedMsg.chatId, messageId: fusedMsg.id, answeredIngress,
+                policyRevision: deps.moderatorAgent.getPolicy().version, promptStamp: turnPromptStamp,
+                // The recording indicator runs ~2.5s inside the send, so it starts that much before the deadline.
                 ...(sampledDelayMs > 0 ? { notBeforeAt: Math.max(Date.now(), burstCloseAt + sampledDelayMs - 2500) } : {}),
                 pacing: replyPacing(burstCloseAt + sampledDelayMs, Math.max(0, burstCloseAt + sampledDelayMs - Date.now()), [{ typingMs: 2500, gapMs: 0 }]),
-                policyRevision: deps.moderatorAgent.getPolicy().version,
-                ...turnPromptStamp
               });
-              if (voiceResult.intent.state !== 'accepted') {
-                logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
-              }
-              if (voicePlan.companion) {
-                const companionResult = await sendIntents.sendText({
-                  sourceKind: 'autopilot',
-                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice-companion`,
-                  sourceRevision: 1,
-                  actionKind: 'text',
-                  chatId: fusedMsg.chatId,
-                  text: voicePlan.companion,
-                  answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                  afterIntentId: voiceResult.intent.id,
-                  policyRevision: deps.moderatorAgent.getPolicy().version
-                });
-                if (!['accepted', 'delivered', 'read', 'queued'].includes(companionResult.intent.state)) {
-                  logEvent('warn', 'voice_companion_delivery_pending', { state: companionResult.intent.state });
-                }
-              }
               deps.sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;
             }
