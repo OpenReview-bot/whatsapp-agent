@@ -18,6 +18,8 @@ const MODE_LABELS: Record<string, string> = {
 
 export interface InventoryDocInput {
   modes: Array<{ id: string; count: number; toolListJsonBytes: number }>;
+  /** #1056: the standalone listing under each MCP_TOOL_PROFILE. */
+  toolProfiles?: Array<{ id: string; count: number; toolListJsonBytes: number }>;
   contracts: unknown[];
   gaps: Record<string, unknown[]>;
 }
@@ -38,6 +40,12 @@ export function renderInventoryObservations(inventory: InventoryDocInput): strin
     '| --- | ---: | ---: |',
     ...rows,
     '',
+    ...(inventory.toolProfiles?.length ? [
+      '| `MCP_TOOL_PROFILE` on a standalone runner | Advertised tools | Discovery JSON bytes |',
+      '| --- | ---: | ---: |',
+      ...inventory.toolProfiles.map((profile) => `| \`${profile.id}\` | ${profile.count} | ${thousands(profile.toolListJsonBytes)} |`),
+      '',
+    ] : []),
     'Bytes measure the serialized tools object, not the protocol envelope or an entire network exchange. These are synthetic server configurations, not a boot of each real owner profile. The G04 reader allowlist is taken from the API registration source and combined with the existing read filter; the real gateway authorization remains covered by its separate integration tests.',
     '',
     '## Explicit gaps',
