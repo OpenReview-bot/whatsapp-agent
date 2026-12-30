@@ -68,6 +68,7 @@ Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsap
 
 1. **Image & Port**: `ghcr.io/immamdouhaboammar/whatsapp-agent:latest`, container port `3000`, healthcheck path `GET /health`.
 2. **Persistent Volume**: Mount a persistent volume to `/app/data` (`DATA_DIR=/app/data`) so SQLite databases and `./data/session` Baileys credentials survive restarts and redeploys.
+   If you set `WA_UPGRADE_SNAPSHOT=1`, also mount a persistent volume at `/app/upgrade-snapshots`. Pre-upgrade snapshots are written there, beside the data directory, and the image's `VOLUME` line alone gives each new container a fresh anonymous volume, so without your own mount the snapshot is gone after the redeploy that migrated the data.
 3. **Required Environment Variables**:
    - `GEMINI_API_KEY`: Your Google Gemini API key (the image defaults to `GEMINI_PROVIDER=api_key`).
    - `AGENT_DASHBOARD_TOKEN`: Random secret (`>= 24` chars, e.g. `openssl rand -hex 32`) required because `HOST=0.0.0.0`.
@@ -79,6 +80,7 @@ Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsap
 `render.yaml` defines a single Docker `web` service (`fable-whatsapp-agent`) built from the root `Dockerfile`, with `healthCheckPath: /health` and a persistent disk mounted at `/app/data` (`DATA_DIR=/app/data`).
 
 - **Persistent disk caveat**: Baileys maintains a stateful WebSocket session and SQLite WAL files under `DATA_DIR`. Keep the persistent disk attached (paid Render plan required for disks) so credentials and local database state survive restarts and redeploys; ephemeral filesystems lose paired WhatsApp sessions on restart.
+- **Upgrade snapshots**: Render attaches one disk per service, and `render.yaml` mounts it at `/app/data`. Pre-upgrade snapshots (`WA_UPGRADE_SNAPSHOT=1`) go to `/app/upgrade-snapshots`, which is not on that disk, so they do not survive a redeploy. For a new service that wants them, mount the disk one level up (for example at `/app/disk`) and set `DATA_DIR=/app/disk/data`, so snapshots land in `/app/disk/upgrade-snapshots` on the same disk. Do not change the mount path of a service that already has data on its disk, because the data stays at the old path.
 - **Deploy-time prompts**: Provide `GEMINI_API_KEY` and set `AGENT_ALLOWED_ORIGINS` to your deployed `https://<service>.onrender.com` origin (so Host pinning accepts requests behind Render's proxy). `AGENT_DASHBOARD_TOKEN` is auto-generated via `generateValue: true`.
 
 ## GitHub Codespaces (`.devcontainer/devcontainer.json`)
