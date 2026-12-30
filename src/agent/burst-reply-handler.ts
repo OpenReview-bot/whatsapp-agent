@@ -15,6 +15,7 @@ import { deliverBubbles } from '../domain/bubble-delivery';
 import type { AgentTurnCoordinator, DecisionResult } from './turn-coordinator';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from '../domain/pacing-plan';
+import { replyDelayOrigin } from '../domain/reply-delay-origin';
 import type { PacingRecord, SendIntentInput } from '../domain/send-ledger';
 import type { MemoryStore } from '../domain/memory-store';
 import type { SendIntentService } from '../domain/send-intent-service';
@@ -419,7 +420,13 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
             const sampledDelayMs = sampleReplyDelayMs(
               replyPersona.replyDelayMinSeconds ?? 0, replyPersona.replyDelayMaxSeconds ?? 0, Math.random
             );
-            const burstCloseAt = fusedMsg.timestamp;
+            // #1040: a reply withdrawn by this burst keeps its clock, so the wait counts from the
+            // customer's first unanswered message and never restarts with each new message.
+            const replyDelayMaxMs = (replyPersona.replyDelayMaxSeconds ?? 0) * 1000;
+            const burstCloseAt = sampledDelayMs > 0
+              ? replyDelayOrigin(fusedMsg.timestamp, deps.memoryStore.getSendLedger()
+                .recentSuperseded(fusedMsg.chatId, fusedMsg.timestamp - replyDelayMaxMs, 20), replyDelayMaxMs)
+              : fusedMsg.timestamp;
             const presenceCapMs = deps.transportMode === 'baileys' && replyPersona.presenceAwareTurnTaking !== false
               ? PRESENCE_DEFERRAL_CAP_MS : 0;
             const replyPacing = (deadlineAt: number, thinkMs: number, bubbles: Array<{ typingMs: number; gapMs: number }>): PacingRecord | undefined =>
@@ -522,7 +529,7 @@ export function createBurstReplyHandler(deps: BurstReplyHandlerDeps): (burst: Fu
             // ceiling. The customer's message is marked read before the first indicator.
             // #508: when the owner set a reply-delay range, the sampled delay
             // is the plan's total budget instead of the latency ceiling.
-            const elapsedMs = Math.max(0, Date.now() - fusedMsg.timestamp);
+            const elapsedMs = Math.max(0, Date.now() - burstCloseAt);
             const pacing = planPacing({
               inboundChars: (fusedMsg.text ?? '').length,
               bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
