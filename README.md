@@ -214,6 +214,14 @@ Read [Architecture](docs/ARCHITECTURE.md) for the complete topology, [implementa
 
 **Before starting:** you need [Bun](https://bun.sh) 1.4.4 or later, writable local storage, an AI model credential and a dedicated WhatsApp test number. Voice features may need FFmpeg; document extraction has an optional Python worker.
 
+### Try the demo first (no WhatsApp, no API key)
+
+```bash
+bun run demo
+```
+
+This boots the real cockpit on a simulator transport with a seeded synthetic workspace (Arabic and English chats, pending drafts, a small catalog) and prints a loopback URL. It needs no WhatsApp pairing and no model credential, and nothing can be sent: the demo refuses to start on a non-loopback host, with real credentials in the environment, or against a real data directory, and its data lives in a throwaway directory deleted on exit. Pass `--empty` to skip the seed world, `--keep` to keep the demo data directory for inspection, or set `DEMO_PORT` to choose the port. The cockpit shows a persistent **DEMO** badge while it runs.
+
 ### 1. Install
 
 ```bash
