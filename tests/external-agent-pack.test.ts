@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_TIERS } from '../src/mcp/tool-tiers';
+import { isRecord } from '../src/domain/sqlite-values';
 
 // #1113: the pack an outside agent loads. Its safety claim is pinned to the repo's own contracts
 // rather than to prose: the tools it may call are read-tier, the tools it must not call are not,
@@ -9,12 +10,14 @@ import { TOOL_TIERS } from '../src/mcp/tool-tiers';
 const root = join(import.meta.dir, '..');
 const pack = join(root, 'plugins/whatsapp-agent');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
-const json = (path: string) => JSON.parse(read(path)) as Record<string, unknown>;
+/** Parsed JSON as `unknown`; every read below narrows instead of asserting a shape. */
+const json = (path: string): unknown => JSON.parse(read(path));
+const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-const inventory = json('docs/architecture/mcp-contract-inventory.json') as {
-  contracts: Array<{ name: string }>;
-};
-const known = new Set(inventory.contracts.map((contract) => contract.name));
+const inventory = record(json('docs/architecture/mcp-contract-inventory.json'));
+const known = new Set(list(inventory.contracts).map((contract) => text(record(contract).name)));
 
 /** The tools listed in one fenced block under an exact heading in the pack README. */
 function listedTools(heading: string): string[] {
@@ -28,37 +31,33 @@ function listedTools(heading: string): string[] {
 
 describe('external agent pack (#1113)', () => {
   it('ships a Claude Code marketplace whose entry points at the plugin in this tree', () => {
-    const marketplace = json('.claude-plugin/marketplace.json') as {
-      name: string; owner: { name: string }; plugins: Array<{ name: string; source: string }>;
-    };
-    expect(marketplace.name).toBe('whatsapp-agent');
-    expect(marketplace.owner.name.trim().length).toBeGreaterThan(0);
-    expect(marketplace.plugins).toHaveLength(1);
-    expect(marketplace.plugins[0]?.name).toBe('whatsapp-agent');
-    expect(marketplace.plugins[0]?.source).toBe('./plugins/whatsapp-agent');
+    const marketplace = record(json('.claude-plugin/marketplace.json'));
+    expect(text(marketplace.name)).toBe('whatsapp-agent');
+    expect(text(record(marketplace.owner).name).trim().length).toBeGreaterThan(0);
+    const plugins = list(marketplace.plugins);
+    expect(plugins).toHaveLength(1);
+    expect(text(record(plugins[0]).name)).toBe('whatsapp-agent');
+    expect(text(record(plugins[0]).source)).toBe('./plugins/whatsapp-agent');
     expect(existsSync(join(root, 'plugins/whatsapp-agent/.claude-plugin/plugin.json'))).toBe(true);
   });
 
   it('declares the manifest fields the client reads, with relative component paths', () => {
-    const manifest = json('plugins/whatsapp-agent/.claude-plugin/plugin.json') as {
-      name: string; description: string; mcpServers: string; skills: string;
-    };
-    expect(manifest.name).toBe('whatsapp-agent');
-    expect(manifest.description.length).toBeGreaterThan(40);
-    expect(manifest.mcpServers).toBe('./.mcp.json');
-    expect(manifest.skills).toBe('./skills');
+    const manifest = record(json('plugins/whatsapp-agent/.claude-plugin/plugin.json'));
+    expect(text(manifest.name)).toBe('whatsapp-agent');
+    expect(text(manifest.description).length).toBeGreaterThan(40);
+    expect(text(manifest.mcpServers)).toBe('./.mcp.json');
+    expect(text(manifest.skills)).toBe('./skills');
   });
 
   it('starts the server over stdio on the read-only channel, and says so', () => {
-    const config = json('plugins/whatsapp-agent/.mcp.json') as {
-      mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
-    };
-    const server = config.mcpServers['whatsapp-agent'];
-    expect(server).toBeDefined();
-    expect(server?.command).toBe('bun');
-    expect(server?.args.join(' ')).toContain('src/mcp/cli.ts');
-    expect(server?.env.MCP_WHATSAPP_CHANNEL).toBe('none');
-    expect(server?.env.WA_RUNTIME_MODE).toBe('owner');
+    const config = record(json('plugins/whatsapp-agent/.mcp.json'));
+    const server = record(record(config.mcpServers)['whatsapp-agent']);
+    expect(Object.keys(server).length).toBeGreaterThan(0);
+    expect(text(server.command)).toBe('bun');
+    expect(list(server.args).map(text).join(' ')).toContain('src/mcp/cli.ts');
+    const env = record(server.env);
+    expect(text(env.MCP_WHATSAPP_CHANNEL)).toBe('none');
+    expect(text(env.WA_RUNTIME_MODE)).toBe('owner');
     expect(existsSync(join(root, 'src/mcp/cli.ts'))).toBe(true);
   });
 
