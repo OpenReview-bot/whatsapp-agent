@@ -31,7 +31,7 @@
 .wa-owner-brand-logo strong { color: var(--fy-mark-bg); }
 .wa-owner-brand-content { max-width: 335px; padding-block: 60px; }
 .wa-owner-eyebrow { display: inline-flex; align-items: center; gap: 7px; color: var(--fy-mark-bg); font-size: 12px; font-weight: 600; }
-.wa-owner-brand-content h1 { font-size: clamp(27px, 3vw, 35px); line-height: 1.35; font-weight: 600; letter-spacing: 0; margin: 17px 0 12px; }
+.wa-owner-brand-content h1 { font-size: clamp(27px, 3vw, 35px); line-height: 1.35; font-weight: 600; letter-spacing: 0; margin: 17px 0 12px; color: var(--fy-on-primary); }
 .wa-owner-brand-content p { color: var(--fy-mark-bg); font-size: 13px; line-height: 1.85; margin: 0; }
 .wa-owner-brand-footer { color: var(--fy-mark-bg); font-size: 11px; font-weight: 600; }
 .wa-owner-access-form-section { position: relative; display: grid; align-items: center; min-width: 0; padding: clamp(24px, 4vw, 56px); }
