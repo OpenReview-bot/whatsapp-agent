@@ -395,6 +395,25 @@ export class McpConnectionStore {
     );
   }
 
+  /**
+   * Merge new values into a built-in connector's sealed config, for a platform that rotates its
+   * refresh token on every use (#1047). Other secrets and the row's settings stay as they are.
+   * With `expected`, the write only lands while each named key still holds that value, and the
+   * check and the write run in one synchronous call. Returns false when nothing was written.
+   */
+  mergeConnectorConfig(idOrName: string, patch: Record<string, string>, expected?: Record<string, string>): boolean {
+    const existing = this.getConnection(idOrName);
+    if (!existing || existing.secretsUnreadable) return false;
+    const stored = existing.secrets.connectorConfig ?? {};
+    if (expected && Object.entries(expected).some(([key, value]) => stored[key] !== value)) return false;
+    const merged = mergeConnectionSecrets(existing.secrets, { connectorConfig: patch }, false);
+    this.db.run(
+      'UPDATE mcp_connections SET sealed_secrets = ?, updated_at = ? WHERE id = ?;',
+      [sealSecretJson(this.secretBox, `${existing.id}:secrets`, merged), Date.now(), existing.id],
+    );
+    return true;
+  }
+
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void {
     const existing = this.getConnection(idOrName);
     if (!existing) return;

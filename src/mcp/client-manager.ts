@@ -10,7 +10,7 @@ import {
   reportSsrfBlock,
   type DnsLookup,
 } from '../security/ssrf-guard';
-import { createBuiltinConnectorClient } from './builtin-commerce-connectors';
+import { createBuiltinConnectorClient, rotatedCredentialsSaver } from './builtin-commerce-connectors';
 import {
   buildMcpTransport,
   completeMcpOAuthCallback,
@@ -160,7 +160,11 @@ export class McpClientManager {
 
   private createClient(server: McpServerConfig): McpClientLike {
     if (this.customClientFactory) return this.customClientFactory(server);
-    if (server.transport === 'builtin') return createBuiltinConnectorClient(server, this.guardedFetch, this.dnsLookupImpl);
+    if (server.transport === 'builtin') {
+      return createBuiltinConnectorClient(server, this.guardedFetch, this.dnsLookupImpl, {
+        rotatedCredentials: rotatedCredentialsSaver(server, this.store),
+      });
+    }
     return createDefaultSdkClient();
   }
 
