@@ -14,6 +14,11 @@ import { isHttpsMediaUrl } from './broadcast-validation';
 
 const STAGE_OPTIONS = ['lead', 'qualified', 'customer'] as const;
 
+/** WhatsApp's text-status font codes 0-5, named for the owner instead of shown as bare numbers. */
+function fontLabel(value: number, tr: (ar: string, en: string) => string): string {
+  return value === 0 ? tr('الخط الافتراضي', 'Default font') : tr(`نمط ${value + 1}`, `Style ${value + 1}`);
+}
+
 function countdown(expiresAt: number | undefined, now: number, tr: (ar: string, en: string) => string): string {
   if (expiresAt === undefined) return tr('غير متاح', 'Unavailable');
   const remaining = expiresAt - now;
@@ -206,7 +211,7 @@ export function StatusPage({ onClose }: { onClose: () => void }) {
             </label>
             <label className="wa-tool-field">{tr('الخط', 'Font')}
               <select value={font} onChange={(e) => setFont(Number(e.target.value))}>
-                {[0, 1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}</option>)}
+                {[0, 1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{fontLabel(value, tr)}</option>)}
               </select>
             </label>
           </div>}
