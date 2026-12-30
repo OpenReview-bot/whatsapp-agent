@@ -41,8 +41,7 @@ const NEGATED = [
 ];
 // Cancelling something that is not a store order belongs to another lane.
 const OTHER_SUBJECT = [
-  /\bcancel\s+(my\s+|the\s+|this\s+)?(subscription|membership|appointment|booking|reservation|meeting|plan|account)\b/i,
-  /\b(want|need)\s+to\s+cancel\s+(my\s+|the\s+|this\s+)?(subscription|membership|appointment|booking|reservation|meeting|plan|account)\b/i,
+  /\bcancel\s+((my|the|this|that|a|an|your|our)\s+)?(subscription|membership|appointment|booking|reservation|meeting|plan|account)\b/i,
   /(الغ[يى]|ألغ[يى]|إلغ[يى]|الغاء|إلغاء|كنسل|اكنسل|كانسل)\s*(ال)?(اشتراك|ميعاد|موعد|حجز|معاد)/u,
 ];
 
@@ -111,6 +110,7 @@ export interface CancellationLaneDeps {
       created: boolean;
     };
     markNotified(id: string, now?: number): void;
+    forOrder(brandId: string, orderId: string): { id: string; state: 'pending' | 'approved' | 'rejected' } | null;
   };
   /** #925 notice substrate, when the runtime has one. */
   notices?: { raise(input: { key: string; kind: string; severity?: 'info' | 'warning' | 'critical'; title: string; body?: string; now?: number }): unknown };
@@ -133,16 +133,22 @@ export function answerCancellation(
   input: { brandId: string; chatId: string; text: string; dialect: SalesDialect; now?: number; dryRun?: boolean },
 ): CancellationLaneAnswer | undefined {
   const named = deps.namedOrderNumber(input.text);
-  // A number the customer wrote that could not be read is never taken to mean the latest order.
-  if (!named && /#\s*\S|\d{2,}/u.test(input.text)) return undefined;
+  // A number the customer wrote that could not be read is never taken to mean the latest order,
+  // even one digit or one written in Arabic-Indic digits.
+  if (!named && /#\s*\S|\p{Nd}/u.test(input.text)) return undefined;
   const order = named
     ? deps.orders.orderForChatByExternalId(input.brandId, input.chatId, named)
     : deps.orders.latestOrderForChat(input.brandId, input.chatId);
   if (!order) return undefined;
   const eligibility = cancellationEligibility(order.status);
   const replyText = cancellationReply(order, eligibility, input.dialect);
-  // A preview (a dry run) answers the same way and writes nothing.
-  if (!isRecordableEligibility(eligibility) || input.dryRun) return { replyText, eligibility, order };
+  if (!isRecordableEligibility(eligibility)) return { replyText, eligibility, order };
+  // A preview (a dry run) answers as a live turn would, from what is already stored, and writes nothing.
+  if (input.dryRun) {
+    const existing = deps.requests.forOrder(input.brandId, order.id);
+    if (existing && existing.state !== 'pending') return { replyText: decidedReply(order, existing.state, input.dialect), eligibility, order };
+    return { replyText, eligibility, order };
+  }
   // The request is stored before the notice, so a crash never leaves a notice with no request.
   const { request } = deps.requests.request({
     brandId: input.brandId, orderId: order.id, chatId: input.chatId, refundNeeded: eligibility.kind === 'eligible_refund', now: input.now,
