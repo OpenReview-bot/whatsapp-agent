@@ -1,6 +1,7 @@
 import {
   CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
   CALL_FALLBACK_DEFAULT_TEXT,
+  CALL_FALLBACK_DEFAULT_VOICE_TEXT,
 } from '../domain/assistant-settings';
 import { DEFAULT_BUSINESS_HOURS_CONFIG } from '../domain/business-hours';
 import { DEFAULT_GROUP_ANTI_FORWARD_CONFIG } from '../domain/group-anti-forward';
@@ -93,6 +94,9 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   callAutoReject: false,
   callFallbackText: CALL_FALLBACK_DEFAULT_TEXT,
   callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+  // #1057: text stays the fallback until the owner picks a voice note; the voice wording is prefilled.
+  callFallbackMode: 'text',
+  callFallbackVoiceText: CALL_FALLBACK_DEFAULT_VOICE_TEXT,
   // #906: business-hours lane prefilled but disabled; enabling it is one switch in Persona settings.
   businessHours: DEFAULT_BUSINESS_HOURS_CONFIG,
   // #961: anti-forward guard prefilled but disabled; enabling is one switch
