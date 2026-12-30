@@ -252,7 +252,8 @@ export function intakeStoreWebhook(
 function stagedOrderPayload(order: StoreOrderInput, paymentAt?: number) {
   const matched = order.phone ? normalizePhoneToChatId(order.phone) : null;
   return {
-    id: order.externalId, status: order.status, total_cents: order.totalCents,
+    id: order.externalId, ...(order.orderNumber ? { order_number: order.orderNumber } : {}),
+    status: order.status, total_cents: order.totalCents,
     currency: order.currency, contact_name: order.customerName,
     contact_phone: matched?.phone ?? order.phone, items: order.items,
     ...(paymentAt !== undefined ? { capturedPaymentAtMs: paymentAt } : {}),

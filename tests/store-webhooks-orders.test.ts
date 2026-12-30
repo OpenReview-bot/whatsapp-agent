@@ -219,6 +219,23 @@ describe('store webhook intake (#464)', () => {
     expect(list[0]?.parked).toBe(true);
     orders.close(); pipeline.close();
   });
+
+  test('a webhook order keeps its customer-visible number through intake and drain (#1045)', async () => {
+    const { orders, pipeline } = makeStores();
+    orders.createStoreConnection('default', 'nuvemshop', SECRET);
+    const body = JSON.stringify({
+      event: 'order/paid',
+      id: 5551234567890,
+      order: { id: 5551234567890, number: 1001, payment_status: 'paid', total: '150.00', currency: 'EGP', products: [] },
+    });
+    const intake = intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'nuvemshop', rawBody: body, signature: sign(body) });
+    expect(intake.status).toBe(200);
+    await processPendingStoreEvents({ orders, pipeline });
+    const list = orders.listOrders('default');
+    expect(list[0]?.externalId).toBe('5551234567890');
+    expect(list[0]?.orderNumber).toBe('1001');
+    orders.close(); pipeline.close();
+  });
 });
 
 describe('order-status intelligence (#464)', () => {
