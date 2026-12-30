@@ -23,17 +23,9 @@ import {
 } from './chat-thread-options';
 import { ChatAvatar } from './ChatAvatar';
 import { ChatSlaChip } from './ChatSlaChip';
-import { InteractiveComposer } from './InteractiveComposer';
-import { FlowComposer } from './FlowComposer';
-import { canComposeFlow } from '../lib/flow-composer';
 import { GroupMetadataCard } from './GroupMetadataCard';
-import { PollComposer } from './PollComposer';
-import { canComposeInteractive } from '../lib/interactive-composer';
-import { canComposePoll, pollMessageIdForMessage, snapshotFromResults } from '../lib/poll-composer';
-import { LocationContactComposer } from './LocationContactComposer';
-import { canComposeLocationContact } from '../lib/location-contact-composer';
-import { LiveShareControl } from './LiveShareControl';
-import { canShareLiveLocation } from '../lib/live-share';
+import { pollMessageIdForMessage, snapshotFromResults } from '../lib/poll-composer';
+import { ComposerExtras } from './ComposerExtras';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -607,21 +599,11 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
         )}
         <div className="wa-composer-hint" id="wa-composer-hint"><span>{tr('/ للردود السريعة', '/ for quick replies')}</span><span className="wa-composer-key-hint">{tr('Enter للإرسال · Shift + Enter لسطر جديد', 'Enter to send · Shift + Enter for a new line')}</span></div>
       </form>
-      {canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
-        <InteractiveComposer key={chat.id} chatId={chat.id} />
-      )}
-      {!chat.isGroup && (
-        <FlowComposer key={`flow-${chat.id}`} chatId={chat.id} available={canComposeFlow(chat.id, chat.isGroup, flowEnabled)} unavailableReason={flowUnavailableReason} />
-      )}
-      {canComposePoll(chat.id, chat.isGroup, pollEnabled) && (
-        <PollComposer key={'poll-' + chat.id} chatId={chat.id} />
-        )}
-      {canComposeLocationContact(locationContactEnabled) && (
-        <LocationContactComposer key={`lc-${chat.id}`} chatId={chat.id} />
-      )}
-      {canShareLiveLocation(liveLocationEnabled) && (
-        <LiveShareControl key={`live-${chat.id}`} chatId={chat.id} />
-      )}
+      <ComposerExtras
+        chatId={chat.id} isGroup={chat.isGroup} interactiveEnabled={interactiveEnabled} flowEnabled={flowEnabled}
+        flowUnavailableReason={flowUnavailableReason} pollEnabled={pollEnabled}
+        locationContactEnabled={locationContactEnabled} liveLocationEnabled={liveLocationEnabled}
+      />
       {showManageModal && (
         <ChatManageDialog
           chat={chat} onClose={() => setShowManageModal(false)} onBack={onBack} onError={setError}
