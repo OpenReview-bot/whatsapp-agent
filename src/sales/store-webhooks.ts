@@ -19,6 +19,7 @@ import { parseFeedPriceToCents } from './catalog-feed';
 import { capturedPaymentTime } from './payment-evidence';
 import type { SalesDialect, SalesOrder, SalesOrderStatus } from './types';
 import { FETCHABLE_STORE_PROVIDERS, STORE_CREDENTIAL_KEY_ENV, StoreCredentialError, fetchStoreOrder, openStoreToken } from './store-credentials';
+import { PLATFORM_STORE_ADAPTERS, PLATFORM_STORE_PROVIDERS, isWooCommercePing, storePlatformAdaptersEnabled } from './store-platform-adapters';
 
 export const MAX_STORE_WEBHOOK_BYTES = 256 * 1024;
 
@@ -30,26 +31,36 @@ function isPassingStoreFailure(error: unknown): error is StoreCredentialError {
   return error instanceof StoreCredentialError && (error.code === 'store_api_unavailable' || error.code === 'store_api_rate_limited');
 }
 
+export type StoreSignatureEncoding = 'hex' | 'base64';
+
 /**
- * Constant-time HMAC-SHA256 verification over the raw body. Accepts
- * `sha256=<hex>` (GitHub/generic style) or a bare hex digest (Nuvemshop).
- * Digests are compared as fixed-length hashes so a malformed signature
- * cannot leak length through timing.
+ * Constant-time HMAC-SHA256 verification over the raw body. Hex accepts
+ * `sha256=<hex>` (GitHub/generic style) or a bare hex digest (Nuvemshop,
+ * Salla); base64 is what Shopify and WooCommerce send (#1044). Digests are
+ * compared as fixed-length hashes so a malformed signature cannot leak
+ * length through timing.
  */
 export function verifyStoreWebhookSignature(
   secret: string,
   rawBody: string,
-  signature: string | null | undefined
+  signature: string | null | undefined,
+  encoding: StoreSignatureEncoding = 'hex'
 ): boolean {
   if (!secret || typeof signature !== 'string' || !signature.trim()) return false;
-  const provided = signature.trim().toLowerCase().replace(/^sha256=/, '');
-  if (!/^[0-9a-f]{64}$/.test(provided)) return false;
-  const expected = createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
+  const provided = encoding === 'hex'
+    ? signature.trim().toLowerCase().replace(/^sha256=/, '')
+    : signature.trim();
+  const shape = encoding === 'hex' ? /^[0-9a-f]{64}$/ : /^[A-Za-z0-9+/]{43}=$/;
+  if (!shape.test(provided)) return false;
+  const expected = createHmac('sha256', secret).update(rawBody, 'utf8').digest(encoding);
   return timingSafeEqual(
     createHash('sha256').update(expected).digest(),
     createHash('sha256').update(provided).digest()
   );
 }
+
+/** Lower-cased request headers, for adapters that read the topic or delivery id from them. */
+export type StoreWebhookHeaders = Readonly<Record<string, string | undefined>>;
 
 export type StoreEventKind = 'order' | 'ignore';
 
@@ -67,7 +78,9 @@ export interface StoreAdapter {
   provider: string;
   /** Header carrying the HMAC signature for this provider. */
   signatureHeader: string;
-  parseEvent(payload: Record<string, unknown>): ParsedStoreEvent;
+  /** How the provider encodes the digest; hex when unset. */
+  signatureEncoding?: StoreSignatureEncoding;
+  parseEvent(payload: Record<string, unknown>, headers?: StoreWebhookHeaders): ParsedStoreEvent;
 }
 
 function asText(value: unknown): string | undefined {
@@ -171,13 +184,22 @@ const ADAPTERS: Record<string, StoreAdapter> = {
   tiendanube: { ...nuvemshopAdapter, provider: 'tiendanube' },
 };
 
-export function getStoreAdapter(provider: string): StoreAdapter {
-  return ADAPTERS[provider.trim().toLowerCase()] ?? genericAdapter;
+export function getStoreAdapter(provider: string, env: Record<string, string | undefined> = process.env): StoreAdapter {
+  const slug = provider.trim().toLowerCase();
+  const platform = storePlatformAdaptersEnabled(env) ? PLATFORM_STORE_ADAPTERS[slug] : undefined;
+  return platform ?? ADAPTERS[slug] ?? genericAdapter;
+}
+
+/** Providers with a dedicated adapter, for the dashboard's provider list. */
+export function supportedStoreProviders(env: Record<string, string | undefined> = process.env): string[] {
+  return [...Object.keys(ADAPTERS), ...(storePlatformAdaptersEnabled(env) ? PLATFORM_STORE_PROVIDERS : [])];
 }
 
 export interface StoreWebhookIntakeResult {
   status: 200 | 400 | 401 | 404 | 413;
   duplicate?: boolean;
+  /** WooCommerce's setup ping, answered without storing anything. */
+  ping?: boolean;
   eventId?: string;
   error?: string;
 }
@@ -189,7 +211,7 @@ export interface StoreWebhookIntakeResult {
  */
 export function intakeStoreWebhook(
   deps: { orders: SalesOrdersStore },
-  input: { brandId: string; provider: string; rawBody: string; signature?: string | null }
+  input: { brandId: string; provider: string; rawBody: string; signature?: string | null; headers?: StoreWebhookHeaders; env?: Record<string, string | undefined> }
 ): StoreWebhookIntakeResult {
   const provider = input.provider.trim().toLowerCase();
   if (Buffer.byteLength(input.rawBody, 'utf8') > MAX_STORE_WEBHOOK_BYTES) {
@@ -197,7 +219,9 @@ export function intakeStoreWebhook(
   }
   const secret = deps.orders.getStoreConnectionSecret(input.brandId, provider);
   if (!secret) return { status: 404, error: 'Store connection not found' };
-  if (!verifyStoreWebhookSignature(secret, input.rawBody, input.signature)) {
+  const adapter = getStoreAdapter(provider, input.env);
+  if (adapter.provider === 'woocommerce' && isWooCommercePing(input.rawBody)) return { status: 200, ping: true };
+  if (!verifyStoreWebhookSignature(secret, input.rawBody, input.signature, adapter.signatureEncoding)) {
     logEvent('warn', 'store_webhook_signature_rejected', { provider });
     return { status: 401, error: 'Invalid signature' };
   }
@@ -209,8 +233,7 @@ export function intakeStoreWebhook(
   }
   if (!isRecord(payload)) return { status: 400, error: 'Webhook payload must be a JSON object' };
 
-  const adapter = getStoreAdapter(provider);
-  const parsed = adapter.parseEvent(payload);
+  const parsed = adapter.parseEvent(payload, input.headers);
   if (parsed.kind !== 'order' || !parsed.order) {
     // #464: with store API credentials saved, an id-only delivery stays
     // pending and the drain fetches the order body from the store API.

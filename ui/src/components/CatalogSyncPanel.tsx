@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ImageOff, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
-  salesAgentApi,
+  DEFAULT_STORE_PROVIDERS, salesAgentApi,
   type BrandScope,
   type CatalogFeedSourceDto,
   type CatalogSyncHealthDto,
@@ -70,6 +70,8 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
   const [health, setHealth] = useState<CatalogSyncHealthDto | null>(null);
   const [parkedOrders, setParkedOrders] = useState(0);
   const [connections, setConnections] = useState<StoreConnectionDto[]>([]);
+  // #1044: the server lists the providers it has adapters for; older servers send none.
+  const [storeProviders, setStoreProviders] = useState<string[]>(DEFAULT_STORE_PROVIDERS);
   const [events, setEvents] = useState<StoreEventSummaryDto[]>([]);
   const [eventSummary, setEventSummary] = useState<StoreEventCountsDto | null>(null);
   const [items, setItems] = useState<SalesCatalogItemDto[]>([]);
@@ -112,6 +114,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
       sources?: CatalogFeedSourceDto[];
       health?: CatalogSyncHealthDto;
       connections?: StoreConnectionDto[];
+      providers?: string[];
       events?: StoreEventSummaryDto[];
       eventSummary?: StoreEventCountsDto;
       items?: SalesCatalogItemDto[];
@@ -128,6 +131,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
     }
     if (storeResult.status === 'fulfilled') {
       snapshot.connections = storeResult.value[0].connections;
+      snapshot.providers = storeResult.value[0].providers;
       snapshot.events = storeResult.value[1].events;
       snapshot.eventSummary = storeResult.value[1].summary;
     } else {
@@ -148,6 +152,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
     if (snapshot.sources) setSources(snapshot.sources);
     if (snapshot.health) setHealth(snapshot.health);
     if (snapshot.connections) setConnections(snapshot.connections);
+    if (snapshot.providers?.length) setStoreProviders(snapshot.providers);
     if (snapshot.events) setEvents(snapshot.events);
     if (snapshot.eventSummary) setEventSummary(snapshot.eventSummary);
     if (snapshot.items) setItems(snapshot.items);
@@ -512,7 +517,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
       <div className="bb-form-row">
         <label>{tr('المزود', 'Provider')}
           <select value={newConnection.provider} onChange={(e) => setNewConnection({ ...newConnection, provider: e.target.value })}>
-            <option value="generic">generic</option><option value="nuvemshop">nuvemshop</option><option value="tiendanube">tiendanube</option>
+            {storeProviders.map((provider) => <option key={provider} value={provider}>{provider}</option>)}
           </select>
         </label>
         <label>{tr('سر توقيع الـ webhook', 'Webhook signing secret')}<input type="password" dir="ltr" value={newConnection.secret} onChange={(e) => setNewConnection({ ...newConnection, secret: e.target.value })} autoComplete="off" /></label>

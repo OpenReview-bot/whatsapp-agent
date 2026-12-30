@@ -4,7 +4,7 @@ import type { Context, Hono } from 'hono';
 import { isRecord } from '../mcp/records';
 import { describeError, logEvent } from '../observability/safe-log';
 import { CatalogFeedError, syncCatalogFeed } from './catalog-feed';
-import { createStoreOrderFetcher, getStoreAdapter, intakeStoreWebhook, MAX_STORE_WEBHOOK_BYTES, processPendingStoreEvents } from './store-webhooks';
+import { createStoreOrderFetcher, getStoreAdapter, intakeStoreWebhook, MAX_STORE_WEBHOOK_BYTES, processPendingStoreEvents, supportedStoreProviders } from './store-webhooks';
 import { FETCHABLE_STORE_PROVIDERS, STORE_CREDENTIAL_KEY_ENV, sealStoreToken, validateStoreCredentialInput } from './store-credentials';
 import {
   isFeedFormat,
@@ -160,7 +160,7 @@ export function registerSalesFeedRoutes(app: Hono, deps: SalesRoutesDeps): void 
     app.get('/api/brands/:brandId/sales/store/connections', (c) => {
       const brandId = c.req.param('brandId');
       if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
-      return c.json({ connections: orders.listStoreConnections(brandId) });
+      return c.json({ connections: orders.listStoreConnections(brandId), providers: supportedStoreProviders() });
     });
 
     app.post('/api/brands/:brandId/sales/store/connections', async (c) => {
@@ -294,11 +294,14 @@ export function registerSalesFeedRoutes(app: Hono, deps: SalesRoutesDeps): void 
       }
       const adapter = getStoreAdapter(provider);
       const signature = c.req.header(adapter.signatureHeader) ?? c.req.header('x-store-signature') ?? c.req.header('x-webhook-signature');
-      const result = intakeStoreWebhook({ orders }, { brandId, provider, rawBody, signature });
+      const headers: Record<string, string> = {};
+      c.req.raw.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
+      const result = intakeStoreWebhook({ orders }, { brandId, provider, rawBody, signature, headers });
       if (result.status !== 200) return c.json({ error: result.error ?? 'Webhook rejected' }, result.status);
       void processPendingStoreEvents({ orders, pipeline: deps.pipeline, fetchOrder }).catch((err) => {
         logEvent('warn', 'store_webhook_drain_failed', { error: describeError(err) });
       });
+      if (result.ping) return c.json({ received: true, ping: true });
       return c.json({ received: true, duplicate: result.duplicate ?? false, eventId: result.eventId });
     });
   }
