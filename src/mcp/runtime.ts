@@ -16,6 +16,8 @@ export interface McpRuntimeDeps<C extends ManagedChannelClient> {
   connectTimeoutMs?: number;
   /** `none` skips the transport so the tools run read-only and report `disconnected`. */
   channelMode?: 'managed' | 'none';
+  /** #1056: the tools MCP_TOOL_PROFILE keeps; unset serves every tool. */
+  toolProfile?: ReadonlySet<string>;
   log?: (message: string) => void;
 }
 
@@ -53,7 +55,8 @@ export async function createMcpRuntime<C extends ManagedChannelClient>(deps: Mcp
         ? (chatId, count, anchor) => client.fetchOlderHistory(chatId, count, anchor)
         : undefined,
     }),
-    readOnly: mode === 'none'
+    readOnly: mode === 'none',
+    ...(deps.toolProfile ? { toolProfile: deps.toolProfile } : {}),
   });
   return { server, channel, shutdown: async () => { await channel?.stop(); } };
 }
