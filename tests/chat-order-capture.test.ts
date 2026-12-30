@@ -150,7 +150,7 @@ describe('in-chat order capture (#945)', () => {
   });
 
   it('refuses signed, fractional and compound quantities instead of keeping a part of them', () => {
-    for (const text of ['-2', '2.2', '١٫١', 'twenty one', 'خمسة وعشرين', 'مية']) expect(parseQuantity(text)).toBeUndefined();
+    for (const text of ['-2', '2.2', '١٫١', 'twenty one', 'خمسة وعشرين', 'مية', 'خمسة وعشرون', 'احد عشر', 'اثنا عشر', 'مائة']) expect(parseQuantity(text)).toBeUndefined();
     expect(parseQuantity('2')).toBe(2);
     expect(parseQuantity('خمسة')).toBe(5);
   });
