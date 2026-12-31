@@ -193,6 +193,11 @@ export class BaileysInboundParser {
       if (fileLength > MAX_AUDIO_BYTES) {
         logEvent('warn', 'whatsapp_audio_too_large', { declaredBytes: fileLength, capBytes: MAX_AUDIO_BYTES });
         text = '🎵 [رسالة صوتية - الحجم يتجاوز 16 ميجابايت]';
+      } else if (historical) {
+        // #1056: a history sync can bring hundreds of old voice notes. Downloading and transcribing
+        // them would spend before anything decided the agent should act on them, so a historical
+        // voice note keeps its plain label; the cockpit still fetches the audio on demand.
+        text = '🎵 [رسالة صوتية]';
       } else {
         try {
           if (this.host.sock) {
