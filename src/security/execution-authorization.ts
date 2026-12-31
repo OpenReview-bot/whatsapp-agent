@@ -10,6 +10,8 @@
  * onto the gate one at a time.
  */
 
+import { clientTokenAllows, clientTokenScopeFor } from './client-token-scopes';
+
 export type Principal =
   /** The verified dashboard owner (or the local owner): everything the runtime offers. */
   | { kind: 'owner' }
@@ -20,7 +22,9 @@ export type Principal =
   /** A scoped v1 API key: exactly its granted scopes on the v1 surface. */
   | { kind: 'api_key'; keyId: string; scopes: readonly string[] }
   /** #205 slice 3: a local OS user who does not own the data directory and is not root. */
-  | { kind: 'local_non_owner'; uid: number };
+  | { kind: 'local_non_owner'; uid: number }
+  /** #1112: a scoped dashboard client token: exactly the routes its scopes cover on the REST surface. */
+  | { kind: 'client_token'; tokenId: string; scopes: readonly string[] };
 
 export type ExecutionRequest =
   | { surface: 'mcp'; tool: string; readOnlyTool: boolean }
@@ -62,6 +66,14 @@ export function authorizeExecution(principal: Principal, request: ExecutionReque
       return principal.scopes.includes(request.scope)
         ? ALLOW
         : deny('scope_missing', `Missing required scope '${request.scope}'`);
+    case 'client_token': {
+      if (request.surface !== 'rest') return deny('surface_not_permitted', 'Client tokens can only use the dashboard API');
+      const required = clientTokenScopeFor(request.method, request.path);
+      if (required === null) return deny('surface_not_permitted', 'This route is not available to client tokens');
+      return clientTokenAllows(principal.scopes, required)
+        ? ALLOW
+        : deny('scope_missing', `Missing required scope '${required}'`);
+    }
     case 'local_non_owner':
       // Customer data stays with the account that runs the agent; another local
       // account gets a clear way forward instead of a partial read or write.

@@ -329,7 +329,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
-  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning, deps.accountId);
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning, deps.accountId, { clientTokens: deps.clientTokens });
   // #219: a request that names another account is refused before any route runs (after the owner gate).
   registerAccountScope(app, { registry: () => deps.accountRegistry, accountId: deps.accountId });
   if (deps.auditChain) registerSensitiveReadAudit(app, deps.auditChain);

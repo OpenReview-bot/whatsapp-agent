@@ -37,6 +37,7 @@ import {
 } from './cli-output';
 import { captureConsoleLines } from './cli-capture';
 import { chatsCommand, eventsCommand, messagesCommand } from './cli-read-commands';
+import { inspectCommand } from './cli-inspect-command';
 import { defaultSendDeps, sendCommand, sendsLookupCommand } from './cli-send-command';
 import {
   archiveCommand,
@@ -349,7 +350,7 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
-const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events', 'chats', 'messages', 'send', 'sends']);
+const CLI_COMMANDS = new Set(['audit', 'fast-decisions', 'archive', 'contact', 'claims', 'backup', 'restore', 'doctor', 'drills', 'migrate-check', 'migrate-account', 'upgrade', 'rollback', 'pilot-check', 'rotate-voice-key', 'rotate-store-key', 'templates', 'simulate', 'pair', 'db', 'events', 'chats', 'messages', 'send', 'sends', 'inspect']);
 
 /** #205 slice 3: every CLI command runs through the shared execution gate. */
 function cliAuthorized(name: string): boolean {
@@ -516,6 +517,14 @@ switch (command && CLI_COMMANDS.has(command) && !cliAuthorized(command) ? 'refus
       process.exitCode = 1;
     }
     break;
+  case 'inspect':
+    try {
+      inspectCommand(args, jsonMode);
+    } catch (error) {
+      console.error(`inspect failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'db':
     if (args[0] === 'status') {
       // #248: read-only; prints each data file's schema versions for support.
@@ -561,6 +570,7 @@ Usage:
   bun run cli sends lookup --idempotency-key <key>
                                      Tail the running agent's messages, receipts and connection state
   bun run cli db status              Show the schema version of each data file
+  bun run cli inspect status         Counts, newest message and schema from a private copy (safe while running)
   bun run cli fast-decisions [list|replay]
                                      Jev fast-decision lifecycle cards; replay seeds concordance
   bun run cli backup [--out <folder>] [--no-session]

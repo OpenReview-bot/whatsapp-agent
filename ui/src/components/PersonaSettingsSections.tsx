@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { DeviceNotificationsSection } from './DeviceNotificationsSection';
 import { useLocale } from '../locale-context';
 import type { PersonaSettingsPageProps, SettingsSection } from './PersonaSettingsPage';
 import { SlaSettingsPanel } from './SlaSettingsPanel';
@@ -91,6 +92,7 @@ export function GeneralSettingsPage({ connectionState, onOpenConnection, ...navi
               <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={onOpenConnection} disabled={!onOpenConnection}>{tr('إدارة الاتصال', 'Manage connection')}</button>
             </div>
           </section>
+          <DeviceNotificationsSection />
           <SetupChecklistPanel />
           <SlaSettingsPanel />
         </div>

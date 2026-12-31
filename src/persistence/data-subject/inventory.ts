@@ -353,6 +353,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   setup_progress: none('setup steps skipped per brand, with no contact fields'),
   // #929: the id a portable export carries, so a restore can tell this install's file from another's.
   portable_install: none('a random id for this install, with no contact fields'),
+  // #1112: scoped dashboard client tokens, stored as a hash with a label and scopes.
+  client_tokens: none('dashboard client tokens: a hash, a label, scopes and timestamps, with no contact fields'),
   transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
   transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
   // agent-followups.sqlite
@@ -393,6 +395,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #945: a chat's live order capture (may hold the customer's name) and each chat order's delivery address.
   sales_chat_order_captures: { kind: 'contact', columns: cols('chat_id') },
   sales_chat_order_addresses: { kind: 'contact', columns: cols('chat_id') },
+  // #1131: a customer's prepaid transfer reference for a chat order, waiting on the owner's check.
+  sales_transfer_claims: { kind: 'contact', columns: cols('chat_id') },
+  sales_transfer_claim_key: none('private key for keyed transfer reference digests'),
+  sales_transfer_references_used: none('keyed digests of transfer references that paid an order, kept to prevent reuse; no order or contact fields'),
   sales_delivery_zones: none('owner-configured delivery zones: area names, fees and times; no contact fields'),
   // #462 commercial proposals: the document a customer is asked to accept, so it is about them.
   sales_proposals: { kind: 'contact', columns: cols('chat_id') },

@@ -150,6 +150,22 @@ const outOfStock = (item: CatalogItem, t: Words): string =>
 
 const quoteOf = (item: CatalogItem) => ({ quotedUnitCents: item.priceCents, quotedCurrency: item.currency });
 
+/** #1130: the most this item can be ordered in one capture: the stock on hand, at most MAX_QUANTITY. */
+const mostOf = (item: CatalogItem): number => Math.min(MAX_QUANTITY, Math.max(0, Math.floor(item.stockCount)));
+
+const onlyAvailable = (item: CatalogItem, t: Words): string => {
+  const most = mostOf(item);
+  return most === 1
+    ? t(`المتاح من ${item.name} دلوقتي حبة واحدة بس. أسجّلها؟ ابعت 1.`, `Only 1 ${item.name} is available right now. Send 1 to order it.`)
+    : t(`المتاح من ${item.name} دلوقتي ${most} بس. تحب كام؟ ابعت رقم من 1 لـ ${most}.`,
+      `Only ${most} of ${item.name} are available right now. How many would you like? Send a number from 1 to ${most}.`);
+};
+
+/** Back to the quantity step with the count on hand; the capture goes on instead of ending. */
+function askSmaller(state: Pick<CaptureState, 'startedAt'>, item: CatalogItem, ctx: StepContext): CaptureStepResult {
+  return { state: { sku: item.sku, step: 'quantity', misses: 0, startedAt: state.startedAt, updatedAt: ctx.now }, reply: onlyAvailable(item, ctx.t) };
+}
+
 interface StepContext { readonly text: string; readonly now: number; readonly catalog: CaptureCatalog; readonly t: Words }
 
 function begin(item: CatalogItem, quantity: number | undefined, ctx: StepContext, startedAt = ctx.now): CaptureStepResult {
@@ -158,6 +174,7 @@ function begin(item: CatalogItem, quantity: number | undefined, ctx: StepContext
   if (quantity === undefined) {
     return { state: { ...base, step: 'quantity' }, reply: ctx.t(`كام حبة من ${item.name}؟`, `How many of ${item.name} would you like?`) };
   }
+  if (quantity > mostOf(item)) return askSmaller({ startedAt }, item, ctx);
   return { state: { ...base, step: 'confirm', quantity, ...quoteOf(item) }, reply: summary(item, quantity, ctx.t) };
 }
 
@@ -212,6 +229,7 @@ function confirmOrder(state: CaptureState, item: CatalogItem, ctx: StepContext):
     return asked.state ? { ...asked, state: { ...asked.state, ...quoteOf(item) } } : asked;
   }
   if (!inStock(item)) return { state: null, reply: outOfStock(item, ctx.t) };
+  if (quantity > mostOf(item)) return askSmaller(state, item, ctx);
   // The price or currency moved since the summary: show the new one and ask again, never confirm the old one.
   if (item.priceCents !== state.quotedUnitCents || item.currency !== state.quotedCurrency) {
     return { state: { ...state, ...quoteOf(item), misses: 0, updatedAt: ctx.now }, reply: summary(item, quantity, ctx.t) };
@@ -235,6 +253,9 @@ function takeAddress(state: CaptureState, item: CatalogItem, ctx: StepContext): 
     return miss(state, ctx, ctx.t('محتاج العنوان بالتفصيل عشان التوصيل.', 'I need the full address for delivery.'));
   }
   const quantity = state.quantity ?? 1;
+  // Stock is checked again on the fresh catalog row right before the order is recorded, never reserved.
+  if (!inStock(item)) return { state: null, reply: outOfStock(item, ctx.t) };
+  if (quantity > mostOf(item)) return askSmaller(state, item, ctx);
   // The order keeps the price and currency the customer said yes to, whatever the catalog says now.
   const unitCents = state.quotedUnitCents ?? item.priceCents;
   const currency = state.quotedCurrency ?? item.currency;
@@ -266,7 +287,10 @@ export function advanceCapture(state: CaptureState, text: string, now: number, c
   }
   if (state.step === 'quantity') {
     const quantity = parseQuantity(text);
-    if (quantity === undefined) return miss(state, ctx, ctx.t(`ابعتلي العدد برقم من 1 لـ ${MAX_QUANTITY}.`, `Please send a number from 1 to ${MAX_QUANTITY}.`));
+    const most = Math.max(1, mostOf(item));
+    if (quantity === undefined) return miss(state, ctx, ctx.t(`ابعتلي العدد برقم من 1 لـ ${most}.`, `Please send a number from 1 to ${most}.`));
+    // Asking again for more than is on hand counts as a miss, so a capture cannot loop for ever.
+    if (inStock(item) && quantity > mostOf(item)) return miss(state, ctx, onlyAvailable(item, ctx.t));
     return begin(item, quantity, ctx, state.startedAt);
   }
   if (state.step === 'confirm') return confirmOrder(state, item, ctx);

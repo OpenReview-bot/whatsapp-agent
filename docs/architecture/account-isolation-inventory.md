@@ -55,6 +55,7 @@ whose denial is exercised by a test.
 | team-coordinator | store | partial | medium | blocked |
 | owner-credentials | credential | proven | medium | ready |
 | connector-credentials | credential | partial | high | blocked |
+| dashboard-client-tokens | credential | partial | medium | blocked |
 | caches | cache | unproven | medium | blocked |
 | data-subject-exports | export | proven | medium | ready |
 | transport-health | store | partial | low | blocked |
@@ -173,7 +174,7 @@ whose denial is exercised by a test.
 
 ### sales
 
-- Owner: `src/sales/catalog-store.ts`, `src/sales/catalog-schema.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/pipeline-core.ts`, `src/sales/pipeline-schema.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
+- Owner: `src/sales/catalog-store.ts`, `src/sales/catalog-schema.ts`, `src/sales/orders-store.ts`, `src/sales/transfer-claims.ts`, `src/sales/pipeline-store.ts`, `src/sales/pipeline-core.ts`, `src/sales/pipeline-schema.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`, `src/sales/store-credentials.ts`
 - Scope key today: brand_id throughout orders, catalog, pipeline, and proposals.
 - Migration risk: medium — Brand-complete; order confirmation sends must route through the owning account's transport (composes with send-ledger).
 - Proof: partial — no negative test yet; blocks multiplexing
@@ -274,6 +275,13 @@ whose denial is exercised by a test.
 - Owner: `src/agent/connector-settings.ts`, `src/security/secret-proposals.ts`
 - Scope key today: Connector settings and secret proposals stored per brand/connector in the main store.
 - Migration risk: high — Provider keys (model, Meta, CRM) must bind to an account scope so one account's key is never spent or leaked by another.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### dashboard-client-tokens
+
+- Owner: `src/security/client-token-store.ts`
+- Scope key today: Scoped dashboard client tokens (#1112) in the main store, each optionally bound to one account id.
+- Migration risk: medium — A token bound to an account must only ever reach that account's data once enforcement lands; an unbound token stays install-wide.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### caches

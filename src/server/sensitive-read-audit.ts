@@ -14,6 +14,8 @@ export const SENSITIVE_READS: ReadonlyArray<{ pattern: RegExp; action: string; e
   { pattern: /^\/api\/contacts\/([^/]+)\/memories$/, action: 'contact.memories.read', entity: 'contact' },
   // #945: the delivery address of an order taken in the chat.
   { pattern: /^\/api\/brands\/[^/]+\/sales\/orders\/([^/]+)\/delivery-address$/, action: 'order.address.read', entity: 'order' },
+  // #1131: the transfer references customers sent, waiting on the owner's check.
+  { pattern: /^\/api\/brands\/([^/]+)\/sales\/transfer-claims$/, action: 'transfer_claims.read', entity: 'brand' },
 ];
 
 function sensitiveRead(path: string): { action: string; entity: string; entityId: string } | undefined {
