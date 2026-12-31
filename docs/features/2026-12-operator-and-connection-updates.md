@@ -64,8 +64,8 @@ Details: [MCP system](../MCP_SYSTEM.md). Code: `src/mcp/tool-profiles.ts`, `src/
 
 ## 6. Private CLI reads
 
-- `chats list`, `chats search` and `messages search` mask phone numbers by default; `--show-phones` shows them. `messages search --raw` prints whole message texts instead of excerpts and warns on stderr.
-- `inspect dossier --chat <id>` or `--phone <number>` prints one contact's stage, facts and commitments from a private copy of the data, masked unless `--show-phones`, and each read is audited.
+- `chats list`, `chats search` and `messages search` mask chat ids and names that are only a phone number; `--show-phones` shows them. Message text is not masked, so an excerpt can still hold a number someone typed. `messages search --raw` prints whole message texts instead of excerpts and warns on stderr.
+- `inspect dossier --chat <id>` or `--phone <number>` prints one contact's stage, facts and commitments from a private copy of the data. The contact's id is masked unless `--show-phones`; facts, commitments and notes are printed as stored. Each read is audited.
 - `contact export` refuses to write inside the data directory, symlinks included, so a backup or restore never carries an export.
 
 Issue #1060.

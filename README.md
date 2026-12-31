@@ -830,13 +830,15 @@ bun run cli pair
 # Show the schema version of each SQLite data file (read-only, for support)
 bun run cli db status
 
-# Operator reads (redacted projections: phone numbers masked, message excerpts bounded).
-# --show-phones shows numbers; messages search --raw prints whole texts and warns on stderr.
+# Operator reads. Chat ids and phone-only names are masked and excerpts are bounded, but
+# message text is not masked and can still hold a number. --show-phones unmasks the ids;
+# messages search --raw prints whole texts and warns on stderr.
 bun run cli chats list --limit 20
 bun run cli chats search "Ahmed"
 bun run cli messages search "invoice" --chat <chatId>
 
-# One contact's stage, facts and commitments from a private copy (audited, numbers masked)
+# One contact's stage, facts and commitments from a private copy (audited; the contact's id is
+# masked, the facts and notes are printed as stored)
 bun run cli inspect dossier --chat <chatId>
 
 # Counts, newest message and schema versions, read from a private copy (safe while the agent runs)
