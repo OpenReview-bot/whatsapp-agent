@@ -109,7 +109,9 @@ describe('inspection snapshot (#1060)', () => {
     expect(process.exitCode ?? 0).toBe(0);
     process.exitCode = previous.exit;
     const [chats, messages] = lines.map((line) => JSON.stringify(JSON.parse(line)));
-    expect(chats).toContain(CHAT);
+    // #1060: the phone number in a person's chat id is masked unless --show-phones is passed.
+    expect(chats).not.toContain(CHAT);
+    expect(chats).toContain(`${'•'.repeat(CHAT.indexOf('@') - 4)}${CHAT.slice(CHAT.indexOf('@') - 4)}`);
     expect(messages).toContain('m-1');
     const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
     try {
