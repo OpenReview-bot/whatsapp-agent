@@ -24,6 +24,14 @@ Usage:
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory
+  bun run cli archive [list|requeue <row-id>|requeue-job <chatId:messageId>]
+                                     Webhook archive and failed inbound jobs: summary, list, or requeue one
+  bun run cli migrate-check [--data-dir PATH] [--keep]
+                                     Report what an upgrade would change, run on a copy of the data directory
+  bun run cli upgrade [--data-dir PATH]
+                                     Run the preflight, then upgrade the data directory and record it
+  bun run cli rollback [--data-dir PATH] [--force]
+                                     Restore the snapshot the last upgrade recorded; --force allows it after new writes
   bun run cli drills [clean-install|upgrade|rollback|crash|mode-rollback|second-owner|all] [--keep]
                                      Prove install, upgrade, rollback, crash recovery, mode rollback and second-owner refusal on throwaway data
   bun run cli migrate-account <id> --work <folder> [--apply]
@@ -32,6 +40,8 @@ Usage:
                                      Run the pilot gate and write its evidence; a sign-off counts only when all pass
   bun run cli rotate-voice-key [--apply]
                                      Re-encrypt retained voice samples from WA_VOICE_SAMPLE_KEY_PREVIOUS to WA_VOICE_SAMPLE_KEY
+  bun run cli rotate-store-key [--apply]
+                                     Re-seal stored store API tokens from WA_STORE_CREDENTIAL_KEY_PREVIOUS to WA_STORE_CREDENTIAL_KEY
   bun run cli contact export <phone> [--out <file>]
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes
