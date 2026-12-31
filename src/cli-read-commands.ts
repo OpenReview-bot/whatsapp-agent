@@ -20,11 +20,13 @@ import { maskChatId, maskPhoneName, wantsPhones } from './cli-phone-mask';
 
 export const READ_USAGE =
   'Usage: bun run cli chats list [--limit N] | chats search <query> [--limit N] | messages search <query> [--chat <id>] [--limit N]'
-  + ' (phone numbers are masked; add --show-phones to see them)';
+  + ' (phone numbers are masked; add --show-phones to see them, and --raw for whole message texts)';
 
 /** How a projection treats phone numbers: masked unless the operator passed `--show-phones`. */
 export interface ProjectionOptions {
   showPhones?: boolean;
+  /** `--raw`: the whole message text in place of the bounded excerpt. */
+  raw?: boolean;
 }
 
 export interface ChatProjection {
@@ -69,7 +71,7 @@ export function projectMessage(hit: MessageSearchHit, options: ProjectionOptions
     timestamp: hit.timestamp,
     isFromMe: hit.isFromMe,
     type: hit.type,
-    excerpt: hit.text.length > EXCERPT_LIMIT ? `${hit.text.slice(0, EXCERPT_LIMIT)}…` : hit.text,
+    excerpt: options.raw || hit.text.length <= EXCERPT_LIMIT ? hit.text : `${hit.text.slice(0, EXCERPT_LIMIT)}…`,
   };
 }
 
@@ -161,7 +163,10 @@ export function messagesCommand(args: string[], jsonMode: boolean): void {
   }
   withInspection('messages', action, jsonMode, ({ memory }) => {
     const page = memory.searchMessages({ query, limit, ...(chatId ? { chatId } : {}) });
-    const messages = page.hits.map((hit) => projectMessage(hit, { showPhones: wantsPhones(rest) }));
+    const raw = rest.includes('--raw');
+    // stderr, so a --json reader still gets exactly one object on stdout.
+    if (raw) console.error('Showing whole message texts (--raw). Do not paste this output into tickets or logs.');
+    const messages = page.hits.map((hit) => projectMessage(hit, { showPhones: wantsPhones(rest), raw }));
     emit('messages', jsonMode, { messages, hasMore: page.hasMore, nextCursor: page.nextCursor },
       messages.map((message) => `${message.timestamp}  ${message.chatId}  ${message.excerpt}`));
   });
