@@ -155,6 +155,8 @@ export const STATE_FILES = {
   fablePatchSnapshots: { file: 'fable-patch-snapshots.json', holds: 'saved settings snapshots from Fable patches' },
   // The key that seals saved MCP connector credentials; without it a restore loads them disabled.
   mcpVaultKey: { file: 'mcp-vault.key', holds: 'the key that seals saved MCP connector credentials', private: true },
+  // #901: what Embedded Signup connected; the business token in it is sealed with the vault key.
+  metaCloudConnection: { file: 'meta-cloud-connection.json', holds: 'the Meta Cloud number Embedded Signup connected, with its sealed business token', private: true },
 } as const satisfies Readonly<Record<string, { file: string; holds: string; private?: true }>>;
 
 /** The path of a registered data file inside the data directory; `:memory:` stays in memory. */
