@@ -7,6 +7,7 @@
 <!-- List the test commands executed and their observed outcomes. -->
 - [ ] `bun test`
 - [ ] `bun run lint:ts && bun run typecheck`
+- [ ] `bun run interfaces:breaking` lists nothing, or this PR says why each removed entry is safe
 
 ## Product Changelog
 <!-- Optional structured metadata for the automated Product Updates Center. -->
