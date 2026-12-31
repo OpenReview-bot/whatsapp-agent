@@ -1,3 +1,4 @@
+import type { ClientTokenStore } from '../security/client-token-store';
 import type { OwnerAttributionReport } from '../attribution/owner-report';
 import type { FunnelCaptureDeps } from './funnel-capture-routes';
 import type { LeadAdsRouteDeps } from './lead-ads-routes';
@@ -209,6 +210,8 @@ export interface ApiDependencies {
   accountRegistry?: AccountRegistry;
   /** #217: the registered account this process runs as, when bound. */
   accountId?: string;
+  /** #1112: scoped dashboard client tokens; without it only the owner token is accepted. */
+  clientTokens?: () => ClientTokenStore;
   /** #930: where sensitive reads leave their audit rows; absent in runtimes without the chain. */
   auditChain?: Pick<AuditChain, 'recordRead'>;
   dataDir?: string;
