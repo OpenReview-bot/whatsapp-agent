@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SalesOrdersStore } from '../src/sales/orders-store';
 import { TransferClaimError, TransferClaimStore, normalizeReference, transferClaimsEnabled } from '../src/sales/transfer-claims';
 
@@ -85,3 +89,69 @@ describe('prepaid transfer claims (#1131)', () => {
     expect(transferClaimsEnabled({ WA_CHAT_ORDER_TRANSFER_CLAIMS: '1' })).toBe(true);
   });
 });
+
+describe('transfer claims hold up on one shared file and after erasure (#1131)', () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  function shared() {
+    const dir = mkdtempSync(join(tmpdir(), 'transfer-claims-'));
+    dirs.push(dir);
+    const dbPath = join(dir, 'sales-pipeline.sqlite');
+    const orders = new SalesOrdersStore({ dbPath });
+    const claims = new TransferClaimStore({ dbPath, now: () => 7_000 });
+    closers.push(orders, claims);
+    const order = (externalId: string, chatId = CHAT, status: 'pending' | 'cancelled' = 'pending') => orders.upsertOrder(BRAND, {
+      provider: 'whatsapp', externalId, orderNumber: externalId, chatId, status, totalCents: 90_000, currency: 'EGP', items: [],
+    }).order;
+    return { dbPath, orders, claims, order };
+  }
+
+  it('verifies when the orders and the claims share one file', () => {
+    const h = shared();
+    const placed = h.order('WA-1');
+    h.claims.submit({ brandId: BRAND, chatId: CHAT, orderId: placed.id, reference: 'TRX-778899' });
+    expect(h.claims.verify(h.orders, { brandId: BRAND, orderId: placed.id, amountCents: 90_000, reference: 'TRX-778899' }).status).toBe('verified');
+    expect(h.orders.getOrder(BRAND, placed.id)?.status).toBe('paid');
+  });
+
+  it('a reference that paid an order stays used after the customer is erased', () => {
+    const h = shared();
+    const placed = h.order('WA-1');
+    h.claims.submit({ brandId: BRAND, chatId: CHAT, orderId: placed.id, reference: 'TRX-778899' });
+    h.claims.verify(h.orders, { brandId: BRAND, orderId: placed.id, amountCents: 90_000, reference: 'TRX-778899' });
+    const raw = new Database(h.dbPath);
+    raw.run('DELETE FROM sales_transfer_claims WHERE chat_id = ?', [CHAT]);
+    expect(JSON.stringify(raw.query('SELECT * FROM sales_transfer_references_used').all())).not.toContain('778899');
+    raw.close();
+    const other = '201000009999@s.whatsapp.net';
+    const next = h.order('WA-2', other);
+    expect(h.claims.submit({ brandId: BRAND, chatId: other, orderId: next.id, reference: 'TRX778899' }).status).toBe('conflict');
+    expect(codeOf(() => h.claims.verify(h.orders, { brandId: BRAND, orderId: next.id, amountCents: 90_000, reference: 'TRX778899' }))).toBe('already_used');
+    expect(h.orders.getOrder(BRAND, next.id)?.status).toBe('pending');
+  });
+
+  it('a cancelled order takes no payment, and the reference is not used up', () => {
+    const h = shared();
+    const cancelled = h.order('WA-1', CHAT, 'cancelled');
+    h.claims.submit({ brandId: BRAND, chatId: CHAT, orderId: cancelled.id, reference: 'TRX-778899' });
+    expect(codeOf(() => h.claims.verify(h.orders, { brandId: BRAND, orderId: cancelled.id, amountCents: 90_000, reference: 'TRX-778899' }))).toBe('not_payable');
+    expect(h.claims.get(BRAND, cancelled.id)?.status).toBe('submitted');
+    const live = h.order('WA-2');
+    h.claims.submit({ brandId: BRAND, chatId: CHAT, orderId: live.id, reference: 'TRX-778899' });
+    h.claims.reject(BRAND, cancelled.id);
+    expect(h.claims.verify(h.orders, { brandId: BRAND, orderId: live.id, amountCents: 90_000, reference: 'TRX-778899' }).status).toBe('verified');
+  });
+
+  it('when marking the order paid fails, checking again finishes it without a second use', () => {
+    const h = shared();
+    const placed = h.order('WA-1');
+    h.claims.submit({ brandId: BRAND, chatId: CHAT, orderId: placed.id, reference: 'TRX-778899' });
+    const failing = { getOrder: h.orders.getOrder.bind(h.orders), upsertOrder: () => { throw new Error('disk full'); } };
+    expect(codeOf(() => h.claims.verify(failing, { brandId: BRAND, orderId: placed.id, amountCents: 90_000, reference: 'TRX-778899' }))).toContain('disk full');
+    expect(h.orders.getOrder(BRAND, placed.id)?.status).toBe('pending');
+    expect(h.claims.verify(h.orders, { brandId: BRAND, orderId: placed.id, amountCents: 90_000, reference: 'TRX-778899' }).status).toBe('verified');
+    expect(h.orders.getOrder(BRAND, placed.id)?.status).toBe('paid');
+  });
+});
+

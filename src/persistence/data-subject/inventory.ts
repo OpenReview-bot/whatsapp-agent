@@ -397,6 +397,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_chat_order_addresses: { kind: 'contact', columns: cols('chat_id') },
   // #1131: a customer's prepaid transfer reference for a chat order, waiting on the owner's check.
   sales_transfer_claims: { kind: 'contact', columns: cols('chat_id') },
+  sales_transfer_claim_key: none('private key for keyed transfer reference digests'),
+  sales_transfer_references_used: none('keyed digests of transfer references that paid an order, kept to prevent reuse; no order or contact fields'),
   sales_delivery_zones: none('owner-configured delivery zones: area names, fees and times; no contact fields'),
   // #462 commercial proposals: the document a customer is asked to accept, so it is about them.
   sales_proposals: { kind: 'contact', columns: cols('chat_id') },
