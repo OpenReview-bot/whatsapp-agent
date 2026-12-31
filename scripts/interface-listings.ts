@@ -4,9 +4,19 @@
  *   bun scripts/interface-listings.ts          check; exits 1 and prints the drift when a listing is stale
  *   bun scripts/interface-listings.ts --write  regenerate every listing
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildListings, LISTINGS_DIR, listingDrift, REGENERATE_COMMAND, renderListing } from './interface-listings-core';
+
+/** Reads the committed listing in one step, so nothing can change it between a check and the read. */
+function readIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
 
 function run(rootDir: string, write: boolean): number {
   const dir = join(rootDir, LISTINGS_DIR);
@@ -15,7 +25,7 @@ function run(rootDir: string, write: boolean): number {
   for (const listing of buildListings(rootDir)) {
     const path = join(dir, listing.file);
     const fresh = renderListing(listing);
-    const committed = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+    const committed = readIfPresent(path);
     if (committed === fresh) continue;
     if (write) {
       writeFileSync(path, fresh);
