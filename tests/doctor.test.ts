@@ -142,6 +142,20 @@ describe('doctor', () => {
     expect((await runDoctor(base({ env: { ...env, AGENT_AUTOPILOT_BRAND_ID: 'brand' } }))).exitCode).toBe(0);
   });
 
+  it('meta-cloud counts the variables a saved Embedded Signup number fills (#901)', async () => {
+    const env = { GEMINI_API_KEY: 'k', WHATSAPP_TRANSPORT: 'meta-cloud', META_CLOUD_APP_SECRET: 's',
+      META_CLOUD_VERIFY_TOKEN: 'v', AGENT_AUTOPILOT_BRAND_ID: 'brand' };
+    let probed = 0;
+    const r = await runDoctor(base({
+      env, metaCloudSavedFields: () => ['META_CLOUD_GRAPH_VERSION', 'META_CLOUD_PHONE_NUMBER_ID',
+        'META_CLOUD_BUSINESS_ACCOUNT_ID', 'META_CLOUD_ACCESS_TOKEN'],
+      metaPhoneHealth: async () => { probed += 1; return { qualityRating: 'GREEN', messagingLimit: { kind: 'unlimited' }, messagingLimitState: 'reported' }; }
+    }));
+    expect(r.checks.find((c) => c.id === 'transport')).toMatchObject({ level: 'pass' });
+    expect(probed).toBe(1);
+    expect(r.exitCode).toBe(0);
+  });
+
   it('meta-cloud phone health: GREEN passes with the tier, YELLOW warns, RED fails (#413)', async () => {
     const env = {
       GEMINI_API_KEY: 'k', WHATSAPP_TRANSPORT: 'meta-cloud', META_CLOUD_GRAPH_VERSION: 'v24.0',
