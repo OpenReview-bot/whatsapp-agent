@@ -40,6 +40,7 @@ import { chatsCommand, eventsCommand, messagesCommand } from './cli-read-command
 import { inspectCommand } from './cli-inspect-command';
 import { defaultSendDeps, sendCommand, sendsLookupCommand } from './cli-send-command';
 import { CLI_HELP } from './cli-help';
+import { resolveMetaCloudConfig } from './transport/meta-cloud-config';
 import {
   archiveCommand,
   backup,
@@ -274,14 +275,7 @@ async function metaTemplatesCommand(cliArgs: string[]) {
   try {
     const templateStore = store.getMetaTemplateStore();
     if (cliArgs[0] === 'sync') {
-      const config = {
-        graphVersion: process.env.META_CLOUD_GRAPH_VERSION ?? '',
-        phoneNumberId: process.env.META_CLOUD_PHONE_NUMBER_ID ?? '',
-        businessAccountId: process.env.META_CLOUD_BUSINESS_ACCOUNT_ID ?? '',
-        accessToken: process.env.META_CLOUD_ACCESS_TOKEN ?? '',
-        appSecret: process.env.META_CLOUD_APP_SECRET ?? '',
-        webhookVerifyToken: process.env.META_CLOUD_VERIFY_TOKEN ?? '',
-      };
+      const config = resolveMetaCloudConfig({ dataDir }).config;
       const missing = Object.entries(config).filter(([, value]) => !value).map(([name]) => name);
       if (missing.length) throw new Error(`Meta template sync needs the Meta Cloud variables set (missing config fields: ${missing.join(', ')})`);
       const client = new MetaCloudApi({ config });
