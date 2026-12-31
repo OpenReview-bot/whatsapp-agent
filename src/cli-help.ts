@@ -11,8 +11,8 @@ Usage:
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
   bun run cli events [--since <id>] [--all] [--watch [--cursor-file <path>] [--ack]]
-  bun run cli chats list|search <query> [--limit N]
-  bun run cli messages search <query> [--chat <id>] [--limit N]
+  bun run cli chats list|search <query> [--limit N] [--show-phones]
+  bun run cli messages search <query> [--chat <id>] [--limit N] [--show-phones] [--raw]
   bun run cli send <chatId> --text <msg> [--idempotency-key <key>] [--wait <seconds>]
                                      Send via the running agent's SendLedger (CLI_SEND_ENABLED=1)
   bun run cli sends lookup --idempotency-key <key>

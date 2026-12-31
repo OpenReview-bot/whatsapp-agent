@@ -66,6 +66,25 @@ bun run start
 
 In the Meta app dashboard, set the webhook callback to `https://<your-public-host>/webhooks/meta` and the verify token to the same value. Meta calls this route without your dashboard cookie, so the route is public by design: GET is checked with the verify token and POST with an HMAC of the raw body. Your proxy must pass the body and the `X-Hub-Signature-256` header through unchanged. Also connect your WhatsApp Business Account to the app and subscribe the app to the `messages` webhook field. A verified callback alone does not make Meta deliver customer messages. Details: [webhook routes](meta-cloud-webhook-routes.md) and [API adapter](meta-cloud-api-adapter.md).
 
+#### Connecting the number from the cockpit instead (Embedded Signup, #901)
+
+Instead of copying the phone number ID, business account ID and token by hand, you can let the owner connect the number through Meta's own popup:
+
+```bash
+export META_EMBEDDED_SIGNUP_ENABLED=1
+export META_APP_ID=...                    # your Meta app
+export META_EMBEDDED_SIGNUP_CONFIG_ID=... # the Embedded Signup configuration in that app
+export META_CLOUD_APP_SECRET=...          # the same secret the webhook uses
+```
+
+Add the dashboard's domain to the app's allowed domains. Meta mode stops at startup when it has no credentials, and the runtime reads its Meta settings only when it starts, so the first connection takes two starts:
+
+1. Start once without `WHATSAPP_TRANSPORT=meta-cloud` (the default transport is fine, and nothing needs pairing), with the four settings above.
+2. In Settings → AI assistant, use **Connect a Meta Cloud number**, and enter the PIN if it asks for one.
+3. Stop the agent, set `WHATSAPP_TRANSPORT=meta-cloud` with `META_CLOUD_APP_SECRET`, `META_CLOUD_VERIFY_TOKEN` and `AGENT_AUTOPILOT_BRAND_ID` (no access token or IDs), set up the webhook as described above, and start again.
+
+The owner finishes Meta's flow, the server exchanges the code and saves the number with its business token sealed in the data directory (`meta-cloud-connection.json`, mode 0600). A number that still needs its two-step verification PIN gets a six-digit field. When `META_CLOUD_ACCESS_TOKEN` is not set, the runtime, `doctor` and `templates sync` use the saved number; `META_CLOUD_APP_SECRET` and `META_CLOUD_VERIFY_TOKEN` still come from the environment. A token in the environment always wins, and an environment phone number ID or business account ID for a different number keeps the saved token out. The section stays hidden while the flag is off, and the dashboard's Content Security Policy allows Meta's hosts only while it is on. This flow has been tested with placeholder Meta values only ([resolver tests](../tests/meta-cloud-config.test.ts), [route tests](../tests/meta-embedded-signup-routes.test.ts)); no real Meta app has been used to verify it.
+
 Free-form text is only sent within 24 hours of the customer's latest inbound message; after that the adapter rejects it. This is tested with a fake Graph API only. No real Meta account has been used to verify it.
 
 ## 5. Choose a mode before real customers write in

@@ -25,6 +25,7 @@ starts from a source checkout or the container image (see
 | --- | --- | --- |
 | Link WhatsApp through Baileys | [Onboarding, Baileys](ONBOARDING.md#baileys-default) | Live pairing is not measured here ([what is not proven](ONBOARDING.md#9-what-is-not-proven-here)) |
 | Use Meta's Cloud API | [Onboarding, Meta Cloud API](ONBOARDING.md#meta-cloud-api) and [the adapter](meta-cloud-api-adapter.md) | Live Graph API traffic is not measured here ([what is not proven](ONBOARDING.md#9-what-is-not-proven-here)) |
+| Let the owner connect a Meta number from the cockpit | [Onboarding, Embedded Signup](ONBOARDING.md#connecting-the-number-from-the-cockpit-instead-embedded-signup-901) | [resolver tests](../tests/meta-cloud-config.test.ts) and [route tests](../tests/meta-embedded-signup-routes.test.ts) with placeholder values; a real Meta app is not measured |
 | Approve a new device pairing for an account | `POST /api/accounts/<id>/pairing-grant` ([cutover runbook](runbooks/account-migration-cutover.md#3-cut-over)) | [pairing grant tests](../tests/account-lifecycle-aliases.test.ts) |
 | Connect an AI assistant over MCP | [Onboarding, connect an AI assistant](ONBOARDING.md#7-connect-an-ai-assistant-optional) and [the MCP catalog](MCP_SYSTEM.md#tool-catalog-by-functional-domain) | [MCP contract inventory](architecture/mcp-contract-inventory.md) |
 | Export or erase one contact's data | `bun run cli contact export`, `contact delete` ([one contact's data](persistence-ownership.md#one-contacts-data)) | [data-subject tests](../tests/data-subject.test.ts) |

@@ -294,7 +294,7 @@ The stock Docker image uses Gemini API-key credentials and does not include `gcl
 
 | | **Baileys (default)** | **Meta Cloud API** |
 | --- | --- | --- |
-| Sign in | Linked Devices, QR or phone pairing | Meta app, business account and access token |
+| Sign in | Linked Devices, QR or phone pairing | Meta app, business account and access token, or the cockpit's Embedded Signup popup (off by default) |
 | Browser | Not required | Not required |
 | API billing | No Meta Cloud API account or API billing required | Applicable Meta pricing and template policies |
 | Important | Unofficial; WhatsApp can restrict or disconnect accounts | Official transport; verify account permissions and live delivery |
@@ -319,7 +319,7 @@ Model fallback is provider-specific and fails closed on authentication errors. T
 
 <div align="center">
 
-**257 tools in the full runtime profile**  
+**263 tools in the full runtime profile**  
 Chat, memory, CRM, sales, approved actions, knowledge, scheduling, and team workflows
 
 </div>
@@ -337,7 +337,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 263 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 263 tools; available tools depend on mode, transport, and configured services. A standalone runner can serve a smaller named bundle with `MCP_TOOL_PROFILE` (`core`, `support`, `sales`, `readonly`); Integrations → MCP shows each bundle's size. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -359,6 +359,7 @@ Fable provides owner authentication, delivery tracking and rate controls, scoped
 | Understand implementation | [Architecture](docs/ARCHITECTURE.md), [Implementation status](docs/IMPLEMENTATION_STATUS.md) |
 | Build integrations | [API and environment](docs/ENDPOINTS_AND_ENVIRONMENT.md), [MCP contracts](docs/MCP_SYSTEM.md) |
 | Configure data and recover | [Persistence ownership](docs/persistence-ownership.md), [PostgreSQL migration](docs/POSTGRES_MIGRATION.md) |
+| See what changed recently | [Operator and connection updates](docs/features/2026-12-operator-and-connection-updates.md), [Copilot upgrades](docs/features/2026-12-copilot-upgrades.md) |
 | Follow development | [Changelog](CHANGELOG.md), [Releases](https://github.com/imMamdouhaboammar/whatsapp-agent/releases), [Issues](https://github.com/imMamdouhaboammar/whatsapp-agent/issues) |
 
 <details>
@@ -829,10 +830,16 @@ bun run cli pair
 # Show the schema version of each SQLite data file (read-only, for support)
 bun run cli db status
 
-# Operator reads (redacted projections: no phone numbers or raw message text)
+# Operator reads. Chat ids and phone-only names are masked and excerpts are bounded, but
+# message text is not masked and can still hold a number. --show-phones unmasks the ids;
+# messages search --raw prints whole texts and warns on stderr.
 bun run cli chats list --limit 20
 bun run cli chats search "Ahmed"
 bun run cli messages search "invoice" --chat <chatId>
+
+# One contact's stage, facts and commitments from a private copy (audited; the contact's id is
+# masked, the facts and notes are printed as stored)
+bun run cli inspect dossier --chat <chatId>
 
 # Counts, newest message and schema versions, read from a private copy (safe while the agent runs)
 bun run cli inspect status
