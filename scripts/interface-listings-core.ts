@@ -4,9 +4,9 @@
  *
  * Every listing is read from the source itself and never kept by hand:
  * - `cli.txt`: the command names the CLI dispatches (`CLI_COMMANDS` in src/cli.ts);
- * - `http-routes.txt`: every Hono route registration under src/, as `METHOD path  file`. A path
- *   held in a constant, or built from one with `${NAME}`, is resolved when the constant is a path
- *   in the same file; anything else is listed as written;
+ * - `http-routes.txt`: every Hono route registration under src/, as `METHOD path  file` (`ALL` for a
+ *   catch-all). A path held in a constant, or built from one with `${NAME}` or `+`, is resolved when
+ *   the constant is a path in the same file; anything else is listed as written;
  * - `mcp-tools.txt`: the MCP tool names, taken from the generated contract inventory so the tool
  *   list has one source.
  * Output is sorted and has no timestamps, so the same source always gives the same bytes.
@@ -17,13 +17,17 @@ import { join, relative, sep } from 'node:path';
 export const LISTINGS_DIR = 'docs/architecture/interfaces';
 export const REGENERATE_COMMAND = 'bun run interfaces:write';
 
-const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
-/** `.get('/x'`, `.post(\`${BASE}/y\``: a method call whose first argument is a path literal. */
-const ROUTE_CALL = new RegExp(String.raw`\.(${HTTP_METHODS.join('|')})\(\s*(['"\`])((?:\/|\$\{)[^'"\`]*)\2`, 'g');
+/** `.get('/x'`, `.post(\`${BASE}/y\``: a method call whose first argument is a path literal. `.all` is a catch-all route. */
+const ROUTE_CALL = /\.(get|post|put|patch|delete|all)\(\s*(['"`])((?:\/|\$\{)[^'"`]*)\2/g;
 /** A path constant: `const BASE = '/api/x'` or `const PATH = \`${BASE}/y\``. */
 const PATH_CONST = /\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(['"`])((?:\/|\$\{)[^'"`]*)\2/g;
-/** `.get(PATH,`: a route whose path is a constant; kept only when that constant is a path in the same file. */
-const ROUTE_CONST_CALL = new RegExp(String.raw`\.(${HTTP_METHODS.join('|')})\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,`, 'g');
+/**
+ * `.get(PATH,` or `.get(PATH + '/:id/history',`: a route whose path starts with a constant, maybe with
+ * more parts joined by `+`. Kept only when that first constant is a path in the same file.
+ */
+const ROUTE_CONST_CALL =
+  /\.(get|post|put|patch|delete|all)\(\s*([A-Za-z_]\w*(?:\s*\+\s*(?:[A-Za-z_]\w*|'[^'\n]*'|"[^"\n]*"|`[^`\n]*`))*)\s*,/g;
+const JOINED_PART = /[A-Za-z_]\w*|'[^'\n]*'|"[^"\n]*"|`[^`\n]*`/g;
 const CLI_COMMANDS = /const CLI_COMMANDS = new Set\(\[([^\]]*)\]\)/;
 
 export interface InterfaceListing {
@@ -71,6 +75,21 @@ function substitute(path: string, constants: ReadonlyMap<string, string>): strin
   return path.replace(/\$\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (whole, name: string) => constants.get(name) ?? whole);
 }
 
+/**
+ * The path of `BASE + '/x' + kind`: constants and literals are filled in, and any other name is kept
+ * as `${name}` so the listing still shows where the path varies. Undefined unless BASE is a path.
+ */
+function joinedPath(expression: string, constants: ReadonlyMap<string, string>): string | undefined {
+  const parts = expression.match(JOINED_PART) ?? [];
+  const first = constants.get(parts[0] ?? '');
+  if (!first) return undefined;
+  const rest = parts.slice(1).map((part) => {
+    if (/^['"`]/.test(part)) return substitute(part.slice(1, -1), constants);
+    return constants.get(part) ?? `\${${part}}`;
+  });
+  return first + rest.join('');
+}
+
 /** Routes in one file's text. Exported for tests. */
 export function routesInText(text: string, file: string): string[] {
   const constants = pathConstants(text);
@@ -81,7 +100,7 @@ export function routesInText(text: string, file: string): string[] {
     if (path.startsWith('/') || /^\$\{[^}]+\}\//.test(path)) routes.push(`${(m[1] ?? '').toUpperCase()} ${path}  ${file}`);
   }
   for (const m of text.matchAll(ROUTE_CONST_CALL)) {
-    const path = constants.get(m[2] ?? '');
+    const path = joinedPath(m[2] ?? '', constants);
     if (path) routes.push(`${(m[1] ?? '').toUpperCase()} ${path}  ${file}`);
   }
   return routes;

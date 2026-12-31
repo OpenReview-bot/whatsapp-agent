@@ -1,6 +1,8 @@
 # HTTP routes
 # Generated from route registrations under src/. Do not edit; run `bun run interfaces:write`.
 
+ALL /api/*  src/startup/api-app.ts
+ALL /mcp  src/mcp/http-endpoint.ts
 DELETE /api/agenda/calendar  src/agenda/owner-agenda-routes.ts
 DELETE /api/agenda/public-pages/:slug  src/agenda/owner-agenda-routes.ts
 DELETE /api/agenda/reminders/suppressions  src/agenda/owner-agenda-routes.ts
@@ -276,12 +278,22 @@ GET /api/team-coordinator/v1/executive/room  src/server/team-coordinator-executi
 GET /api/team-coordinator/v1/executive/roster  src/server/team-coordinator-executive-routes.ts
 GET /api/team-coordinator/v1/executive/team-proposals  src/server/team-coordinator-executive-team-link-routes.ts
 GET /api/team-coordinator/v1/grants  src/server/team-coordinator-grant-routes.ts
+GET /api/team-coordinator/v1/grants/:id/eligibility  src/server/team-coordinator-grant-routes.ts
+GET /api/team-coordinator/v1/grants/:id/history  src/server/team-coordinator-grant-routes.ts
+GET /api/team-coordinator/v1/grants/status  src/server/team-coordinator-grant-routes.ts
+GET /api/team-coordinator/v1/host/dependencies  src/server/team-coordinator-host-routes.ts
+GET /api/team-coordinator/v1/host/participants  src/server/team-coordinator-host-routes.ts
+GET /api/team-coordinator/v1/host/status  src/server/team-coordinator-host-routes.ts
+GET /api/team-coordinator/v1/libraries/${kind}  src/server/team-coordinator-library-routes.ts
+GET /api/team-coordinator/v1/libraries/rooms  src/server/team-coordinator-library-routes.ts
 GET /api/team-coordinator/v1/members  src/server/team-coordinator-member-routes.ts
 GET /api/team-coordinator/v1/objectives  src/server/team-coordinator-metadata-routes.ts
 GET /api/team-coordinator/v1/objectives/draft-assignments  src/server/team-coordinator-draft-assignment-routes.ts
 GET /api/team-coordinator/v1/projects  src/server/team-coordinator-project-routes.ts
 GET /api/team-coordinator/v1/projects/:projectId/runtime-controls  src/server/team-coordinator-runtime-controls-routes.ts
 GET /api/team-coordinator/v1/tasks  src/server/team-coordinator-task-routes.ts
+GET /api/team-coordinator/v1/tasks/:taskId  src/server/team-coordinator-task-routes.ts
+GET /api/team-coordinator/v1/tasks/:taskId/timeline  src/server/team-coordinator-task-routes.ts
 GET /api/v1/contacts  src/crm/crm-v1-routes.ts
 GET /api/v1/conversations  src/crm/crm-v1-routes.ts
 GET /api/v1/conversations/:chatId/messages  src/crm/crm-v1-routes.ts
@@ -564,6 +576,7 @@ POST /api/status-posts/audience  src/server/status-routes.ts
 POST /api/team-coordinator/v1/approvals/:id/decide  src/server/team-coordinator-approval-routes.ts
 POST /api/team-coordinator/v1/emergency-stop  src/server/team-coordinator-mutation-routes.ts
 POST /api/team-coordinator/v1/enrollment-requests  src/server/team-coordinator-enrollment-requests.ts
+POST /api/team-coordinator/v1/enrollment-requests/:id/cancel  src/server/team-coordinator-enrollment-requests.ts
 POST /api/team-coordinator/v1/executive/conflicts/:id/resolve  src/server/team-coordinator-executive-routes.ts
 POST /api/team-coordinator/v1/executive/followups/:chatId/acknowledge  src/server/team-coordinator-executive-routes.ts
 POST /api/team-coordinator/v1/executive/followups/:chatId/complete  src/server/team-coordinator-executive-routes.ts
@@ -572,6 +585,14 @@ POST /api/team-coordinator/v1/executive/followups/:chatId/snooze  src/server/tea
 POST /api/team-coordinator/v1/executive/memories/:id/revoke  src/server/team-coordinator-executive-routes.ts
 POST /api/team-coordinator/v1/executive/reminders/:id/cancel  src/server/team-coordinator-executive-routes.ts
 POST /api/team-coordinator/v1/grants  src/server/team-coordinator-grant-routes.ts
+POST /api/team-coordinator/v1/grants/:id/revoke  src/server/team-coordinator-grant-routes.ts
+POST /api/team-coordinator/v1/host/consent/challenge  src/server/team-coordinator-host-routes.ts
+POST /api/team-coordinator/v1/host/policy  src/server/team-coordinator-host-routes.ts
+POST /api/team-coordinator/v1/host/projects  src/server/team-coordinator-host-routes.ts
+POST /api/team-coordinator/v1/host/setup  src/server/team-coordinator-host-routes.ts
+POST /api/team-coordinator/v1/host/transport/bind  src/server/team-coordinator-host-routes.ts
+POST /api/team-coordinator/v1/libraries/${kind}/:id/revoke  src/server/team-coordinator-library-routes.ts
+POST /api/team-coordinator/v1/libraries/rooms/:id/${action}  src/server/team-coordinator-library-routes.ts
 POST /api/team-coordinator/v1/members/:id/revoke  src/server/team-coordinator-mutation-routes.ts
 POST /api/team-coordinator/v1/members/enroll  src/server/team-coordinator-mutation-routes.ts
 POST /api/team-coordinator/v1/objectives/:id/${action}  src/server/team-coordinator-mutation-routes.ts

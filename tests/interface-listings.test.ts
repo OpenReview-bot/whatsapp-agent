@@ -45,6 +45,24 @@ describe('route extraction', () => {
     ]);
   });
 
+  test('resolves paths joined with +, and lists catch-all routes as ALL', () => {
+    const text = [
+      "const TASKS = '/api/tasks';",
+      "const base='/api/grants';",
+      "app.get(TASKS + '/:taskId/timeline', handler);",
+      "app.get(base+'/status',c=>c.json({}));",
+      "for (const kind of kinds) app.get(base+'/'+kind, handler);",
+      "app.all('/mcp', handler);",
+      "await Promise.all(jobs, handler);",
+    ].join('\n');
+    expect(routesInText(text, 'src/x.ts').toSorted()).toEqual([
+      'ALL /mcp  src/x.ts',
+      'GET /api/grants/${kind}  src/x.ts',
+      'GET /api/grants/status  src/x.ts',
+      'GET /api/tasks/:taskId/timeline  src/x.ts',
+    ]);
+  });
+
   test('a removed or added route shows up as drift', () => {
     const before = '# HTTP routes\n\nGET /a  src/x.ts\nGET /b  src/x.ts\n';
     const after = '# HTTP routes\n\nGET /a  src/x.ts\nPOST /c  src/x.ts\n';
