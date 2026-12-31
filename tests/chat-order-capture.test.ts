@@ -202,3 +202,68 @@ describe('in-chat order capture (#945)', () => {
     }
   });
 });
+
+describe('chat order capture never takes more than is in stock (#1130)', () => {
+  const START = 'I want to order the leather bag';
+
+  it('a request for more than is on hand asks for a smaller number with the exact count, and goes on', () => {
+    const catalog = catalogOf(item('BAG-1', 'Leather bag', 45_000, 2));
+    const started = startCapture('I want to order 5 leather bag', 1_000, catalog, 'en');
+    expect(live(started)).toMatchObject({ step: 'quantity', startedAt: 1_000 });
+    expect(started?.reply).toContain('Only 2 of Leather bag are available right now');
+    const summary = live(advanceCapture(live(started), '2', 2_000, catalog, 'en'));
+    expect(summary).toMatchObject({ step: 'confirm', quantity: 2 });
+  });
+
+  it('the quantity step names the count on hand, in Arabic, and repeated asks for too many end the capture', () => {
+    const catalog = catalogOf(item('BAG-1', 'شنطة جلد', 45_000, 3));
+    let state = live(startCapture('عايز اطلب شنطة جلد', 1_000, catalog, 'ar-EG'));
+    const asked = advanceCapture(state, '7', 2_000, catalog, 'ar-EG');
+    expect(asked.reply).toContain('المتاح من شنطة جلد دلوقتي 3 بس');
+    state = live(asked);
+    expect(state.step).toBe('quantity');
+    let last: CaptureStepResult = asked;
+    for (let turn = 0; turn < MAX_MISSES; turn += 1) {
+      last = advanceCapture(live(last), '7', 3_000 + turn, catalog, 'ar-EG');
+      if (!last.state) break;
+    }
+    expect(last.state).toBeNull();
+    expect(last.order).toBeUndefined();
+  });
+
+  it('stock that drops between the summary and the yes sends the customer back to the quantity', () => {
+    const catalog = catalogOf(item('BAG-1', 'Leather bag', 45_000, 5));
+    const state = live(startCapture('I want to order 4 leather bag', 1_000, catalog, 'en'));
+    catalog.rows.set('BAG-1', item('BAG-1', 'Leather bag', 45_000, 3));
+    const after = advanceCapture(state, 'yes', 2_000, catalog, 'en');
+    expect(live(after).step).toBe('quantity');
+    expect(after.reply).toContain('Only 3 of Leather bag');
+  });
+
+  it('stock that drops before the address is checked again, and nothing is recorded', () => {
+    const catalog = catalogOf(item('BAG-1', 'Leather bag', 45_000, 5));
+    let state = live(startCapture(START, 1_000, catalog, 'en'));
+    state = live(advanceCapture(state, '4', 2_000, catalog, 'en'));
+    state = live(advanceCapture(state, 'yes', 3_000, catalog, 'en'));
+    state = live(advanceCapture(state, 'Mona Adel', 4_000, catalog, 'en'));
+    catalog.rows.set('BAG-1', item('BAG-1', 'Leather bag', 45_000, 1));
+    const fewer = advanceCapture(state, 'Nasr City, Abbas El Akkad St, building 12, flat 4', 5_000, catalog, 'en');
+    expect(fewer.order).toBeUndefined();
+    expect(live(fewer)).toMatchObject({ step: 'quantity', startedAt: 1_000 });
+    expect(fewer.reply).toContain('Only 1 Leather bag is available right now');
+    catalog.rows.set('BAG-1', item('BAG-1', 'Leather bag', 45_000, 0));
+    const gone = advanceCapture(state, 'Nasr City, Abbas El Akkad St, building 12, flat 4', 5_000, catalog, 'en');
+    expect(gone.order).toBeUndefined();
+    expect(gone.state).toBeNull();
+    expect(gone.reply).toContain('out of stock');
+  });
+
+  it('an order within stock is recorded as before', () => {
+    const catalog = catalogOf(item('BAG-1', 'Leather bag', 45_000, 2));
+    let state = live(startCapture('I want to order 2 leather bag', 1_000, catalog, 'en'));
+    state = live(advanceCapture(state, 'yes', 2_000, catalog, 'en'));
+    state = live(advanceCapture(state, 'Mona Adel', 3_000, catalog, 'en'));
+    const done = advanceCapture(state, 'Nasr City, Abbas El Akkad St, building 12, flat 4', 4_000, catalog, 'en');
+    expect(done.order?.quantity).toBe(2);
+  });
+});
