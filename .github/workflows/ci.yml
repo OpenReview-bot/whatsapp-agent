@@ -67,6 +67,10 @@ jobs:
       - name: Interface listings are current (#1061)
         run: bun run interfaces:check
 
+      - name: Interface entries removed by this pull request (#1061)
+        if: github.event_name == 'pull_request'
+        run: bun run interfaces:breaking -- --base "origin/${{ github.base_ref }}"
+
       - name: Check the tests left ./data untouched
         run: |
           if [ -e data ]; then
