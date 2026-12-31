@@ -17,7 +17,7 @@ This page covers one batch of changes merged between December 29 and 31, 2026. E
 
 ## 1. Connect a Meta Cloud number from the cockpit
 
-**What changed.** With Embedded Signup turned on, Settings → AI assistant shows **Connect a Meta Cloud number**. It opens Meta's own popup; the server exchanges the code, looks the number up, subscribes the app, registers the number when it is not on the WhatsApp Business app, and saves the number with its business token sealed. A number that still needs its two-step verification PIN gets a six-digit field. The runtime, `bun run cli doctor` and `bun run cli templates sync` start from the saved number when `META_CLOUD_ACCESS_TOKEN` is not set.
+**What changed.** With Embedded Signup turned on, Settings → AI assistant shows **Connect a Meta Cloud number**. It opens Meta's own popup; the server exchanges the code, looks the number up, subscribes the app, registers the number when it is not on the WhatsApp Business app, and saves the number with its business token sealed. A number that still needs its two-step verification PIN gets a six-digit field. The runtime, `bun run cli doctor` and `bun run cli templates sync` start from the saved number when `META_CLOUD_ACCESS_TOKEN` is not set, the number is registered (no PIN still pending) and its token opens with the current key; otherwise they use the environment alone.
 
 **Turn it on.** `META_EMBEDDED_SIGNUP_ENABLED=1`, `META_APP_ID`, `META_EMBEDDED_SIGNUP_CONFIG_ID` and `META_CLOUD_APP_SECRET`, all under your own Meta app. The first connection takes two starts: connect the number with the default transport, then restart with `WHATSAPP_TRANSPORT=meta-cloud`, because the runtime reads its Meta settings only at startup. Steps: [Onboarding, Embedded Signup](../ONBOARDING.md#connecting-the-number-from-the-cockpit-instead-embedded-signup-901).
 
@@ -48,7 +48,7 @@ Code: `ui/src/pwa/`, `ui/public/manifest.webmanifest`, `ui/src/components/Device
 Settings → AI assistant now groups the timing of automatic replies:
 
 - **Wait before replying (minimum and maximum, seconds):** a random wait in that range before each automatic reply; thinking time counts toward it. `0/0` replies at once, as before. If the customer writes again or the owner replies during the wait, the pending reply is cancelled. The wait counts from the first unanswered message.
-- **Honest typing:** on Baileys, "typing" shows for the planned wait before each bubble and not while the model works, so the customer sees typing only right before the reply.
+- **Honest typing:** on Baileys, "typing" shows for the planned wait before each bubble. With a reply delay set, typing also stops showing while the model works, so the customer sees it only right before the reply; with `0/0` it starts as the message arrives, as before.
 - **Wait while the customer types**, and **Online presence** (always online, or online only while replying, Baileys only).
 - **Voice note replies:** only when the customer asks, or whenever the customer sends a voice note. Links, numbers and codes follow the voice note as text, and long replies stay text.
 
