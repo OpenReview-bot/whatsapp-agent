@@ -55,9 +55,14 @@ export function answerChatOrder(
     : detectOrderIntent(input.text) ? startCapture(input.text, now, catalog, input.dialect) : null;
   if (!step) return undefined;
   if (input.dryRun) return { replyText: step.reply, reasoning: 'Order capture preview' };
+  if (!step.order) {
+    deps.captures.put(input.brandId, input.chatId, step.state);
+    return { replyText: step.reply, reasoning: `Order capture at step ${step.state?.step ?? 'ended'}` };
+  }
+  // #1132: the order is written before the capture is cleared, so a crash between the two leaves the
+  // capture to be finished again, and finishing it again finds the same order instead of a second one.
+  const order = recordCapturedOrder(deps, { brandId: input.brandId, chatId: input.chatId, order: step.order, now, captureStartedAt: state?.startedAt });
   deps.captures.put(input.brandId, input.chatId, step.state);
-  if (!step.order) return { replyText: step.reply, reasoning: `Order capture at step ${step.state?.step ?? 'ended'}` };
-  const order = recordCapturedOrder(deps, { brandId: input.brandId, chatId: input.chatId, order: step.order, now });
   const number = order.orderNumber ?? order.externalId;
   const suffix = input.dialect === 'en' ? ` Your order number is ${number}.` : ` رقم طلبك ${number}.`;
   return { replyText: `${step.reply}${suffix}`, reasoning: 'Chat order recorded', orderId: order.id };
