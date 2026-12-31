@@ -1,6 +1,7 @@
 import { AlertTriangle, Brush, HardDrive, LogOut, RefreshCw, Trash2 } from 'lucide-react';
 import { useLocale } from '../locale-context';
 import { PortableExportPanel } from './PortableExportPanel';
+import { ClientTokensPanel } from './ClientTokensPanel';
 import type { PersonaWorkspaceActivity } from './persona-workspace-activity';
 
 function formatBytes(bytes?: number): string {
@@ -208,6 +209,7 @@ export function PersonaDataPanel({ workspace }: { workspace: PersonaWorkspaceAct
       </div>
     </section>
     <PortableExportPanel />
+    <ClientTokensPanel />
     </>
   );
 }
