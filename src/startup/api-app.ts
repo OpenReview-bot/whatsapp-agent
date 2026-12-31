@@ -3,7 +3,11 @@ import { compress } from 'hono/compress';
 import { registerCapabilityRoutes, type CapabilityEngine } from '../agent/capabilities-api';
 import { registerSetupRoutes } from '../server/setup-routes';
 import { registerPortableExportRoutes } from '../server/portable-export-routes';
+import { registerClientTokenRoutes } from '../server/client-token-routes';
+import { ClientTokenStore } from '../security/client-token-store';
 import { resolveDataDir } from '../domain/data-dir';
+import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 import { setupRoutesDeps } from './setup-probes';
 import { startTimeRulesSweep, timeRulesEnabled } from '../crm/time-rules-runtime';
 import type { ProductionParticipantAuthorization } from '../agent/team-coordinator/production-participant-authorization';
@@ -405,6 +409,12 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
   // #929: the owner's secret-free export and its guarded, undoable restore.
   registerPortableExportRoutes(app, {
     dataDir: () => memoryStore?.getDataDir() ?? resolveDataDir(), audit: capabilities.auditChain, ownerSecret: dashboardToken || undefined,
+  });
+  // #1112: the owner issues and revokes scoped dashboard client tokens.
+  let clientTokens: ClientTokenStore | undefined;
+  registerClientTokenRoutes(app, {
+    tokens: () => (clientTokens ??= new ClientTokenStore(openDatabase(dataFilePath('main', memoryStore?.getDataDir() ?? resolveDataDir())))),
+    audit: capabilities.auditChain,
   });
   // #927: the first-run setup checklist, from probes run on each read.
   registerSetupRoutes(app, setupRoutesDeps({ brandId: brandId ?? 'default', capabilities, memoryStore, moderatorAgent, llmProvider, metaClient, whatsappClient: deps.whatsappClient }));
