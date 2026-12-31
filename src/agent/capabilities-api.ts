@@ -49,6 +49,7 @@ import { OrderCancellationStore } from '../sales/order-cancellation-store';
 import { sweepUnnotifiedCancellations, type CancellationLaneDeps } from '../sales/order-cancellation';
 import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
+import { TransferClaimStore, transferClaimsEnabled } from '../sales/transfer-claims';
 import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
 import { DeliveryZonesStore } from '../sales/delivery-zones-store';
 import { SetupProgressStore } from '../domain/setup-progress-store';
@@ -148,8 +149,11 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  cancellationNoticeTimer?.unref();
  // #945: orders taken in the chat, only with WA_CHAT_ORDER_CAPTURE=1; the owner hears of each through the notices.
  const chatOrderCaptures=new ChatOrderCaptureStore({dbPath:path('salesPipeline')});
- const chatOrders=chatOrderCaptureEnabled() ? {captures:chatOrderCaptures,orders:salesOrders,catalog:salesCatalog,notices} : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,chatOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
+ // #1131: prepaid transfer references for chat orders, only with WA_CHAT_ORDER_TRANSFER_CLAIMS=1 as well.
+ const transferClaims=chatOrderCaptureEnabled() && transferClaimsEnabled() ? new TransferClaimStore({dbPath:path('salesPipeline')}) : undefined;
+ const transfers=transferClaims ? {claims:transferClaims,orders:salesOrders,notices} : undefined;
+ const chatOrders=chatOrderCaptureEnabled() ? {captures:chatOrderCaptures,orders:salesOrders,catalog:salesCatalog,notices,offerTransfer:Boolean(transfers)} : undefined;
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,chatOrders,transfers,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
  // #969: the agent quotes delivery fees from the owner's zones only with WA_DELIVERY_QUOTES=1.
