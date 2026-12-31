@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { alertFor, createAlertBudget, createOwnerNotifier, opaqueId, readNotificationPrefs, saveNotificationPrefs, NOTIFICATIONS_PER_MINUTE } = await vite.ssrLoadModule('/src/pwa/notifications.ts');
-const { alertOptions, openAlertTarget } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
+const { alertOptions, deviceBudgetCell, displayPathFrom, openAlertTarget } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { DeviceNotificationsSection } = await vite.ssrLoadModule('/src/components/DeviceNotificationsSection.tsx');
 
@@ -214,4 +214,28 @@ await test('an alert queued behind another window is dropped if the owner turned
   prefs.drafts = false;
   release();
   assert.equal(await pending, 'skipped');
+});
+
+await test('a display path that failed here is not counted on, so settings keep the switches off', () => {
+  const base = { supported: true, secure: true };
+  assert.equal(displayPathFrom({ ...base, hasWorker: true, record: {} }), 'worker');
+  assert.equal(displayPathFrom({ ...base, hasWorker: false, record: {} }), 'page');
+  assert.equal(displayPathFrom({ ...base, hasWorker: false, record: { page: false } }), 'none');
+  // The worker refused and the page constructor threw: nothing can show.
+  assert.equal(displayPathFrom({ ...base, hasWorker: true, record: { worker: false, page: false } }), 'none');
+  assert.equal(displayPathFrom({ ...base, hasWorker: true, record: { worker: false } }), 'page');
+  assert.equal(displayPathFrom({ ...base, secure: false, hasWorker: true, record: {} }), 'none');
+});
+
+await test('once the shared count cannot be saved, the window keeps counting in memory instead of rereading a stale one', () => {
+  const stored = new Map([['wa.cockpit.notifications.budget.v1', JSON.stringify({ start: 1_000, count: 1, ids: [] })]]);
+  const original = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: () => { throw new Error('quota'); }, removeItem: () => {} };
+  try {
+    const budget = createAlertBudget(deviceBudgetCell());
+    const slots = Array.from({ length: 7 }, (_, index) => budget.take(2_000, `e-${index}`));
+    assert.deepEqual(slots, ['show', 'show', 'show', 'show', 'summary', 'skip', 'skip']);
+  } finally {
+    globalThis.localStorage = original;
+  }
 });

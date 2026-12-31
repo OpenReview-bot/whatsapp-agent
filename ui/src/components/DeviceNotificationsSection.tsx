@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLocale } from '../locale-context';
 import { NOTIFICATION_KINDS, readNotificationPrefs, saveNotificationPrefs, type NotificationKind, type NotificationPrefs } from '../pwa/notifications';
-import { notificationDisplayPath, notificationPermission, requestNotificationPermission, watchNotificationPrefs, whenWorkerReady, type DisplayPath } from '../pwa/notifications-browser';
+import { notificationDisplayPath, notificationPermission, requestNotificationPermission, watchNotificationDisplay, watchNotificationPrefs, whenWorkerReady, type DisplayPath } from '../pwa/notifications-browser';
 
 /**
  * #1058: this device's notification switches. Each kind is off until the owner turns it on, and
@@ -13,7 +13,7 @@ export function DeviceNotificationsSection() {
   const [permission, setPermission] = useState(() => notificationPermission());
   const [saveFailed, setSaveFailed] = useState(false);
   const [display, setDisplay] = useState<DisplayPath | 'checking'>('checking');
-  // Checked again once permission changes, and once the worker is ready, since it may register later.
+  // Checked again once permission changes, once the worker is ready, and whenever a display outcome is recorded.
   useEffect(() => {
     if (permission === 'unsupported') return undefined;
     let live = true;
@@ -23,7 +23,9 @@ export function DeviceNotificationsSection() {
     };
     void check();
     whenWorkerReady(() => void check());
-    return () => { live = false; };
+    // A display that fails while settings are open turns the switches off at once.
+    const unwatch = watchNotificationDisplay(() => void check());
+    return () => { live = false; unwatch(); };
   }, [permission]);
   // Another cockpit window can change these switches; show what is stored.
   useEffect(() => watchNotificationPrefs(() => setPrefs(readNotificationPrefs())), []);

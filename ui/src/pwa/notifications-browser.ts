@@ -12,7 +12,9 @@ const BUDGET_KEY = 'wa.cockpit.notifications.budget.v1';
 export const NOTIFICATION_CLICK_MESSAGE = 'wa-notification-click';
 /** The worker asks each open window whether it showed the clicked alert, so the right one is focused. */
 export const NOTIFICATION_HOLDS_MESSAGE = 'wa-notification-holds';
-const PAGE_FAILED_KEY = 'wa.cockpit.notifications.page-failed.v1';
+const DISPLAY_KEY = 'wa.cockpit.notifications.display.v1';
+/** Fired in this window when a display outcome is recorded; other windows hear it as a storage change. */
+const DISPLAY_EVENT = 'wa-notification-display';
 const LOCK_NAME = 'wa-cockpit-notify';
 const ICON = '/icons/icon-192.png';
 const workers = (): ServiceWorkerContainer | undefined => (typeof navigator === 'undefined' ? undefined : navigator.serviceWorker);
@@ -34,7 +36,7 @@ const idsOf = (value: BudgetState): string[] =>
   (Array.isArray(value.ids) ? value.ids.filter((id): id is string => typeof id === 'string') : []);
 
 /** The per-minute count and recent alert ids, shared by every cockpit window through this origin's storage; memory when storage is blocked. */
-function deviceBudgetCell(): BudgetCell {
+export function deviceBudgetCell(): BudgetCell {
   let memory: BudgetState | undefined;
   // Once a write fails, this window's own count is the truth: the stored one stopped moving.
   let storageStale = false;
@@ -66,15 +68,28 @@ function deviceExclusive<T>(work: () => Promise<T>): Promise<T> {
   return locks ? locks.request(LOCK_NAME, work) : work();
 }
 
-function rememberPageDisplay(works: boolean): void {
+/** What this device learned the last time each way of showing an alert was tried: true works, false failed. */
+export interface DisplayRecord { worker?: boolean; page?: boolean }
+
+function readDisplayRecord(): DisplayRecord {
   try {
-    if (works) globalThis.localStorage.removeItem(PAGE_FAILED_KEY);
-    else globalThis.localStorage.setItem(PAGE_FAILED_KEY, '1');
-  } catch { /* the settings check then assumes the page can show alerts */ }
+    const parsed: unknown = JSON.parse(globalThis.localStorage.getItem(DISPLAY_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object') return {};
+    const worker = 'worker' in parsed && typeof parsed.worker === 'boolean' ? parsed.worker : undefined;
+    const page = 'page' in parsed && typeof parsed.page === 'boolean' ? parsed.page : undefined;
+    return { worker, page };
+  } catch {
+    return {};
+  }
 }
 
-function pageDisplayFailed(): boolean {
-  try { return globalThis.localStorage.getItem(PAGE_FAILED_KEY) === '1'; } catch { return false; }
+function rememberDisplay(path: 'worker' | 'page', works: boolean): void {
+  const current = readDisplayRecord();
+  if (current[path] === works) return;
+  try {
+    globalThis.localStorage.setItem(DISPLAY_KEY, JSON.stringify({ ...current, [path]: works }));
+  } catch { /* the settings check then assumes the path works */ }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(DISPLAY_EVENT));
 }
 
 export type DisplayPath = 'worker' | 'page' | 'none';
@@ -87,6 +102,20 @@ export function watchNotificationPrefs(onChange: () => void): () => void {
   return () => window.removeEventListener('storage', listener);
 }
 
+/** Calls back when a display outcome is recorded in this window or another one. Returns the unsubscribe. */
+export function watchNotificationDisplay(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const listener = (event: Event) => {
+    if (!(event instanceof StorageEvent) || event.key === null || event.key === DISPLAY_KEY) onChange();
+  };
+  window.addEventListener('storage', listener);
+  window.addEventListener(DISPLAY_EVENT, listener);
+  return () => {
+    window.removeEventListener('storage', listener);
+    window.removeEventListener(DISPLAY_EVENT, listener);
+  };
+}
+
 /** Calls back once the cockpit's worker is ready, so a display check made before it registered can run again. */
 export function whenWorkerReady(onReady: () => void): void {
   void workers()?.ready.then(onReady, () => undefined);
@@ -94,17 +123,28 @@ export function whenWorkerReady(onReady: () => void): void {
 
 /**
  * How this device can show an alert: through the cockpit's service worker, through the page, or not
- * at all (no Notification support, a page that is not secure, or a page display that already failed
- * here with no worker to fall back on, as on Chrome for Android before the worker registers).
+ * at all. A path that failed here last time is not counted on, so a worker that refused and a page
+ * constructor that threw (Chrome on Android) leave nothing, and settings keep the switches off.
  */
+export function displayPathFrom(facts: { supported: boolean; secure: boolean; hasWorker: boolean; record: DisplayRecord }): DisplayPath {
+  if (!facts.supported || !facts.secure) return 'none';
+  if (facts.hasWorker && facts.record.worker !== false) return 'worker';
+  return facts.record.page === false ? 'none' : 'page';
+}
+
 export async function notificationDisplayPath(): Promise<DisplayPath> {
-  if (typeof Notification === 'undefined' || !globalThis.isSecureContext) return 'none';
+  let hasWorker = false;
   try {
-    if (await workers()?.getRegistration()) return 'worker';
+    hasWorker = Boolean(await workers()?.getRegistration());
   } catch {
     // No worker to ask; the page path decides.
   }
-  return pageDisplayFailed() ? 'none' : 'page';
+  return displayPathFrom({
+    supported: typeof Notification !== 'undefined',
+    secure: globalThis.isSecureContext,
+    hasWorker,
+    record: readDisplayRecord(),
+  });
 }
 
 /** Everything the device stores with an alert: its tag and the app icon, nothing about the chat. */
@@ -118,19 +158,21 @@ async function showOnDevice(title: string, tag: string, onClick: (tag: string) =
     const registration = await workers()?.getRegistration();
     if (registration) {
       await registration.showNotification(title, options);
+      rememberDisplay('worker', true);
       return true;
     }
   } catch {
     // Falls back to the page constructor below.
+    rememberDisplay('worker', false);
   }
   try {
     const shown = new Notification(title, options);
     shown.addEventListener('click', () => { window.focus(); shown.close(); onClick(tag); });
-    rememberPageDisplay(true);
+    rememberDisplay('page', true);
     return true;
   } catch {
     // Chrome on Android refuses page notifications; with no service worker nothing can show.
-    rememberPageDisplay(false);
+    rememberDisplay('page', false);
     return false;
   }
 }
