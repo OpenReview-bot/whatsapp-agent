@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildListings, LISTINGS_DIR, listingDrift, renderListing, routesInText } from '../scripts/interface-listings-core';
+import { buildListings, cliListing, LISTINGS_DIR, listingDrift, renderListing, routesInText } from '../scripts/interface-listings-core';
+import { CLI_HELP } from '../src/cli-help';
 
 // #1061: the committed listings must match the source, and the same source gives the same bytes.
 
@@ -25,6 +26,17 @@ describe('interface listings', () => {
     const contracts = inventory && typeof inventory === 'object' && 'contracts' in inventory && Array.isArray(inventory.contracts) ? inventory.contracts : [];
     const mcp = buildListings(root).find((listing) => listing.file === 'mcp-tools.txt');
     expect(mcp?.lines.filter((line) => line && !line.startsWith('#'))).toHaveLength(contracts.length);
+  });
+});
+
+describe('docs coverage', () => {
+  test('every CLI command has a line in the help text', () => {
+    const commands = cliListing(root).lines.filter((line) => line !== '' && !line.startsWith('#'));
+    expect(commands.length).toBeGreaterThan(20);
+    const helpLines = CLI_HELP.split('\n');
+    const documented = (name: string) => helpLines.some((line) => line === `  bun run cli ${name}` || line.startsWith(`  bun run cli ${name} `));
+    const undocumented = commands.filter((name) => !documented(name));
+    expect(undocumented).toEqual([]);
   });
 });
 
