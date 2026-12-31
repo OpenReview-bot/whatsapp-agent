@@ -27,6 +27,8 @@ export class InspectionRefusedError extends Error {
 
 export interface InspectionSnapshot {
   memory: MemoryStore;
+  /** The private copy of the main database, for reads the stores do not offer. */
+  path: string;
   /** Closes the copy and deletes it. */
   close(): void;
 }
@@ -76,6 +78,7 @@ export function openInspectionSnapshot(dataDir: string): InspectionSnapshot {
     }
     return {
       memory,
+      path: target,
       close: () => {
         memory.close();
         discard();
