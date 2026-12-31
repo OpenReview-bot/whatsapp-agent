@@ -1,7 +1,8 @@
 /**
  * #1055 Part 3: operator read commands (`chats`, `messages`) and the
- * events-watch cursor contract. Default projections are redacted: no
- * phone numbers, no raw customer text, no transport fields. Search
+ * events-watch cursor contract. Default projections are redacted: phone
+ * numbers masked (#1060, `--show-phones` to see them), no raw customer
+ * text, no transport fields. Search
  * hits carry a bounded excerpt because the operator asked for the
  * match; logs never see it (stdout only, owner-authenticated CLI).
  */
@@ -15,9 +16,16 @@ import { dataFilePath } from './persistence/sqlite/data-files';
 import { AuditChain } from './security/audit-chain';
 import { formatTailEvent, tailEvents } from './observability/event-tail';
 import { localOwnerAddress } from './observability/owner-probe';
+import { maskChatId, maskPhoneName, wantsPhones } from './cli-phone-mask';
 
 export const READ_USAGE =
-  'Usage: bun run cli chats list [--limit N] | chats search <query> [--limit N] | messages search <query> [--chat <id>] [--limit N]';
+  'Usage: bun run cli chats list [--limit N] | chats search <query> [--limit N] | messages search <query> [--chat <id>] [--limit N]'
+  + ' (phone numbers are masked; add --show-phones to see them)';
+
+/** How a projection treats phone numbers: masked unless the operator passed `--show-phones`. */
+export interface ProjectionOptions {
+  showPhones?: boolean;
+}
 
 export interface ChatProjection {
   id: string;
@@ -29,10 +37,10 @@ export interface ChatProjection {
   conversationStatus?: string;
 }
 
-export function projectChat(chat: ChatSummary): ChatProjection {
+export function projectChat(chat: ChatSummary, options: ProjectionOptions = {}): ChatProjection {
   return {
-    id: chat.id,
-    name: chat.name,
+    id: options.showPhones ? chat.id : maskChatId(chat.id),
+    name: options.showPhones ? chat.name : maskPhoneName(chat.name),
     unreadCount: chat.unreadCount,
     ...(chat.lastTimestamp !== undefined ? { lastTimestamp: chat.lastTimestamp } : {}),
     isGroup: chat.isGroup,
@@ -53,11 +61,11 @@ export interface MessageProjection {
 
 const EXCERPT_LIMIT = 160;
 
-export function projectMessage(hit: MessageSearchHit): MessageProjection {
+export function projectMessage(hit: MessageSearchHit, options: ProjectionOptions = {}): MessageProjection {
   return {
     messageId: hit.messageId,
-    chatId: hit.chatId,
-    ...(hit.chatName ? { chatName: hit.chatName } : {}),
+    chatId: options.showPhones ? hit.chatId : maskChatId(hit.chatId),
+    ...(hit.chatName ? { chatName: options.showPhones ? hit.chatName : maskPhoneName(hit.chatName) } : {}),
     timestamp: hit.timestamp,
     isFromMe: hit.isFromMe,
     type: hit.type,
@@ -134,7 +142,7 @@ export function chatsCommand(args: string[], jsonMode: boolean): void {
     const chats = memory
       .listChats(action === 'search' ? { query } : {})
       .slice(0, limit)
-      .map(projectChat);
+      .map((chat) => projectChat(chat, { showPhones: wantsPhones(rest) }));
     emit('chats', jsonMode, { chats }, chats.map((chat) =>
       `${chat.id}  ${chat.name}  unread=${chat.unreadCount}${chat.isGroup ? '  group' : ''}`));
   });
@@ -153,7 +161,7 @@ export function messagesCommand(args: string[], jsonMode: boolean): void {
   }
   withInspection('messages', action, jsonMode, ({ memory }) => {
     const page = memory.searchMessages({ query, limit, ...(chatId ? { chatId } : {}) });
-    const messages = page.hits.map(projectMessage);
+    const messages = page.hits.map((hit) => projectMessage(hit, { showPhones: wantsPhones(rest) }));
     emit('messages', jsonMode, { messages, hasMore: page.hasMore, nextCursor: page.nextCursor },
       messages.map((message) => `${message.timestamp}  ${message.chatId}  ${message.excerpt}`));
   });
