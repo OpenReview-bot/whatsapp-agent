@@ -356,6 +356,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'dashboard-client-tokens',
+    category: 'credential',
+    ownerPaths: ['src/security/client-token-store.ts'],
+    scopeKey: 'Scoped dashboard client tokens (#1112) in the main store, each optionally bound to one account id.',
+    migrationRisk: 'medium',
+    migrationNote: 'A token bound to an account must only ever reach that account\'s data once enforcement lands; an unbound token stays install-wide.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'caches',
     category: 'cache',
     ownerPaths: ['src/domain/redis-cache.ts', 'src/domain/content-cached-retrieval.ts'],

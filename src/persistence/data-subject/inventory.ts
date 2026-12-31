@@ -353,6 +353,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   setup_progress: none('setup steps skipped per brand, with no contact fields'),
   // #929: the id a portable export carries, so a restore can tell this install's file from another's.
   portable_install: none('a random id for this install, with no contact fields'),
+  // #1112: scoped dashboard client tokens, stored as a hash with a label and scopes.
+  client_tokens: none('dashboard client tokens: a hash, a label, scopes and timestamps, with no contact fields'),
   transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
   transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
   // agent-followups.sqlite
