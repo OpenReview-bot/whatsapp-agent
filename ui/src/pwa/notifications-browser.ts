@@ -36,8 +36,11 @@ const idsOf = (value: BudgetState): string[] =>
 /** The per-minute count and recent alert ids, shared by every cockpit window through this origin's storage; memory when storage is blocked. */
 function deviceBudgetCell(): BudgetCell {
   let memory: BudgetState | undefined;
+  // Once a write fails, this window's own count is the truth: the stored one stopped moving.
+  let storageStale = false;
   return {
     read: () => {
+      if (storageStale) return memory;
       try {
         const parsed: unknown = JSON.parse(globalThis.localStorage.getItem(BUDGET_KEY) ?? 'null');
         return isBudgetState(parsed) ? { start: parsed.start, count: parsed.count, ids: idsOf(parsed) } : memory;
@@ -47,7 +50,12 @@ function deviceBudgetCell(): BudgetCell {
     },
     write: (value) => {
       memory = value;
-      try { globalThis.localStorage.setItem(BUDGET_KEY, JSON.stringify(value)); } catch { /* memory keeps this window's count */ }
+      try {
+        globalThis.localStorage.setItem(BUDGET_KEY, JSON.stringify(value));
+        storageStale = false;
+      } catch {
+        storageStale = true;
+      }
     },
   };
 }
