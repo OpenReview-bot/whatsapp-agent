@@ -21,6 +21,11 @@ export interface ResolvedMetaCloudConfig {
   source: MetaCloudConfigSource;
 }
 
+/** The environment variables a registered Embedded Signup number stands in for. */
+export const EMBEDDED_SIGNUP_FIELDS = [
+  'META_CLOUD_GRAPH_VERSION', 'META_CLOUD_PHONE_NUMBER_ID', 'META_CLOUD_BUSINESS_ACCOUNT_ID', 'META_CLOUD_ACCESS_TOKEN',
+] as const;
+
 const read = (env: Env, name: string) => env[name]?.trim() ?? '';
 
 /** The Meta Cloud settings; `secretBox` is resolved only when a saved connection has to be opened. */
@@ -53,13 +58,19 @@ export function resolveMetaCloudConfig(options: {
     return { config: fromEnv, source: 'environment' };
   }
   if (!saved) return { config: fromEnv, source: 'environment' };
+  // An ID left in the environment for another number must not be paired with this number's token.
+  const { phoneNumberId, wabaId } = saved.connection;
+  if ((fromEnv.phoneNumberId && fromEnv.phoneNumberId !== phoneNumberId)
+    || (fromEnv.businessAccountId && fromEnv.businessAccountId !== wabaId)) {
+    return { config: fromEnv, source: 'environment' };
+  }
   return {
     source: 'embedded_signup',
     config: {
       ...fromEnv,
       graphVersion: fromEnv.graphVersion || DEFAULT_GRAPH_VERSION,
-      phoneNumberId: fromEnv.phoneNumberId || saved.connection.phoneNumberId,
-      businessAccountId: fromEnv.businessAccountId || saved.connection.wabaId,
+      phoneNumberId,
+      businessAccountId: wabaId,
       accessToken: saved.accessToken,
     },
   };

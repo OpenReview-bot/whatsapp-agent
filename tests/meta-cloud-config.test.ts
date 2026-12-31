@@ -60,4 +60,14 @@ describe('Meta Cloud settings (#901)', () => {
     const resolved = resolveMetaCloudConfig({ env: ENV, dataDir: other.dataDir, secretBox: () => wrongKey });
     expect(resolved).toMatchObject({ source: 'environment', config: { accessToken: '' } });
   });
+
+  test('an ID in the environment for another number keeps the saved token out', () => {
+    const { dataDir, box } = saved();
+    for (const conflict of [{ META_CLOUD_PHONE_NUMBER_ID: '999' }, { META_CLOUD_BUSINESS_ACCOUNT_ID: '888' }]) {
+      const resolved = resolveMetaCloudConfig({ env: { ...ENV, ...conflict }, dataDir, secretBox: () => box });
+      expect(resolved).toMatchObject({ source: 'environment', config: { accessToken: '' } });
+    }
+    const matching = resolveMetaCloudConfig({ env: { ...ENV, META_CLOUD_PHONE_NUMBER_ID: '400000000000004' }, dataDir, secretBox: () => box });
+    expect(matching.source).toBe('embedded_signup');
+  });
 });
