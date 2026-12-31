@@ -15,6 +15,8 @@ declare global {
 }
 
 export const FACEBOOK_SDK_URL = 'https://connect.facebook.net/en_US/sdk.js';
+/** The facebook.com origins Meta's signup window posts from. */
+export const SIGNUP_ORIGINS: readonly string[] = ['https://www.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com'];
 
 export type SignupMessage =
   | { kind: 'finish'; wabaId: string; phoneNumberId: string; coexistence: boolean }
@@ -92,6 +94,8 @@ export function runEmbeddedSignup(sdk: FacebookSdk, configId: string): Promise<
     };
     const settle = () => { if (ids && code) finish({ ok: true, code, ...ids }); };
     function onMessage(event: MessageEvent) {
+      // Only Meta's own windows may report the result; every other sender is ignored here.
+      if (!SIGNUP_ORIGINS.includes(event.origin)) return;
       const message = parseSignupMessage(event.origin, event.data);
       if (!message) return;
       if (message.kind === 'finish') { ids = { wabaId: message.wabaId, phoneNumberId: message.phoneNumberId }; settle(); }
