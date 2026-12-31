@@ -250,6 +250,23 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     }
   });
 
+  test('accepts a workflow UUID whose digits look like a card number, and still refuses a credential', async () => {
+    const db = new PGlite();
+    try {
+      const journal = new PostgresActionJournal(pgClient(db));
+      await migratePostgres(pgClient(db));
+      const digitHeavy = '12345678-1234-4234-8234-123456789012';
+      expect(await journal.createWorkflow({ brandId: 'b1', contactId: 'c1', goal: 'test', workflowId: digitHeavy })).toBe(digitHeavy);
+      await journal.updateWorkflow('b1', digitHeavy, 'done');
+      const refused = await journal.createWorkflow({
+        brandId: 'b1', contactId: 'c1', goal: 'test', workflowId: `sk-${'a'.repeat(24)}`,
+      }).then(() => 'accepted', (error: unknown) => (error instanceof Error ? error.message : String(error)));
+      expect(refused).toBe('Credential-like value rejected in workflow ID');
+    } finally {
+      await db.close();
+    }
+  });
+
   test('rejects malformed JSON receipts read from PostgreSQL', async () => {
     const db = new PGlite();
     try {

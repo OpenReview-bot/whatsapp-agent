@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { openDatabase } from '../persistence/sqlite/datastore';
@@ -83,6 +83,14 @@ export class ChatOrderCaptureStore {
   }
 }
 
-/** The order number a customer sees for an order taken in the chat: short, readable, unguessable enough. */
-export const chatOrderNumber = (now = Date.now()): string => `WA-${now.toString(36).toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
+/**
+ * The order number a customer sees for an order taken in the chat: short and readable. #1132: it
+ * comes from the capture itself (brand, chat and when the capture started), so recording the same
+ * capture again yields the same number, and the orders store keeps one order for it. A later
+ * capture by the same customer starts at another time and gets its own number.
+ */
+export function chatOrderNumber(capture: { brandId: string; chatId: string; startedAt: number }): string {
+  const tag = createHash('sha256').update(JSON.stringify([capture.brandId, capture.chatId, capture.startedAt])).digest('hex').slice(0, 4);
+  return `WA-${capture.startedAt.toString(36).toUpperCase()}-${tag.toUpperCase()}`;
+}
 

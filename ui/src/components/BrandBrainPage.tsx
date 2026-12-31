@@ -4,6 +4,7 @@ import { ApiError, brandBrainApi, type BrandScope, type BrandSourceInput } from 
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 import { PipelineIntelligencePanel } from './PipelineIntelligencePanel';
+import { TransferClaimsPanel } from './TransferClaimsPanel';
 import { CatalogSyncPanel } from './CatalogSyncPanel';
 import { DeliveryZonesPanel } from './DeliveryZonesPanel';
 import { AttributionPanel } from './AttributionPanel';
@@ -185,6 +186,7 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     <TabsContent value="catalog" className="bb-panel" aria-labelledby="bb-catalog-title" aria-busy={busy}>
       <div className="bb-section-head"><div><h2 id="bb-catalog-title">{tr('مزامنة الكتالوج والمتجر','Catalog & store sync')}</h2><p>{tr('الكتالوج الخارجي مصدر الحقيقة: عاين الفرق قبل أن يتغير أي سعر، واربط المتجر لتصل طلباته إلى المحادثة، وراقب صحة المزامنة من مكان واحد.','The external catalog is the source of truth: preview the diff before any price changes, connect the store so its orders reach the conversation, and watch sync health in one place.')}</p></div></div>
       <CatalogSyncPanel scope={scope} />
+      <TransferClaimsPanel scope={scope} />
       <DeliveryZonesPanel scope={scope} />
     </TabsContent>
     </Tabs>

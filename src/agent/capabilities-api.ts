@@ -49,11 +49,13 @@ import { OrderCancellationStore } from '../sales/order-cancellation-store';
 import { sweepUnnotifiedCancellations, type CancellationLaneDeps } from '../sales/order-cancellation';
 import { registerSalesCancellationRoutes } from '../sales/sales-cancellation-routes';
 import { ChatOrderCaptureStore } from '../sales/chat-order-capture-store';
+import { TransferClaimStore, transferClaimsEnabled } from '../sales/transfer-claims';
 import { chatOrderCaptureEnabled } from '../sales/chat-order-lane';
 import { DeliveryZonesStore } from '../sales/delivery-zones-store';
 import { SetupProgressStore } from '../domain/setup-progress-store';
 import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
 import { registerChatOrderAddressRoute } from '../sales/chat-order-address-route';
+import { registerTransferClaimRoutes } from '../sales/transfer-claim-routes';
 import { TimeRulesStore } from '../crm/time-rules-store';
 import { registerTimeRulesRoutes } from '../crm/time-rules-routes';
 import { ApprovalRoundsStore } from '../domain/approval-rounds-store';
@@ -148,8 +150,11 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  cancellationNoticeTimer?.unref();
  // #945: orders taken in the chat, only with WA_CHAT_ORDER_CAPTURE=1; the owner hears of each through the notices.
  const chatOrderCaptures=new ChatOrderCaptureStore({dbPath:path('salesPipeline')});
- const chatOrders=chatOrderCaptureEnabled() ? {captures:chatOrderCaptures,orders:salesOrders,catalog:salesCatalog,notices} : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,chatOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
+ // #1131: prepaid transfer references for chat orders, only with WA_CHAT_ORDER_TRANSFER_CLAIMS=1 as well.
+ const transferClaims=chatOrderCaptureEnabled() && transferClaimsEnabled() ? new TransferClaimStore({dbPath:path('salesPipeline')}) : undefined;
+ const transfers=transferClaims ? {claims:transferClaims,orders:salesOrders,notices} : undefined;
+ const chatOrders=chatOrderCaptureEnabled() ? {captures:chatOrderCaptures,orders:salesOrders,catalog:salesCatalog,notices,offerTransfer:Boolean(transfers)} : undefined;
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,cancellations,chatOrders,transfers,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
  // #969: the agent quotes delivery fees from the owner's zones only with WA_DELIVERY_QUOTES=1.
@@ -212,8 +217,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
-  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,setupProgress,chatOrderCaptures,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-   close:()=>{clearInterval(catalogSyncTimer);clearInterval(cancellationNoticeTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
+  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,setupProgress,chatOrderCaptures,transferClaims,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+   close:()=>{clearInterval(catalogSyncTimer);clearInterval(cancellationNoticeTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();transferClaims?.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
@@ -448,6 +453,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});
  registerDeliveryZonesRoutes(app,{zones:capabilities.deliveryZones});
  registerChatOrderAddressRoute(app,{orders:capabilities.salesOrders,captures:capabilities.chatOrderCaptures});
+ if(capabilities.transferClaims)registerTransferClaimRoutes(app,{claims:capabilities.transferClaims,orders:capabilities.salesOrders,audit:capabilities.auditChain});
  registerTimeRulesRoutes(app,{store:capabilities.timeRules,brandId:'default',settingsAudit});
  registerApprovalRoundsRoutes(app,{rounds:capabilities.approvalRounds,drafts,brandId:proposalBrand ?? 'default',
   dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});

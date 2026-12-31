@@ -18,14 +18,19 @@ const money = (cents: number, currency: string): string => `${(cents / 100).toFi
  * keeps its address beside it, and tells the owner. The order is pending until the owner moves it;
  * stock is not touched. The notice names the item and total, never the customer's name or address.
  */
-export function recordCapturedOrder(deps: ChatOrderRecordDeps, input: { brandId: string; chatId: string; order: CapturedOrder; now?: number }): SalesOrder {
+export function recordCapturedOrder(
+  deps: ChatOrderRecordDeps,
+  input: { brandId: string; chatId: string; order: CapturedOrder; now?: number; captureStartedAt?: number },
+): SalesOrder {
   const now = input.now ?? Date.now();
-  const number = chatOrderNumber(now);
-  const { order } = deps.orders.upsertOrder(input.brandId, {
+  const number = chatOrderNumber({ brandId: input.brandId, chatId: input.chatId, startedAt: input.captureStartedAt ?? now });
+  // #1132: the number is the order's identity, so a replayed final turn finds the order it already wrote.
+  const { order, created } = deps.orders.upsertOrder(input.brandId, {
     provider: CHAT_ORDER_PROVIDER, externalId: number, orderNumber: number, chatId: input.chatId, status: 'pending',
     totalCents: input.order.totalCents, currency: input.order.currency, customerName: input.order.customerName,
     items: [{ sku: input.order.sku, name: input.order.itemName, qty: input.order.quantity, priceCents: input.order.unitCents }],
   });
+  if (!created) return order;
   deps.captures.saveAddress(input.brandId, input.chatId, order.id, input.order.address, now);
   try {
     deps.notices?.raise({

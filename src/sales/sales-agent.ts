@@ -11,6 +11,7 @@ import type { SalesPipelineStore } from './pipeline-store';
 import { detectOrderStatusIntent, namedOrderNumber, orderStatusReply } from './store-webhooks';
 import { answerCancellation, detectCancellationIntent, type CancellationLaneDeps } from './order-cancellation';
 import { answerChatOrder, chatOrderTurn, type ChatOrderLaneDeps } from './chat-order-lane';
+import { answerTransferClaim, transferClaimTurn, type TransferClaimLaneDeps } from './transfer-claim-lane';
 import { commercialClaimGate, type ClaimEvidence } from '../domain/commercial-claims';
 import { applyFloor, pragmaticIntentOf, readingOf, trajectoryFloor, type CustomerReading, type CustomerTurnHistory, type ActionFloor } from './customer-state';
 import { analyzeSalesSignals } from './signal-detector';
@@ -240,6 +241,8 @@ export class SalesAgent {
       cancellations?: Pick<CancellationLaneDeps, 'requests' | 'notices'>;
       /** #945: the in-chat order capture; absent while WA_CHAT_ORDER_CAPTURE is off. */
       chatOrders?: ChatOrderLaneDeps;
+      /** #1131: prepaid transfer references for chat orders, only with WA_CHAT_ORDER_TRANSFER_CLAIMS=1. */
+      transfers?: TransferClaimLaneDeps;
       knowledge?: CustomerGroundingStore;
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       resolveFollowUpContact?: SalesFollowUpContactResolver;
@@ -262,6 +265,8 @@ export class SalesAgent {
     if (this.deps.orders && detectOrderStatusIntent(text) && this.deps.orders.latestOrderForChat(brandId, chatId)) {
       return true;
     }
+    // #1131: a transfer reference for the chat's pending chat order goes to the owner's check.
+    if (this.deps.transfers && transferClaimTurn(this.deps.transfers, { brandId, chatId, text })) return true;
     // #945: a live order capture, or a new order request, belongs here while the capture is on.
     if (this.deps.chatOrders && chatOrderTurn(this.deps.chatOrders, { brandId, chatId, text })) return true;
     if (this.deps.orders && this.deps.cancellations && detectCancellationIntent(text) && this.deps.orders.latestOrderForChat(brandId, chatId)) {
@@ -331,6 +336,15 @@ export class SalesAgent {
     const text = message.text || message.transcription || '';
 
     const analysis = analyzeSalesSignals(text, currentStage);
+
+    // #1131: a transfer reference is answered by code and only ever marks the payment submitted.
+    if (this.deps.transfers && agentMode === 'autopilot') {
+      const answer = answerTransferClaim(this.deps.transfers, { brandId, chatId: message.chatId, text, dialect: config.dialect, dryRun });
+      if (answer) {
+        return this.orderFactTurn({ brandId, chatId: message.chatId, agentMode, existingDeal, currentStage, analysis,
+          replyText: answer.replyText, intent: 'sales_transfer_claim', reasoning: answer.reasoning });
+      }
+    }
 
     // #945: an order taken in the chat is a fixed flow answered by code, and only on autopilot, so a
     // step never advances on a draft the owner may not send.

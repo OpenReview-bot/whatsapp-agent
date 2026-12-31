@@ -6,11 +6,13 @@
  * match; logs never see it (stdout only, owner-authenticated CLI).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir } from './domain/data-dir';
 import type { ChatSummary } from './domain/types';
 import type { MessageSearchHit } from './domain/message-search';
-import { cliOk, emitCliResult } from './cli-output';
+import { CLI_EXIT, cliError, cliOk, emitCliResult } from './cli-output';
+import { InspectionRefusedError, openInspectionSnapshot, type InspectionSnapshot } from './persistence/inspection-snapshot';
+import { dataFilePath } from './persistence/sqlite/data-files';
+import { AuditChain } from './security/audit-chain';
 import { formatTailEvent, tailEvents } from './observability/event-tail';
 import { localOwnerAddress } from './observability/owner-probe';
 
@@ -81,9 +83,42 @@ function positional(args: string[]): string[] {
   return out;
 }
 
-function emit(command: string, jsonMode: boolean, data: unknown, human: string[]): void {
+export function emit(command: string, jsonMode: boolean, data: unknown, human: string[]): void {
   if (jsonMode) emitCliResult(cliOk(command, data), (line) => console.log(line));
   else for (const line of human) console.log(line);
+}
+
+/**
+ * #1060: a read runs on a private copy of the main database, so it is safe while the agent runs
+ * and never upgrades or locks the live file. Each read leaves a row in the audit chain.
+ */
+export function withInspection(
+  command: string, action: string, jsonMode: boolean, read: (snapshot: InspectionSnapshot) => void, options: { audit?: boolean } = {},
+): void {
+  const dataDir = resolveDataDir();
+  let snapshot: InspectionSnapshot;
+  try {
+    snapshot = openInspectionSnapshot(dataDir);
+  } catch (error) {
+    if (!(error instanceof InspectionRefusedError)) throw error;
+    if (jsonMode) emitCliResult(cliError(command, error.code, error.message), (line) => console.log(line));
+    else console.error(error.message);
+    process.exitCode = CLI_EXIT.unavailable;
+    return;
+  }
+  try {
+    if (options.audit !== false) {
+      const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
+      try {
+        chain.recordRead({ actor: 'cli', action: `${command}.${action}`, entity: 'inspection', entityId: command });
+      } finally {
+        chain.close();
+      }
+    }
+    read(snapshot);
+  } finally {
+    snapshot.close();
+  }
 }
 
 export function chatsCommand(args: string[], jsonMode: boolean): void {
@@ -95,17 +130,14 @@ export function chatsCommand(args: string[], jsonMode: boolean): void {
     process.exitCode = 2;
     return;
   }
-  const memory = new MemoryStore({ dataDir: resolveDataDir() });
-  try {
+  withInspection('chats', action, jsonMode, ({ memory }) => {
     const chats = memory
       .listChats(action === 'search' ? { query } : {})
       .slice(0, limit)
       .map(projectChat);
     emit('chats', jsonMode, { chats }, chats.map((chat) =>
       `${chat.id}  ${chat.name}  unread=${chat.unreadCount}${chat.isGroup ? '  group' : ''}`));
-  } finally {
-    memory.close();
-  }
+  });
 }
 
 export function messagesCommand(args: string[], jsonMode: boolean): void {
@@ -119,15 +151,12 @@ export function messagesCommand(args: string[], jsonMode: boolean): void {
     process.exitCode = 2;
     return;
   }
-  const memory = new MemoryStore({ dataDir: resolveDataDir() });
-  try {
+  withInspection('messages', action, jsonMode, ({ memory }) => {
     const page = memory.searchMessages({ query, limit, ...(chatId ? { chatId } : {}) });
     const messages = page.hits.map(projectMessage);
     emit('messages', jsonMode, { messages, hasMore: page.hasMore, nextCursor: page.nextCursor },
       messages.map((message) => `${message.timestamp}  ${message.chatId}  ${message.excerpt}`));
-  } finally {
-    memory.close();
-  }
+  });
 }
 
 /** Cursor file: one JSON object {lastEventId}. Absent file = start fresh. */
