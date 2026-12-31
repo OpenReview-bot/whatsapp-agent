@@ -8,6 +8,7 @@ import {
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 import { McpConnectionsPanel } from './McpConnectionsPanel';
+import { McpToolProfilesPanel } from './McpToolProfilesPanel';
 import { EventWebhooksPanel } from './EventWebhooksPanel';
 
 /**
@@ -386,7 +387,10 @@ export function IntegrationsPage({ onClose }: { onClose?: () => void }) {
       </button>
     </div>
     {activeTab === 'mcp' ? (
-      <McpConnectionsPanel />
+      <>
+        <McpConnectionsPanel />
+        <McpToolProfilesPanel />
+      </>
     ) : activeTab === 'webhooks' ? (
       <EventWebhooksPanel />
     ) : current?.phase === 'denied' || current?.phase === 'unavailable' ? <IntegrationsNotice phase={current.phase} onRetry={refresh} />
