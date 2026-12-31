@@ -10,8 +10,9 @@ import { openReadOnlyDatabase } from './persistence/sqlite/datastore';
 import { readSchemaVersions, type SchemaVersion } from './persistence/sqlite/migrations';
 import type { InspectionSnapshot } from './persistence/inspection-snapshot';
 import { emit, withInspection } from './cli-read-commands';
+import { DOSSIER_USAGE, inspectDossierCommand } from './cli-inspect-dossier';
 
-export const INSPECT_USAGE = 'Usage: bun run cli inspect status';
+export const INSPECT_USAGE = `Usage: bun run cli inspect status\n${DOSSIER_USAGE}`;
 
 export interface InspectionStatus {
   chats: { direct: number; groups: number };
@@ -59,8 +60,12 @@ export function formatInspectionStatus(status: InspectionStatus): string[] {
   ];
 }
 
-/** Counts and times carry no customer data, so this read leaves no audit row. */
+/** `status` reads counts and times only, so it leaves no audit row; `dossier` is audited. */
 export function inspectCommand(args: string[], jsonMode: boolean): void {
+  if (args[0] === 'dossier') {
+    inspectDossierCommand(args.slice(1), jsonMode);
+    return;
+  }
   if (args[0] !== 'status' || args.length > 1) {
     console.error(INSPECT_USAGE);
     process.exitCode = 2;

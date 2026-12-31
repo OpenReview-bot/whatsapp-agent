@@ -19,6 +19,8 @@ Usage:
                                      Tail the running agent's messages, receipts and connection state
   bun run cli db status              Show the schema version of each data file
   bun run cli inspect status         Counts, newest message and schema from a private copy (safe while running)
+  bun run cli inspect dossier --chat <id> | --phone <number> [--show-phones]
+                                     One contact's stage, facts and commitments from a private copy (audited)
   bun run cli fast-decisions [list|replay]
                                      Jev fast-decision lifecycle cards; replay seeds concordance
   bun run cli backup [--out <folder>] [--no-session]
