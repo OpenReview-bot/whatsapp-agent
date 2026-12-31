@@ -2,13 +2,16 @@
  * #1058 slice 2: the browser side of the owner's device notifications. It shows an alert through
  * the cockpit's service worker where one is registered, which is the only way Chrome on Android
  * shows a notification from a page, and through the page's Notification constructor otherwise.
- * A click focuses the cockpit and opens the conversation or the connection page the alert is about;
- * that destination stays in the page's memory and is never written into the notification.
+ * A click focuses the cockpit window that showed the alert and opens the conversation or the
+ * connection page it is about; that destination stays in the page's memory and is never written
+ * into the notification.
  */
 import { createAlertBudget, createOwnerNotifier, readNotificationPrefs, type AlertTarget, type BudgetCell, type BudgetState } from './notifications';
 
 const BUDGET_KEY = 'wa.cockpit.notifications.budget.v1';
 export const NOTIFICATION_CLICK_MESSAGE = 'wa-notification-click';
+/** The worker asks each open window whether it showed the clicked alert, so the right one is focused. */
+export const NOTIFICATION_HOLDS_MESSAGE = 'wa-notification-holds';
 const PAGE_FAILED_KEY = 'wa.cockpit.notifications.page-failed.v1';
 const LOCK_NAME = 'wa-cockpit-notify';
 const ICON = '/icons/icon-192.png';
@@ -131,11 +134,13 @@ export function cockpitNotifier(language: () => 'ar' | 'en', navigation: Notific
   function onClick(tag: string): void {
     openAlertTarget(notifier.targetFor(tag), navigation);
   }
-  // A click on a service-worker notification arrives as a message from the worker.
+  // A click on a service-worker notification arrives as a message from the worker; before that,
+  // the worker asks whether this window showed the alert, and the answer goes back on its port.
   const onWorkerMessage = (event: MessageEvent) => {
     const data: unknown = event.data;
-    if (data && typeof data === 'object' && 'type' in data && data.type === NOTIFICATION_CLICK_MESSAGE
-      && 'tag' in data && typeof data.tag === 'string') onClick(data.tag);
+    if (!data || typeof data !== 'object' || !('type' in data) || !('tag' in data) || typeof data.tag !== 'string') return;
+    if (data.type === NOTIFICATION_HOLDS_MESSAGE) event.ports[0]?.postMessage(notifier.targetFor(data.tag) !== undefined, []);
+    else if (data.type === NOTIFICATION_CLICK_MESSAGE) onClick(data.tag);
   };
   workers()?.addEventListener('message', onWorkerMessage);
   return {

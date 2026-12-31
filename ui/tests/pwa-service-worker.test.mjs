@@ -38,7 +38,7 @@ function loadWorker({ online = true, putFails = false, typeFor = defaultType, cl
     };
   };
   const context = {
-    URL, Response, Headers, Promise, Set, Boolean, DOMException,
+    URL, Response, Headers, Promise, Set, Boolean, DOMException, MessageChannel, setTimeout, clearTimeout,
     location: { origin: ORIGIN },
     caches: { open: async (name) => cacheFor(name), keys: async () => [...stores.keys()], delete: async (name) => stores.delete(name) },
     fetch: async (request) => {
@@ -180,14 +180,40 @@ function host({ secure = true, registrations = [] } = {}) {
   };
 }
 
+/** A cockpit window as the worker sees it; `holds` says whether it showed the clicked alert. */
+function cockpitWindow(name, events, holds = false) {
+  return {
+    focus: async () => { events.push(`focus ${name}`); },
+    postMessage: (message, ports) => {
+      if (message.type === 'wa-notification-holds') { ports[0].postMessage(holds, []); ports[0].close(); return; }
+      events.push(`${name} ${JSON.stringify(message)}`);
+    },
+  };
+}
+
+function clickOn(windows, events, tag) {
+  const worker = loadWorker({ clients: { claim: async () => {}, matchAll: async () => windows, openWindow: async (url) => { events.push(`open ${url}`); } } });
+  let done = Promise.resolve();
+  worker.listeners.notificationclick({ notification: { data: { tag }, close: () => events.push('close') }, waitUntil: (promise) => { done = promise; } });
+  return done;
+}
+
 await test('a click on an owner alert focuses the open cockpit and passes on only the tag', async () => {
   const events = [];
-  const open = { focus: async () => { events.push('focus'); }, postMessage: (message) => { events.push(JSON.stringify(message)); } };
-  const worker = loadWorker({ clients: { claim: async () => {}, matchAll: async () => [open], openWindow: async (url) => { events.push(`open ${url}`); } } });
-  let done = Promise.resolve();
-  worker.listeners.notificationclick({ notification: { data: { tag: 'standdown:m-1' }, close: () => events.push('close') }, waitUntil: (promise) => { done = promise; } });
-  await done;
-  assert.deepEqual(events, ['close', 'focus', JSON.stringify({ type: 'wa-notification-click', tag: 'standdown:m-1' })]);
+  await clickOn([cockpitWindow('a', events, true)], events, 'standdown:m-1');
+  assert.deepEqual(events, ['close', 'focus a', `a ${JSON.stringify({ type: 'wa-notification-click', tag: 'standdown:m-1' })}`]);
+});
+
+await test('with two cockpit windows open, the click goes to the one that showed the alert', async () => {
+  const events = [];
+  await clickOn([cockpitWindow('settings', events), cockpitWindow('inbox', events, true)], events, 'draft:d-1');
+  assert.deepEqual(events, ['close', 'focus inbox', `inbox ${JSON.stringify({ type: 'wa-notification-click', tag: 'draft:d-1' })}`]);
+});
+
+await test('when no window holds the alert, as after a reload, the first cockpit window is focused', async () => {
+  const events = [];
+  await clickOn([cockpitWindow('a', events), cockpitWindow('b', events)], events, 'draft:d-2');
+  assert.deepEqual(events, ['close', 'focus a', `a ${JSON.stringify({ type: 'wa-notification-click', tag: 'draft:d-2' })}`]);
 });
 
 await test('a click with no cockpit open opens one', async () => {

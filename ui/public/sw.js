@@ -103,23 +103,40 @@ self.addEventListener('activate', (event) => {
   })());
 });
 /**
- * #1058: a click on an owner alert focuses the open cockpit and tells it which alert was clicked,
- * so it can open that conversation; with no cockpit open it opens one. The alert carries only its
- * tag, never a chat or a number.
+ * #1058: a click on an owner alert focuses the cockpit window that showed it and tells that window
+ * which alert was clicked, so it can open that conversation. Each open window is asked whether it
+ * holds the alert; with none answering yes, the first window is focused, and with no cockpit open
+ * one is opened. The alert carries only its tag, never a chat or a number.
  */
+const HOLDS_WAIT_MS = 400;
+function holdsAlert(client, tag) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const finish = (answer) => { clearTimeout(timer); channel.port1.close(); resolve(answer); };
+    const timer = setTimeout(() => finish(false), HOLDS_WAIT_MS);
+    channel.port1.addEventListener('message', (message) => finish(message.data === true));
+    channel.port1.start();
+    try {
+      client.postMessage({ type: 'wa-notification-holds', tag }, [channel.port2]);
+    } catch {
+      finish(false);
+    }
+  });
+}
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data;
   const tag = data && typeof data.tag === 'string' ? data.tag : '';
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const open = windows[0];
-    if (open) {
-      await open.focus();
-      open.postMessage({ type: 'wa-notification-click', tag }, []);
+    if (windows.length === 0) {
+      await self.clients.openWindow('/');
       return;
     }
-    await self.clients.openWindow('/');
+    const answers = tag ? await Promise.all(windows.map((client) => holdsAlert(client, tag))) : [];
+    const chosen = windows[answers.indexOf(true)] ?? windows[0];
+    await chosen.focus();
+    chosen.postMessage({ type: 'wa-notification-click', tag }, []);
   })());
 });
 self.addEventListener('fetch', (event) => {
