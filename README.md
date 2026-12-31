@@ -834,6 +834,9 @@ bun run cli chats list --limit 20
 bun run cli chats search "Ahmed"
 bun run cli messages search "invoice" --chat <chatId>
 
+# Counts, newest message and schema versions, read from a private copy (safe while the agent runs)
+bun run cli inspect status
+
 # Stream agent events as NDJSON with a resumable cursor (advances only with --ack)
 bun run cli events --watch --cursor-file ./events.cursor --ack
 
