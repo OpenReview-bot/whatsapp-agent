@@ -35,9 +35,9 @@ await test('a draft, a missed call, a stand-down and a disconnect each become on
   notify('call_updated', { callId: 'c-1', chatId: '201012345678@s.whatsapp.net', status: 'timeout', isGroup: false });
   notify('automation_standdown', { chatId: '201012345678@s.whatsapp.net', messageId: 'm-1', reason: CUSTOMER_TEXT });
   notify('state_change', { state: 'disconnected', updatedAt: 5 });
-  assert.deepEqual(shown.map((item) => item.tag), ['draft:d-1', 'call:c-1', 'standdown:201012345678@s.whatsapp.net:m-1', 'state:disconnected:5']);
+  assert.deepEqual(shown.map((item) => item.tag), ['draft:d-1', 'call:c-1', 'standdown:m-1', 'state:disconnected:5']);
   for (const item of shown) {
-    assert.doesNotMatch(item.title, /\d{6,}|باقة|whatsapp\.net/);
+    assert.doesNotMatch(JSON.stringify(item), /\d{6,}|باقة|whatsapp\.net/);
   }
 });
 
@@ -45,6 +45,8 @@ await test('answered calls, group calls, other events and connected states notif
   assert.equal(alertFor('call_updated', { callId: 'c', status: 'terminated', acceptedAt: 5, isGroup: false }), undefined);
   assert.equal(alertFor('call_updated', { callId: 'c', status: 'timeout', isGroup: true }), undefined);
   assert.equal(alertFor('call_updated', { callId: 'c', status: 'offered', isGroup: false }), undefined);
+  assert.equal(alertFor('call_updated', { callId: 'c', status: 'rejected', rejectOutcome: 'rejected_by_owner_device', isGroup: false }), undefined);
+  assert.equal(alertFor('call_updated', { callId: 'c', status: 'rejected', rejectOutcome: 'rejected_by_agent', isGroup: false })?.kind, 'calls');
   assert.equal(alertFor('new_message', { id: 'x', text: CUSTOMER_TEXT }), undefined);
   assert.equal(alertFor('state_change', { state: 'connected', updatedAt: 1 }), undefined);
   assert.equal(alertFor('new_draft', 'not an object'), undefined);

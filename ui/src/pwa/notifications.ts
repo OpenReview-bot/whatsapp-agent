@@ -30,7 +30,11 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 const alert = (kind: NotificationKind, id: string): OwnerAlert => ({ kind, id, title: TITLES[kind] });
 
-/** Which live event is worth a notification, and under which id it is deduped. Reads ids only. */
+/**
+ * Which live event is worth a notification, and under which id it is deduped. The id becomes the
+ * notification's tag, which the device keeps, so it is built from event ids only and never from a
+ * chat ID, which can hold the customer's phone number.
+ */
 export function alertFor(event: string, payload: unknown): OwnerAlert | undefined {
   const data = record(payload);
   if (!data) return undefined;
@@ -40,13 +44,15 @@ export function alertFor(event: string, payload: unknown): OwnerAlert | undefine
   }
   if (event === 'call_updated') {
     const id = textOf(data.callId);
-    const missed = data.status === 'timeout' || data.status === 'rejected' || (data.status === 'terminated' && data.acceptedAt === undefined);
+    // A call the owner declined on their own phone was handled, so only the agent's rejections count.
+    const rejectedForOwner = data.status === 'rejected' && data.rejectOutcome === 'rejected_by_agent';
+    const missed = data.status === 'timeout' || rejectedForOwner || (data.status === 'terminated' && data.acceptedAt === undefined);
     return id && missed && data.isGroup !== true ? alert('calls', `call:${id}`) : undefined;
   }
   if (event === 'automation_standdown') {
-    const chat = textOf(data.chatId);
+    // The chat ID can hold the customer's phone number, so only the message ID goes in the tag.
     const message = textOf(data.messageId);
-    return chat && message ? alert('handoffs', `standdown:${chat}:${message}`) : undefined;
+    return textOf(data.chatId) && message ? alert('handoffs', `standdown:${message}`) : undefined;
   }
   if (event === 'state_change' && (data.state === 'disconnected' || data.state === 'failed')) {
     return alert('connection', `state:${data.state}:${typeof data.updatedAt === 'number' ? data.updatedAt : 'now'}`);
