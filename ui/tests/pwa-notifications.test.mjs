@@ -85,6 +85,19 @@ await test('every kind is off until saved, and a saved switch is read back', () 
   saveNotificationPrefs({ drafts: true, calls: false, handoffs: false, connection: true }, storage);
   assert.deepEqual(readNotificationPrefs(storage), { drafts: true, calls: false, handoffs: false, connection: true });
   assert.deepEqual(readNotificationPrefs({ getItem: () => '{broken' }), { drafts: false, calls: false, handoffs: false, connection: false });
+  assert.equal(saveNotificationPrefs({ drafts: true, calls: false, handoffs: false, connection: false }, { setItem: () => { throw new DOMException('full', 'QuotaExceededError'); } }), false);
+});
+
+await test('blocked device storage reads as all off instead of breaking settings', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new DOMException('blocked', 'SecurityError'); } });
+  try {
+    assert.deepEqual(readNotificationPrefs(), { drafts: false, calls: false, handoffs: false, connection: false });
+    assert.equal(saveNotificationPrefs({ drafts: true, calls: false, handoffs: false, connection: false }), false);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  }
 });
 
 await test('settings show four switches, all off, and say notifications carry no customer data', () => {

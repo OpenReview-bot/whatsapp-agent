@@ -63,17 +63,31 @@ export function alertFor(event: string, payload: unknown): OwnerAlert | undefine
   return undefined;
 }
 
-export function readNotificationPrefs(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): NotificationPrefs {
+type PrefsReader = Pick<Storage, 'getItem'>;
+type PrefsWriter = Pick<Storage, 'setItem'>;
+
+/** The device's storage, or undefined where reading it throws (blocked storage, sandboxed frames). */
+const deviceStorage = (): Storage | undefined => globalThis.localStorage;
+
+export function readNotificationPrefs(storage?: PrefsReader): NotificationPrefs {
   try {
-    const saved = record(JSON.parse(storage?.getItem(STORAGE_KEY) ?? '{}'));
+    const saved = record(JSON.parse((storage ?? deviceStorage())?.getItem(STORAGE_KEY) ?? '{}'));
     return { drafts: saved?.drafts === true, calls: saved?.calls === true, handoffs: saved?.handoffs === true, connection: saved?.connection === true };
   } catch {
     return { ...OFF };
   }
 }
 
-export function saveNotificationPrefs(prefs: NotificationPrefs, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
-  try { storage?.setItem(STORAGE_KEY, JSON.stringify(prefs)); } catch { /* private mode: the switch simply does not stick */ }
+/** False when the switches could not be stored; the caller then keeps showing what is stored. */
+export function saveNotificationPrefs(prefs: NotificationPrefs, storage?: PrefsWriter): boolean {
+  try {
+    const target = storage ?? deviceStorage();
+    if (!target) return false;
+    target.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface NotifierHost {

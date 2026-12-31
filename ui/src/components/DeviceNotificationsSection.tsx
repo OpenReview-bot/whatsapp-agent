@@ -13,6 +13,7 @@ export function DeviceNotificationsSection() {
   const { tr } = useLocale();
   const [prefs, setPrefs] = useState<NotificationPrefs>(() => readNotificationPrefs());
   const [permission, setPermission] = useState(() => notificationPermission());
+  const [saveFailed, setSaveFailed] = useState(false);
   const labels: Record<NotificationKind, { title: string; help: string }> = {
     drafts: { title: tr('ردود مستنية موافقتك', 'Replies waiting for approval'), help: tr('لما المساعد يجهّز رد ومستني توافق عليه', 'When the assistant prepares a reply for you to approve') },
     calls: { title: tr('مكالمات فائتة', 'Missed calls'), help: tr('لما مكالمة في محادثة فردية تخلص من غير رد', 'When a call in a direct chat ends unanswered') },
@@ -27,9 +28,15 @@ export function DeviceNotificationsSection() {
       setPermission(current);
     }
     if (on && current !== 'granted') return;
-    const next = { ...prefs, [kind]: on };
+    // Read the stored switches again: another switch may have been turned on while the browser asked.
+    const next = { ...readNotificationPrefs(), [kind]: on };
+    if (!saveNotificationPrefs(next)) {
+      setSaveFailed(true);
+      setPrefs(readNotificationPrefs());
+      return;
+    }
+    setSaveFailed(false);
     setPrefs(next);
-    saveNotificationPrefs(next);
   };
 
   const blocked = permission === 'denied' || permission === 'unsupported';
@@ -42,6 +49,7 @@ export function DeviceNotificationsSection() {
       {blocked && <output className="wa-ps-general-copy">{permission === 'unsupported'
         ? tr('المتصفح ده مش بيدعم الإشعارات.', 'This browser does not support notifications.')
         : tr('الإشعارات مقفولة للموقع ده من إعدادات المتصفح. افتحها من هناك الأول.', 'Notifications are blocked for this site in the browser settings. Allow them there first.')}</output>}
+      {saveFailed && <output className="wa-ps-general-copy" role="alert">{tr('مقدرناش نحفظ الاختيار ده على الجهاز. جرّب تاني، أو اتأكد إن المتصفح مسموح له يحفظ بيانات الموقع.', 'This choice could not be saved on this device. Try again, or check that the browser may store data for this site.')}</output>}
       {NOTIFICATION_KINDS.map((kind) => (
         <label key={kind} className="wa-ps-switch-row" htmlFor={`wa-notify-${kind}`} aria-labelledby={`wa-notify-${kind}-label`}>
           <span><strong id={`wa-notify-${kind}-label`}>{labels[kind].title}</strong><small>{labels[kind].help}</small></span>
