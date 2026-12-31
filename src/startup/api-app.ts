@@ -178,7 +178,11 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
   }
   // #930: settings changes are also appended to the tamper-evident audit chain.
   if (typeof memoryStore?.getSettingsAuditStore === 'function') memoryStore.getSettingsAuditStore().mirrorTo(capabilities.auditChain);
+  // #1112: one lazily opened store serves both the owner's token routes and the dashboard's check.
+  let clientTokenStore: ClientTokenStore | undefined;
+  const clientTokens = () => (clientTokenStore ??= new ClientTokenStore(openDatabase(dataFilePath('main', memoryStore?.getDataDir() ?? resolveDataDir()))));
   const app = createApiServer({
+    clientTokens,
     // #930: reading a customer's file or conversation is written to the audit chain.
     auditChain: capabilities.auditChain,
     proactiveCoordinator,
@@ -411,11 +415,7 @@ export function createAgentApiApp(deps: CreateAgentApiAppDeps) {
     dataDir: () => memoryStore?.getDataDir() ?? resolveDataDir(), audit: capabilities.auditChain, ownerSecret: dashboardToken || undefined,
   });
   // #1112: the owner issues and revokes scoped dashboard client tokens.
-  let clientTokens: ClientTokenStore | undefined;
-  registerClientTokenRoutes(app, {
-    tokens: () => (clientTokens ??= new ClientTokenStore(openDatabase(dataFilePath('main', memoryStore?.getDataDir() ?? resolveDataDir())))),
-    audit: capabilities.auditChain,
-  });
+  registerClientTokenRoutes(app, { tokens: clientTokens, audit: capabilities.auditChain });
   // #927: the first-run setup checklist, from probes run on each read.
   registerSetupRoutes(app, setupRoutesDeps({ brandId: brandId ?? 'default', capabilities, memoryStore, moderatorAgent, llmProvider, metaClient, whatsappClient: deps.whatsappClient }));
 
