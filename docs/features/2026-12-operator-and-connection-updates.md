@@ -19,7 +19,7 @@ This page covers one batch of changes merged between December 29 and 31, 2026. E
 
 **What changed.** With Embedded Signup turned on, Settings → AI assistant shows **Connect a Meta Cloud number**. It opens Meta's own popup; the server exchanges the code, looks the number up, subscribes the app, registers the number when it is not on the WhatsApp Business app, and saves the number with its business token sealed. A number that still needs its two-step verification PIN gets a six-digit field. The runtime, `bun run cli doctor` and `bun run cli templates sync` start from the saved number when `META_CLOUD_ACCESS_TOKEN` is not set.
 
-**Turn it on.** `META_EMBEDDED_SIGNUP_ENABLED=1`, `META_APP_ID`, `META_EMBEDDED_SIGNUP_CONFIG_ID` and `META_CLOUD_APP_SECRET`, all under your own Meta app. Steps: [Onboarding, Meta Cloud API](../ONBOARDING.md#meta-cloud-api).
+**Turn it on.** `META_EMBEDDED_SIGNUP_ENABLED=1`, `META_APP_ID`, `META_EMBEDDED_SIGNUP_CONFIG_ID` and `META_CLOUD_APP_SECRET`, all under your own Meta app. The first connection takes two starts: connect the number with the default transport, then restart with `WHATSAPP_TRANSPORT=meta-cloud`, because the runtime reads its Meta settings only at startup. Steps: [Onboarding, Embedded Signup](../ONBOARDING.md#connecting-the-number-from-the-cockpit-instead-embedded-signup-901).
 
 **Safety.** Off by default. The browser never sees the token, only the IDs. Popup results are read only from facebook.com windows over https. The dashboard's Content Security Policy allows Meta's SDK and frames only while the feature is on. A token in the environment always wins; an environment ID for a different number keeps the saved token out.
 
