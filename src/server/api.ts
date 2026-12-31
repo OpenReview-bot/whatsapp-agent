@@ -4,7 +4,6 @@ import { registerLeadAdsRoutes } from './lead-ads-routes';
 import { registerOwnerPromptRoutes } from '../prompts/routes';
 import { registerOwnerAgendaRoutes } from '../agenda/owner-agenda-routes';
 import { registerPublicBookingRoutes } from '../agenda/public-booking-routes';
-import { secureHeaders } from 'hono/secure-headers';
 import { registerGroupRoutes } from './group-routes';
 import { registerLearningRoutes } from './learning-routes';
 import { registerProactiveRoutes } from './proactive-routes';
@@ -37,6 +36,7 @@ import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMetaAnalyticsRoutes } from './meta-analytics-routes';
 import { registerWorkspaceEmbeddedSignup } from './meta-embedded-signup-routes';
 import { registerMcpToolProfileRoutes } from './mcp-tool-profile-routes';
+import { dashboardSecureHeaders } from './dashboard-secure-headers';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
 import { registerOwnerReportRoutes } from './owner-report-routes';
@@ -130,32 +130,7 @@ export { SSE_KEEP_ALIVE_MS } from './live-routes';
 
 export function createApiServer(deps: ApiDependencies): Hono {
   const app = new Hono();
-  app.use('*', secureHeaders({
-    contentSecurityPolicy: {
-      defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
-      scriptSrcAttr: ["'none'"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
-      fontSrc: ["'self'", 'data:'],
-      connectSrc: ["'self'"],
-      workerSrc: ["'self'", 'blob:'],
-      objectSrc: ["'none'"],
-      frameSrc: ["'none'"],
-      frameAncestors: ["'none'"],
-      baseUri: ["'none'"],
-      formAction: ["'self'"],
-      manifestSrc: ["'self'"],
-    },
-    xFrameOptions: 'DENY',
-    referrerPolicy: 'no-referrer',
-    // Keep existing cross-origin API compatibility and local HTTP development.
-    strictTransportSecurity: false,
-    crossOriginResourcePolicy: false,
-    crossOriginOpenerPolicy: false,
-    originAgentCluster: false,
-  }));
+  app.use('*', dashboardSecureHeaders());
   const getWorkspaceDataDir = () => deps.dataDir ?? deps.memoryStore.getDataDir?.() ?? resolveDataDir();
   // #415: an owner send answers the chat, so held stand-down drafts for it are stale.
   const supersedeHeldDraftsAfterHumanSend = (chatId: string, state: string, createdAt: number) => {

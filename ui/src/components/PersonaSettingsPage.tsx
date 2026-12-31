@@ -30,6 +30,7 @@ import { PromptVersionsPanel } from './PromptVersionsPanel';
 import { CalibrationPanel } from './CalibrationPanel';
 import { OutboundHealthPanel } from './OutboundHealthPanel';
 import { MetaBilledCostPanel } from './MetaBilledCostPanel';
+import { MetaEmbeddedSignupPanel } from './MetaEmbeddedSignupPanel';
 import { OperatingLimitsPanel } from './OperatingLimitsPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
 import { PersonaVerificationSettings } from './PersonaVerificationSettings';
@@ -442,6 +443,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   <BusinessHoursSettings businessHours={businessHours} onChange={setBusinessHours} />
                   <GroupAntiForwardSettings config={groupAntiForward} onChange={setGroupAntiForward} />
                   <OutboundHealthPanel persona={persona} setField={setField} />
+                  <MetaEmbeddedSignupPanel />
                   <MetaBilledCostPanel />
                   <OperatingLimitsPanel />
                   <PersonaVerificationSettings persona={persona} setField={setField} workspace={workspace} />
