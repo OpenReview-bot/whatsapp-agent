@@ -62,7 +62,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'meta-cloud-transport',
     category: 'transport-session',
-    ownerPaths: ['src/transport/meta-cloud-api.ts', 'src/transport/meta-inbound-media.ts', 'src/transport/egress-proxy.ts'],
+    ownerPaths: ['src/transport/meta-cloud-api.ts', 'src/transport/meta-inbound-media.ts', 'src/transport/egress-proxy.ts', 'src/transport/meta-cloud-connection-store.ts'],
     scopeKey: 'Single configured phoneNumberId; inbound webhooks are matched to it and sends stamp transportAccountId.',
     migrationRisk: 'medium',
     migrationNote: 'Per-account phoneNumberId routing and webhook fan-out; the transportAccountId stamp already exists on send intents.',

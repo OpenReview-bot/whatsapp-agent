@@ -35,6 +35,7 @@ import { registerRichSendRoutes } from './rich-send-routes';
 import { isMetaFlowsEnabled, registerMetaFlowRoutes } from './meta-flow-routes';
 import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMetaAnalyticsRoutes } from './meta-analytics-routes';
+import { registerWorkspaceEmbeddedSignup } from './meta-embedded-signup-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
 import { registerOwnerReportRoutes } from './owner-report-routes';
@@ -478,6 +479,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // Liveness, readiness and Meta phone health (#451, #413, #719; #270: own module).
   const { metaHealthPayload, transportHealthFacts, metaTierInput } = registerRuntimeHealthRoutes(app, deps, { isVerifiedDashboardOwner });
   registerMetaAnalyticsRoutes(app, deps, { isVerifiedDashboardOwner });
+  registerWorkspaceEmbeddedSignup(app, getWorkspaceDataDir(), { isVerifiedDashboardOwner }); // #901
 
   // #257: number health, status and connection (#270: own module).
   const { outboundAccount } = registerConnectionStatusRoutes(app, deps, {
