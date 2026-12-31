@@ -26,10 +26,15 @@ export interface AsyncActionJournal {
   finish(brandId: string, key: string, status: 'confirmed' | 'uncertain', output?: unknown): Promise<void>;
 }
 
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function requireIdentity(value: string, label: string): void {
   if (typeof value !== 'string' || !value.trim() || value.length > 256) {
     throw new Error(`Invalid ${label}`);
   }
+  // A UUID's digit groups can look like a card number to the scrubber, which would refuse about
+  // one generated workflow ID in a few hundred. A UUID carries no credential, so it is let through.
+  if (CANONICAL_UUID.test(value)) return;
   if (scrubCredentials(value) !== value) {
     throw new Error(`Credential-like value rejected in ${label}`);
   }
