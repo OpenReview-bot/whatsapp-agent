@@ -11,6 +11,8 @@ export const chatOrderCaptureEnabled = (env: NodeJS.ProcessEnv = process.env): b
 export interface ChatOrderLaneDeps extends Omit<ChatOrderRecordDeps, 'captures'> {
   captures: Pick<ChatOrderCaptureStore, 'get' | 'put' | 'saveAddress'>;
   catalog: Pick<SalesCatalogStore, 'searchItems' | 'getItem'>;
+  /** #1131: the owner takes transfers too, so the recorded order says how to send the reference. */
+  offerTransfer?: boolean;
 }
 
 export interface ChatOrderLaneAnswer {
@@ -64,6 +66,9 @@ export function answerChatOrder(
   const order = recordCapturedOrder(deps, { brandId: input.brandId, chatId: input.chatId, order: step.order, now, captureStartedAt: state?.startedAt });
   deps.captures.put(input.brandId, input.chatId, step.state);
   const number = order.orderNumber ?? order.externalId;
-  const suffix = input.dialect === 'en' ? ` Your order number is ${number}.` : ` رقم طلبك ${number}.`;
+  const transfer = !deps.offerTransfer ? ''
+    : input.dialect === 'en' ? ' If you would rather pay by transfer, send the transfer reference here once you have paid.'
+      : ' ولو حابب تدفع بالتحويل، ابعت رقم التحويل هنا بعد ما تحوّل.';
+  const suffix = input.dialect === 'en' ? ` Your order number is ${number}.${transfer}` : ` رقم طلبك ${number}.${transfer}`;
   return { replyText: `${step.reply}${suffix}`, reasoning: 'Chat order recorded', orderId: order.id };
 }
