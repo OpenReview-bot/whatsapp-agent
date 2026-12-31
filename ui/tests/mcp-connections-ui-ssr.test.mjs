@@ -12,6 +12,7 @@ after(async () => { await vite.close(); });
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const integrationsMod = await vite.ssrLoadModule('/src/components/IntegrationsPage.tsx');
 const dialogMod = await vite.ssrLoadModule('/src/components/McpConnectorDialog.tsx');
+const profilesMod = await vite.ssrLoadModule('/src/components/McpToolProfilesPanel.tsx');
 
 function render(Component, props, language = 'en') {
   return renderToStaticMarkup(createElement(LocaleProvider, { initial: language }, createElement(Component, props)));
@@ -101,4 +102,17 @@ await test('McpConnectorDialog renders ToolDialog modal with commerce presets', 
   assert.match(html, /Paste mcpServers JSON/);
   assert.match(html, /Approval policy/);
   assert.doesNotMatch(html, /IBM Plex/i);
+});
+
+await test('MCP tool profiles list marks the selected profile and warns on an unknown value (#1056)', () => {
+  const view = { selected: 'core', invalid: false, totalTools: 261, profiles: [{ name: 'full', toolCount: 261 }, { name: 'core', toolCount: 20 }] };
+  const en = render(profilesMod.McpToolProfilesList, { view }, 'en');
+  assert.match(en, /aria-current="true"[^]*core[^]*20 tools[^]*\(selected\)/);
+  assert.match(en, /MCP_TOOL_PROFILE/);
+  assert.doesNotMatch(en, /role="alert"/);
+  const invalid = render(profilesMod.McpToolProfilesList, { view: { ...view, selected: null, invalid: true } }, 'ar');
+  assert.match(invalid, /role="alert"/);
+  assert.doesNotMatch(invalid, /aria-current/);
+  const page = render(integrationsMod.IntegrationsPage, {}, 'en');
+  assert.match(page, /Tools the agent offers over MCP/);
 });

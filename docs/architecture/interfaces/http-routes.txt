@@ -209,6 +209,7 @@ GET /api/mcp-servers  src/server/external-mcp-routes.ts
 GET /api/mcp/external  src/server/external-mcp-routes.ts
 GET /api/mcp/external/oauth/callback  src/server/external-mcp-routes.ts
 GET /api/mcp/external/presets  src/server/external-mcp-routes.ts
+GET /api/mcp/tool-profiles  src/server/mcp-tool-profile-routes.ts
 GET /api/media/download  src/server/media-retrieval-routes.ts
 GET /api/messages/:messageId/context  src/server/message-routes.ts
 GET /api/messages/search  src/server/message-routes.ts
