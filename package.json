@@ -54,6 +54,7 @@
     "env:contract": "bun scripts/env-contract.ts",
     "interfaces:check": "bun scripts/interface-listings.ts",
     "interfaces:write": "bun scripts/interface-listings.ts --write",
+    "interfaces:breaking": "bun scripts/interface-breaking.ts",
     "typecheck:backend": "tsc --noEmit -p tsconfig.json",
     "typecheck:ui": "cd ui && bunx --no-install tsc -b --pretty false",
     "typecheck": "bun run typecheck:backend && bun run typecheck:ui"
