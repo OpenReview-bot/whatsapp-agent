@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { MemoryStore } from '../src/domain/memory-store';
 import { InspectionRefusedError, openInspectionSnapshot } from '../src/persistence/inspection-snapshot';
-import { DATA_FILES } from '../src/persistence/sqlite/data-files';
+import { DATA_FILES, dataFilePath } from '../src/persistence/sqlite/data-files';
+import { chatsCommand, messagesCommand } from '../src/cli-read-commands';
+import { AuditChain } from '../src/security/audit-chain';
 
 const CHAT = '201001234567@s.whatsapp.net';
 const dirs: string[] = [];
@@ -88,5 +90,32 @@ describe('inspection snapshot (#1060)', () => {
     }
     expect(refusal instanceof InspectionRefusedError ? refusal.code : refusal).toBe('schema_behind');
     expect(digest(main)).toBe(before);
+  });
+
+  test('the chats and messages commands read the copy and leave one audit row per read', () => {
+    const { dataDir, live } = fixture();
+    live.close();
+    const previous = { dir: process.env.DATA_DIR, log: console.log, exit: process.exitCode };
+    const lines: string[] = [];
+    process.env.DATA_DIR = dataDir;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      chatsCommand(['list'], true);
+      messagesCommand(['search', 'الباقة'], true);
+    } finally {
+      console.log = previous.log;
+      if (previous.dir === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous.dir;
+    }
+    expect(process.exitCode ?? 0).toBe(0);
+    process.exitCode = previous.exit;
+    const [chats, messages] = lines.map((line) => JSON.stringify(JSON.parse(line)));
+    expect(chats).toContain(CHAT);
+    expect(messages).toContain('m-1');
+    const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
+    try {
+      expect(chain.verify()).toEqual({ length: 2, ok: true });
+    } finally {
+      chain.close();
+    }
   });
 });
