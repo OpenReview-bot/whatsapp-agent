@@ -13,6 +13,12 @@ const CONFIG = {
   webhookVerifyToken: 'integration-test-verify-token'
 };
 
+// No test here may reach graph.facebook.com: a runtime without an injected fetch would probe the
+// real Graph API for phone health when /api/status is read.
+const offlineFetch = Object.assign(async () => {
+  throw new TypeError('network is disabled in this test');
+}, { preconnect: () => {} });
+
 function signedInbound(messageId: string, phone: string, text: string, quotedId?: string): { body: string; signature: string } {
   const body = JSON.stringify({
     object: 'whatsapp_business_account',
@@ -46,7 +52,7 @@ describe('B2 Meta runtime composition', () => {
       autoConnect: false,
       capabilityAutopilotBrandId: 'store',
       transport: 'meta-cloud',
-      metaCloud: { config: CONFIG }
+      metaCloud: { config: CONFIG, fetch: offlineFetch }
     });
     const phone = '201011122233';
     const chatId = phone + '@s.whatsapp.net';
@@ -97,7 +103,7 @@ describe('B2 Meta runtime composition', () => {
 
   test('keeps the id of the message a customer replied to (#333)', async () => {
     const agent = await createFableWhatsAppAgent({
-      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store', transport: 'meta-cloud', metaCloud: { config: CONFIG }
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store', transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: offlineFetch }
     });
     const phone = '201011122333';
     try {
