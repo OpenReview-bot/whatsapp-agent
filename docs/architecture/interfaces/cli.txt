@@ -1,0 +1,28 @@
+# CLI commands
+# Generated from CLI_COMMANDS in src/cli.ts. Do not edit; run `bun run interfaces:write`.
+
+archive
+audit
+backup
+chats
+claims
+contact
+db
+doctor
+drills
+events
+fast-decisions
+messages
+migrate-account
+migrate-check
+pair
+pilot-check
+restore
+rollback
+rotate-store-key
+rotate-voice-key
+send
+sends
+simulate
+templates
+upgrade
