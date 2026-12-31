@@ -5,10 +5,11 @@
  * A click focuses the cockpit and opens the conversation or the connection page the alert is about;
  * that destination stays in the page's memory and is never written into the notification.
  */
-import { createAlertBudget, createOwnerNotifier, readNotificationPrefs, type AlertTarget, type BudgetCell } from './notifications';
+import { createAlertBudget, createOwnerNotifier, readNotificationPrefs, type AlertTarget, type BudgetCell, type BudgetState } from './notifications';
 
 const BUDGET_KEY = 'wa.cockpit.notifications.budget.v1';
 export const NOTIFICATION_CLICK_MESSAGE = 'wa-notification-click';
+const LOCK_NAME = 'wa-cockpit-notify';
 const ICON = '/icons/icon-192.png';
 const workers = (): ServiceWorkerContainer | undefined => (typeof navigator === 'undefined' ? undefined : navigator.serviceWorker);
 
@@ -23,16 +24,19 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.requestPermission();
 }
 
-/** The per-minute count, shared by every cockpit window through this origin's storage; memory when storage is blocked. */
+const isBudgetState = (value: unknown): value is BudgetState => value !== null && typeof value === 'object'
+  && 'start' in value && 'count' in value && typeof value.start === 'number' && typeof value.count === 'number';
+const idsOf = (value: BudgetState): string[] =>
+  (Array.isArray(value.ids) ? value.ids.filter((id): id is string => typeof id === 'string') : []);
+
+/** The per-minute count and recent alert ids, shared by every cockpit window through this origin's storage; memory when storage is blocked. */
 function deviceBudgetCell(): BudgetCell {
-  let memory: { start: number; count: number } | undefined;
+  let memory: BudgetState | undefined;
   return {
     read: () => {
       try {
         const parsed: unknown = JSON.parse(globalThis.localStorage.getItem(BUDGET_KEY) ?? 'null');
-        if (parsed && typeof parsed === 'object' && 'start' in parsed && 'count' in parsed
-          && typeof parsed.start === 'number' && typeof parsed.count === 'number') return { start: parsed.start, count: parsed.count };
-        return memory;
+        return isBudgetState(parsed) ? { start: parsed.start, count: parsed.count, ids: idsOf(parsed) } : memory;
       } catch {
         return memory;
       }
@@ -42,6 +46,12 @@ function deviceBudgetCell(): BudgetCell {
       try { globalThis.localStorage.setItem(BUDGET_KEY, JSON.stringify(value)); } catch { /* memory keeps this window's count */ }
     },
   };
+}
+
+/** One window at a time reads and writes the shared count, where the browser has the Web Locks API. */
+function deviceExclusive<T>(work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  return locks ? locks.request(LOCK_NAME, work) : work();
 }
 
 async function showOnDevice(title: string, tag: string, onClick: (tag: string) => void): Promise<boolean> {
@@ -85,6 +95,7 @@ export function cockpitNotifier(language: () => 'ar' | 'en', navigation: Notific
     language,
     now: Date.now,
     budget: createAlertBudget(deviceBudgetCell()),
+    exclusive: deviceExclusive,
   });
   function onClick(tag: string): void {
     openAlertTarget(notifier.targetFor(tag), navigation);

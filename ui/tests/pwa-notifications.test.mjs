@@ -23,7 +23,7 @@ function memoryCell() {
   return { read: () => value, write: (next) => { value = next; } };
 }
 
-function notifier({ prefs = ALL_ON, permission = 'granted', clock = { now: 1_000 }, cell = memoryCell(), showWorks = () => true } = {}) {
+function notifier({ prefs = ALL_ON, permission = 'granted', clock = { now: 1_000 }, cell = memoryCell(), showWorks = () => true, exclusive } = {}) {
   const shown = [];
   const { notify, targetFor } = createOwnerNotifier({
     permission: () => permission,
@@ -36,6 +36,7 @@ function notifier({ prefs = ALL_ON, permission = 'granted', clock = { now: 1_000
     language: () => 'en',
     now: () => clock.now,
     budget: createAlertBudget(cell),
+    exclusive,
   });
   return { notify, targetFor, shown, clock };
 }
@@ -151,3 +152,36 @@ await test('a click opens the conversation or the connection page, which the ale
   assert.deepEqual(opened, ['chat 201012345678@s.whatsapp.net', 'path /status']);
   assert.doesNotMatch(JSON.stringify(shown), /201012345678/);
 });
+
+await test('the same event reaching two cockpit windows is shown once and counted once', async () => {
+  const cell = memoryCell();
+  const first = notifier({ cell });
+  const second = notifier({ cell });
+  assert.equal(await first.notify('new_draft', { id: 'd-1', status: 'pending' }), 'shown');
+  assert.equal(await second.notify('new_draft', { id: 'd-1', status: 'pending' }), 'skipped');
+  assert.equal(cell.read().count, 1);
+  // The second window still knows where a click on that alert leads.
+  assert.deepEqual(second.targetFor('draft:d-1'), first.targetFor('draft:d-1'));
+});
+
+await test('windows take turns on the shared count, so a burst across them stays within the cap', async () => {
+  const cell = memoryCell();
+  let tail = Promise.resolve();
+  let inside = 0;
+  let overlapped = false;
+  // One lock for the device, as the Web Locks API gives every window of the origin.
+  const exclusive = (work) => {
+    const run = tail.then(async () => {
+      inside += 1;
+      if (inside > 1) overlapped = true;
+      try { return await work(); } finally { inside -= 1; }
+    });
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  };
+  const windows = [notifier({ cell, exclusive }), notifier({ cell, exclusive })];
+  await Promise.all(Array.from({ length: 8 }, (_, index) => windows[index % 2].notify('new_draft', { id: `x-${index}`, status: 'pending' })));
+  assert.equal(overlapped, false);
+  assert.equal(windows[0].shown.length + windows[1].shown.length, NOTIFICATIONS_PER_MINUTE + 1);
+});
+

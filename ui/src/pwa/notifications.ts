@@ -95,29 +95,35 @@ export function saveNotificationPrefs(prefs: NotificationPrefs, storage?: PrefsW
 
 /**
  * The per-minute allowance, shared by every cockpit window on the device so two windows cannot
- * show twice as many alerts. `take` says what the next alert may do; `refund` gives a slot back
- * when the device failed to show it.
+ * show twice as many alerts. It also remembers the last alerts the device showed, so the same
+ * event arriving in two windows is counted once. `take` says what the next alert may do;
+ * `refund` gives its slot back when the device failed to show it.
  */
 export interface AlertBudget {
-  take: (now: number) => 'show' | 'summary' | 'skip';
-  refund: () => void;
+  take: (now: number, id: string) => 'show' | 'summary' | 'skip' | 'duplicate';
+  refund: (id: string) => void;
 }
 
-export interface BudgetCell { read: () => { start: number; count: number } | undefined; write: (value: { start: number; count: number }) => void }
+export interface BudgetState { start: number; count: number; ids?: string[] }
+export interface BudgetCell { read: () => BudgetState | undefined; write: (value: BudgetState) => void }
+const RECENT_IDS = 50;
 
 export function createAlertBudget(cell: BudgetCell): AlertBudget {
   return {
-    take: (now) => {
+    take: (now, id) => {
       const saved = cell.read();
+      const ids = saved?.ids ?? [];
+      if (ids.includes(id)) return 'duplicate';
       const current = saved && now - saved.start < 60_000 && now >= saved.start ? saved : { start: now, count: 0 };
       const count = current.count + 1;
-      cell.write({ start: current.start, count });
+      cell.write({ start: current.start, count, ids: [...ids, id].slice(-RECENT_IDS) });
       if (count <= NOTIFICATIONS_PER_MINUTE) return 'show';
       return count === NOTIFICATIONS_PER_MINUTE + 1 ? 'summary' : 'skip';
     },
-    refund: () => {
+    refund: (id) => {
       const saved = cell.read();
-      if (saved && saved.count > 0) cell.write({ start: saved.start, count: saved.count - 1 });
+      if (!saved) return;
+      cell.write({ start: saved.start, count: Math.max(0, saved.count - 1), ids: (saved.ids ?? []).filter((seen) => seen !== id) });
     },
   };
 }
@@ -130,6 +136,8 @@ export interface NotifierHost {
   language: () => 'ar' | 'en';
   now: () => number;
   budget: AlertBudget;
+  /** Runs one alert's count and display with no other cockpit window in between (the Web Locks API where there is one). */
+  exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 export type NotifyOutcome = 'shown' | 'summary' | 'skipped' | 'failed';
@@ -147,18 +155,22 @@ export function createOwnerNotifier(host: NotifierHost) {
       targets.delete(oldest);
     }
   };
+  const exclusive: NonNullable<NotifierHost['exclusive']> = host.exclusive ?? (<T>(work: () => Promise<T>) => work());
   const notify = async (event: string, payload: unknown): Promise<NotifyOutcome> => {
     const found = alertFor(event, payload);
     if (!found || host.permission() !== 'granted' || !host.prefs()[found.kind] || seen.has(found.id)) return 'skipped';
-    const slot = host.budget.take(host.now());
-    if (slot === 'skip') { remember(found.id, found.target); return 'skipped'; }
-    const language = host.language();
-    const shown = slot === 'show'
-      ? await host.show(found.title[language], found.id)
-      : await host.show(language === 'ar' ? 'في تنبيهات تانية مستنياك في لوحة التحكم' : 'More alerts are waiting in the cockpit', 'summary');
-    if (!shown) { host.budget.refund(); return 'failed'; }
-    remember(found.id, found.target);
-    return slot === 'show' ? 'shown' : 'summary';
+    return exclusive(async () => {
+      const slot = host.budget.take(host.now(), found.id);
+      // Another window showed this alert already; this one still knows where a click on it leads.
+      if (slot === 'skip' || slot === 'duplicate') { remember(found.id, found.target); return 'skipped'; }
+      const language = host.language();
+      const shown = slot === 'show'
+        ? await host.show(found.title[language], found.id)
+        : await host.show(language === 'ar' ? 'في تنبيهات تانية مستنياك في لوحة التحكم' : 'More alerts are waiting in the cockpit', 'summary');
+      if (!shown) { host.budget.refund(found.id); return 'failed'; }
+      remember(found.id, found.target);
+      return slot === 'show' ? 'shown' : 'summary';
+    });
   };
   /** Where a click on the alert with this tag leads; a summary or an unknown tag opens the cockpit as it is. */
   const targetFor = (tag: string): AlertTarget | undefined => targets.get(tag);
