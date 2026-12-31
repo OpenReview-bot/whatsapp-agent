@@ -72,6 +72,11 @@ function writeScope(method: string, parts: readonly string[]): ClientTokenScope 
   return 'admin';
 }
 
+/** Whether a first path segment under `/api/` has an explicit client-token decision. */
+export function clientTokenSegmentClassified(segment: string): boolean {
+  return Object.hasOwn(SEGMENTS, segment);
+}
+
 /**
  * The scope a client token needs for one dashboard request, or `null` when no
  * client token may make it: an owner-only or separately authenticated route,
