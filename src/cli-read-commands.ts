@@ -83,7 +83,7 @@ function positional(args: string[]): string[] {
   return out;
 }
 
-function emit(command: string, jsonMode: boolean, data: unknown, human: string[]): void {
+export function emit(command: string, jsonMode: boolean, data: unknown, human: string[]): void {
   if (jsonMode) emitCliResult(cliOk(command, data), (line) => console.log(line));
   else for (const line of human) console.log(line);
 }
@@ -92,7 +92,9 @@ function emit(command: string, jsonMode: boolean, data: unknown, human: string[]
  * #1060: a read runs on a private copy of the main database, so it is safe while the agent runs
  * and never upgrades or locks the live file. Each read leaves a row in the audit chain.
  */
-function withInspection(command: string, action: string, jsonMode: boolean, read: (snapshot: InspectionSnapshot) => void): void {
+export function withInspection(
+  command: string, action: string, jsonMode: boolean, read: (snapshot: InspectionSnapshot) => void, options: { audit?: boolean } = {},
+): void {
   const dataDir = resolveDataDir();
   let snapshot: InspectionSnapshot;
   try {
@@ -105,11 +107,13 @@ function withInspection(command: string, action: string, jsonMode: boolean, read
     return;
   }
   try {
-    const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
-    try {
-      chain.recordRead({ actor: 'cli', action: `${command}.${action}`, entity: 'inspection', entityId: command });
-    } finally {
-      chain.close();
+    if (options.audit !== false) {
+      const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
+      try {
+        chain.recordRead({ actor: 'cli', action: `${command}.${action}`, entity: 'inspection', entityId: command });
+      } finally {
+        chain.close();
+      }
     }
     read(snapshot);
   } finally {
