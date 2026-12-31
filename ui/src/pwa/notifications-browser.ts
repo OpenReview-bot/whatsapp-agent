@@ -6,7 +6,7 @@
  * connection page it is about; that destination stays in the page's memory and is never written
  * into the notification.
  */
-import { createAlertBudget, createOwnerNotifier, readNotificationPrefs, type AlertTarget, type BudgetCell, type BudgetState } from './notifications';
+import { createAlertBudget, createOwnerNotifier, NOTIFICATION_PREFS_KEY, readNotificationPrefs, type AlertTarget, type BudgetCell, type BudgetState } from './notifications';
 
 const BUDGET_KEY = 'wa.cockpit.notifications.budget.v1';
 export const NOTIFICATION_CLICK_MESSAGE = 'wa-notification-click';
@@ -78,6 +78,19 @@ function pageDisplayFailed(): boolean {
 }
 
 export type DisplayPath = 'worker' | 'page' | 'none';
+
+/** Calls back when another window changes this device's switches. Returns the unsubscribe. */
+export function watchNotificationPrefs(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const listener = (event: StorageEvent) => { if (event.key === null || event.key === NOTIFICATION_PREFS_KEY) onChange(); };
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
+}
+
+/** Calls back once the cockpit's worker is ready, so a display check made before it registered can run again. */
+export function whenWorkerReady(onReady: () => void): void {
+  void workers()?.ready.then(onReady, () => undefined);
+}
 
 /**
  * How this device can show an alert: through the cockpit's service worker, through the page, or not

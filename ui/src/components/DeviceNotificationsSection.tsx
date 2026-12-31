@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLocale } from '../locale-context';
 import { NOTIFICATION_KINDS, readNotificationPrefs, saveNotificationPrefs, type NotificationKind, type NotificationPrefs } from '../pwa/notifications';
-import { notificationDisplayPath, notificationPermission, requestNotificationPermission, type DisplayPath } from '../pwa/notifications-browser';
+import { notificationDisplayPath, notificationPermission, requestNotificationPermission, watchNotificationPrefs, whenWorkerReady, type DisplayPath } from '../pwa/notifications-browser';
 
 /**
  * #1058: this device's notification switches. Each kind is off until the owner turns it on, and
@@ -13,16 +13,20 @@ export function DeviceNotificationsSection() {
   const [permission, setPermission] = useState(() => notificationPermission());
   const [saveFailed, setSaveFailed] = useState(false);
   const [display, setDisplay] = useState<DisplayPath | 'checking'>('checking');
-  // Checked again once permission changes, since the worker may have registered by then.
+  // Checked again once permission changes, and once the worker is ready, since it may register later.
   useEffect(() => {
     if (permission === 'unsupported') return undefined;
     let live = true;
-    void (async () => {
+    const check = async () => {
       const path = await notificationDisplayPath();
       if (live) setDisplay(path);
-    })();
+    };
+    void check();
+    whenWorkerReady(() => void check());
     return () => { live = false; };
   }, [permission]);
+  // Another cockpit window can change these switches; show what is stored.
+  useEffect(() => watchNotificationPrefs(() => setPrefs(readNotificationPrefs())), []);
   const labels: Record<NotificationKind, { title: string; help: string }> = {
     drafts: { title: tr('ردود مستنية موافقتك', 'Replies waiting for approval'), help: tr('لما المساعد يجهّز رد ومستني توافق عليه', 'When the assistant prepares a reply for you to approve') },
     calls: { title: tr('مكالمات فائتة', 'Missed calls'), help: tr('لما مكالمة في محادثة فردية تخلص من غير رد', 'When a call in a direct chat ends unanswered') },
