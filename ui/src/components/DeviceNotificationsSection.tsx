@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocale } from '../locale-context';
 import { NOTIFICATION_KINDS, readNotificationPrefs, saveNotificationPrefs, type NotificationKind, type NotificationPrefs } from '../pwa/notifications';
-import { notificationPermission, requestNotificationPermission } from '../pwa/notifications-browser';
+import { notificationDisplayPath, notificationPermission, requestNotificationPermission, type DisplayPath } from '../pwa/notifications-browser';
 
 /**
  * #1058: this device's notification switches. Each kind is off until the owner turns it on, and
@@ -12,6 +12,17 @@ export function DeviceNotificationsSection() {
   const [prefs, setPrefs] = useState<NotificationPrefs>(() => readNotificationPrefs());
   const [permission, setPermission] = useState(() => notificationPermission());
   const [saveFailed, setSaveFailed] = useState(false);
+  const [display, setDisplay] = useState<DisplayPath | 'checking'>('checking');
+  // Checked again once permission changes, since the worker may have registered by then.
+  useEffect(() => {
+    if (permission === 'unsupported') return undefined;
+    let live = true;
+    void (async () => {
+      const path = await notificationDisplayPath();
+      if (live) setDisplay(path);
+    })();
+    return () => { live = false; };
+  }, [permission]);
   const labels: Record<NotificationKind, { title: string; help: string }> = {
     drafts: { title: tr('ردود مستنية موافقتك', 'Replies waiting for approval'), help: tr('لما المساعد يجهّز رد ومستني توافق عليه', 'When the assistant prepares a reply for you to approve') },
     calls: { title: tr('مكالمات فائتة', 'Missed calls'), help: tr('لما مكالمة في محادثة فردية تخلص من غير رد', 'When a call in a direct chat ends unanswered') },
@@ -37,14 +48,18 @@ export function DeviceNotificationsSection() {
     setPrefs(next);
   };
 
-  const blocked = permission === 'denied' || permission === 'unsupported';
+  const refused = permission === 'denied' || permission === 'unsupported';
+  // Permission alone is not enough: with no way to show an alert here, the switches stay off.
+  const unavailable = !refused && display === 'none';
+  const blocked = refused || unavailable;
   return (
     <section className="wa-ps-general-section" aria-labelledby="wa-general-notifications">
       <div className="wa-ps-section-intro">
         <h2 id="wa-general-notifications">{tr('إشعارات الجهاز ده', 'Notifications on this device')}</h2>
         <p>{tr('بتظهر وانت فاتح لوحة التحكم، حتى لو في الخلفية. مفيهاش نص رسايل العملاء ولا أرقامهم.', 'Shown while the cockpit is open, in the background too. They never include customer messages or numbers.')}</p>
       </div>
-      {blocked && <output className="wa-ps-general-copy">{permission === 'unsupported'
+      {unavailable && <output className="wa-ps-general-copy">{tr('الجهاز ده مش قادر يعرض إشعارات لوحة التحكم دلوقتي. افتحها كتطبيق متثبت أو من رابط HTTPS.', 'This device cannot show cockpit notifications right now. Open the cockpit as the installed app or over HTTPS.')}</output>}
+      {refused && <output className="wa-ps-general-copy">{permission === 'unsupported'
         ? tr('المتصفح ده مش بيدعم الإشعارات.', 'This browser does not support notifications.')
         : tr('الإشعارات مقفولة للموقع ده من إعدادات المتصفح. افتحها من هناك الأول.', 'Notifications are blocked for this site in the browser settings. Allow them there first.')}</output>}
       {saveFailed && <output className="wa-ps-general-copy" role="alert">{tr('مقدرناش نحفظ الاختيار ده على الجهاز. جرّب تاني، أو اتأكد إن المتصفح مسموح له يحفظ بيانات الموقع.', 'This choice could not be saved on this device. Try again, or check that the browser may store data for this site.')}</output>}

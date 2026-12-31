@@ -9,6 +9,7 @@ import { createAlertBudget, createOwnerNotifier, readNotificationPrefs, type Ale
 
 const BUDGET_KEY = 'wa.cockpit.notifications.budget.v1';
 export const NOTIFICATION_CLICK_MESSAGE = 'wa-notification-click';
+const PAGE_FAILED_KEY = 'wa.cockpit.notifications.page-failed.v1';
 const LOCK_NAME = 'wa-cockpit-notify';
 const ICON = '/icons/icon-192.png';
 const workers = (): ServiceWorkerContainer | undefined => (typeof navigator === 'undefined' ? undefined : navigator.serviceWorker);
@@ -54,6 +55,34 @@ function deviceExclusive<T>(work: () => Promise<T>): Promise<T> {
   return locks ? locks.request(LOCK_NAME, work) : work();
 }
 
+function rememberPageDisplay(works: boolean): void {
+  try {
+    if (works) globalThis.localStorage.removeItem(PAGE_FAILED_KEY);
+    else globalThis.localStorage.setItem(PAGE_FAILED_KEY, '1');
+  } catch { /* the settings check then assumes the page can show alerts */ }
+}
+
+function pageDisplayFailed(): boolean {
+  try { return globalThis.localStorage.getItem(PAGE_FAILED_KEY) === '1'; } catch { return false; }
+}
+
+export type DisplayPath = 'worker' | 'page' | 'none';
+
+/**
+ * How this device can show an alert: through the cockpit's service worker, through the page, or not
+ * at all (no Notification support, a page that is not secure, or a page display that already failed
+ * here with no worker to fall back on, as on Chrome for Android before the worker registers).
+ */
+export async function notificationDisplayPath(): Promise<DisplayPath> {
+  if (typeof Notification === 'undefined' || !globalThis.isSecureContext) return 'none';
+  try {
+    if (await workers()?.getRegistration()) return 'worker';
+  } catch {
+    // No worker to ask; the page path decides.
+  }
+  return pageDisplayFailed() ? 'none' : 'page';
+}
+
 async function showOnDevice(title: string, tag: string, onClick: (tag: string) => void): Promise<boolean> {
   const options: NotificationOptions = { tag, icon: ICON, data: { tag } };
   try {
@@ -68,9 +97,11 @@ async function showOnDevice(title: string, tag: string, onClick: (tag: string) =
   try {
     const shown = new Notification(title, options);
     shown.addEventListener('click', () => { window.focus(); shown.close(); onClick(tag); });
+    rememberPageDisplay(true);
     return true;
   } catch {
     // Chrome on Android refuses page notifications; with no service worker nothing can show.
+    rememberPageDisplay(false);
     return false;
   }
 }
