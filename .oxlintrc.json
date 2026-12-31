@@ -80,6 +80,7 @@
         "src/cli-capture.ts",
         "src/cli-read-commands.ts",
         "src/cli-inspect-command.ts",
+        "src/cli-inspect-dossier.ts",
         "src/cli-send-command.ts",
         "src/cli-contact-command.ts",
         "src/cli-doctor-command.ts",
