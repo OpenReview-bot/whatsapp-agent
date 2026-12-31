@@ -9,6 +9,12 @@ This document specifies the technical architecture and the complete inventory of
 3. **Fail-Closed Execution**: State-mutating operations require explicit parameters and return machine-readable status codes. Unauthorized or unconfigured actions fail closed without fallback.
 4. **Observable Inventory**: The tool catalog is deterministically tracked and verified against `docs/architecture/mcp-contract-inventory.json` by automated pre-commit and CI gates.
 
+## Using this server from an outside agent
+
+[External agent pack](EXTERNAL_AGENT_PACK.md) ships a Claude Code marketplace and plugin manifest, a
+Cursor and Codex server entry, and three skills for an outside agent, all pointed at the read-only
+channel by default.
+
 ## External MCP Client Hardening (#222)
 
 Outbound connections to operator-configured external MCP servers pass four bounds in `src/mcp/client-manager.ts`:

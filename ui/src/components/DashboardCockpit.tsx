@@ -175,10 +175,10 @@ export function DashboardCockpit() {
     };
   }, []);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
-  // #1058: install the shell-only service worker once the agent says whether this is a demo.
-  const statusKnown = status !== null;
-  const demo = status?.demo === true;
-  useEffect(() => { if (statusKnown) void syncCockpitServiceWorker({ demo }); }, [statusKnown, demo]);
+  // #1058: install the shell-only service worker only once a full status snapshot says whether this
+  // is a demo; a live state change carries no demo flag, so it never decides this.
+  const [snapshotDemo, setSnapshotDemo] = useState<boolean | null>(null);
+  useEffect(() => { if (snapshotDemo !== null) void syncCockpitServiceWorker({ demo: snapshotDemo }); }, [snapshotDemo]);
 
   // Load initial data. WA-026: failures keep the last known good snapshot and
   // flip the dashboard to stale/error; they are never converted to empty lists.
@@ -194,7 +194,7 @@ export function DashboardCockpit() {
 
     let coreFailure: unknown = null;
     if (statusRes.status === 'rejected') coreFailure = statusRes.reason;
-    else setStatus(statusRes.value);
+    else { setStatus(statusRes.value); setSnapshotDemo(statusRes.value.demo === true); }
     if (capsRes.status === 'fulfilled' && capsRes.value.capabilities) setCapabilityRows(capsRes.value.capabilities);
     if (chatsRes.status === 'rejected') {
       coreFailure = coreFailure ?? chatsRes.reason;
