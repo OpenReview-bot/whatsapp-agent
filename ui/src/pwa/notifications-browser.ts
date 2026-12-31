@@ -71,7 +71,11 @@ function deviceExclusive<T>(work: () => Promise<T>): Promise<T> {
 /** What this device learned the last time each way of showing an alert was tried: true works, false failed. */
 export interface DisplayRecord { worker?: boolean; page?: boolean }
 
-function readDisplayRecord(): DisplayRecord {
+/** Set once a display outcome could not be saved; from then on this window trusts what it saw itself. */
+let unsavedDisplay: DisplayRecord | undefined;
+
+export function readDisplayRecord(): DisplayRecord {
+  if (unsavedDisplay) return { ...unsavedDisplay };
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage.getItem(DISPLAY_KEY) ?? '{}');
     if (!parsed || typeof parsed !== 'object') return {};
@@ -83,12 +87,18 @@ function readDisplayRecord(): DisplayRecord {
   }
 }
 
-function rememberDisplay(path: 'worker' | 'page', works: boolean): void {
+export function rememberDisplay(path: 'worker' | 'page', works: boolean): void {
   const current = readDisplayRecord();
   if (current[path] === works) return;
-  try {
-    globalThis.localStorage.setItem(DISPLAY_KEY, JSON.stringify({ ...current, [path]: works }));
-  } catch { /* the settings check then assumes the path works */ }
+  const next = { ...current, [path]: works };
+  if (unsavedDisplay) unsavedDisplay = next;
+  else {
+    try {
+      globalThis.localStorage.setItem(DISPLAY_KEY, JSON.stringify(next));
+    } catch {
+      unsavedDisplay = next;
+    }
+  }
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(DISPLAY_EVENT));
 }
 

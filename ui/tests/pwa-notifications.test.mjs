@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { alertFor, createAlertBudget, createOwnerNotifier, opaqueId, readNotificationPrefs, saveNotificationPrefs, NOTIFICATIONS_PER_MINUTE } = await vite.ssrLoadModule('/src/pwa/notifications.ts');
-const { alertOptions, deviceBudgetCell, displayPathFrom, openAlertTarget } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
+const { alertOptions, deviceBudgetCell, displayPathFrom, openAlertTarget, readDisplayRecord, rememberDisplay } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { DeviceNotificationsSection } = await vite.ssrLoadModule('/src/components/DeviceNotificationsSection.tsx');
 
@@ -235,6 +235,21 @@ await test('once the shared count cannot be saved, the window keeps counting in 
     const budget = createAlertBudget(deviceBudgetCell());
     const slots = Array.from({ length: 7 }, (_, index) => budget.take(2_000, `e-${index}`));
     assert.deepEqual(slots, ['show', 'show', 'show', 'show', 'summary', 'skip', 'skip']);
+  } finally {
+    globalThis.localStorage = original;
+  }
+});
+
+await test('display outcomes that cannot be saved stay in memory, so settings stop counting on failed paths', () => {
+  const stored = new Map([['wa.cockpit.notifications.display.v1', JSON.stringify({ worker: true, page: true })]]);
+  const original = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: () => { throw new Error('quota'); }, removeItem: () => {} };
+  try {
+    rememberDisplay('worker', false);
+    rememberDisplay('page', false);
+    const record = readDisplayRecord();
+    assert.deepEqual(record, { worker: false, page: false });
+    assert.equal(displayPathFrom({ supported: true, secure: true, hasWorker: true, record }), 'none');
   } finally {
     globalThis.localStorage = original;
   }
