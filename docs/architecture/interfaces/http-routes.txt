@@ -213,6 +213,7 @@ GET /api/media/download  src/server/media-retrieval-routes.ts
 GET /api/messages/:messageId/context  src/server/message-routes.ts
 GET /api/messages/search  src/server/message-routes.ts
 GET /api/meta/analytics/billed  src/server/meta-analytics-routes.ts
+GET /api/meta/embedded-signup  src/server/meta-embedded-signup-routes.ts
 GET /api/notices  src/server/notice-routes.ts
 GET /api/ops/ai-traffic  src/server/ops-security-routes.ts
 GET /api/ops/inbound-archive  src/server/inbound-ops-routes.ts
@@ -520,6 +521,8 @@ POST /api/mcp/external/servers/:id/test  src/server/external-mcp-routes.ts
 POST /api/mcp/external/servers/test  src/server/external-mcp-routes.ts
 POST /api/media/outbox  src/server/owner-send-routes.ts
 POST /api/media/sticker  src/server/sticker-studio-routes.ts
+POST /api/meta/embedded-signup  src/server/meta-embedded-signup-routes.ts
+POST /api/meta/embedded-signup/register  src/server/meta-embedded-signup-routes.ts
 POST /api/notices  src/server/notice-routes.ts
 POST /api/notices/:id/read  src/server/notice-routes.ts
 POST /api/notices/read-all  src/server/notice-routes.ts
