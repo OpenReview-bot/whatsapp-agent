@@ -9,7 +9,8 @@
  * - `POST /api/meta/embedded-signup/register` the six-digit PIN, for a saved number that still
  *   needs registering.
  *
- * Starting the Meta Cloud transport from the saved connection, and the cockpit popup, come later.
+ * The runtime starts Meta Cloud from the saved connection (src/transport/meta-cloud-config.ts), and
+ * the cockpit opens Meta's popup from ui/src/components/MetaEmbeddedSignupPanel.tsx.
  */
 import type { Context, Hono } from 'hono';
 import { resolveMcpSecretBox, type McpSecretBox } from '../mcp/mcp-secret-box';
