@@ -69,6 +69,8 @@ export interface DoctorProbes {
   storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
+  /** #901: the Meta Cloud variables a registered Embedded Signup number fills; names only, never values. */
+  metaCloudSavedFields?: () => readonly string[];
   /** #451: durable transport liveness snapshot; undefined when storage is unavailable. */
   transportHealth?: () => {
     state: string;
@@ -334,7 +336,8 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
 
     const transport = probes.env.WHATSAPP_TRANSPORT ?? 'baileys';
     if (transport === 'meta-cloud') {
-      const missing = META_VARS.filter((name) => !probes.env[name]);
+      const saved = probes.metaCloudSavedFields?.() ?? [];
+      const missing = META_VARS.filter((name) => !probes.env[name] && !saved.includes(name));
       add(missing.length === 0
         ? { id: 'transport', section: 'live', level: 'pass', label: 'Meta Cloud API variables are all set (not verified against Meta)' }
         : { id: 'transport', section: 'live', level: 'fail', label: 'Meta Cloud API is partially configured', detail: `Missing: ${missing.join(', ')}` });

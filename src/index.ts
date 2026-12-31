@@ -74,6 +74,7 @@ import { wireLearningStack } from './startup/learning-stack';
 import { wireAttributionAndCapabilities } from './startup/attribution-capabilities';
 import { createApprovalReplyReader } from './crm/approval-reply-reader';
 import { announcingDrafts } from './server/announcing-drafts';
+import { resolveMetaCloudConfig } from './transport/meta-cloud-config';
 
 function buildMcpClientManager(brandId: string, memoryStore: MemoryStore, sse: SSEBroadcaster): McpClientManager {
   return new McpClientManager({
@@ -101,14 +102,8 @@ export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOption
   if (preUpgrade.taken) logEvent('info', 'pre_upgrade_snapshot_detail', { line: formatPreUpgradeSnapshot(preUpgrade) });
   const runtimeProfile = resolveRuntimeProfile(options.runtimeProfile);
   const brandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID;
-  const metaConfig = options.metaCloud?.config ?? {
-    graphVersion: process.env.META_CLOUD_GRAPH_VERSION ?? '',
-    phoneNumberId: process.env.META_CLOUD_PHONE_NUMBER_ID ?? '',
-    businessAccountId: process.env.META_CLOUD_BUSINESS_ACCOUNT_ID ?? '',
-    accessToken: process.env.META_CLOUD_ACCESS_TOKEN ?? '',
-    appSecret: process.env.META_CLOUD_APP_SECRET ?? '',
-    webhookVerifyToken: process.env.META_CLOUD_VERIFY_TOKEN ?? ''
-  };
+  // #901: environment first; a number connected through Embedded Signup fills a missing token.
+  const metaConfig = options.metaCloud?.config ?? resolveMetaCloudConfig({ dataDir }).config;
   if (transportMode === 'meta-cloud' && (!brandId ||
       !metaConfig.graphVersion || !metaConfig.phoneNumberId || !metaConfig.businessAccountId ||
       !metaConfig.accessToken || !metaConfig.appSecret || !metaConfig.webhookVerifyToken)) {
