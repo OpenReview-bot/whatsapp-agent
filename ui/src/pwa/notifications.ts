@@ -16,7 +16,9 @@ const OFF: NotificationPrefs = { drafts: false, calls: false, handoffs: false, c
 export const NOTIFICATIONS_PER_MINUTE = 5;
 const SEEN_LIMIT = 500;
 
-export interface OwnerAlert { kind: NotificationKind; id: string; title: { ar: string; en: string } }
+/** Where a click on the alert takes the owner. Kept in the page's memory only, never in the notification. */
+export interface AlertTarget { chatId?: string; path?: string }
+export interface OwnerAlert { kind: NotificationKind; id: string; title: { ar: string; en: string }; target: AlertTarget }
 
 const TITLES: Record<NotificationKind, OwnerAlert['title']> = {
   drafts: { ar: 'في رد مستني موافقتك', en: 'A reply is waiting for your approval' },
@@ -28,7 +30,7 @@ const TITLES: Record<NotificationKind, OwnerAlert['title']> = {
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined;
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
-const alert = (kind: NotificationKind, id: string): OwnerAlert => ({ kind, id, title: TITLES[kind] });
+const alert = (kind: NotificationKind, id: string, target: AlertTarget): OwnerAlert => ({ kind, id, title: TITLES[kind], target });
 
 /**
  * Which live event is worth a notification, and under which id it is deduped. The id becomes the
@@ -40,25 +42,26 @@ export function alertFor(event: string, payload: unknown): OwnerAlert | undefine
   if (!data) return undefined;
   if (event === 'new_draft') {
     const id = textOf(data.id);
-    return id && (data.status === undefined || data.status === 'pending') ? alert('drafts', `draft:${id}`) : undefined;
+    return id && (data.status === undefined || data.status === 'pending') ? alert('drafts', `draft:${id}`, { chatId: textOf(data.chatId) }) : undefined;
   }
   if (event === 'call_updated') {
     const id = textOf(data.callId);
     // A call the owner declined on their own phone was handled, so only the agent's rejections count.
     const rejectedForOwner = data.status === 'rejected' && data.rejectOutcome === 'rejected_by_agent';
     const missed = data.status === 'timeout' || rejectedForOwner || (data.status === 'terminated' && data.acceptedAt === undefined);
-    return id && missed && data.isGroup !== true ? alert('calls', `call:${id}`) : undefined;
+    return id && missed && data.isGroup !== true ? alert('calls', `call:${id}`, { chatId: textOf(data.chatId) }) : undefined;
   }
   if (event === 'automation_standdown') {
     // The chat ID can hold the customer's phone number, so only the message ID goes in the tag.
     const message = textOf(data.messageId);
-    return textOf(data.chatId) && message ? alert('handoffs', `standdown:${message}`) : undefined;
+    const chatId = textOf(data.chatId);
+    return chatId && message ? alert('handoffs', `standdown:${message}`, { chatId }) : undefined;
   }
   if (event === 'state_change' && (data.state === 'disconnected' || data.state === 'failed')) {
-    return alert('connection', `state:${data.state}:${typeof data.updatedAt === 'number' ? data.updatedAt : 'now'}`);
+    return alert('connection', `state:${data.state}:${typeof data.updatedAt === 'number' ? data.updatedAt : 'now'}`, { path: '/status' });
   }
   if (event === 'transport_alert') {
-    return alert('connection', `transport:${textOf(data.kind) ?? 'alert'}:${typeof data.episodeStartedAt === 'number' ? data.episodeStartedAt : 'now'}`);
+    return alert('connection', `transport:${textOf(data.kind) ?? 'alert'}:${typeof data.episodeStartedAt === 'number' ? data.episodeStartedAt : 'now'}`, { path: '/status' });
   }
   return undefined;
 }
@@ -90,58 +93,74 @@ export function saveNotificationPrefs(prefs: NotificationPrefs, storage?: PrefsW
   }
 }
 
+/**
+ * The per-minute allowance, shared by every cockpit window on the device so two windows cannot
+ * show twice as many alerts. `take` says what the next alert may do; `refund` gives a slot back
+ * when the device failed to show it.
+ */
+export interface AlertBudget {
+  take: (now: number) => 'show' | 'summary' | 'skip';
+  refund: () => void;
+}
+
+export interface BudgetCell { read: () => { start: number; count: number } | undefined; write: (value: { start: number; count: number }) => void }
+
+export function createAlertBudget(cell: BudgetCell): AlertBudget {
+  return {
+    take: (now) => {
+      const saved = cell.read();
+      const current = saved && now - saved.start < 60_000 && now >= saved.start ? saved : { start: now, count: 0 };
+      const count = current.count + 1;
+      cell.write({ start: current.start, count });
+      if (count <= NOTIFICATIONS_PER_MINUTE) return 'show';
+      return count === NOTIFICATIONS_PER_MINUTE + 1 ? 'summary' : 'skip';
+    },
+    refund: () => {
+      const saved = cell.read();
+      if (saved && saved.count > 0) cell.write({ start: saved.start, count: saved.count - 1 });
+    },
+  };
+}
+
 export interface NotifierHost {
   permission: () => NotificationPermission | 'unsupported';
-  show: (title: string, tag: string) => void;
+  /** Resolves false when the device could not show it, so it is neither counted nor marked as seen. */
+  show: (title: string, tag: string) => Promise<boolean>;
   prefs: () => NotificationPrefs;
   language: () => 'ar' | 'en';
   now: () => number;
+  budget: AlertBudget;
 }
+
+export type NotifyOutcome = 'shown' | 'summary' | 'skipped' | 'failed';
 
 /** Dedupes by event id and caps a burst; everything it shows is a fixed title with no data in it. */
 export function createOwnerNotifier(host: NotifierHost) {
   const seen = new Set<string>();
-  let windowStart = 0;
-  let shown = 0;
-  return (event: string, payload: unknown): 'shown' | 'summary' | 'skipped' => {
+  const targets = new Map<string, AlertTarget>();
+  const remember = (id: string, target: AlertTarget) => {
+    seen.add(id);
+    targets.set(id, target);
+    if (seen.size > SEEN_LIMIT) {
+      const oldest = seen.values().next().value ?? '';
+      seen.delete(oldest);
+      targets.delete(oldest);
+    }
+  };
+  const notify = async (event: string, payload: unknown): Promise<NotifyOutcome> => {
     const found = alertFor(event, payload);
     if (!found || host.permission() !== 'granted' || !host.prefs()[found.kind] || seen.has(found.id)) return 'skipped';
-    seen.add(found.id);
-    if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value ?? '');
-    const now = host.now();
-    if (now - windowStart >= 60_000) { windowStart = now; shown = 0; }
-    shown += 1;
+    const slot = host.budget.take(host.now());
+    if (slot === 'skip') { remember(found.id, found.target); return 'skipped'; }
     const language = host.language();
-    if (shown <= NOTIFICATIONS_PER_MINUTE) { host.show(found.title[language], found.id); return 'shown'; }
-    if (shown === NOTIFICATIONS_PER_MINUTE + 1) {
-      host.show(language === 'ar' ? 'في تنبيهات تانية مستنياك في لوحة التحكم' : 'More alerts are waiting in the cockpit', 'summary');
-      return 'summary';
-    }
-    return 'skipped';
+    const shown = slot === 'show'
+      ? await host.show(found.title[language], found.id)
+      : await host.show(language === 'ar' ? 'في تنبيهات تانية مستنياك في لوحة التحكم' : 'More alerts are waiting in the cockpit', 'summary');
+    if (!shown) { host.budget.refund(); return 'failed'; }
+    remember(found.id, found.target);
+    return slot === 'show' ? 'shown' : 'summary';
   };
+  /** Where a click on the alert with this tag leads; a summary or an unknown tag opens the cockpit as it is. */
+  const targetFor = (tag: string): AlertTarget | undefined => targets.get(tag);
+  return { notify, targetFor };
 }
-
-function browserPermission(): NotificationPermission | 'unsupported' {
-  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
-}
-
-function showInBrowser(title: string, tag: string): void {
-  try {
-    const shown = new Notification(title, { tag, icon: '/icons/icon-192.png' });
-    shown.addEventListener('click', () => { window.focus(); shown.close(); });
-  } catch { /* a browser that refuses page notifications shows nothing */ }
-}
-
-/** The cockpit's notifier: browser permission, this device's switches, and the interface language. */
-export function cockpitNotifier(language: () => 'ar' | 'en') {
-  return createOwnerNotifier({ permission: browserPermission, show: showInBrowser, prefs: () => readNotificationPrefs(), language, now: Date.now });
-}
-
-/** Asked only from a settings switch, never on load. */
-export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
-  if (typeof Notification === 'undefined') return 'unsupported';
-  if (Notification.permission !== 'default') return Notification.permission;
-  return Notification.requestPermission();
-}
-
-export { browserPermission as notificationPermission };

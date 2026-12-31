@@ -1,5 +1,5 @@
 import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { cockpitNotifier } from '../pwa/notifications';
+import { cockpitNotifier } from '../pwa/notifications-browser';
 import { api } from '../api/client';
 import type { DashboardSync, SyncHealth } from '../lib/dashboard-sync';
 import type { AgentDraft, ChatMessage, ChatSummary, SystemStatus } from '../api/types';
@@ -120,6 +120,14 @@ export interface DashboardEventStreamDeps {
   scheduleResync: () => void;
 }
 
+/** #1058: moves the cockpit to a page the way the back button does, so its page state follows the address. */
+function openCockpitPath(path: string): void {
+  window.focus();
+  if (window.location.pathname === path) return;
+  window.history.pushState({}, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+}
+
 /**
  * Server-sent events (SSE) for live streaming, mounted once per dashboard: messages, drafts,
  * receipts, chat and connection changes, with the #213 replay-or-resync contract.
@@ -134,10 +142,13 @@ export function useDashboardEventStream({
 
     const eventSource = new EventSource('/api/events');
     // #1058: the owner's local notifications ride the same stream; off until a switch in settings is on.
-    const notify = cockpitNotifier(() => (document.documentElement.lang === 'en' ? 'en' : 'ar'));
+    const notifier = cockpitNotifier(() => (document.documentElement.lang === 'en' ? 'en' : 'ar'), {
+      openChat: (chatId) => { openCockpitPath('/'); setSelectedChatId(chatId); setMobileView('chat'); },
+      openPath: openCockpitPath,
+    });
     for (const name of ['new_draft', 'call_updated', 'automation_standdown', 'state_change', 'transport_alert']) {
       eventSource.addEventListener(name, (e: MessageEvent) => {
-        try { notify(name, readEvent(e)); } catch { /* a malformed event notifies nobody */ }
+        try { void notifier.notify(name, readEvent(e)).catch(() => undefined); } catch { /* a malformed event notifies nobody */ }
       });
     }
     // #213: a reconnect replays missed events from Last-Event-ID; when the
@@ -493,6 +504,7 @@ export function useDashboardEventStream({
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = undefined;
       eventSource.close();
+      notifier.dispose();
     };
   // The setters and refs are stable (useState / useRef), so listing them never re-subscribes.
   }, [

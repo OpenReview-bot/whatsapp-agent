@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { useLocale } from '../locale-context';
-import {
-  NOTIFICATION_KINDS, notificationPermission, readNotificationPrefs, requestNotificationPermission, saveNotificationPrefs,
-  type NotificationKind, type NotificationPrefs,
-} from '../pwa/notifications';
+import { NOTIFICATION_KINDS, readNotificationPrefs, saveNotificationPrefs, type NotificationKind, type NotificationPrefs } from '../pwa/notifications';
+import { notificationPermission, requestNotificationPermission } from '../pwa/notifications-browser';
 
 /**
  * #1058: this device's notification switches. Each kind is off until the owner turns it on, and
