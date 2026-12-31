@@ -13,6 +13,7 @@ import {
   type StoreEventCountsDto,
   type StoreEventSummaryDto,
 } from '../api/client';
+import { TransferClaimsPanel } from './TransferClaimsPanel';
 import { useLocale } from '../locale-context';
 import {
   confirmedSwingIds,
@@ -631,5 +632,6 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
         </div>
       ))}
     </section>
+    <TransferClaimsPanel scope={scope} />
   </div>;
 }
