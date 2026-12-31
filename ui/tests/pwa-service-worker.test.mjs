@@ -20,7 +20,7 @@ function defaultType(pathname) {
 
 const cacheKey = (request) => (typeof request === 'string' ? new URL(request, ORIGIN).href : request.url);
 
-function loadWorker({ online = true, putFails = false, typeFor = defaultType } = {}) {
+function loadWorker({ online = true, putFails = false, typeFor = defaultType, clients = { claim: async () => {} } } = {}) {
   const stores = new Map();
   const listeners = {};
   const network = [];
@@ -54,7 +54,7 @@ function loadWorker({ online = true, putFails = false, typeFor = defaultType } =
   context.self = {
     location: context.location,
     skipWaiting: () => {},
-    clients: { claim: async () => {} },
+    clients,
     addEventListener: (type, handler) => { listeners[type] = handler; },
   };
   vm.runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), context);
@@ -179,6 +179,25 @@ function host({ secure = true, registrations = [] } = {}) {
     },
   };
 }
+
+await test('a click on an owner alert focuses the open cockpit and passes on only the tag', async () => {
+  const events = [];
+  const open = { focus: async () => { events.push('focus'); }, postMessage: (message) => { events.push(JSON.stringify(message)); } };
+  const worker = loadWorker({ clients: { claim: async () => {}, matchAll: async () => [open], openWindow: async (url) => { events.push(`open ${url}`); } } });
+  let done = Promise.resolve();
+  worker.listeners.notificationclick({ notification: { data: { tag: 'standdown:m-1' }, close: () => events.push('close') }, waitUntil: (promise) => { done = promise; } });
+  await done;
+  assert.deepEqual(events, ['close', 'focus', JSON.stringify({ type: 'wa-notification-click', tag: 'standdown:m-1' })]);
+});
+
+await test('a click with no cockpit open opens one', async () => {
+  const events = [];
+  const worker = loadWorker({ clients: { claim: async () => {}, matchAll: async () => [], openWindow: async (url) => { events.push(`open ${url}`); } } });
+  let done = Promise.resolve();
+  worker.listeners.notificationclick({ notification: { data: undefined, close: () => {} }, waitUntil: (promise) => { done = promise; } });
+  await done;
+  assert.deepEqual(events, ['open /']);
+});
 
 await test('registers /sw.js on a secure context with the whole origin as scope', async () => {
   const h = host();

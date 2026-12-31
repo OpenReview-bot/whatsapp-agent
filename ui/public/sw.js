@@ -102,6 +102,26 @@ self.addEventListener('activate', (event) => {
     await self.clients.claim();
   })());
 });
+/**
+ * #1058: a click on an owner alert focuses the open cockpit and tells it which alert was clicked,
+ * so it can open that conversation; with no cockpit open it opens one. The alert carries only its
+ * tag, never a chat or a number.
+ */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data;
+  const tag = data && typeof data.tag === 'string' ? data.tag : '';
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const open = windows[0];
+    if (open) {
+      await open.focus();
+      open.postMessage({ type: 'wa-notification-click', tag }, []);
+      return;
+    }
+    await self.clients.openWindow('/');
+  })());
+});
 self.addEventListener('fetch', (event) => {
   const route = routeFor(event.request);
   if (route === 'page') event.respondWith(page(event.request));
