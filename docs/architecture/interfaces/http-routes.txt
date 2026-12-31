@@ -93,6 +93,7 @@ GET /api/brands/:brandId/sales/proposals/:proposalId  src/sales/sales-routes.ts
 GET /api/brands/:brandId/sales/proposals/:proposalId/catalog-preview  src/sales/sales-routes.ts
 GET /api/brands/:brandId/sales/store/connections  src/sales/sales-feed-routes.ts
 GET /api/brands/:brandId/sales/store/events  src/sales/sales-feed-routes.ts
+GET /api/brands/:brandId/sales/transfer-claims  src/sales/transfer-claim-routes.ts
 GET /api/brands/:brandId/sources  src/agent/capabilities-api.ts
 GET /api/brands/:brandId/tools  src/agent/capabilities-api.ts
 GET /api/broadcasts  src/server/broadcast-routes.ts
@@ -126,6 +127,7 @@ GET /api/chats/:chatId/sla  src/server/conversation-sla-routes.ts
 GET /api/chats/:chatId/time-rule-runs  src/crm/time-rules-routes.ts
 GET /api/chats/:jid/style  src/server/live-routes.ts
 GET /api/claims/backfill/status  src/server/claim-backfill-routes.ts
+GET /api/client-tokens  src/server/client-token-routes.ts
 GET /api/contacts/:chatId/dossier  src/server/contact-routes.ts
 GET /api/contacts/:jid/memories  src/server/contact-routes.ts
 GET /api/costs/budgets  src/server/control-plane-routes.ts
@@ -380,6 +382,8 @@ POST /api/brands/:brandId/sales/proposals/:proposalId/decline  src/sales/sales-r
 POST /api/brands/:brandId/sales/simulate  src/sales/sales-routes.ts
 POST /api/brands/:brandId/sales/store/connections  src/sales/sales-feed-routes.ts
 POST /api/brands/:brandId/sales/store/events/:eventId/retry  src/sales/sales-feed-routes.ts
+POST /api/brands/:brandId/sales/transfer-claims/:orderId/reject  src/sales/transfer-claim-routes.ts
+POST /api/brands/:brandId/sales/transfer-claims/:orderId/verify  src/sales/transfer-claim-routes.ts
 POST /api/brands/:brandId/sources  src/agent/capabilities-api.ts
 POST /api/brands/:brandId/web/search  src/agent/capabilities-api.ts
 POST /api/broadcasts  src/server/broadcast-routes.ts
@@ -419,6 +423,8 @@ POST /api/chats/:chatId/stickers  src/server/owner-send-routes.ts
 POST /api/chats/:chatId/voice  src/server/owner-send-routes.ts
 POST /api/chats/:jid/style  src/server/live-routes.ts
 POST /api/claims/backfill  src/server/claim-backfill-routes.ts
+POST /api/client-tokens  src/server/client-token-routes.ts
+POST /api/client-tokens/:id/revoke  src/server/client-token-routes.ts
 POST /api/connect  src/server/connection-status-routes.ts
 POST /api/contacts/:chatId/dossier/commitments  src/server/contact-routes.ts
 POST /api/contacts/:chatId/dossier/facts  src/server/contact-routes.ts

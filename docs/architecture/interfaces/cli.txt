@@ -12,6 +12,7 @@ doctor
 drills
 events
 fast-decisions
+inspect
 messages
 migrate-account
 migrate-check
