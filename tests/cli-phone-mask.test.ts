@@ -44,3 +44,15 @@ describe('phone masking in operator reads (#1060)', () => {
     expect(wantsPhones(['list'])).toBe(false);
   });
 });
+
+describe('whole message text on request (#1060)', () => {
+  test('--raw keeps the whole text; the default stays a bounded excerpt', () => {
+    const hit: MessageSearchHit = {
+      messageId: 'm2', id: 'm2', chatId: 'chat-1', senderJid: 's', sender: 's', from: 's', senderName: 'A', nameSource: 'chat',
+      provenance: { origin: 'customer', chatId: 'chat-1', messageId: 'm2' }, timestamp: '2026-12-31T00:00:00.000Z', timestampMs: 0,
+      isFromMe: false, type: 'text', text: 'y'.repeat(300), mediaAvailable: false, edited: false, deleted: false, historical: false,
+    };
+    expect(projectMessage(hit).excerpt.length).toBe(161);
+    expect(projectMessage(hit, { raw: true }).excerpt).toBe('y'.repeat(300));
+  });
+});

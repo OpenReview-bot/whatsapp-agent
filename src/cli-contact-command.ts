@@ -1,7 +1,7 @@
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir } from './domain/data-dir';
-import { existsSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { dataFilePath } from './persistence/sqlite/data-files';
 import {
   eraseContact,
@@ -143,6 +143,14 @@ export function contactPhone(options: string[]): string | undefined {
   return options.slice(1).find((word, index, rest) => !word.startsWith('--') && rest[index - 1] !== '--out');
 }
 
+const realPath = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
+
+/** #1060: true when `target` would land in the data directory, following symlinks on the existing parent. */
+export function insideDataDir(target: string, dataDir: string): boolean {
+  const within = relative(realPath(dataDir), join(realPath(dirname(target)), basename(target)));
+  return within === '' || (!within.startsWith('..') && !isAbsolute(within));
+}
+
 /** #930: a contact export or erasure leaves a row in the audit chain beside the data. */
 function recordContactAudit(dataDir: string, write: (chain: AuditChain) => void): void {
   const chain = new AuditChain({ dbPath: dataFilePath('auditChain', dataDir) });
@@ -172,6 +180,11 @@ export async function contact(options: string[]) {
       return;
     }
     const target = resolve(out ?? `contact-export-${Date.now()}.json`);
+    if (insideDataDir(target, dataDir)) {
+      console.log('Write the export outside the data directory, so a backup or restore never carries it.');
+      process.exitCode = 1;
+      return;
+    }
     const result = exportContact({ dataDir, phone });
     recordContactAudit(dataDir, (chain) => chain.recordRead({ actor: 'cli', action: 'contact.export', entity: 'contact', entityId: phone }));
     // 'wx' refuses an existing file; the export holds the contact's messages, so it is private.
