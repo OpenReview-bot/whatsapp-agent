@@ -146,7 +146,7 @@ export function useDashboardEventStream({
       openChat: (chatId) => { openCockpitPath('/'); setSelectedChatId(chatId); setMobileView('chat'); },
       openPath: openCockpitPath,
     });
-    for (const name of ['new_draft', 'call_updated', 'automation_standdown', 'state_change', 'transport_alert']) {
+    for (const name of ['new_draft', 'call_updated', 'automation_standdown', 'security_alert', 'state_change', 'transport_alert']) {
       eventSource.addEventListener(name, (e: MessageEvent) => {
         try { void notifier.notify(name, readEvent(e)).catch(() => undefined); } catch { /* a malformed event notifies nobody */ }
       });

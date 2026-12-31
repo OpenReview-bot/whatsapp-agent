@@ -10,7 +10,7 @@ export const NOTIFICATION_KINDS = ['drafts', 'calls', 'handoffs', 'connection'] 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 export type NotificationPrefs = Record<NotificationKind, boolean>;
 
-const STORAGE_KEY = 'wa.cockpit.notifications.v1';
+export const NOTIFICATION_PREFS_KEY = 'wa.cockpit.notifications.v1';
 const OFF: NotificationPrefs = { drafts: false, calls: false, handoffs: false, connection: false };
 /** At most this many notifications a minute; the next one says more are waiting, then silence. */
 export const NOTIFICATIONS_PER_MINUTE = 5;
@@ -18,7 +18,8 @@ const SEEN_LIMIT = 500;
 
 /** Where a click on the alert takes the owner. Kept in the page's memory only, never in the notification. */
 export interface AlertTarget { chatId?: string; path?: string }
-export interface OwnerAlert { kind: NotificationKind; id: string; title: { ar: string; en: string }; target: AlertTarget }
+/** `kinds` lists the switches that let this alert show; the first one names it. */
+export interface OwnerAlert { kind: NotificationKind; kinds: NotificationKind[]; id: string; title: { ar: string; en: string }; target: AlertTarget }
 
 const TITLES: Record<NotificationKind, OwnerAlert['title']> = {
   drafts: { ar: 'في رد مستني موافقتك', en: 'A reply is waiting for your approval' },
@@ -30,7 +31,22 @@ const TITLES: Record<NotificationKind, OwnerAlert['title']> = {
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined;
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
-const alert = (kind: NotificationKind, id: string, target: AlertTarget): OwnerAlert => ({ kind, id, title: TITLES[kind], target });
+const alert = (kinds: [NotificationKind, ...NotificationKind[]], id: string, target: AlertTarget): OwnerAlert =>
+  ({ kind: kinds[0], kinds, id, title: TITLES[kinds[0]], target });
+
+/**
+ * A short one-way digest (FNV-1a) for ids that may embed a chat ID, such as a reply-cap draft's
+ * `reply_cap_<chat>_<message>`. It still dedupes, but the tag the device stores names no chat.
+ */
+export function opaqueId(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+const heldForOwner = (value: unknown): boolean => record(value)?.kind === 'reply_cap';
 
 /**
  * Which live event is worth a notification, and under which id it is deduped. The id becomes the
@@ -42,26 +58,32 @@ export function alertFor(event: string, payload: unknown): OwnerAlert | undefine
   if (!data) return undefined;
   if (event === 'new_draft') {
     const id = textOf(data.id);
-    return id && (data.status === undefined || data.status === 'pending') ? alert('drafts', `draft:${id}`, { chatId: textOf(data.chatId) }) : undefined;
+    if (!id || (data.status !== undefined && data.status !== 'pending')) return undefined;
+    // A reply-cap hold leaves the customer waiting on the owner, so it is a handoff too; its id
+    // embeds the chat, so only a digest of it goes in the tag.
+    const kinds: [NotificationKind, ...NotificationKind[]] = heldForOwner(data.hold) ? ['handoffs', 'drafts'] : ['drafts'];
+    return alert(kinds, `draft:${opaqueId(id)}`, { chatId: textOf(data.chatId) });
   }
   if (event === 'call_updated') {
     const id = textOf(data.callId);
     // A call the owner declined on their own phone was handled, so only the agent's rejections count.
     const rejectedForOwner = data.status === 'rejected' && data.rejectOutcome === 'rejected_by_agent';
     const missed = data.status === 'timeout' || rejectedForOwner || (data.status === 'terminated' && data.acceptedAt === undefined);
-    return id && missed && data.isGroup !== true ? alert('calls', `call:${id}`, { chatId: textOf(data.chatId) }) : undefined;
+    return id && missed && data.isGroup !== true ? alert(['calls'], `call:${id}`, { chatId: textOf(data.chatId) }) : undefined;
   }
-  if (event === 'automation_standdown') {
-    // The chat ID can hold the customer's phone number, so only the message ID goes in the tag.
+  if (event === 'automation_standdown' || event === 'security_alert') {
+    // A stand-down and a prompt-injection hand-off both leave the reply to the owner. The chat ID
+    // can hold the customer's phone number, so only the message ID goes in the tag.
     const message = textOf(data.messageId);
     const chatId = textOf(data.chatId);
-    return chatId && message ? alert('handoffs', `standdown:${message}`, { chatId }) : undefined;
+    const prefix = event === 'security_alert' ? 'security' : 'standdown';
+    return chatId && message ? alert(['handoffs'], `${prefix}:${message}`, { chatId }) : undefined;
   }
   if (event === 'state_change' && (data.state === 'disconnected' || data.state === 'failed')) {
-    return alert('connection', `state:${data.state}:${typeof data.updatedAt === 'number' ? data.updatedAt : 'now'}`, { path: '/status' });
+    return alert(['connection'], `state:${data.state}:${typeof data.updatedAt === 'number' ? data.updatedAt : 'now'}`, { path: '/status' });
   }
   if (event === 'transport_alert') {
-    return alert('connection', `transport:${textOf(data.kind) ?? 'alert'}:${typeof data.episodeStartedAt === 'number' ? data.episodeStartedAt : 'now'}`, { path: '/status' });
+    return alert(['connection'], `transport:${textOf(data.kind) ?? 'alert'}:${typeof data.episodeStartedAt === 'number' ? data.episodeStartedAt : 'now'}`, { path: '/status' });
   }
   return undefined;
 }
@@ -74,7 +96,7 @@ const deviceStorage = (): Storage | undefined => globalThis.localStorage;
 
 export function readNotificationPrefs(storage?: PrefsReader): NotificationPrefs {
   try {
-    const saved = record(JSON.parse((storage ?? deviceStorage())?.getItem(STORAGE_KEY) ?? '{}'));
+    const saved = record(JSON.parse((storage ?? deviceStorage())?.getItem(NOTIFICATION_PREFS_KEY) ?? '{}'));
     return { drafts: saved?.drafts === true, calls: saved?.calls === true, handoffs: saved?.handoffs === true, connection: saved?.connection === true };
   } catch {
     return { ...OFF };
@@ -86,7 +108,7 @@ export function saveNotificationPrefs(prefs: NotificationPrefs, storage?: PrefsW
   try {
     const target = storage ?? deviceStorage();
     if (!target) return false;
-    target.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    target.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(prefs));
     return true;
   } catch {
     return false;
@@ -156,9 +178,10 @@ export function createOwnerNotifier(host: NotifierHost) {
     }
   };
   const exclusive: NonNullable<NotifierHost['exclusive']> = host.exclusive ?? (<T>(work: () => Promise<T>) => work());
+  const allowed = (found: OwnerAlert) => host.permission() === 'granted' && found.kinds.some((kind) => host.prefs()[kind]);
   const notify = async (event: string, payload: unknown): Promise<NotifyOutcome> => {
     const found = alertFor(event, payload);
-    if (!found || host.permission() !== 'granted' || !host.prefs()[found.kind] || seen.has(found.id)) return 'skipped';
+    if (!found || !allowed(found) || seen.has(found.id)) return 'skipped';
     return exclusive(async () => {
       const slot = host.budget.take(host.now(), found.id);
       // Another window showed this alert already; this one still knows where a click on it leads.

@@ -10,7 +10,7 @@ import { createServer } from 'vite';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
-const { alertFor, createAlertBudget, createOwnerNotifier, readNotificationPrefs, saveNotificationPrefs, NOTIFICATIONS_PER_MINUTE } = await vite.ssrLoadModule('/src/pwa/notifications.ts');
+const { alertFor, createAlertBudget, createOwnerNotifier, opaqueId, readNotificationPrefs, saveNotificationPrefs, NOTIFICATIONS_PER_MINUTE } = await vite.ssrLoadModule('/src/pwa/notifications.ts');
 const { alertOptions, openAlertTarget } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { DeviceNotificationsSection } = await vite.ssrLoadModule('/src/components/DeviceNotificationsSection.tsx');
@@ -47,7 +47,7 @@ await test('a draft, a missed call, a stand-down and a disconnect each become on
   await notify('call_updated', { callId: 'c-1', chatId: '201012345678@s.whatsapp.net', status: 'timeout', isGroup: false });
   await notify('automation_standdown', { chatId: '201012345678@s.whatsapp.net', messageId: 'm-1', reason: CUSTOMER_TEXT });
   await notify('state_change', { state: 'disconnected', updatedAt: 5 });
-  assert.deepEqual(shown.map((item) => item.tag), ['draft:d-1', 'call:c-1', 'standdown:m-1', 'state:disconnected:5']);
+  assert.deepEqual(shown.map((item) => item.tag), [`draft:${opaqueId('d-1')}`, 'call:c-1', 'standdown:m-1', 'state:disconnected:5']);
   for (const item of shown) {
     assert.doesNotMatch(JSON.stringify(item), /\d{6,}|باقة|whatsapp\.net/);
   }
@@ -87,7 +87,7 @@ await test('a burst is capped: five a minute, one summary, then silence until th
   assert.equal(shown.at(-1)?.tag, 'summary');
   clock.now += 60_000;
   await notify('new_draft', { id: 'd-next', status: 'pending' });
-  assert.equal(shown.at(-1)?.tag, 'draft:d-next');
+  assert.equal(shown.at(-1)?.tag, `draft:${opaqueId('d-next')}`);
 });
 
 await test('every kind is off until saved, and a saved switch is read back', () => {
@@ -161,7 +161,7 @@ await test('the same event reaching two cockpit windows is shown once and counte
   assert.equal(await second.notify('new_draft', { id: 'd-1', status: 'pending' }), 'skipped');
   assert.equal(cell.read().count, 1);
   // The second window still knows where a click on that alert leads.
-  assert.deepEqual(second.targetFor('draft:d-1'), first.targetFor('draft:d-1'));
+  assert.deepEqual(second.targetFor(`draft:${opaqueId('d-1')}`), first.targetFor(`draft:${opaqueId('d-1')}`));
 });
 
 await test('windows take turns on the shared count, so a burst across them stays within the cap', async () => {
@@ -191,3 +191,18 @@ await test('nothing the device stores with an alert names the chat or the custom
   await notify('new_draft', { id: 'd-9', status: 'pending', chatId: '201012345678@s.whatsapp.net', text: CUSTOMER_TEXT });
   for (const item of shown) assert.doesNotMatch(JSON.stringify({ title: item.title, options: alertOptions(item.tag) }), /201012345678|01012345678|سعر/);
 });
+
+await test('a prompt-injection hand-off and a reply-cap hold alert as conversations that need the owner', async () => {
+  const chatId = '201012345678@s.whatsapp.net';
+  const handoffsOnly = notifier({ prefs: { drafts: false, calls: false, handoffs: true, connection: false } });
+  assert.equal(await handoffsOnly.notify('security_alert', { chatId, messageId: 'm-3', detected: true }), 'shown');
+  assert.equal(await handoffsOnly.notify('new_draft', { id: `reply_cap_${chatId}_m-4`, chatId, status: 'pending', hold: { kind: 'reply_cap' } }), 'shown');
+  assert.equal(await handoffsOnly.notify('new_draft', { id: 'd-plain', chatId, status: 'pending' }), 'skipped');
+  assert.deepEqual(handoffsOnly.shown.map((item) => item.title), ['A conversation needs you to answer it yourself', 'A conversation needs you to answer it yourself']);
+  // A draft-only owner still hears about the held reply, which waits in drafts.
+  const draftsOnly = notifier({ prefs: { drafts: true, calls: false, handoffs: false, connection: false } });
+  assert.equal(await draftsOnly.notify('new_draft', { id: `reply_cap_${chatId}_m-4`, chatId, status: 'pending', hold: { kind: 'reply_cap' } }), 'shown');
+  // The reply-cap draft id embeds the chat, so its tag is only a digest.
+  assert.doesNotMatch(JSON.stringify([...handoffsOnly.shown, ...draftsOnly.shown]), /201012345678/);
+});
+
