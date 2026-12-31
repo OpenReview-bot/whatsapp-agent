@@ -7,6 +7,8 @@ import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-b
 import { isRecord } from '../mcp/records';
 import { hashChatId, logEvent } from '../observability/safe-log';
 import { authorizeExecution, dashboardPrincipal } from '../security/execution-authorization';
+import type { ClientTokenStore } from '../security/client-token-store';
+import { resolveClientToken } from './client-token-auth';
 import { evaluateHostPinning, resolveCookieSecure, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 
 const SESSION_COOKIE = 'wa_owner_session';
@@ -137,7 +139,14 @@ export function isAppLocalOwner(app: Hono): boolean {
   return appLocalOwner.has(app);
 }
 
-export function registerDashboardAuth(app: Hono, token: string, hostPinning?: HostPinningConfig, accountId?: string): DashboardAuth {
+export interface DashboardAuthOptions {
+  /** #1112: the store of scoped client tokens; without it only the owner is accepted. */
+  clientTokens?: () => ClientTokenStore | undefined;
+}
+
+export function registerDashboardAuth(
+  app: Hono, token: string, hostPinning?: HostPinningConfig, accountId?: string, options: DashboardAuthOptions = {},
+): DashboardAuth {
   const sessionCookie = ownerSessionCookieName(accountId);
   const pinning = hostPinning ?? resolveHostPinningConfig(process.env, { dashboardToken: token });
   const trustedLoginProxies = readTrustedLoginProxies(process.env.AGENT_DASHBOARD_TRUSTED_PROXY);
@@ -311,6 +320,19 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
       return next();
     }
     if (c.req.method === 'GET' && EXEMPT_EXACT_GET.has(path)) return next();
+    const client = options.clientTokens
+      ? resolveClientToken(c, requestTransportPeer(c), { tokens: options.clientTokens, accountId, trustedProxies: trustedLoginProxies })
+      : { kind: 'none' as const };
+    if (client.kind !== 'none') {
+      c.header('Cache-Control', 'no-store');
+      if (client.kind === 'insecure_transport') {
+        return c.json({ error: 'Client tokens are accepted only over HTTPS or from this machine', code: 'insecure_transport' }, 403);
+      }
+      if (client.kind === 'unauthenticated') return c.json({ error: 'Owner authentication required' }, 401);
+      const scoped = authorizeExecution(client.principal, { surface: 'rest', method: c.req.method, path });
+      if (!scoped.allowed) return c.json({ error: scoped.message, code: scoped.code }, 403);
+      return next();
+    }
     if (!authenticated({
       authorization: c.req.header('authorization'),
       cookie: getCookie(c, sessionCookie)
