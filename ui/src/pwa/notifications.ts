@@ -183,6 +183,8 @@ export function createOwnerNotifier(host: NotifierHost) {
     const found = alertFor(event, payload);
     if (!found || !allowed(found) || seen.has(found.id)) return 'skipped';
     return exclusive(async () => {
+      // Another window may have held the lock while the owner turned this kind off.
+      if (!allowed(found)) return 'skipped';
       const slot = host.budget.take(host.now(), found.id);
       // Another window showed this alert already; this one still knows where a click on it leads.
       if (slot === 'skip' || slot === 'duplicate') { remember(found.id, found.target); return 'skipped'; }

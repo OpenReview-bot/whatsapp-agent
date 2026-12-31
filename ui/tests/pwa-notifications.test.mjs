@@ -206,3 +206,12 @@ await test('a prompt-injection hand-off and a reply-cap hold alert as conversati
   assert.doesNotMatch(JSON.stringify([...handoffsOnly.shown, ...draftsOnly.shown]), /201012345678/);
 });
 
+await test('an alert queued behind another window is dropped if the owner turned its kind off meanwhile', async () => {
+  const prefs = { ...ALL_ON };
+  const { promise: gate, resolve: release } = Promise.withResolvers();
+  const exclusive = async (work) => { await gate; return work(); };
+  const pending = notifier({ prefs, exclusive }).notify('new_draft', { id: 'd-late', status: 'pending' });
+  prefs.drafts = false;
+  release();
+  assert.equal(await pending, 'skipped');
+});
