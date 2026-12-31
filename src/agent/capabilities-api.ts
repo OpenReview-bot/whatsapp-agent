@@ -55,6 +55,7 @@ import { DeliveryZonesStore } from '../sales/delivery-zones-store';
 import { SetupProgressStore } from '../domain/setup-progress-store';
 import { registerDeliveryZonesRoutes } from '../sales/delivery-zones-routes';
 import { registerChatOrderAddressRoute } from '../sales/chat-order-address-route';
+import { registerTransferClaimRoutes } from '../sales/transfer-claim-routes';
 import { TimeRulesStore } from '../crm/time-rules-store';
 import { registerTimeRulesRoutes } from '../crm/time-rules-routes';
 import { ApprovalRoundsStore } from '../domain/approval-rounds-store';
@@ -216,8 +217,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
-  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,setupProgress,chatOrderCaptures,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
-   close:()=>{clearInterval(catalogSyncTimer);clearInterval(cancellationNoticeTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
+  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,cancellationRequests,deliveryZones,setupProgress,chatOrderCaptures,transferClaims,timeRules,approvalRounds,proposals,salesAgent,auditChain,documents,registry,operator,planner,webScout,transcription,draft,tts:ttsSlot,registerSheet,promptVersions,
+   close:()=>{clearInterval(catalogSyncTimer);clearInterval(cancellationNoticeTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();cancellationRequests.close();deliveryZones.close();setupProgress.close();timeRules.close();approvalRounds.close();chatOrderCaptures.close();transferClaims?.close();proposals.close();auditChain.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
@@ -452,6 +453,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});
  registerDeliveryZonesRoutes(app,{zones:capabilities.deliveryZones});
  registerChatOrderAddressRoute(app,{orders:capabilities.salesOrders,captures:capabilities.chatOrderCaptures});
+ if(capabilities.transferClaims)registerTransferClaimRoutes(app,{claims:capabilities.transferClaims,orders:capabilities.salesOrders,audit:capabilities.auditChain});
  registerTimeRulesRoutes(app,{store:capabilities.timeRules,brandId:'default',settingsAudit});
  registerApprovalRoundsRoutes(app,{rounds:capabilities.approvalRounds,drafts,brandId:proposalBrand ?? 'default',
   dialect:(brand)=>capabilities.salesPipeline.getConfig(brand).dialect});
