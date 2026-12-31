@@ -23,7 +23,7 @@ import {
 import { openReadOnlyDatabase } from './persistence/sqlite/datastore';
 import { buildGcloudEnv } from './spawn-env';
 import { probeOwner } from './observability/owner-probe';
-import { resolveMetaCloudConfig } from './transport/meta-cloud-config';
+import { EMBEDDED_SIGNUP_FIELDS, resolveMetaCloudConfig } from './transport/meta-cloud-config';
 
 /** The doctor CLI command: environment, model and datastore checks with an optional diagnostics export. */
 
@@ -117,6 +117,7 @@ export async function doctor(flags: string[]) {
       } catch { return false; }
     },
     // #413: verify Meta phone quality + messaging tier; doctor only calls this in meta-cloud mode.
+    metaCloudSavedFields: () => resolveMetaCloudConfig({ dataDir }).source === 'embedded_signup' ? EMBEDDED_SIGNUP_FIELDS : [],
     metaPhoneHealth: async () => new MetaCloudApi({ config: resolveMetaCloudConfig({ dataDir }).config }).fetchPhoneHealth(),
     // #494: prove the configured egress proxy can tunnel to WhatsApp.
     egressProxyProbe: (config) => probeEgressProxy(config),
