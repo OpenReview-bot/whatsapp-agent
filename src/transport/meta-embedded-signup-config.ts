@@ -73,3 +73,18 @@ export function publicEmbeddedSignupStatus(status: EmbeddedSignupStatus): Embedd
   const { appId, configId, graphVersion } = status.config;
   return { state: 'ready', appId, configId, graphVersion };
 }
+
+/**
+ * #901 part 4: the hosts the Embedded Signup popup needs in the cockpit's Content Security Policy.
+ * Meta's flow loads its JavaScript SDK from connect.facebook.net and runs inside facebook.com
+ * frames and windows. The dashboard allows them only while the feature is on; otherwise the
+ * policy stays as strict as before.
+ */
+export function embeddedSignupCspSources(env: Env = process.env): { script: string[]; frame: string[]; connect: string[] } {
+  if (resolveEmbeddedSignupConfig(env).state !== 'ready') return { script: [], frame: [], connect: [] };
+  return {
+    script: ['https://connect.facebook.net'],
+    frame: ['https://www.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com'],
+    connect: ['https://connect.facebook.net', 'https://www.facebook.com', 'https://graph.facebook.com'],
+  };
+}

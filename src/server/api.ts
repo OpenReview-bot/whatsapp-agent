@@ -36,6 +36,7 @@ import { isMetaFlowsEnabled, registerMetaFlowRoutes } from './meta-flow-routes';
 import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMetaAnalyticsRoutes } from './meta-analytics-routes';
 import { registerWorkspaceEmbeddedSignup } from './meta-embedded-signup-routes';
+import { embeddedSignupCspSources } from '../transport/meta-embedded-signup-config';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
 import { registerOwnerReportRoutes } from './owner-report-routes';
@@ -129,19 +130,20 @@ export { SSE_KEEP_ALIVE_MS } from './live-routes';
 
 export function createApiServer(deps: ApiDependencies): Hono {
   const app = new Hono();
+  const signupCsp = embeddedSignupCspSources(); // #901: Meta's popup hosts, only while the feature is on
   app.use('*', secureHeaders({
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
+      scriptSrc: ["'self'", ...signupCsp.script],
       scriptSrcAttr: ["'none'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
       mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
       fontSrc: ["'self'", 'data:'],
-      connectSrc: ["'self'"],
+      connectSrc: ["'self'", ...signupCsp.connect],
       workerSrc: ["'self'", 'blob:'],
       objectSrc: ["'none'"],
-      frameSrc: ["'none'"],
+      frameSrc: signupCsp.frame.length ? signupCsp.frame : ["'none'"],
       frameAncestors: ["'none'"],
       baseUri: ["'none'"],
       formAction: ["'self'"],
