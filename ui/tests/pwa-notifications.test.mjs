@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { alertFor, createAlertBudget, createOwnerNotifier, readNotificationPrefs, saveNotificationPrefs, NOTIFICATIONS_PER_MINUTE } = await vite.ssrLoadModule('/src/pwa/notifications.ts');
-const { openAlertTarget } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
+const { alertOptions, openAlertTarget } = await vite.ssrLoadModule('/src/pwa/notifications-browser.ts');
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { DeviceNotificationsSection } = await vite.ssrLoadModule('/src/components/DeviceNotificationsSection.tsx');
 
@@ -185,3 +185,9 @@ await test('windows take turns on the shared count, so a burst across them stays
   assert.equal(windows[0].shown.length + windows[1].shown.length, NOTIFICATIONS_PER_MINUTE + 1);
 });
 
+await test('nothing the device stores with an alert names the chat or the customer', async () => {
+  const { notify, shown } = notifier();
+  await notify('automation_standdown', { chatId: '201012345678@s.whatsapp.net', messageId: 'm-7' });
+  await notify('new_draft', { id: 'd-9', status: 'pending', chatId: '201012345678@s.whatsapp.net', text: CUSTOMER_TEXT });
+  for (const item of shown) assert.doesNotMatch(JSON.stringify({ title: item.title, options: alertOptions(item.tag) }), /201012345678|01012345678|سعر/);
+});

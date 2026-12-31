@@ -86,8 +86,13 @@ export async function notificationDisplayPath(): Promise<DisplayPath> {
   return pageDisplayFailed() ? 'none' : 'page';
 }
 
+/** Everything the device stores with an alert: its tag and the app icon, nothing about the chat. */
+export function alertOptions(tag: string): NotificationOptions {
+  return { tag, icon: ICON, data: { tag } };
+}
+
 async function showOnDevice(title: string, tag: string, onClick: (tag: string) => void): Promise<boolean> {
-  const options: NotificationOptions = { tag, icon: ICON, data: { tag } };
+  const options = alertOptions(tag);
   try {
     const registration = await workers()?.getRegistration();
     if (registration) {
