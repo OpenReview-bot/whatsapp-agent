@@ -19,7 +19,9 @@ The Salla app runs as its own host process, apart from the single-tenant runtime
 SALLA_ENABLED=1 bun run salla
 ```
 
-It listens on `PORT` and `HOST`, serves `POST /api/salla/webhooks`, and keeps three things in its
+It listens on `PORT` and `HOST`, serves `POST /api/salla/webhooks`, the merchant cockpit at
+`/merchant/` with its API under `/api/salla/merchant/*` (run `bun run build` first so
+`ui/dist/merchant.html` exists), and keeps three things in its
 data directory: the control-plane database, one account per merchant in `tenant-registry/`, and
 each merchant's own data directory under `tenants/salla_<merchantId>/`. The repository isolates
 accounts by process (#505), so the host holds only what all merchants share (tenant routing,
@@ -53,7 +55,28 @@ documentation (docs.salla.dev, read on 2027-01-01) where the two differ:
 | Cart template CTA button with the checkout URL | The send ledger's template payload carries header and body parameters only | The checkout URL is the template's third body parameter |
 | Send through `SendLedger` | Sending needs the merchant's own Meta Cloud number and contact directory, which live in the merchant's account process | Cart and COD messages are queued in the control plane's outbox under deterministic mutation ids; the merchant's account sends them (wired with the Meta onboarding in spec 04) |
 
-Rows for spec 04 describe behaviour that lands with that PR. Meta template categories are still to check before it.
+| `SALLA_DEFAULT_PLAN_BUDGET_MICRO_USD` (one ceiling for all) | Not a Salla matter | `SALLA_PLAN_BUDGETS_JSON` overrides any plan's monthly ceiling; the defaults are the tier matrix in spec 04 §5.1 |
+| Merchant entry through Salla's App Settings URL or signed launch parameters | Not checked; no signed launch format was verified | The cockpit opens from a single-use launch link (`bun run salla:launch-link <merchantId>`, 15 minutes, stored only as its SHA-256); wiring Salla's own launch waits for its documented format |
+| Session cookie carries `{ merchantId, fableAccountId, fableBrandId, planTier, exp }` | Not a Salla matter | The cookie carries only the merchant id, the authorization generation and the expiry; account, brand and plan are re-read from the control plane on every request, and an uninstall or re-authorization voids every cookie at once |
+| Budget ceilings in Fable's `BudgetLedger` | Not a Salla matter | The host writes a monthly workspace policy into the merchant's own account database; the account process re-reads policy rows every few seconds and its moderator turns a refused call over to a person (`budget_hold`). A paused subscription gets a 1 micro-USD ceiling, so a tenant with no spend this month may finish one call before the ledger crosses it |
+| Templates `salla_cod_confirm_ar` and `salla_cart_recovery_ar` | Meta's template guidelines (checked 2027-01-01): an order confirmation is Utility, a cart reminder is Marketing even when the customer asked for it; created by `POST /<WABA_ID>/message_templates` with `name`, `language`, `category`, `components` | Submitted with those categories, positional body parameters that match the queued messages, and bodies that do not end on a parameter |
+| Tenant-scoped SSE at `/api/salla/merchant/events` | Not a Salla matter | Not built yet: the cockpit reloads on each tab |
+
+## What still runs in the merchant's account process
+
+The host never sends a WhatsApp message and never changes a chat: the send ledger, consent checks
+and chat modes belong to each merchant's own account process. These pieces are saved or queued by
+the host and need a bridge into that process, planned as the next change:
+
+- Draining the outbox (cart reminders and COD prompts) through the account's send ledger, with a
+  template authorization check for `salla:` sources.
+- Reading COD quick-reply taps: Meta delivers template quick replies as `button` messages, which
+  the core webhook parser does not read yet.
+- Approving or editing a draft and handing a chat to a person from the cockpit inbox (the inbox is
+  read-only today).
+- Applying the saved reply mode, tone and store policies to the assistant.
+
+The cockpit already saves each of these settings, and the plan ceiling already applies.
 
 The draft chat artifacts (follow-up questions and "Use code with caution" lines) were removed from
 the spec text; nothing else was changed.
