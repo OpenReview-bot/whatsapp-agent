@@ -115,7 +115,7 @@ export const AUDIT_ALLOWLISTS: Readonly<Record<AuditResourceType, ReadonlySet<st
   persona: new Set([
     'name', 'language', 'tone', 'systemPrompt', 'rules', 'model', 'temperature',
     'minConfidence', 'calibratedGateIntents', 'calibratedGateTargetErrorRate',
-    'simulateTypingDelay', 'minTypingDelayMs', 'maxTypingDelayMs', 'voiceName', 'voiceReplyMode',
+    'simulateTypingDelay', 'minTypingDelayMs', 'maxTypingDelayMs', 'voiceName', 'voiceReplyMode', 'voiceSummaryMaxChars',
     'disclosure', 'reactions', 'acknowledgements', 'knowledgeMode',
     'consultBeforeReply', 'claimGate', 'registerCheck', 'charsPerSecond',
     'maxReplyLatencyMs', 'readReceipts', 'readReceiptsTiming', 'cancelOnNewMessage',

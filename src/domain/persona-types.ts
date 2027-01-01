@@ -161,6 +161,8 @@ export interface ModeratorPersona {
   voiceProfiles?: VoiceProfile[];
   /** #1040: 'mirror' answers a customer's voice note with a voice note; 'when_asked' (default) only when the model chooses voice. */
   voiceReplyMode?: 'when_asked' | 'mirror';
+  /** #1040 item 12: optional length cap (100-2000 chars); longer voice replies speak a summary + send full text. */
+  voiceSummaryMaxChars?: number;
   /** WA-AUDIT-10 (#251): owner-chosen self-introduction; the never-claim-human guardrail is fixed. */
   disclosure?: DisclosurePolicy;
   /** #329: the owner can turn emoji reactions off entirely; on by default. */
