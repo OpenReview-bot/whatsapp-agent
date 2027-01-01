@@ -101,3 +101,56 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [091-mcp-client-bounds.md](091-mcp-client-bounds.md) - Operator-configured MCP endpoints bypassed the SSRF guard, output bounds, and the approval gate.
 - [092-chat-scoped-retrieval-and-derived-index-drift.md](092-chat-scoped-retrieval-and-derived-index-drift.md) - Retrieval scoped to one chat, and derived indexes that drift.
 - [093-media-bytes-without-descriptor-lifecycle.md](093-media-bytes-without-descriptor-lifecycle.md) - Media Bytes Without a Descriptor Lifecycle.
+- [094-export-path-inside-data-dir-and-unbounded-reads.md](094-export-path-inside-data-dir-and-unbounded-reads.md) - Exports Written Into the Data Directory, and Reads With No Whole-Text Mode.
+- [095-history-sync-transcription-spend.md](095-history-sync-transcription-spend.md) - A History Sync Transcribing Voice Notes Before Any Admission Rule.
+- [096-chat-order-recorded-twice-after-crash.md](096-chat-order-recorded-twice-after-crash.md) - An In-Chat Order Lost on a Crash and Recorded Twice on a Retry.
+- [097-chat-order-above-stock-on-hand.md](097-chat-order-above-stock-on-hand.md) - Confirming an In-Chat Order Above the Stock on Hand.
+- [098-cli-reads-against-the-live-database.md](098-cli-reads-against-the-live-database.md) - Operator Reads Opening the Live Database and Upgrading It.
+- [099-credential-scrubber-refusing-workflow-uuids.md](099-credential-scrubber-refusing-workflow-uuids.md) - A Credential Scrubber That Refused One Workflow ID in a Few Hundred.
+- [100-demo-seed-without-an-isolated-world.md](100-demo-seed-without-an-isolated-world.md) - A Demo World That Could Reach a Real Customer or Change Between Runs.
+- [101-shopify-pinned-retired-admin-api-version.md](101-shopify-pinned-retired-admin-api-version.md) - A Connector Pinned to a Shopify Admin API Version That Was About to Retire.
+- [102-store-event-failed-on-a-passing-api-outage.md](102-store-event-failed-on-a-passing-api-outage.md) - A Store Event Marked Failed by an Outage That Would Have Passed.
+- [103-agenda-404-shown-as-a-red-api-error.md](103-agenda-404-shown-as-a-red-api-error.md) - A Feature That Is Simply Not Turned On Shown as a Red API Error.
+- [104-camelcase-cents-read-as-major-units.md](104-camelcase-cents-read-as-major-units.md) - Every Webhook Item Price Saved 100 Times Too High.
+- [105-access-gate-headline-unreadable-on-brand-panel.md](105-access-gate-headline-unreadable-on-brand-panel.md) - A Global Heading Rule Left the Access Gate Headline at 3.1:1 Contrast.
+- [106-reply-delay-clock-reset-by-every-new-message.md](106-reply-delay-clock-reset-by-every-new-message.md) - A Reply Delay That Restarted Every Time the Customer Wrote Again.
+- [107-typing-presence-that-lied-about-the-wait.md](107-typing-presence-that-lied-about-the-wait.md) - A Planned Typing Wait With No Typing, Then a Flash of It.
+- [108-rating-question-invisible-behind-a-ten-row-limit.md](108-rating-question-invisible-behind-a-ten-row-limit.md) - An Older Rating Question Hidden Behind a Ten-Row Limit.
+- [109-deliverable-stuck-waiting-after-draft-dropped.md](109-deliverable-stuck-waiting-after-draft-dropped.md) - A Deliverable Left "Waiting on the Client" With Nothing Sent.
+- [110-rejecting-a-sent-draft-rewrote-history.md](110-rejecting-a-sent-draft-rewrote-history.md) - Rejecting a Sent Draft Made a Sent Request Read as Never Sent.
+- [111-formal-arabic-tens-read-as-single-digits.md](111-formal-arabic-tens-read-as-single-digits.md) - "Twenty-Five" Read as Five, "Eleven" as Ten.
+- [112-cancel-request-whose-owner-notice-never-went-out.md](112-cancel-request-whose-owner-notice-never-went-out.md) - A Cancel Request the Owner Was Never Told About.
+- [113-cancel-lane-recording-the-wrong-order.md](113-cancel-lane-recording-the-wrong-order.md) - "Cancel My Order 7" Recorded Against the Chat's Latest Order.
+- [114-upgrade-snapshot-lost-on-managed-deployments.md](114-upgrade-snapshot-lost-on-managed-deployments.md) - A Pre-Upgrade Snapshot That Vanished With the Container.
+- [115-dangling-main-link-skipped-the-upgrade-snapshot.md](115-dangling-main-link-skipped-the-upgrade-snapshot.md) - A Dangling Main Link Passed the Check and Skipped the Snapshot.
+- [116-settings-with-no-registry-and-no-lock.md](116-settings-with-no-registry-and-no-lock.md) - Settings Declared With No Way to Read Them, Bound Them or Lock Them.
+- [117-audit-rows-that-could-be-edited-or-deleted.md](117-audit-rows-that-could-be-edited-or-deleted.md) - Audit Rows Anyone Could Edit, With No Way to Notice.
+- [118-snapshot-decision-compared-against-the-wrong-store-list.md](118-snapshot-decision-compared-against-the-wrong-store-list.md) - The Snapshot Decision Compared a Data Directory Against the Wrong Store List.
+- [119-empty-budget-list-asserted-a-configuration-nobody-read.md](119-empty-budget-list-asserted-a-configuration-nobody-read.md) - An Empty List Printed as "No Budget Policies Are Set".
+- [120-migration-guard-keyed-to-a-hardcoded-version-number.md](120-migration-guard-keyed-to-a-hardcoded-version-number.md) - A Migration Guard Keyed to Version 44, Which Was No Longer the Notice Migration.
+- [121-import-test-fixtures-dropped-the-tables-that-failed.md](121-import-test-fixtures-dropped-the-tables-that-failed.md) - The Import Test Deleted the Three Tables That Made the Import Fail.
+- [122-required-ci-job-timing-out-on-a-slow-mirror.md](122-required-ci-job-timing-out-on-a-slow-mirror.md) - A Required Test Job That Failed Because a Mirror Was Slow.
+- [123-ci-steps-that-could-hang-forever.md](123-ci-steps-that-could-hang-forever.md) - A CI Step That Could Hang, With No Timeout Above It.
+- [124-sonarqube-job-on-a-starved-macos-runner.md](124-sonarqube-job-on-a-starved-macos-runner.md) - One Workflow on macos-latest While Eleven Others Used ubuntu-latest.
+- [125-auto-assignment-without-availability-or-blind-queue.md](125-auto-assignment-without-availability-or-blind-queue.md) - Auto-Assignment That Must Respect Availability, and a Pick-Next Queue That Must Stay Blind.
+- [126-budget-incident-dedupe-limited-to-the-cached-window.md](126-budget-incident-dedupe-limited-to-the-cached-window.md) - A Repeat Breach Opened a Second Incident Because the First Was Older Than the Cache.
+- [127-retired-socket-still-delivering-history-messages.md](127-retired-socket-still-delivering-history-messages.md) - A Retired Socket Still Delivering History Messages.
+- [128-webhook-order-lost-its-customer-visible-number.md](128-webhook-order-lost-its-customer-visible-number.md) - Every Webhook Order Lost the Number the Customer Knows.
+- [129-overlapping-join-policy-runs-broke-the-hourly-cap.md](129-overlapping-join-policy-runs-broke-the-hourly-cap.md) - Overlapping Join-Policy Runs Took a Group Past Its Hourly Cap.
+- [130-dry-run-that-created-the-registry.md](130-dry-run-that-created-the-registry.md) - A Dry Run That Printed "Nothing Was Written" and Wrote the Registry.
+- [131-random-fixture-ids-tripping-the-credential-screen.md](131-random-fixture-ids-tripping-the-credential-screen.md) - Random Fixture Ids That Tripped the Credential Screen Now and Then.
+- [132-booking-tap-replied-success-it-did-not-have.md](132-booking-tap-replied-success-it-did-not-have.md) - A Cancel Tap That Reported Releasing a Hold That Had Already Ended.
+- [133-watchdog-issue-opened-on-every-run.md](133-watchdog-issue-opened-on-every-run.md) - A Watchdog That Opened "Action Required" for an Up-to-Date Dependency.
+- [134-chatwoot-staging-failure-dropped-catalog-events.md](134-chatwoot-staging-failure-dropped-catalog-events.md) - A Mirror Staging Failure That Swallowed the Catalog Events.
+- [135-job-payload-decoder-refused-half-the-message-types.md](135-job-payload-decoder-refused-half-the-message-types.md) - Location Pins, Contact Cards and Stickers Never Stored.
+- [136-draft-lost-its-voice-note-and-buttons-in-sqlite.md](136-draft-lost-its-voice-note-and-buttons-in-sqlite.md) - The Owner Approved a Voice Note and the Customer Got Text.
+- [137-install-level-drills-that-nobody-ran.md](137-install-level-drills-that-nobody-ran.md) - A Second-Owner Refusal Nobody Had Proven at Install Level.
+- [138-pilot-checklist-that-was-only-prose.md](138-pilot-checklist-that-was-only-prose.md) - A Pilot Checklist Nothing Ran and Nobody Signed.
+- [139-account-migration-with-no-interruption-contract.md](139-account-migration-with-no-interruption-contract.md) - Moving a Live Install Into an Account With No Interruption Contract.
+- [140-blind-retry-after-an-uncertain-send.md](140-blind-retry-after-an-uncertain-send.md) - The Only Way Out of an Uncertain Send Was to Send It Again.
+- [141-budget-policies-listed-with-no-standing.md](141-budget-policies-listed-with-no-standing.md) - Budget Policies With No Answer to "Where Does This Budget Stand".
+- [142-paging-benchmark-over-a-simulated-cursor.md](142-paging-benchmark-over-a-simulated-cursor.md) - A Paging Benchmark That Measured a Cursor Nobody Used.
+- [143-mode-rollback-that-was-only-a-flip-and-a-restart.md](143-mode-rollback-that-was-only-a-flip-and-a-restart.md) - Rolling Back the Runtime Mode Was a Flip Nobody Had Proved.
+- [144-session-lock-and-send-ledger-proven-only-at-unit-level.md](144-session-lock-and-send-ledger-proven-only-at-unit-level.md) - The Session Lock and Send Ledger Proven Only at Their Seams.
+- [145-nullish-lane-rejection-fell-off-the-retry-ladder.md](145-nullish-lane-rejection-fell-off-the-retry-ladder.md) - A Nullish Lane Rejection Lost Its Automatic Retry.
+- [146-phone-numbers-embedded-in-cli-chat-ids.md](146-phone-numbers-embedded-in-cli-chat-ids.md) - Phone Numbers Embedded in CLI Chat IDs Defeated the No-Numbers Claim.
