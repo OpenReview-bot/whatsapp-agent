@@ -132,6 +132,7 @@
 | FL-126 | [A Repeat Breach Opened a Second Incident Because the First Was Older Than the Cache](126-budget-incident-dedupe-limited-to-the-cached-window.md) | Cache as Truth / Duplicate Record | Confirmed root cause | Check | `src/ai/budget-policy-store.ts`
 | FL-127 | [A Retired Socket Still Delivering History Messages](127-retired-socket-still-delivering-history-messages.md) | Concurrency / Stale Generation | Confirmed root cause | Check | `src/transport/whatsapp-socket-events.ts`
 | FL-128 | [Every Webhook Order Lost the Number the Customer Knows](128-webhook-order-lost-its-customer-visible-number.md) | Data Loss in Transit / Identity | Confirmed root cause | Test | `src/sales/store-webhooks.ts`
+| FL-129 | [Overlapping Join-Policy Runs Took a Group Past Its Hourly Cap](129-overlapping-join-policy-runs-broke-the-hourly-cap.md) | Concurrency / Budget Enforcement | Confirmed root cause | Structure | `src/agent/group-admin-join.ts`
 
 ---
 
@@ -269,4 +270,5 @@
 123. **Cache Never Answers for the Store Invariant (FL-126)**: A cache never answers a question about the whole store; any lookup that can miss falls back to the durable source, and the bound is documented where the reader can see it.
 124. **Post-Await Generation Invariant (FL-127)**: A generation or ownership check is repeated after every await in a handler that can outlive its socket, and paths that share a concern share the check.
 125. **Faithful Staging Invariant (FL-128)**: A staging step between an input and its writer keeps every field the writer needs, and the test asserts the field after the hop rather than at the source.
+126. **Serialised Cap Invariant (FL-129)**: A rate cap is enforced where concurrent runs for the same subject are serialised, or the in-flight work is counted; a read at the start of a run is not enforcement.
 
