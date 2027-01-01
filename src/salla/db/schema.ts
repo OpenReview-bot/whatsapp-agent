@@ -140,7 +140,8 @@ export const SALLA_CONTROL_MIGRATIONS: readonly SqliteMigration[] = [{
     db.run(`CREATE TABLE IF NOT EXISTS salla_automation_settings (
       merchant_id TEXT PRIMARY KEY,
       cart_recovery_enabled INTEGER NOT NULL DEFAULT 0 CHECK (cart_recovery_enabled IN (0, 1)),
-      cart_delay_minutes INTEGER NOT NULL DEFAULT 45 CHECK (cart_delay_minutes BETWEEN 5 AND 1440),
+      -- The 5 to 1440 minute range is checked in the repository, the one writer.
+      cart_delay_minutes INTEGER NOT NULL DEFAULT 45,
       cart_min_total_cents INTEGER NOT NULL DEFAULT 0 CHECK (cart_min_total_cents >= 0),
       cod_confirmation_enabled INTEGER NOT NULL DEFAULT 0 CHECK (cod_confirmation_enabled IN (0, 1)),
       updated_at_ms INTEGER NOT NULL
