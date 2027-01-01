@@ -117,6 +117,7 @@
 | FL-111 | ["Twenty-Five" Read as Five, "Eleven" as Ten](111-formal-arabic-tens-read-as-single-digits.md) | Input Parsing / Locale | Confirmed root cause | Test | `src/sales/chat-order-capture.ts`
 | FL-112 | [A Cancel Request the Owner Was Never Told About](112-cancel-request-whose-owner-notice-never-went-out.md) | Delivery Guarantee / Missing Sweep | Confirmed root cause | Structure | `src/sales/order-cancellation.ts`
 | FL-113 | ["Cancel My Order 7" Recorded Against the Chat's Latest Order](113-cancel-lane-recording-the-wrong-order.md) | Input Parsing / Wrong Record | Confirmed root cause | Test | `src/sales/order-cancellation.ts`
+| FL-114 | [A Pre-Upgrade Snapshot That Vanished With the Container](114-upgrade-snapshot-lost-on-managed-deployments.md) | Deployment Parity / Data Safety | Confirmed root cause | Check | `deploy/coolify/docker-compose.yml`
 
 ---
 
@@ -239,4 +240,5 @@
 108. **Numeral Refusal Invariant (FL-111)**: A parser that reads quantities from natural language refuses every numeral form it does not fully understand, and its refusal list is built from the grammar rather than from reported cases.
 109. **Swept Side Effect Invariant (FL-112)**: When one turn performs two writes that must both happen, a sweep re-derives the second from the first, is idempotent by key, and runs at startup as well as on a schedule.
 110. **No Guessed Reference Invariant (FL-113)**: A fallback to the most recent record is taken only when the request named nothing at all, and any input the parser cannot read produces no answer rather than the destructive default.
+111. **Deployment Parity Invariant (FL-114)**: A data-safety feature is only enabled when every deployment template and every deployment guide carries it, and its files live on a volume, never in the container's own filesystem.
 
