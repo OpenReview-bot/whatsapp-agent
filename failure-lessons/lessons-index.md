@@ -125,6 +125,7 @@
 | FL-119 | [An Empty List Printed as "No Budget Policies Are Set"](119-empty-budget-list-asserted-a-configuration-nobody-read.md) | Absent vs Empty / Honest API | Confirmed root cause | Check | `src/server/owner-limits-routes.ts`
 | FL-120 | [A Migration Guard Keyed to Version 44, Which Was No Longer the Notice Migration](120-migration-guard-keyed-to-a-hardcoded-version-number.md) | Schema Migration / Version Drift | Confirmed root cause | Structure | `src/persistence/postgres/migrations/048_operator_notices.sql`
 | FL-121 | [The Import Test Deleted the Three Tables That Made the Import Fail](121-import-test-fixtures-dropped-the-tables-that-failed.md) | Test Fidelity / Hidden Failure | Confirmed root cause | Test | `src/persistence/postgres/sqlite-import-tables.ts`
+| FL-122 | [A Required Test Job That Failed Because a Mirror Was Slow](122-required-ci-job-timing-out-on-a-slow-mirror.md) | CI Reliability / Flaky Gate | Confirmed root cause | Structure | `.github/workflows/ci.yml`
 
 ---
 
@@ -255,4 +256,5 @@
 116. **Absent Is Not Empty Invariant (FL-119)**: An unavailable source is null in the contract, an empty result is an empty collection, and the UI says which one it is showing.
 117. **Migration Identity Invariant (FL-120)**: A migration is identified by its own entry in the migration stream; a feature never guards itself with a hardcoded version number that another feature may take first.
 118. **Fixture Fidelity Invariant (FL-121)**: A test fixture is built from what the product actually produces, never pruned to what the code currently supports; a table the import does not know is a test failure, not something to delete.
+119. **Cacheable Gate Invariant (FL-122)**: A required job never depends on a fresh network download it could have cached, and its timeout covers the slow case rather than the typical one.
 
