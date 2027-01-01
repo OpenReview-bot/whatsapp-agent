@@ -25,6 +25,7 @@ import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { RsiLedger } from '../src/domain/rsi-ledger';
 import { MemoryStore } from '../src/domain/memory-store';
 import { FlywheelStore } from '../src/flywheel/flywheel-store';
+import { SallaControlStore } from '../src/salla/db/repository';
 
 /** The stores whose upgrade path is proved here. Each names its own file inside a directory. */
 const STORES: { name: string; fileIn: (dir: string) => string; open: (dir: string) => void }[] = [
@@ -102,6 +103,11 @@ const STORES: { name: string; fileIn: (dir: string) => string; open: (dir: strin
     name: 'agent.flywheel',
     fileIn: (dir) => join(dir, DATA_FILES.flywheel.file),
     open: (dir) => { new FlywheelStore({ dbPath: join(dir, DATA_FILES.flywheel.file) }).close(); },
+  },
+  {
+    name: 'salla.control',
+    fileIn: (dir) => join(dir, DATA_FILES.sallaControl.file),
+    open: (dir) => { new SallaControlStore({ dbPath: join(dir, DATA_FILES.sallaControl.file), tokenKeyHex: '0'.repeat(64) }).close(); },
   },
 ];
 

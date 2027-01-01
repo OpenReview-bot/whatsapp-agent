@@ -71,6 +71,7 @@ whose denial is exercised by a test.
 | chatwoot-bridge | store | partial | medium | blocked |
 | install-drills | store | proven | low | ready |
 | settings-audit | store | partial | medium | blocked |
+| salla-control-plane | credential | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -373,6 +374,13 @@ whose denial is exercised by a test.
 - Owner: `src/observability/settings-audit-store.ts`
 - Scope key today: Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.
 - Migration risk: medium — Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### salla-control-plane
+
+- Owner: `src/salla/db/repository.ts`, `src/salla/db/schema.ts`, `src/salla/db/tenant-row.ts`, `src/salla/security/token-vault.ts`
+- Scope key today: One row per Salla merchant id mapped to one Fable account and brand; each sealed token is bound to its merchant id through AES-GCM additional data.
+- Migration risk: medium — Token isolation is proven; webhook receipts and merchant routes still need the cross-tenant proof that lands with the merchant cockpit (docs/salla/04).
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend
