@@ -195,6 +195,18 @@ export const MCP_CONNECTOR_PRESETS: readonly McpConnectorPreset[] = [
     supportedAuthModes: ['headers', 'bearer', 'oauth2'],
     docsUrl: 'https://docs.composio.dev/',
     supportsOAuth: true,
+    defaultToolPolicies: {
+      GOOGLECALENDAR_FIND_EVENT: { risk: 'readOnly', customerLaneScope: 'excluded' },
+      GMAIL_FETCH_EMAILS: { risk: 'readOnly', customerLaneScope: 'excluded' },
+      SLACK_LIST_CHANNELS: { risk: 'readOnly', customerLaneScope: 'excluded' },
+      NOTION_SEARCH_NOTION_PAGE: { risk: 'readOnly', customerLaneScope: 'excluded' },
+      LINEAR_LIST_ISSUES: { risk: 'readOnly', customerLaneScope: 'excluded' },
+      GMAIL_SEND_EMAIL: { risk: 'mutating', requiresHumanApproval: true, customerLaneScope: 'excluded' },
+      SLACK_SEND_MESSAGE: { risk: 'mutating', requiresHumanApproval: true, customerLaneScope: 'excluded' },
+      GOOGLECALENDAR_CREATE_EVENT: { risk: 'mutating', requiresHumanApproval: true, customerLaneScope: 'excluded' },
+      NOTION_CREATE_PAGE: { risk: 'mutating', requiresHumanApproval: true, customerLaneScope: 'excluded' },
+      LINEAR_CREATE_ISSUE: { risk: 'mutating', requiresHumanApproval: true, customerLaneScope: 'excluded' },
+    },
     fields: [
       { key: 'url', labelAr: 'رابط Composio MCP', labelEn: 'Composio MCP URL', placeholder: 'https://mcp.composio.dev/...', kind: 'url', required: true, target: 'url' },
       { key: 'x-api-key', labelAr: 'API Key', labelEn: 'API Key', placeholder: 'ak_...', kind: 'password', secret: true, target: 'header', headerName: 'x-api-key' },

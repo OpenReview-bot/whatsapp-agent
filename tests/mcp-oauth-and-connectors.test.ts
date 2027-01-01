@@ -1,5 +1,11 @@
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { probeExternalMcp } from '../src/cli-doctor-command';
+import { runDoctor } from '../src/doctor';
+import { MemoryStore } from '../src/domain/memory-store';
 import { createBuiltinConnectorClient } from '../src/mcp/builtin-commerce-connectors';
 import { parseClaudeDesktopMcpJson } from '../src/mcp/claude-desktop-import';
 import { findConnectorPreset, MCP_CONNECTOR_PRESETS } from '../src/mcp/connector-catalog';
@@ -115,6 +121,72 @@ describe('OAuth 2.1 provider & built-in commerce connectors', () => {
       const result = await client.callTool({ name: c.tool, arguments: c.args });
       expect(result.isError).toBe(false);
       expect(requests.at(-1)?.url).toContain(c.host);
+    }
+  });
+
+  test('composio preset defines defaultToolPolicies with approval on writes and customerLaneScope excluded', () => {
+    const composio = findConnectorPreset('composio');
+    expect(composio).toBeDefined();
+    const policies = composio?.defaultToolPolicies ?? {};
+    const writeTools = [
+      'GMAIL_SEND_EMAIL',
+      'SLACK_SEND_MESSAGE',
+      'GOOGLECALENDAR_CREATE_EVENT',
+      'NOTION_CREATE_PAGE',
+      'LINEAR_CREATE_ISSUE',
+    ];
+    const readTools = [
+      'GOOGLECALENDAR_FIND_EVENT',
+      'GMAIL_FETCH_EMAILS',
+      'SLACK_LIST_CHANNELS',
+      'NOTION_SEARCH_NOTION_PAGE',
+      'LINEAR_LIST_ISSUES',
+    ];
+    for (const tool of writeTools) {
+      expect(policies[tool]).toEqual({ risk: 'mutating', requiresHumanApproval: true, customerLaneScope: 'excluded' });
+    }
+    for (const tool of readTools) {
+      expect(policies[tool]).toEqual({ risk: 'readOnly', customerLaneScope: 'excluded' });
+    }
+  });
+
+  test('probeExternalMcp discovers SQLite-stored connections and doctor warns on OAuth without PUBLIC_BASE_URL', async () => {
+    const dir = join(tmpdir(), `wa-doctor-mcp-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const store = new MemoryStore({ dataDir: dir });
+    try {
+      store.getMcpConnectionStore().upsertConnection({
+        name: 'composio-sqlite',
+        presetId: 'composio',
+        transport: 'streamable-http',
+        authMode: 'oauth2',
+        enabled: true,
+        url: 'https://mcp.composio.dev/example',
+      });
+    } finally {
+      store.close();
+    }
+    try {
+      const report = await probeExternalMcp({ dataDir: dir, env: {}, configPath: '' });
+      const entry = report.find((s) => s.name === 'composio-sqlite');
+      expect(entry).toBeDefined();
+      expect(entry?.authMode).toBe('oauth2');
+      expect(entry?.source).toBe('owner');
+
+      const doctorBase = {
+        bunVersion: '1.4.4',
+        openStorage: () => 0,
+        uiBuilt: () => true,
+        gcloudAuthenticated: async () => true,
+        sessionPaired: () => true,
+        checkExternalMcp: async () => [{ name: 'composio-sqlite', status: 'needs_oauth', toolCount: 0, authMode: 'oauth2' }],
+      };
+      const warnReport = await runDoctor({ ...doctorBase, env: { WHATSAPP_TRANSPORT: 'baileys', GEMINI_PROVIDER: 'vertex' } });
+      expect(warnReport.checks.some((c) => c.id === 'mcp-oauth-public-base-url' && c.level === 'warn')).toBe(true);
+
+      const okReport = await runDoctor({ ...doctorBase, env: { WHATSAPP_TRANSPORT: 'baileys', GEMINI_PROVIDER: 'vertex', PUBLIC_BASE_URL: 'https://agent.example.com' } });
+      expect(okReport.checks.some((c) => c.id === 'mcp-oauth-public-base-url')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -47,7 +47,7 @@ export interface DoctorProbes {
   /** #258 slice 6: transport for the Vertex draft mount token-exchange probe; absent means configuration is reported without a live exchange. */
   vertexDraftFetch?: GoogleTokenFetch;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
-  checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string; authMode?: string }>>;
   /** #461: per-binding calendar credential health (static env presence or OAuth refresh exchange); never carries token material. */
   checkCalendarBindings?: () => Promise<Array<{
     providerId: string; kind: string; mode: string; state: string; detail: string;
@@ -202,6 +202,38 @@ function bunAtLeast(version: string): boolean {
     if (have !== MIN_BUN[i]) return have > (MIN_BUN[i] ?? 0);
   }
   return true;
+}
+
+async function addExternalMcpChecks(
+  probes: DoctorProbes,
+  add: (c: DoctorCheck) => void,
+): Promise<void> {
+  if (!probes.checkExternalMcp) return;
+  try {
+    const servers = await probes.checkExternalMcp();
+    let hasEnabledOAuth = false;
+    for (const srv of servers) {
+      if (srv.status === 'disabled') continue;
+      if (srv.authMode === 'oauth2') hasEnabledOAuth = true;
+      if (srv.status === 'connected') {
+        add({ id: `mcp-${srv.name}`, section: 'live', level: 'pass', label: `External MCP '${srv.name}' connected (${srv.toolCount} tools)` });
+      } else {
+        add({ id: `mcp-${srv.name}`, section: 'live', level: 'warn', label: `External MCP '${srv.name}' unavailable (${srv.status})`, detail: srv.lastError });
+      }
+    }
+    const hasPublicBaseUrl = Boolean(probes.env.PUBLIC_BASE_URL?.trim() || probes.env.APP_BASE_URL?.trim());
+    if (hasEnabledOAuth && !hasPublicBaseUrl) {
+      add({
+        id: 'mcp-oauth-public-base-url',
+        section: 'live',
+        level: 'warn',
+        label: 'External MCP OAuth server enabled without PUBLIC_BASE_URL',
+        detail: 'OAuth callbacks fall back to http://127.0.0.1:3000. Set PUBLIC_BASE_URL (or APP_BASE_URL) to your public HTTPS origin for cloud OAuth callbacks.',
+      });
+    }
+  } catch (err) {
+    add({ id: 'mcp-external', section: 'live', level: 'warn', label: 'External MCP check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+  }
 }
 
 /**
@@ -558,21 +590,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add({ id: 'host-pinning', section: 'live', level: 'fail', label: 'Invalid host-pinning configuration', detail: printable(err instanceof Error ? err.message : String(err)) });
     }
 
-    if (probes.checkExternalMcp) {
-      try {
-        const servers = await probes.checkExternalMcp();
-        for (const srv of servers) {
-          if (srv.status === 'disabled') continue;
-          if (srv.status === 'connected') {
-            add({ id: `mcp-${srv.name}`, section: 'live', level: 'pass', label: `External MCP '${srv.name}' connected (${srv.toolCount} tools)` });
-          } else {
-            add({ id: `mcp-${srv.name}`, section: 'live', level: 'warn', label: `External MCP '${srv.name}' unavailable (${srv.status})`, detail: srv.lastError });
-          }
-        }
-      } catch (err) {
-        add({ id: 'mcp-external', section: 'live', level: 'warn', label: 'External MCP check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
-      }
-    }
+    await addExternalMcpChecks(probes, add);
 
     if (probes.checkCalendarBindings) {
       try {

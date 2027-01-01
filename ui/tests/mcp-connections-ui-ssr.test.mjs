@@ -13,6 +13,7 @@ const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const integrationsMod = await vite.ssrLoadModule('/src/components/IntegrationsPage.tsx');
 const dialogMod = await vite.ssrLoadModule('/src/components/McpConnectorDialog.tsx');
 const profilesMod = await vite.ssrLoadModule('/src/components/McpToolProfilesPanel.tsx');
+const connectionsMod = await vite.ssrLoadModule('/src/components/McpConnectionsPanel.tsx');
 
 function render(Component, props, language = 'en') {
   return renderToStaticMarkup(createElement(LocaleProvider, { initial: language }, createElement(Component, props)));
@@ -115,4 +116,15 @@ await test('MCP tool profiles list marks the selected profile and warns on an un
   assert.doesNotMatch(invalid, /aria-current/);
   const page = render(integrationsMod.IntegrationsPage, {}, 'en');
   assert.match(page, /Tools the agent offers over MCP/);
+});
+
+await test('QuickStartGrid surfaces Composio preset card in EN and AR', () => {
+  const en = render(connectionsMod.QuickStartGrid, { onOpen: () => {} }, 'en');
+  assert.match(en, /Composio/);
+  assert.match(en, /Gmail, Calendar, Slack, Notion, Linear over MCP/);
+  assert.match(en, /sm:grid-cols-5/);
+
+  const ar = render(connectionsMod.QuickStartGrid, { onOpen: () => {} }, 'ar');
+  assert.match(ar, /Composio/);
+  assert.match(ar, /Gmail وCalendar وSlack وNotion وLinear عبر MCP/);
 });

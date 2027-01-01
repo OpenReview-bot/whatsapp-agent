@@ -15,16 +15,17 @@ import { confirmDialog } from './confirm';
 import { McpConnectorDialog } from './McpConnectorDialog';
 import { McpServerRow } from './McpServerRow';
 
-function QuickStartGrid({ onOpen }: { onOpen: (presetId?: string, mode?: 'form' | 'json') => void }) {
+export function QuickStartGrid({ onOpen }: { onOpen: (presetId?: string, mode?: 'form' | 'json') => void }) {
   const { tr } = useLocale();
   const cards: Array<{ id: string; title: string; subtitle: string; presetId?: string; mode?: 'form' | 'json' }> = [
     { id: 'zapier', title: 'Zapier MCP', subtitle: tr('سلة، زد، Shopify، Notion، +10,000 تطبيق', 'Salla, Zid, Shopify, Notion, 10,000+ apps'), presetId: 'zapier' },
+    { id: 'composio', title: 'Composio', subtitle: tr('Gmail وCalendar وSlack وNotion وLinear عبر MCP', 'Gmail, Calendar, Slack, Notion, Linear over MCP'), presetId: 'composio' },
     { id: 'n8n', title: 'n8n MCP', subtitle: tr('Trigger مستضاف ذاتيًا + Header Auth', 'Self-hosted trigger + Header Auth'), presetId: 'n8n' },
     { id: 'make', title: 'Make MCP', subtitle: tr('سيناريوهات Make.com المباشرة', 'Make.com scenarios over HTTP'), presetId: 'make' },
     { id: 'json', title: tr('استيراد JSON مخصص', 'Custom / JSON'), subtitle: tr('صيغة mcpServers (HTTP / SSE / stdio)', 'mcpServers format (HTTP / SSE / stdio)'), mode: 'json' },
   ];
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
       {cards.map((card) => (
         <button key={card.id} type="button" onClick={() => onOpen(card.presetId, card.mode)} className="flex flex-col items-start rounded-lg border border-[var(--border)] px-3 py-2 text-start text-xs hover:bg-black/5">
           <span className="font-semibold">{card.title}</span>

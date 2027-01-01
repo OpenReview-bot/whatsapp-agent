@@ -15,7 +15,8 @@ import { capabilityMatrix, resolveRuntimeProfile } from './runtime-profile';
 import { templateSendBlockReason } from './domain/meta-template-lifecycle';
 import { MetaCloudApi } from './transport/meta-cloud-api';
 import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
-import { McpClientManager } from './mcp/client-manager';
+import { McpClientManager, type McpClientManagerOptions } from './mcp/client-manager';
+import { describeError, logEvent } from './observability/safe-log';
 import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
 import {
   readConsentedRosterOwnerSummaries,
@@ -38,6 +39,34 @@ export function doctorModelProvider(): string | undefined {
     return resolveGeminiProviderConfig(process.env).provider;
   } catch {
     return process.env.GEMINI_PROVIDER;
+  }
+}
+
+/** Probes static and SQLite-stored external MCP connections, cleaning up handles on exit. */
+export async function probeExternalMcp(options: {
+  dataDir: string;
+  env?: Readonly<Record<string, string | undefined>>;
+  configPath?: string;
+} = { dataDir: resolveDataDir() }) {
+  const env = options.env ?? process.env;
+  let store: MemoryStore | undefined;
+  try {
+    store = new MemoryStore({ dataDir: options.dataDir });
+  } catch (err) {
+    logEvent('warn', 'doctor_mcp_store_unavailable', { error: describeError(err) });
+  }
+  const brandId = env.AGENT_AUTOPILOT_BRAND_ID?.trim();
+  const mcpOptions: McpClientManagerOptions = { env };
+  if (options.configPath) mcpOptions.configPath = options.configPath;
+  if (brandId) mcpOptions.brandId = brandId;
+  if (store) mcpOptions.store = store.getMcpConnectionStore();
+  const mcp = new McpClientManager(mcpOptions);
+  try {
+    await mcp.initialize();
+    return mcp.getHealthReport();
+  } finally {
+    await mcp.shutdown();
+    store?.close();
   }
 }
 
@@ -262,15 +291,7 @@ export async function doctor(flags: string[]) {
         store.close();
       }
     },
-    checkExternalMcp: async () => {
-      const mcp = new McpClientManager();
-      try {
-        await mcp.initialize();
-        return mcp.getHealthReport();
-      } finally {
-        await mcp.shutdown();
-      }
-    }
+    checkExternalMcp: () => probeExternalMcp({ dataDir, env: process.env })
   }, { preflightOnly, strict: flags.includes('--strict') });
   if (exportTarget !== '-') console.log(formatDoctorReport(report, { preflightOnly }));
   if (exportTarget !== undefined) writeDiagnosticExport(exportTarget, report, dataDir);
