@@ -40,7 +40,12 @@ export interface SallaTenantInput {
   tokens: SallaTokenPair;
 }
 
-export type SallaTokenRead = { state: 'ok'; tokens: SallaTokenPair } | { state: 'revoked' } | { state: 'unknown_tenant' };
+/**
+ * `generation` counts the merchant's authorizations and revocations. A refresh saves its rotated
+ * pair only under the generation it read, so a refresh that started before an uninstall and a
+ * re-authorization can never overwrite the newer pair.
+ */
+export type SallaTokenRead = { state: 'ok'; tokens: SallaTokenPair; generation: number } | { state: 'revoked' } | { state: 'unknown_tenant' };
 
 export interface SallaReceiptInput {
   deliveryKey: string;
@@ -126,7 +131,8 @@ export class SallaControlStore {
       ON CONFLICT(merchant_id) DO UPDATE SET
         store_name = excluded.store_name, store_domain = excluded.store_domain, currency = excluded.currency,
         subscription_status = 'active', access_token_enc = excluded.access_token_enc, refresh_token_enc = excluded.refresh_token_enc,
-        token_expires_at_ms = excluded.token_expires_at_ms, scopes = excluded.scopes, updated_at_ms = excluded.updated_at_ms`)
+        token_expires_at_ms = excluded.token_expires_at_ms, scopes = excluded.scopes, updated_at_ms = excluded.updated_at_ms,
+        auth_generation = salla_tenants.auth_generation + 1`)
       .run(merchantId, row.accountId, row.brandId, row.storeName, row.storeDomain, currency, planTier,
         row.access, row.refresh, row.expiresAt, row.scopes, now, now);
     const tenant = this.getTenant(merchantId);
@@ -148,21 +154,27 @@ export class SallaControlStore {
   /** Opens the merchant's tokens; a tampered or foreign ciphertext throws `SallaCryptoError`. */
   readTokens(merchantId: string): SallaTokenRead {
     if (!isMerchantId(merchantId)) return { state: 'unknown_tenant' };
-    const row = this.db.query<{ a: string; r: string; e: number }, [string]>(
-      'SELECT access_token_enc AS a, refresh_token_enc AS r, token_expires_at_ms AS e FROM salla_tenants WHERE merchant_id = ?',
+    const row = this.db.query<{ a: string; r: string; e: number; g: number }, [string]>(
+      'SELECT access_token_enc AS a, refresh_token_enc AS r, token_expires_at_ms AS e, auth_generation AS g FROM salla_tenants WHERE merchant_id = ?',
     ).get(merchantId);
     if (!row) return { state: 'unknown_tenant' };
     if (row.a === REVOKED_TOKEN || row.r === REVOKED_TOKEN) return { state: 'revoked' };
     const key = this.options.tokenKeyHex;
-    return { state: 'ok', tokens: { accessToken: decryptToken(row.a, key, merchantId), refreshToken: decryptToken(row.r, key, merchantId), expiresAtMs: row.e } };
+    return {
+      state: 'ok', generation: row.g,
+      tokens: { accessToken: decryptToken(row.a, key, merchantId), refreshToken: decryptToken(row.r, key, merchantId), expiresAtMs: row.e },
+    };
   }
 
-  /** Saves a rotated pair; false when the tenant is unknown or its tokens were revoked meanwhile. */
-  saveRotatedTokens(merchantId: string, tokens: SallaTokenPair, now: number): boolean {
+  /**
+   * Saves a rotated pair read under `generation`; false when the tenant is unknown, its tokens were
+   * revoked meanwhile, or it was re-authorized since the refresh began.
+   */
+  saveRotatedTokens(merchantId: string, tokens: SallaTokenPair, generation: number, now: number): boolean {
     requireMerchant(merchantId);
     const result = this.db.query(`UPDATE salla_tenants SET access_token_enc = ?, refresh_token_enc = ?, token_expires_at_ms = ?, updated_at_ms = ?
-      WHERE merchant_id = ? AND access_token_enc <> ?`)
-      .run(this.seal(merchantId, tokens.accessToken), this.seal(merchantId, tokens.refreshToken), requireExpiry(tokens.expiresAtMs), now, merchantId, REVOKED_TOKEN);
+      WHERE merchant_id = ? AND access_token_enc <> ? AND auth_generation = ?`)
+      .run(this.seal(merchantId, tokens.accessToken), this.seal(merchantId, tokens.refreshToken), requireExpiry(tokens.expiresAtMs), now, merchantId, REVOKED_TOKEN, generation);
     return result.changes === 1;
   }
 
@@ -170,8 +182,8 @@ export class SallaControlStore {
   revokeTokens(merchantId: string, status: SallaSubscriptionStatus, now: number): boolean {
     requireMerchant(merchantId);
     if (!SUBSCRIPTION_STATUSES.includes(status)) throw new Error('Invalid Salla subscription status');
-    const result = this.db.query(`UPDATE salla_tenants SET access_token_enc = ?, refresh_token_enc = ?, subscription_status = ?, updated_at_ms = ?
-      WHERE merchant_id = ?`).run(REVOKED_TOKEN, REVOKED_TOKEN, status, now, merchantId);
+    const result = this.db.query(`UPDATE salla_tenants SET access_token_enc = ?, refresh_token_enc = ?, subscription_status = ?, updated_at_ms = ?,
+      auth_generation = auth_generation + 1 WHERE merchant_id = ?`).run(REVOKED_TOKEN, REVOKED_TOKEN, status, now, merchantId);
     return result.changes === 1;
   }
 
