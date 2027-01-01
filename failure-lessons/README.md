@@ -124,3 +124,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [114-upgrade-snapshot-lost-on-managed-deployments.md](114-upgrade-snapshot-lost-on-managed-deployments.md) - A Pre-Upgrade Snapshot That Vanished With the Container.
 - [115-dangling-main-link-skipped-the-upgrade-snapshot.md](115-dangling-main-link-skipped-the-upgrade-snapshot.md) - A Dangling Main Link Passed the Check and Skipped the Snapshot.
 - [116-settings-with-no-registry-and-no-lock.md](116-settings-with-no-registry-and-no-lock.md) - Settings Declared With No Way to Read Them, Bound Them or Lock Them.
+- [117-audit-rows-that-could-be-edited-or-deleted.md](117-audit-rows-that-could-be-edited-or-deleted.md) - Audit Rows Anyone Could Edit, With No Way to Notice.
