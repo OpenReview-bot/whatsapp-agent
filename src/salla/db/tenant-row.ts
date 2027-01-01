@@ -20,6 +20,7 @@ export interface TenantRow {
   access_token_enc: string;
   refresh_token_enc: string;
   token_expires_at_ms: number;
+  auth_generation: number;
   scopes: string;
   catalog_sync_state: string;
   last_catalog_sync_ms: number | null;
