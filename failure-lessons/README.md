@@ -142,3 +142,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [132-booking-tap-replied-success-it-did-not-have.md](132-booking-tap-replied-success-it-did-not-have.md) - A Cancel Tap That Reported Releasing a Hold That Had Already Ended.
 - [133-watchdog-issue-opened-on-every-run.md](133-watchdog-issue-opened-on-every-run.md) - A Watchdog That Opened "Action Required" for an Up-to-Date Dependency.
 - [134-chatwoot-staging-failure-dropped-catalog-events.md](134-chatwoot-staging-failure-dropped-catalog-events.md) - A Mirror Staging Failure That Swallowed the Catalog Events.
+- [135-job-payload-decoder-refused-half-the-message-types.md](135-job-payload-decoder-refused-half-the-message-types.md) - Location Pins, Contact Cards and Stickers Never Stored.
