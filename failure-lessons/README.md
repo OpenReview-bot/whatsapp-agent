@@ -107,3 +107,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [097-chat-order-above-stock-on-hand.md](097-chat-order-above-stock-on-hand.md) - Confirming an In-Chat Order Above the Stock on Hand.
 - [098-cli-reads-against-the-live-database.md](098-cli-reads-against-the-live-database.md) - Operator Reads Opening the Live Database and Upgrading It.
 - [099-credential-scrubber-refusing-workflow-uuids.md](099-credential-scrubber-refusing-workflow-uuids.md) - A Credential Scrubber That Refused One Workflow ID in a Few Hundred.
+- [100-demo-seed-without-an-isolated-world.md](100-demo-seed-without-an-isolated-world.md) - A Demo World That Could Reach a Real Customer or Change Between Runs.
