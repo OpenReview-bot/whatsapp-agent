@@ -24,6 +24,9 @@ documentation (docs.salla.dev, read on 2027-01-01) where the two differ:
 | Signature in `X-Salla-Signature` or `Authorization` | `X-Salla-Security-Strategy` names the strategy; `Signature` (the default for partner apps) sends a 64 character SHA-256 hex digest in `X-Salla-Signature` | Only the `Signature` strategy is accepted; the digest is an HMAC-SHA256 of the raw body, compared in constant time |
 | Refresh lock in-process only | A refresh token works once and lives one month; reusing it, even in parallel, revokes every token of the store and forces a reinstall | Single-flight per merchant in the process, plus a lease row in the control plane so two processes cannot refresh at once |
 | `app.store.authorize` only | The docs use both `app.store.authorize` and `app.store.authorized` | Both names are handled as the same event |
+| Vault calls `encryptToken(plaintext, key)` / `decryptToken(encoded, key)` | Not a Salla matter | Both take the merchant id as a third argument, bound as AES-GCM additional data; the repository always passes it |
+| Read the raw body with `c.req.text()` | Not a Salla matter | The body is read with `readRequestBodyTextWithCap` (256 KB, 413 on overflow) before the signature check (FL-072) |
+| Authorize tokens scrubbed at ingest, then encrypted by the queued handler | Not a Salla matter | The route seals the tokens into `salla_tenants` in the same transaction as the scrubbed receipt, before answering 200; the queued handler only reads the store profile |
 | Webhook ACK within 1500 ms | Salla waits about 30 seconds and retries about three times, five minutes apart | The route still acknowledges before any API or model call, and repeats are deduplicated |
 
 Rows for specs 02 to 04 describe behaviour that lands with those PRs. Values still to check before the PR that uses them: the products `per_page` ceiling and the
