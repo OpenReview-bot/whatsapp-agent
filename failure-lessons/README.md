@@ -113,3 +113,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [103-agenda-404-shown-as-a-red-api-error.md](103-agenda-404-shown-as-a-red-api-error.md) - A Feature That Is Simply Not Turned On Shown as a Red API Error.
 - [104-camelcase-cents-read-as-major-units.md](104-camelcase-cents-read-as-major-units.md) - Every Webhook Item Price Saved 100 Times Too High.
 - [105-access-gate-headline-unreadable-on-brand-panel.md](105-access-gate-headline-unreadable-on-brand-panel.md) - A Global Heading Rule Left the Access Gate Headline at 3.1:1 Contrast.
+- [106-reply-delay-clock-reset-by-every-new-message.md](106-reply-delay-clock-reset-by-every-new-message.md) - A Reply Delay That Restarted Every Time the Customer Wrote Again.
