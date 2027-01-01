@@ -152,3 +152,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [142-paging-benchmark-over-a-simulated-cursor.md](142-paging-benchmark-over-a-simulated-cursor.md) - A Paging Benchmark That Measured a Cursor Nobody Used.
 - [143-mode-rollback-that-was-only-a-flip-and-a-restart.md](143-mode-rollback-that-was-only-a-flip-and-a-restart.md) - Rolling Back the Runtime Mode Was a Flip Nobody Had Proved.
 - [144-session-lock-and-send-ledger-proven-only-at-unit-level.md](144-session-lock-and-send-ledger-proven-only-at-unit-level.md) - The Session Lock and Send Ledger Proven Only at Their Seams.
+- [145-nullish-lane-rejection-fell-off-the-retry-ladder.md](145-nullish-lane-rejection-fell-off-the-retry-ladder.md) - A Nullish Lane Rejection Lost Its Automatic Retry.
