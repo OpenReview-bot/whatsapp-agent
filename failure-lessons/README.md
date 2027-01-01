@@ -127,3 +127,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [117-audit-rows-that-could-be-edited-or-deleted.md](117-audit-rows-that-could-be-edited-or-deleted.md) - Audit Rows Anyone Could Edit, With No Way to Notice.
 - [118-snapshot-decision-compared-against-the-wrong-store-list.md](118-snapshot-decision-compared-against-the-wrong-store-list.md) - The Snapshot Decision Compared a Data Directory Against the Wrong Store List.
 - [119-empty-budget-list-asserted-a-configuration-nobody-read.md](119-empty-budget-list-asserted-a-configuration-nobody-read.md) - An Empty List Printed as "No Budget Policies Are Set".
+- [120-migration-guard-keyed-to-a-hardcoded-version-number.md](120-migration-guard-keyed-to-a-hardcoded-version-number.md) - A Migration Guard Keyed to Version 44, Which Was No Longer the Notice Migration.
