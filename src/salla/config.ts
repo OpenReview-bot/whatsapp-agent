@@ -9,6 +9,7 @@
  * The API base defaults to Salla's Merchant API v2 host (verified against docs.salla.dev on
  * 2027-01-01; the spec draft's `https://salla.dev` is the developer portal, not the API).
  */
+import { PLAN_TIERS, type SallaPlanTier } from './db/schema';
 
 export const SALLA_ENV = {
   enabled: 'SALLA_ENABLED',
@@ -17,17 +18,22 @@ export const SALLA_ENV = {
   webhookSecret: 'SALLA_WEBHOOK_SECRET',
   tokenKey: 'SALLA_TOKEN_ENCRYPTION_KEY',
   apiBaseUrl: 'SALLA_API_BASE_URL',
-  defaultPlanBudget: 'SALLA_DEFAULT_PLAN_BUDGET_MICRO_USD',
+  planBudgets: 'SALLA_PLAN_BUDGETS_JSON',
   sessionSecret: 'SALLA_SESSION_SECRET',
+  publicBaseUrl: 'SALLA_PUBLIC_BASE_URL',
 } as const;
 
 export const DEFAULT_SALLA_API_BASE_URL = 'https://api.salla.dev/admin/v2';
-export const DEFAULT_PLAN_BUDGET_MICRO_USD = 5_000_000;
+/** Monthly AI ceilings per Salla plan, in micro-USD (docs/salla/04 §5.1). */
+export const DEFAULT_PLAN_BUDGETS_MICRO_USD: Readonly<Record<SallaPlanTier, number>> = {
+  trial: 750_000, starter: 3_500_000, growth: 10_000_000, enterprise: 30_000_000,
+};
 
 const HEX_KEY = /^[0-9a-fA-F]{64}$/;
 const MIN_SECRET_LENGTH = 16;
 const MAX_SECRET_LENGTH = 512;
 const MAX_BUDGET_MICRO_USD = 1_000_000_000_000;
+const MAX_JSON_LENGTH = 1_024;
 
 export type SallaConfigErrorCode = 'missing' | 'malformed';
 
@@ -48,9 +54,12 @@ export interface SallaEnabledConfig {
   /** The 32-byte AES-256-GCM key, as 64 lowercase hex characters. */
   tokenKeyHex: string;
   apiBaseUrl: string;
-  defaultPlanBudgetMicroUsd: number;
+  /** Monthly AI ceiling per plan; `SALLA_PLAN_BUDGETS_JSON` overrides any of the defaults. */
+  planBudgetsMicroUsd: Readonly<Record<SallaPlanTier, number>>;
   /** Signs merchant session cookies; absent means a subkey is derived from the token key. */
   sessionSecret?: string;
+  /** The https origin merchants open; launch links are built on it. Absent means links are paths. */
+  publicBaseUrl?: string;
 }
 
 export type SallaConfig = { enabled: false } | SallaEnabledConfig;
@@ -92,28 +101,54 @@ function requireTokenKey(env: Env): string {
   return value.toLowerCase();
 }
 
-function readApiBaseUrl(env: Env): string {
-  const value = read(env, SALLA_ENV.apiBaseUrl) || DEFAULT_SALLA_API_BASE_URL;
+/** An https URL with no credentials, query or fragment, without its trailing slash. */
+function readHttpsUrl(value: string, variable: string): string {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new SallaConfigError('malformed', SALLA_ENV.apiBaseUrl);
+    throw new SallaConfigError('malformed', variable);
   }
-  // Tokens travel to this host: plain http, credentials in the URL, a query or a fragment are refused.
+  // Tokens and session links travel to this host: plain http, credentials, a query or a fragment are refused.
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    throw new SallaConfigError('malformed', SALLA_ENV.apiBaseUrl);
+    throw new SallaConfigError('malformed', variable);
   }
   return url.toString().replace(/\/+$/, '');
 }
 
-function readBudget(env: Env): number {
-  const value = read(env, SALLA_ENV.defaultPlanBudget);
-  if (!value) return DEFAULT_PLAN_BUDGET_MICRO_USD;
-  if (!/^\d{1,13}$/.test(value)) throw new SallaConfigError('malformed', SALLA_ENV.defaultPlanBudget);
-  const budget = Number(value);
-  if (budget <= 0 || budget > MAX_BUDGET_MICRO_USD) throw new SallaConfigError('malformed', SALLA_ENV.defaultPlanBudget);
-  return budget;
+function readApiBaseUrl(env: Env): string {
+  return readHttpsUrl(read(env, SALLA_ENV.apiBaseUrl) || DEFAULT_SALLA_API_BASE_URL, SALLA_ENV.apiBaseUrl);
+}
+
+function readPublicBaseUrl(env: Env): string | undefined {
+  const value = read(env, SALLA_ENV.publicBaseUrl);
+  return value ? readHttpsUrl(value, SALLA_ENV.publicBaseUrl) : undefined;
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new SallaConfigError('malformed', SALLA_ENV.planBudgets);
+  }
+}
+
+/** `{"starter": 3500000}` style overrides; unknown plans, non-integers and out-of-range values are refused. */
+function readPlanBudgets(env: Env): Readonly<Record<SallaPlanTier, number>> {
+  const raw = read(env, SALLA_ENV.planBudgets);
+  if (!raw) return DEFAULT_PLAN_BUDGETS_MICRO_USD;
+  if (raw.length > MAX_JSON_LENGTH) throw new SallaConfigError('malformed', SALLA_ENV.planBudgets);
+  const parsed = parseJson(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new SallaConfigError('malformed', SALLA_ENV.planBudgets);
+  const budgets: Record<SallaPlanTier, number> = { ...DEFAULT_PLAN_BUDGETS_MICRO_USD };
+  for (const [key, value] of Object.entries(parsed)) {
+    const tier = PLAN_TIERS.find((id) => id === key);
+    if (!tier || typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > MAX_BUDGET_MICRO_USD) {
+      throw new SallaConfigError('malformed', SALLA_ENV.planBudgets);
+    }
+    budgets[tier] = value;
+  }
+  return budgets;
 }
 
 function readSessionSecret(env: Env): string | undefined {
@@ -131,7 +166,8 @@ export function loadSallaConfig(env: Env = process.env): SallaConfig {
     webhookSecret: requireSecret(env, SALLA_ENV.webhookSecret),
     tokenKeyHex: requireTokenKey(env),
     apiBaseUrl: readApiBaseUrl(env),
-    defaultPlanBudgetMicroUsd: readBudget(env),
+    planBudgetsMicroUsd: readPlanBudgets(env),
     sessionSecret: readSessionSecret(env),
+    publicBaseUrl: readPublicBaseUrl(env),
   };
 }

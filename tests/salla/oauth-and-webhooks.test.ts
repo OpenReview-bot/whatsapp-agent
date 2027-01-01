@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { resetSallaLineagesForTests, SALLA_TOKEN_URL } from '../../src/mcp/commerce/salla-oauth';
 import { openAccountRegistry } from '../../src/accounts/account-binding';
-import type { SallaEnabledConfig } from '../../src/salla/config';
+import { DEFAULT_PLAN_BUDGETS_MICRO_USD, type SallaEnabledConfig } from '../../src/salla/config';
 import { createSallaControlPlane, TENANT_REGISTRY_DIR, type SallaControlPlane } from '../../src/salla/index';
 import { sallaControlDbPath } from '../../src/salla/db/repository';
 import { MAX_RECEIPT_ATTEMPTS, receiptBackoffMs } from '../../src/salla/db/receipt-queue';
@@ -32,7 +32,7 @@ function makeHarness(): Harness {
   const dir = testDataDir('salla-webhooks');
   const config: SallaEnabledConfig = {
     enabled: true, clientId: 'client-1234', clientSecret: secret('client'), webhookSecret: secret('webhook'),
-    tokenKeyHex: randomBytes(32).toString('hex'), apiBaseUrl: 'https://api.salla.dev/admin/v2', defaultPlanBudgetMicroUsd: 5_000_000,
+    tokenKeyHex: randomBytes(32).toString('hex'), apiBaseUrl: 'https://api.salla.dev/admin/v2', planBudgetsMicroUsd: DEFAULT_PLAN_BUDGETS_MICRO_USD,
   };
   const calls: Harness['calls'] = [];
   const tokenResponses: Response[] = [];

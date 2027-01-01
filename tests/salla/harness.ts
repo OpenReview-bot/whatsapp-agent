@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { SALLA_TOKEN_URL } from '../../src/mcp/commerce/salla-oauth';
 import { isRecord } from '../../src/mcp/records';
-import type { SallaEnabledConfig } from '../../src/salla/config';
+import { DEFAULT_PLAN_BUDGETS_MICRO_USD, type SallaEnabledConfig } from '../../src/salla/config';
 import { createSallaControlPlane, type SallaControlPlane } from '../../src/salla/index';
 import { SALLA_WEBHOOK_PATH } from '../../src/salla/webhooks/router';
 import { testDataDir } from '../helpers/test-data-dir';
@@ -28,7 +28,7 @@ export function makeSallaHarness(name: string): SallaHarness {
   const dir = testDataDir(name);
   const config: SallaEnabledConfig = {
     enabled: true, clientId: 'client-1234', clientSecret: secret('client'), webhookSecret: secret('webhook'),
-    tokenKeyHex: randomBytes(32).toString('hex'), apiBaseUrl: API, defaultPlanBudgetMicroUsd: 5_000_000,
+    tokenKeyHex: randomBytes(32).toString('hex'), apiBaseUrl: API, planBudgetsMicroUsd: DEFAULT_PLAN_BUDGETS_MICRO_USD,
   };
   const calls: SallaHarness['calls'] = [];
   const routes: Route[] = [];
