@@ -1,0 +1,161 @@
+{
+  "sha": "e79d7698ebe1adb6c713d323c055a318d94e81f0",
+  "generatedAt": "2027-01-01T08:07:48.165Z",
+  "items": [
+    {
+      "number": 194,
+      "kind": "issue",
+      "title": "Operate WhatsApp Agent through a single authorized runtime with durable, scoped capabilities and safe extension workflows",
+      "bucket": "release-blocking",
+      "reason": "The parent outcome closes only on the owner's sign-off of a release-evidence bundle."
+    },
+    {
+      "number": 592,
+      "kind": "pr",
+      "title": "chore(main): release 1.13.0",
+      "bucket": "deferred",
+      "reason": "The 1.13.0 release pull request is on hold by the owner's word."
+    },
+    {
+      "number": 1168,
+      "kind": "pr",
+      "title": "chore(release): add G34 exact-commit release evidence bundle (Draft)",
+      "bucket": "unclassified",
+      "reason": ""
+    },
+    {
+      "number": 1178,
+      "kind": "pr",
+      "title": "feat(mcp): add direct Salla Partners MCP preset (Streamable HTTP + OAuth 2.1 PKCE)",
+      "bucket": "unclassified",
+      "reason": ""
+    },
+    {
+      "number": 1179,
+      "kind": "pr",
+      "title": "feat(persistence): Salla SaaS control plane, config and token vault (Salla 1/4)",
+      "bucket": "unclassified",
+      "reason": ""
+    },
+    {
+      "number": 1180,
+      "kind": "pr",
+      "title": "feat(server): Salla Easy Mode OAuth, token refresh and durable webhooks (Salla 2/4)",
+      "bucket": "unclassified",
+      "reason": ""
+    },
+    {
+      "number": 1181,
+      "kind": "pr",
+      "title": "feat(server): Salla catalog sync, abandoned carts and COD confirmation (Salla 3/4)",
+      "bucket": "unclassified",
+      "reason": ""
+    }
+  ],
+  "checks": [
+    {
+      "name": "Run Unit, Integration & UI Quality Gates",
+      "conclusion": "pending"
+    },
+    {
+      "name": "Typecheck and Lint (blocking)",
+      "conclusion": "success"
+    },
+    {
+      "name": "TruffleHog Secret Scanning",
+      "conclusion": "success"
+    },
+    {
+      "name": "Qlty Code Quality Gate",
+      "conclusion": "success"
+    },
+    {
+      "name": "TypeScript, Oxlint & UI Gate",
+      "conclusion": "pending"
+    },
+    {
+      "name": "Repository Dependency Security Audit",
+      "conclusion": "success"
+    },
+    {
+      "name": "Analyze javascript-typescript",
+      "conclusion": "pending"
+    },
+    {
+      "name": "Analyze python",
+      "conclusion": "success"
+    },
+    {
+      "name": "Verify Documentation Integrity",
+      "conclusion": "missing"
+    }
+  ],
+  "statusFacts": {
+    "fresh": true,
+    "detail": "docs/IMPLEMENTATION_STATUS.md matches the facts collected at this commit"
+  },
+  "rollback": [
+    {
+      "path": "src/persistence/backup.ts",
+      "present": true
+    },
+    {
+      "path": "src/persistence/install-drills.ts",
+      "present": true
+    },
+    {
+      "path": "src/persistence/second-owner-drill.ts",
+      "present": true
+    },
+    {
+      "path": "src/accounts/account-migration.ts",
+      "present": true
+    },
+    {
+      "path": "tests/backup-restore.test.ts",
+      "present": true
+    },
+    {
+      "path": "docs/runbooks/install-upgrade-rollback-drills.md",
+      "present": true
+    },
+    {
+      "path": "docs/runbooks/account-migration-cutover.md",
+      "present": true
+    }
+  ],
+  "pilot": {
+    "approved": false,
+    "evidence": null,
+    "scope": "Synthetic evidence only. A live pilot is a follow-up gate: it starts only after bun run cli pilot-check passes and the owner signs off, and live claims wait for its evidence."
+  },
+  "liveClaims": [],
+  "staleClassifications": [
+    718,
+    898,
+    899,
+    900,
+    901,
+    902,
+    903,
+    904,
+    905,
+    906,
+    907,
+    908,
+    909
+  ],
+  "problems": [
+    "#1168 (pr) is open and unclassified",
+    "#1178 (pr) is open and unclassified",
+    "#1179 (pr) is open and unclassified",
+    "#1180 (pr) is open and unclassified",
+    "#1181 (pr) is open and unclassified",
+    "required check \"Run Unit, Integration & UI Quality Gates\" is pending on e79d7698ebe1adb6c713d323c055a318d94e81f0",
+    "required check \"TypeScript, Oxlint & UI Gate\" is pending on e79d7698ebe1adb6c713d323c055a318d94e81f0",
+    "required check \"Analyze javascript-typescript\" is pending on e79d7698ebe1adb6c713d323c055a318d94e81f0",
+    "required check \"Verify Documentation Integrity\" is missing on e79d7698ebe1adb6c713d323c055a318d94e81f0"
+  ],
+  "releasable": false,
+  "signoff": "Pending: the owner signs off by approving and merging the pull request that carries this bundle. This generator never signs off and never releases."
+}
