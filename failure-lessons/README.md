@@ -149,3 +149,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [139-account-migration-with-no-interruption-contract.md](139-account-migration-with-no-interruption-contract.md) - Moving a Live Install Into an Account With No Interruption Contract.
 - [140-blind-retry-after-an-uncertain-send.md](140-blind-retry-after-an-uncertain-send.md) - The Only Way Out of an Uncertain Send Was to Send It Again.
 - [141-budget-policies-listed-with-no-standing.md](141-budget-policies-listed-with-no-standing.md) - Budget Policies With No Answer to "Where Does This Budget Stand".
+- [142-paging-benchmark-over-a-simulated-cursor.md](142-paging-benchmark-over-a-simulated-cursor.md) - A Paging Benchmark That Measured a Cursor Nobody Used.

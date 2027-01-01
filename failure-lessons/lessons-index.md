@@ -145,6 +145,7 @@
 | FL-139 | [Moving a Live Install Into an Account With No Interruption Contract](139-account-migration-with-no-interruption-contract.md) | Migration Safety / Interruption | Confirmed root cause | Structure | `src/accounts/account-migration.ts`
 | FL-140 | [The Only Way Out of an Uncertain Send Was to Send It Again](140-blind-retry-after-an-uncertain-send.md) | Idempotency / Evidence Before Retry | Confirmed root cause | Structure | `src/domain/send-intent-service.ts`
 | FL-141 | [Budget Policies With No Answer to "Where Does This Budget Stand"](141-budget-policies-listed-with-no-standing.md) | Observability Gap / Incomplete Answer | Confirmed root cause | Structure | `src/ai/budget-policy-store.ts`
+| FL-142 | [A Paging Benchmark That Measured a Cursor Nobody Used](142-paging-benchmark-over-a-simulated-cursor.md) | Measurement Fidelity / Test Harness | Confirmed root cause | Test | `scripts/discovery-baseline.ts`
 
 ---
 
@@ -295,4 +296,5 @@
 136. **Journaled Migration Invariant (FL-139)**: A migration that can be interrupted carries a journal, verifies the source fingerprint on resume, and ships with a dry run that writes nothing and a cutover document.
 137. **Evidence Before Retry Invariant (FL-140)**: An uncertain send is resolved by looking for the message in the chat before anything is resent, and only an unproven verdict may retry.
 138. **Standing Invariant (FL-141)**: A limit the owner can set is shown with its current standing: spend in the window, what remains, whether it is exhausted and when it resets, computed from the durable ledger rather than a process-local copy.
+139. **Measured Contract Invariant (FL-142)**: A benchmark measures the contract the server actually implements, over the wire, and a default it depends on is recorded with the measurement.
 
