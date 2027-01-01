@@ -98,6 +98,7 @@
 | FL-092 | [Retrieval Scoped to One Chat, and Derived Indexes That Drift](092-chat-scoped-retrieval-and-derived-index-drift.md) | Retrieval / Search Index Lifecycle | Confirmed root cause | Check | `src/domain/message-search.ts`, `src/domain/db.ts` |
 | FL-093 | [Media Bytes Without a Descriptor Lifecycle](093-media-bytes-without-descriptor-lifecycle.md) | Media / Lazy Retrieval & Descriptor Lifecycle | Confirmed root cause | Check | `src/agent/media-retrieval.ts` |
 | FL-094 | [Exports Written Into the Data Directory, and Reads With No Whole-Text Mode](094-export-path-inside-data-dir-and-unbounded-reads.md) | Data Handling / Boundary Discipline | Confirmed root cause | Check | `src/cli-contact-command.ts` |
+| FL-095 | [A History Sync Transcribing Voice Notes Before Any Admission Rule](095-history-sync-transcription-spend.md) | Cost / Admission Before Spend | Confirmed root cause | Check | `src/transport/baileys-inbound-parser.ts` |
 
 ---
 
@@ -201,3 +202,4 @@
 89. **Derived Index Lifecycle Invariant (FL-092)**: A derived index over contact data is maintained at the data's single write path, removed by trigger on every delete path, repaired for rows that predate it, and inventoried for erasure by a contact key it carries; retrieval paging is a keyset cursor over a total order the mirror store can reproduce, never an offset.
 90. **Media Descriptor Invariant (FL-093)**: Media bytes are fetched lazily through durable descriptors and one bounded, integrity-checked service; surfaces receive scoped expiring references, never paths, and retrieval material never reaches logs, exports or agent results.
 91. **Customer Data Path Invariant (FL-094)**: A CLI write of customer data is refused when its resolved path lands in the data directory, directly, below it or through a symlinked parent; a read that truncates offers an explicit whole-value mode whose warning goes to stderr so machine output stays one object.
+92. **Admission Before Spend Invariant (FL-095)**: An ingest step that spends money asks first whether the message is live or came from history; a historical message is stored, not downloaded or transcribed, and a test counts the calls rather than trusting the branch.
