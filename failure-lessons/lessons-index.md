@@ -116,6 +116,7 @@
 | FL-110 | [Rejecting a Sent Draft Made a Sent Request Read as Never Sent](110-rejecting-a-sent-draft-rewrote-history.md) | State Machine / Terminal States | Confirmed root cause | Check | `src/server/draft-routes.ts`
 | FL-111 | ["Twenty-Five" Read as Five, "Eleven" as Ten](111-formal-arabic-tens-read-as-single-digits.md) | Input Parsing / Locale | Confirmed root cause | Test | `src/sales/chat-order-capture.ts`
 | FL-112 | [A Cancel Request the Owner Was Never Told About](112-cancel-request-whose-owner-notice-never-went-out.md) | Delivery Guarantee / Missing Sweep | Confirmed root cause | Structure | `src/sales/order-cancellation.ts`
+| FL-113 | ["Cancel My Order 7" Recorded Against the Chat's Latest Order](113-cancel-lane-recording-the-wrong-order.md) | Input Parsing / Wrong Record | Confirmed root cause | Test | `src/sales/order-cancellation.ts`
 
 ---
 
@@ -237,4 +238,5 @@
 107. **Terminal State Invariant (FL-110)**: A status that records something which already happened is terminal and guarded on the write, and a two-write transition either repairs itself on retry or is made atomic.
 108. **Numeral Refusal Invariant (FL-111)**: A parser that reads quantities from natural language refuses every numeral form it does not fully understand, and its refusal list is built from the grammar rather than from reported cases.
 109. **Swept Side Effect Invariant (FL-112)**: When one turn performs two writes that must both happen, a sweep re-derives the second from the first, is idempotent by key, and runs at startup as well as on a schedule.
+110. **No Guessed Reference Invariant (FL-113)**: A fallback to the most recent record is taken only when the request named nothing at all, and any input the parser cannot read produces no answer rather than the destructive default.
 
