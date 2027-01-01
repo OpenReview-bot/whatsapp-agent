@@ -101,3 +101,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [091-mcp-client-bounds.md](091-mcp-client-bounds.md) - Operator-configured MCP endpoints bypassed the SSRF guard, output bounds, and the approval gate.
 - [092-chat-scoped-retrieval-and-derived-index-drift.md](092-chat-scoped-retrieval-and-derived-index-drift.md) - Retrieval scoped to one chat, and derived indexes that drift.
 - [093-media-bytes-without-descriptor-lifecycle.md](093-media-bytes-without-descriptor-lifecycle.md) - Media Bytes Without a Descriptor Lifecycle.
+- [094-export-path-inside-data-dir-and-unbounded-reads.md](094-export-path-inside-data-dir-and-unbounded-reads.md) - Exports Written Into the Data Directory, and Reads With No Whole-Text Mode.

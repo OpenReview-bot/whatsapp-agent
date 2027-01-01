@@ -97,6 +97,7 @@
 | FL-091 | [Operator-Configured MCP Endpoints Bypassed the SSRF Guard, Output Bounds, and the Approval Gate](091-mcp-client-bounds.md) | AppSec / SSRF & Tool Authorization | Confirmed root cause | Check | `src/mcp/client-manager.ts`, `src/funnel/circuit-breaker.ts` |
 | FL-092 | [Retrieval Scoped to One Chat, and Derived Indexes That Drift](092-chat-scoped-retrieval-and-derived-index-drift.md) | Retrieval / Search Index Lifecycle | Confirmed root cause | Check | `src/domain/message-search.ts`, `src/domain/db.ts` |
 | FL-093 | [Media Bytes Without a Descriptor Lifecycle](093-media-bytes-without-descriptor-lifecycle.md) | Media / Lazy Retrieval & Descriptor Lifecycle | Confirmed root cause | Check | `src/agent/media-retrieval.ts` |
+| FL-094 | [Exports Written Into the Data Directory, and Reads With No Whole-Text Mode](094-export-path-inside-data-dir-and-unbounded-reads.md) | Data Handling / Boundary Discipline | Confirmed root cause | Check | `src/cli-contact-command.ts` |
 
 ---
 
@@ -199,3 +200,4 @@
 88. **MCP Client Bounds Invariant (FL-091)**: External MCP HTTP/SSE destinations pass the SSRF guard in metadata-only mode with per-request re-validation and pinned connects; serialized tool output is capped with an honest truncation marker; `callTool` refuses approval-flagged tools without an explicit approval assertion; a half-open breaker admits a single probe.
 89. **Derived Index Lifecycle Invariant (FL-092)**: A derived index over contact data is maintained at the data's single write path, removed by trigger on every delete path, repaired for rows that predate it, and inventoried for erasure by a contact key it carries; retrieval paging is a keyset cursor over a total order the mirror store can reproduce, never an offset.
 90. **Media Descriptor Invariant (FL-093)**: Media bytes are fetched lazily through durable descriptors and one bounded, integrity-checked service; surfaces receive scoped expiring references, never paths, and retrieval material never reaches logs, exports or agent results.
+91. **Customer Data Path Invariant (FL-094)**: A CLI write of customer data is refused when its resolved path lands in the data directory, directly, below it or through a symlinked parent; a read that truncates offers an explicit whole-value mode whose warning goes to stderr so machine output stays one object.
