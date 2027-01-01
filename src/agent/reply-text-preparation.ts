@@ -43,6 +43,41 @@ async function presence(client: ReplyTextBaileysClient, chatId: string, state: '
   }
 }
 
+export interface ReplyReadMarkDeps {
+  readonly readReceipts: () => boolean;
+  readonly ledger: () => ReplyTextLedger;
+  readonly metaClient: Pick<ReplyTextMetaClient, 'markRead'> | undefined;
+  readonly whatsappClient: Pick<ReplyTextBaileysClient, 'markRead'> | undefined;
+  readonly now?: () => number;
+}
+
+/**
+ * #1040: shared idempotent read-receipt helper used before dispatching text, voice,
+ * interactive, or poll replies when `readReceiptsTiming` is `at_reply` (or when
+ * admission-time marking was skipped or failed).
+ */
+export async function markReplyReadIfNeeded(
+  deps: ReplyReadMarkDeps,
+  intent: Pick<SendIntent, 'id' | 'chatId' | 'batchOrdinal' | 'batchId' | 'pacing'>,
+  inboundId: string,
+): Promise<boolean> {
+  if (!deps.readReceipts() || !inboundId || intent.batchOrdinal !== 0) return false;
+  const now = deps.now ?? Date.now;
+  const ledger = deps.ledger();
+  const timeline = intent.pacing ?? (intent.batchId ? ledger.batchFirst(intent.id)?.pacing : undefined);
+  if (timeline?.readMarkedAt !== undefined) return false;
+  const targetId = intent.batchId ? ledger.batchFirst(intent.id)?.id ?? intent.id : intent.id;
+  if (deps.metaClient) {
+    await deps.metaClient.markRead(inboundId);
+    ledger.markPacingRead(targetId, now());
+    return true;
+  }
+  if (!deps.whatsappClient) return false;
+  const marked = await deps.whatsappClient.markRead(intent.chatId, inboundId);
+  if (marked) ledger.markPacingRead(targetId, now());
+  return marked;
+}
+
 export function createReplyTextPreparation(deps: ReplyTextPreparationDeps) {
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = deps.now ?? Date.now;
