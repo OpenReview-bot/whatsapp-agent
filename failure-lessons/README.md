@@ -122,3 +122,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [112-cancel-request-whose-owner-notice-never-went-out.md](112-cancel-request-whose-owner-notice-never-went-out.md) - A Cancel Request the Owner Was Never Told About.
 - [113-cancel-lane-recording-the-wrong-order.md](113-cancel-lane-recording-the-wrong-order.md) - "Cancel My Order 7" Recorded Against the Chat's Latest Order.
 - [114-upgrade-snapshot-lost-on-managed-deployments.md](114-upgrade-snapshot-lost-on-managed-deployments.md) - A Pre-Upgrade Snapshot That Vanished With the Container.
+- [115-dangling-main-link-skipped-the-upgrade-snapshot.md](115-dangling-main-link-skipped-the-upgrade-snapshot.md) - A Dangling Main Link Passed the Check and Skipped the Snapshot.
