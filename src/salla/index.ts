@@ -27,6 +27,12 @@ import { SallaApiClient } from './sync/api-client';
 import { SallaCatalogSync } from './sync/catalog-sync';
 import { SallaCartRecovery } from './sync/cart-recovery';
 import { SallaOrderSync } from './sync/order-sync';
+import { SallaPlanEnforcer } from './billing/plan-enforcer';
+import { resolveMcpSecretBox, type McpSecretBox } from '../mcp/mcp-secret-box';
+import { registerSallaMerchantRoutes } from './ui-merchant/merchant-api';
+import { registerMetaOnboarding } from './ui-merchant/meta-onboarding';
+import { registerCockpitPages } from './ui-merchant/cockpit-pages';
+import { SallaMerchantSessions, sessionKey } from './ui-merchant/session';
 
 export { TENANTS_DIR } from './tenant-stores';
 export const TENANT_REGISTRY_DIR = 'tenant-registry';
@@ -42,6 +48,12 @@ export interface SallaControlPlaneDeps {
   pollMs?: number;
   /** Waits between Salla API retries; tests pass one that does not wait. */
   sleep?: (ms: number) => Promise<void>;
+  /** Meta Embedded Signup settings; defaults to the process environment. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The vault for one merchant's account directory; defaults to the directory's own vault key. */
+  secretBox?: (tenantDir: string) => McpSecretBox;
+  /** Off only for plain-http local development. */
+  secureCookies?: boolean;
 }
 
 export interface SallaControlPlane {
@@ -53,6 +65,8 @@ export interface SallaControlPlane {
   catalog: SallaCatalogSync;
   carts: SallaCartRecovery;
   orders: SallaOrderSync;
+  sessions: SallaMerchantSessions;
+  enforcer: SallaPlanEnforcer;
   /** One pass of the timed work: due cart reminders, owed COD tags, the daily catalog sweep. */
   tick(): Promise<void>;
   start(): void;
@@ -65,11 +79,13 @@ function queueCatalogPull(store: SallaControlStore, merchantId: string, reason: 
 }
 
 function lifecycleHandlers(deps: {
-  store: SallaControlStore; provisioner: SallaTenantProvisioner; refresher: SallaTokenRefresher;
+  store: SallaControlStore; provisioner: SallaTenantProvisioner; refresher: SallaTokenRefresher; enforcer: SallaPlanEnforcer;
   apiBaseUrl: string; fetch: typeof fetch; now: () => number;
 }): Map<string, SallaEventHandler> {
   const handlers = new Map<string, SallaEventHandler>();
   const profile: SallaEventHandler = async ({ merchantId, receipt }) => {
+    // The plan ceiling lands first, so the account never runs a turn without one.
+    deps.enforcer.applyPlan(merchantId);
     await syncStoreProfile({
       store: deps.store, apiBaseUrl: deps.apiBaseUrl, fetch: deps.fetch, now: deps.now,
       accessToken: (id) => deps.refresher.getValidAccessToken(id),
@@ -78,9 +94,34 @@ function lifecycleHandlers(deps: {
   };
   for (const event of AUTHORIZE_EVENTS) handlers.set(event, profile);
   handlers.set('app.installed', () => undefined);
-  handlers.set('app.uninstalled', ({ merchantId }) => handleUninstalled(deps, merchantId));
-  for (const event of SUBSCRIPTION_EVENTS) handlers.set(event, ({ merchantId, data }) => handleSubscription(deps, merchantId, event, data));
+  handlers.set('app.uninstalled', ({ merchantId }) => {
+    handleUninstalled(deps, merchantId);
+    deps.enforcer.applyPlan(merchantId);
+  });
+  for (const event of SUBSCRIPTION_EVENTS) {
+    handlers.set(event, ({ merchantId, data }) => {
+      handleSubscription(deps, merchantId, event, data);
+      deps.enforcer.applyPlan(merchantId);
+    });
+  }
   return handlers;
+}
+
+function registerMerchantCockpit(app: Hono, config: SallaEnabledConfig, deps: SallaControlPlaneDeps & {
+  store: SallaControlStore; tenants: SallaTenantStores; enforcer: SallaPlanEnforcer; sessions: SallaMerchantSessions;
+  fetch: typeof fetch; now: () => number;
+}): void {
+  const { store, tenants, now } = deps;
+  registerSallaMerchantRoutes(app, {
+    store, tenants, sessions: deps.sessions, enforcer: deps.enforcer, budgets: config.planBudgetsMicroUsd, now,
+    secureCookies: deps.secureCookies,
+    queueCatalogPull: (merchantId, reason) => queueCatalogPull(store, merchantId, reason, now()),
+    extend: (api) => registerMetaOnboarding(api, {
+      store, tenants, env: deps.env, fetch: (input, init) => deps.fetch(input, init), now,
+      secretBox: deps.secretBox ?? ((tenantDir) => resolveMcpSecretBox({ dataDir: tenantDir })),
+    }),
+  });
+  registerCockpitPages(app, { env: deps.env });
 }
 
 export function createSallaControlPlane(config: SallaEnabledConfig, deps: SallaControlPlaneDeps = {}): SallaControlPlane {
@@ -97,11 +138,14 @@ export function createSallaControlPlane(config: SallaEnabledConfig, deps: SallaC
   const catalog = new SallaCatalogSync({ store, tenants, api, now });
   const carts = new SallaCartRecovery({ store, now });
   const orders = new SallaOrderSync({ store, tenants, api, carts, now });
-  const handlers = lifecycleHandlers({ store, provisioner, refresher, apiBaseUrl: config.apiBaseUrl, fetch: fetcher, now });
+  const enforcer = new SallaPlanEnforcer({ store, tenants, budgets: config.planBudgetsMicroUsd, now });
+  const sessions = new SallaMerchantSessions({ store, key: sessionKey(config), now, publicBaseUrl: config.publicBaseUrl });
+  const handlers = lifecycleHandlers({ store, provisioner, refresher, enforcer, apiBaseUrl: config.apiBaseUrl, fetch: fetcher, now });
   for (const [event, handler] of commerceHandlers({ catalog, carts, orders })) handlers.set(event, handler);
   const worker = new SallaWebhookWorker({ store, handlers, now, pollMs: deps.pollMs });
   const app = new Hono();
   registerSallaWebhookRoutes(app, { store, provisioner, webhookSecret: config.webhookSecret, worker, now });
+  registerMerchantCockpit(app, config, { ...deps, store, tenants, enforcer, sessions, fetch: fetcher, now });
   const tick = async () => {
     carts.dispatchDue();
     await orders.flushTags();
@@ -111,7 +155,7 @@ export function createSallaControlPlane(config: SallaEnabledConfig, deps: SallaC
   };
   let ticker: ReturnType<typeof setInterval> | undefined;
   return {
-    app, store, worker, refresher, tenants, catalog, carts, orders, tick,
+    app, store, worker, refresher, tenants, catalog, carts, orders, sessions, enforcer, tick,
     start() {
       worker.start();
       ticker ??= setInterval(() => { tick().catch((error: unknown) => logEvent('warn', 'salla_tick_failed', { reason: error instanceof Error ? error.name : 'unknown' })); }, TICK_MS);

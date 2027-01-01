@@ -9,6 +9,7 @@
  * same message twice.
  */
 import type { Database } from 'bun:sqlite';
+import { sqliteTransaction } from '../../domain/sqlite-values';
 import type { SallaCartStatus, SallaCodState } from './schema';
 
 export interface SallaAutomationSettings {
@@ -166,6 +167,19 @@ export class SallaCommerceStore {
   convertSentForPhone(merchantId: string, phone: string, orderId: string, sentSince: number, now: number): number {
     return this.db.query(`UPDATE salla_abandoned_carts SET status = 'converted', recovered_order_id = ?, updated_at_ms = ?
       WHERE merchant_id = ? AND customer_phone_e164 = ? AND status = 'sent' AND sent_at_ms >= ?`).run(orderId, now, merchantId, phone, sentSince).changes;
+  }
+
+  /** Stops every reminder and prompt still waiting for a merchant, as an uninstall requires. Returns the rows stopped. */
+  cancelPendingForMerchant(merchantId: string, now: number): number {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const carts = this.db.query(`UPDATE salla_abandoned_carts SET status = 'cancelled', status_reason = 'uninstalled', updated_at_ms = ?
+        WHERE merchant_id = ? AND status = 'scheduled'`).run(now, merchantId).changes;
+      const cods = this.db.query(`UPDATE salla_cod_confirmations SET state = 'expired', decided_at_ms = ?
+        WHERE merchant_id = ? AND state IN ('pending_send', 'awaiting_reply')`).run(now, merchantId).changes;
+      const outbox = this.db.query("UPDATE salla_outbox SET status = 'failed', updated_at_ms = ? WHERE merchant_id = ? AND status = 'queued'")
+        .run(now, merchantId).changes;
+      return carts + cods + outbox;
+    });
   }
 
   recoveredCarts(merchantId: string, since: number): { count: number; revenueCents: number } {

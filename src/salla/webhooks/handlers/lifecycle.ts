@@ -4,7 +4,9 @@
  * - `app.store.authorize`: tokens were sealed at ingest; here the store profile is read.
  * - `app.installed`: recorded only; the authorize event carries what matters.
  * - `app.uninstalled`: both token columns become the revocation tombstone, the tenant is marked
- *   uninstalled and its account is suspended, so no process can act for the store any more.
+ *   uninstalled, every waiting cart reminder, COD prompt and outbox message is stopped, and its
+ *   account is suspended, so no process can act for the store any more. Bumping the authorization
+ *   generation also voids every merchant cockpit session at once.
  * - `app.subscription.started` / `renewed`: active, with the plan Salla names when it is a known tier.
  * - `app.subscription.expired` / `canceled`: proactive work stops and chats fall back to people.
  *
@@ -56,6 +58,7 @@ export function handleUninstalled(deps: LifecycleDeps, merchantId: string): void
   if (!tenant) return;
   const now = deps.now();
   deps.store.revokeTokens(merchantId, 'uninstalled', now);
+  deps.store.commerce.cancelPendingForMerchant(merchantId, now);
   deps.provisioner.suspendAccount(tenant.fableAccountId, now);
 }
 

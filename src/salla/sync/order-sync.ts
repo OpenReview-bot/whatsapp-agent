@@ -20,6 +20,7 @@ import { PLATFORM_STORE_ADAPTERS } from '../../sales/store-platform-adapters';
 import type { SallaControlStore } from '../db/repository';
 import type { SallaTenantStores } from '../tenant-stores';
 import { tenantRuntimeGate } from '../webhooks/handlers/lifecycle';
+import { planAllows } from '../billing/plans';
 import type { SallaApiClient } from './api-client';
 import { toMinorUnits } from './catalog-mapping';
 import type { SallaCartRecovery } from './cart-recovery';
@@ -75,7 +76,8 @@ export class SallaOrderSync {
     this.deps.carts.onOrderCreated(merchantId, phone, orderId);
     const { store } = this.deps;
     const tenant = store.getTenant(merchantId);
-    if (!isCod(data) || !store.commerce.settings(merchantId).codConfirmationEnabled || !tenantRuntimeGate(tenant).outboundAllowed) {
+    if (!isCod(data) || !store.commerce.settings(merchantId).codConfirmationEnabled || !tenantRuntimeGate(tenant).outboundAllowed ||
+        !tenant || !planAllows(tenant, 'codConfirmation')) {
       return { codQueued: false };
     }
     const amounts = isRecord(data.amounts) ? data.amounts : {};

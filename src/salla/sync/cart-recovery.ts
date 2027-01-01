@@ -15,11 +15,14 @@
 import { isRecord } from '../../mcp/records';
 import type { SallaControlStore } from '../db/repository';
 import { tenantRuntimeGate } from '../webhooks/handlers/lifecycle';
+import { planAllows } from '../billing/plans';
 import { toMinorUnits } from './catalog-mapping';
 import { normalizeSallaPhone } from './phone';
 
 export const CART_TEMPLATE = 'salla_cart_recovery_ar';
 export const TEMPLATE_LANGUAGE = 'ar';
+/** Meta refuses an empty template parameter, so a cart with no customer name greets with this. */
+export const FALLBACK_CUSTOMER_NAME = 'عميلنا العزيز';
 export const CART_COOLDOWN_MS = 24 * 3_600_000;
 export const CART_ATTRIBUTION_MS = 72 * 3_600_000;
 
@@ -72,6 +75,7 @@ export class SallaCartRecovery {
     const settings = commerce.settings(merchantId);
     const reason = !settings.cartRecoveryEnabled ? 'feature_off'
       : !tenantRuntimeGate(tenant).outboundAllowed ? 'tenant_inactive'
+        : !tenant || !planAllows(tenant, 'cartRecovery') ? 'plan_excludes'
         : commerce.isOptedOut(merchantId, phone) ? 'opted_out'
           : row.totalCents < settings.cartMinTotalCents ? 'below_min'
             : commerce.sentSince(merchantId, phone, now - CART_COOLDOWN_MS) ? 'cooldown' : undefined;
@@ -99,13 +103,18 @@ export class SallaCartRecovery {
         store.commerce.transitionCart(cart.id, 'suppressed', 'tenant_inactive', now);
         continue;
       }
+      // A downgrade after the cart was scheduled stops the reminder too.
+      if (!tenant || !planAllows(tenant, 'cartRecovery')) {
+        store.commerce.transitionCart(cart.id, 'suppressed', 'plan_excludes', now);
+        continue;
+      }
       const mutationId = `salla_cart_${cart.merchantId}_${cart.cartId}`;
       const sent = store.transaction(() => {
         if (!store.commerce.transitionCart(cart.id, 'sent', null, now, mutationId)) return false;
         store.commerce.enqueue({
           mutationId, merchantId: cart.merchantId, phone: cart.phone, kind: 'template',
           templateName: CART_TEMPLATE, languageCode: TEMPLATE_LANGUAGE,
-          params: [cart.customerName ?? '', cart.itemsSummary, cart.checkoutUrl],
+          params: [cart.customerName?.trim() || FALLBACK_CUSTOMER_NAME, cart.itemsSummary, cart.checkoutUrl],
           consentRef: `salla:cart:${cart.merchantId}:${cart.cartId}`, workflowId: 'salla_cart_recovery',
         }, now);
         return true;

@@ -3,6 +3,7 @@ import { SALLA_TOKEN_URL } from '../../src/mcp/commerce/salla-oauth';
 import { isRecord } from '../../src/mcp/records';
 import { DEFAULT_PLAN_BUDGETS_MICRO_USD, type SallaEnabledConfig } from '../../src/salla/config';
 import { createSallaControlPlane, type SallaControlPlane } from '../../src/salla/index';
+import { resolveMcpSecretBox } from '../../src/mcp/mcp-secret-box';
 import { SALLA_WEBHOOK_PATH } from '../../src/salla/webhooks/router';
 import { testDataDir } from '../helpers/test-data-dir';
 
@@ -23,7 +24,13 @@ export interface SallaHarness {
   routes: Route[];
 }
 
-/** A control plane on a fresh data directory with mocked Salla HTTP; no live network call is made. */
+/** Embedded Signup settings for the platform's dummy Meta app. */
+export const META_ENV: Readonly<Record<string, string>> = {
+  META_EMBEDDED_SIGNUP_ENABLED: '1', META_APP_ID: '1234567890', META_EMBEDDED_SIGNUP_CONFIG_ID: '9876543210',
+  META_CLOUD_APP_SECRET: secret('meta-app'),
+};
+
+/** A control plane on a fresh data directory with mocked Salla and Meta HTTP; no live network call is made. */
 export function makeSallaHarness(name: string): SallaHarness {
   const dir = testDataDir(name);
   const config: SallaEnabledConfig = {
@@ -51,6 +58,8 @@ export function makeSallaHarness(name: string): SallaHarness {
   const plane = createSallaControlPlane(config, {
     dataDir: dir, fetch: fetcher, now: () => clock.now,
     sleep: async (ms) => { sleeps.push(ms); },
+    env: META_ENV, secureCookies: true,
+    secretBox: (tenantDir) => resolveMcpSecretBox({ env: {}, dataDir: tenantDir }),
   });
   return { plane, config, dir, calls, clock, sleeps, routes };
 }
@@ -75,11 +84,37 @@ export function stamp(): string {
   return `2027-01-01 09:${String(Math.floor(sequence / 60) % 60).padStart(2, '0')}:${String(sequence % 60).padStart(2, '0')}`;
 }
 
-/** Installs a merchant with fresh tokens and runs the worker, so its profile and catalog pull finish. */
-export async function installMerchant(h: SallaHarness, merchant: number): Promise<void> {
+/**
+ * Installs a merchant with fresh tokens on `plan` and runs the worker, so its profile, plan ceiling
+ * and catalog pull finish. Growth by default, the first plan that includes every revenue loop.
+ */
+export async function installMerchant(h: SallaHarness, merchant: number, plan: string | null = 'growth'): Promise<void> {
   await postWebhook(h, {
     event: 'app.store.authorize', merchant, created_at: stamp(),
     data: { access_token: secret('access'), refresh_token: secret('refresh'), expires: Math.floor(T0 / 1000) + 14 * 86_400, scope: 'offline_access products.read orders.read' },
   });
+  if (plan) await postWebhook(h, { event: 'app.subscription.started', merchant, created_at: stamp(), data: { plan_name: plan } });
   await h.plane.worker.runOnce();
+}
+
+/** Opens a cockpit session for `merchant` through a launch link; returns the Cookie header value. */
+export async function openMerchantSession(h: SallaHarness, merchant: number): Promise<string> {
+  const { url } = h.plane.sessions.issueLaunchLink(String(merchant));
+  const response = await h.plane.app.request(url);
+  const cookie = (response.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  if (response.status !== 303 || !cookie.startsWith('fable_salla_session=')) throw new Error(`launch failed with ${response.status}`);
+  return cookie;
+}
+
+/** A same-origin cockpit request with the merchant's cookie; JSON bodies are encoded for you. */
+export async function merchantRequest(
+  h: SallaHarness, cookie: string, path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  const headers: Record<string, string> = { host: 'merchant.example', cookie, ...init.headers };
+  if (init.body !== undefined) headers['content-type'] ??= 'application/json';
+  const response = await h.plane.app.request(`http://merchant.example/api/salla/merchant${path}`, {
+    method: init.method ?? 'GET', headers, body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const json: unknown = await response.json().catch(() => ({}));
+  return { status: response.status, json: isRecord(json) ? json : {} };
 }
