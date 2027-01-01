@@ -916,9 +916,18 @@ async function createPullRequest(
   input: { repo: string; token: string; title: string; body: string; head: string; base: string },
   fetchImpl?: ApiPullRequestOptions['fetchImpl'],
 ): Promise<string> {
-  const doFetch = fetchImpl ?? ((url: string, init: { headers: Record<string, string> }) => fetch(url, init));
+  const doFetch = fetchImpl ?? ((url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => fetch(url, init));
+  // Creating a pull request is a POST with a JSON body; a bare GET on this
+  // endpoint lists pull requests and creates nothing.
   const response = await doFetch(`${GITHUB_API}/repos/${input.repo}/pulls`, {
-    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${input.token}`, 'user-agent': 'whatsapp-agent-post-merge' },
+    method: 'POST',
+    headers: {
+      accept: 'application/vnd.github+json',
+      authorization: `Bearer ${input.token}`,
+      'content-type': 'application/json',
+      'user-agent': 'whatsapp-agent-post-merge',
+    },
+    body: JSON.stringify({ title: input.title, body: input.body, head: input.head, base: input.base }),
   });
   if (!response.ok) {
     throw new Error(`post-merge: GitHub returned ${response.status} opening the lesson pull request`);
@@ -975,7 +984,7 @@ export interface ApiPullRequestOptions {
   readonly repo?: string;
   /** Defaults to GITHUB_TOKEN, then GH_TOKEN. */
   readonly token?: string;
-  readonly fetchImpl?: (url: string, init: { headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+  readonly fetchImpl?: (url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 }
 
 const GITHUB_API = 'https://api.github.com';
@@ -1001,7 +1010,7 @@ export async function resolvePullRequestFromApi(options: ApiPullRequestOptions):
   if (!token) {
     throw new Error('post-merge: --pr needs GITHUB_TOKEN; refusing to audit whatever commit is checked out instead');
   }
-  const doFetch = options.fetchImpl ?? ((url: string, init: { headers: Record<string, string> }) => fetch(url, init));
+  const doFetch = options.fetchImpl ?? ((url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => fetch(url, init));
   const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'whatsapp-agent-post-merge' };
 
   const pullResponse = await doFetch(`${GITHUB_API}/repos/${repo}/pulls/${options.number}`, { headers });
@@ -1195,7 +1204,7 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
       );
       console.log(`[post-merge] 💬 Successfully posted report comment to PR #${pr.number} via gh CLI.`);
     } catch (err) {
-      console.warn(`[post-merge] Warning: failed posting PR comment via gh CLI: ${String(err)}`);
+      throw new Error(`[post-merge] failed posting PR comment to #${pr.number}`, { cause: err });
     }
   }
 
@@ -1209,53 +1218,79 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
   };
 }
 
+export interface CliArgs extends PostMergeOptions {
+  readonly backfill: readonly number[];
+}
+
+const CLI_USAGE =
+  'Usage: bun run scripts/post-merge.ts [--pr <number>] [--backfill <n,n,...>] [--scaffold] [--no-pr] [--dry-run] [--strict] [--post-comment] [--event-path <path>]';
+
+/** Parses CLI args; unknown flags or bad numbers are a hard error, never ignored. */
+export function parseCliArgs(args: readonly string[]): CliArgs {
+  const parsed: { -readonly [K in keyof CliArgs]: CliArgs[K] } = { backfill: [] };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    switch (arg) {
+      case '--dry-run': parsed.dryRun = true; break;
+      case '--scaffold': parsed.scaffold = true; break;
+      case '--strict': parsed.strict = true; break;
+      case '--post-comment': parsed.postComment = true; break;
+      case '--no-pr': parsed.openPr = false; break;
+      case '--pr': {
+        const raw = args[++i];
+        const n = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+        if (!Number.isInteger(n) || n <= 0 || String(n) !== raw) {
+          throw new Error(`[post-merge] invalid --pr value: ${String(raw)}\n${CLI_USAGE}`);
+        }
+        parsed.prNumber = n;
+        break;
+      }
+      case '--backfill': {
+        const raw = args[++i];
+        const numbers = (raw ?? '').split(',').map((part) => Number.parseInt(part.trim(), 10));
+        if (!raw || numbers.some((n) => !Number.isInteger(n) || n <= 0)) {
+          throw new Error(`[post-merge] invalid --backfill value: ${String(raw)}\n${CLI_USAGE}`);
+        }
+        parsed.backfill = numbers;
+        break;
+      }
+      case '--event-path': {
+        const raw = args[++i];
+        if (!raw) throw new Error(`[post-merge] --event-path needs a value\n${CLI_USAGE}`);
+        parsed.eventPath = raw;
+        break;
+      }
+      default:
+        throw new Error(`[post-merge] unknown argument: ${String(arg)}\n${CLI_USAGE}`);
+    }
+  }
+  return parsed;
+}
+
 /**
  * CLI Entry point
  */
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const scaffold = args.includes('--scaffold');
-  const strict = args.includes('--strict');
-  const postComment = args.includes('--post-comment');
-  const openPr = !args.includes('--no-pr');
-
-  let prNumber: number | undefined;
-  const prIndex = args.indexOf('--pr');
-  if (prIndex !== -1) {
-    const rawPr = args[prIndex + 1];
-    if (rawPr) {
-      prNumber = Number.parseInt(rawPr, 10);
-    }
-  }
-
-  let eventPath: string | undefined;
-  const eventIndex = args.indexOf('--event-path');
-  if (eventIndex !== -1) {
-    const rawPath = args[eventIndex + 1];
-    if (rawPath) {
-      eventPath = rawPath;
-    }
-  }
-
   async function main(): Promise<void> {
-    const report = await runPostMerge({
-      prNumber,
-      eventPath,
-      dryRun,
-      scaffold,
-      strict,
-      postComment,
-      openPr,
-      // Naming a pull request means auditing that pull request; the resolver throws rather than
-      // falling back to the checked-out commit.
-      ...(prNumber !== undefined ? { resolveFromApi: true } : {}),
-    });
-    console.log(report.summaryMarkdown);
-    if (strict && report.overallStatus === 'FAILED') {
-      console.error('[post-merge] ❌ Strict mode enabled: repository hygiene invariants violated.');
-      process.exit(1);
+    const { backfill, ...options } = parseCliArgs(process.argv.slice(2));
+    const targets = backfill.length > 0 ? backfill : [options.prNumber];
+    let exitCode = 0;
+    for (const prNumber of targets) {
+      const report = await runPostMerge({
+        ...options,
+        prNumber,
+        scaffold: options.scaffold || backfill.length > 0,
+        // Naming a pull request means auditing that pull request; the resolver
+        // throws rather than falling back to the checked-out commit.
+        ...(prNumber !== undefined ? { resolveFromApi: true } : {}),
+      });
+      console.log(report.summaryMarkdown);
+      if (options.strict && report.overallStatus !== 'SUCCESS') {
+        console.error(`[post-merge] ❌ Strict mode: PR #${report.pr.number} status ${report.overallStatus}.`);
+        exitCode = 1;
+      }
     }
+    if (exitCode !== 0) process.exit(exitCode);
   }
 
   main().catch((err: unknown) => {
