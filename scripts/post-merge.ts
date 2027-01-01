@@ -22,7 +22,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 function errorCode(error: unknown): unknown {
@@ -298,7 +298,28 @@ export function classifyPrType(title: string, labels: readonly string[] = []): P
 /**
  * Detects whether the pull request addresses a bugfix, regression, or incident.
  */
-export function isBugFixOrIncidentPR(title: string, body: string, labels: readonly string[] = []): boolean {
+/**
+ * Noise PRs never require a lesson: release-please bumps, dependency-only
+ * bumps, and the automation's own lesson PRs (which would loop forever).
+ */
+export function isExcludedFromLessonRequirement(
+  title: string,
+  labels: readonly string[] = [],
+  headRef = ''
+): boolean {
+  if (headRef.startsWith('release-please--') || headRef.startsWith('chore/failure-lesson-')) return true;
+  if (/^chore\(main\): release\b/i.test(title)) return true;
+  if (/^(fix|chore|build)\(deps(-dev)?\):/i.test(title)) return true;
+  return labels.some((l) => /^dependencies$/i.test(l.trim()));
+}
+
+export function isBugFixOrIncidentPR(
+  title: string,
+  body: string,
+  labels: readonly string[] = [],
+  headRef = ''
+): boolean {
+  if (isExcludedFromLessonRequirement(title, labels, headRef)) return false;
   const type = classifyPrType(title, labels);
   if (type === 'fix' || type === 'security') return true;
 
@@ -396,7 +417,11 @@ export function auditFailureLessons(
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 50);
-  const suggestedSlug = `${String(nextNum).padStart(3, '0')}-${cleanTitleSlug || 'unnamed-incident'}.md`;
+  let suggestedSlug = `${String(nextNum).padStart(3, '0')}-${cleanTitleSlug || 'unnamed-incident'}.md`;
+  // A slug collision must never overwrite an existing lesson.
+  for (let suffix = 2; existingFiles.includes(suggestedSlug); suffix++) {
+    suggestedSlug = `${String(nextNum).padStart(3, '0')}-${cleanTitleSlug || 'unnamed-incident'}-${suffix}.md`;
+  }
 
   // Search if any existing lesson references this PR number
   let foundLessonId: string | null = null;
@@ -1055,7 +1080,7 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
 
   // 1. Classification
   const type = classifyPrType(pr.title, pr.labels);
-  const isBugFixOrIncident = isBugFixOrIncidentPR(pr.title, pr.body, pr.labels);
+  const isBugFixOrIncident = isBugFixOrIncidentPR(pr.title, pr.body, pr.labels, pr.headRef);
   const sensitiveDomainsTouched = matchSensitiveDomains(pr.changedFiles);
   const riskLevel = calculateRiskLevel(type, sensitiveDomainsTouched, pr.changedFiles);
 
@@ -1074,7 +1099,7 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
   // the job.
   if (options.scaffold && !options.dryRun && failureLessonAudit.scaffoldMarkdown && !failureLessonAudit.found) {
     const lessonFile = `failure-lessons/${failureLessonAudit.suggestedSlug}`;
-    writeFileSync(join(root, lessonFile), failureLessonAudit.scaffoldMarkdown, 'utf8');
+    writeFileSync(join(root, lessonFile), failureLessonAudit.scaffoldMarkdown, { encoding: 'utf8', flag: 'wx' });
     console.log(`[post-merge] ✍️ Wrote failure lesson draft: ${lessonFile}`);
     if (options.openPr !== false) {
       const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? '';
