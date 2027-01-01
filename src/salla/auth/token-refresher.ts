@@ -83,14 +83,20 @@ export class SallaTokenRefresher {
       if (fresh.tokens.refreshToken !== read.tokens.refreshToken && this.now() < fresh.tokens.expiresAtMs - REFRESH_SKEW_MS) {
         return fresh.tokens.accessToken;
       }
-      return await this.mint(merchantId, fresh.tokens.refreshToken);
+      return await this.mint(merchantId, fresh.tokens.refreshToken, fresh.generation);
     } finally {
       store.refreshLeases.release(merchantId, this.holder);
     }
   }
 
-  private async mint(merchantId: string, refreshToken: string): Promise<string> {
+  /**
+   * Trades `refreshToken` for a new pair, saved only while the tenant is still on the authorization
+   * `generation` it was read under. When an uninstall or a re-authorization lands mid-flight, the
+   * minted pair is dropped and the current authorization's token is used instead.
+   */
+  private async mint(merchantId: string, refreshToken: string, generation: number): Promise<string> {
     const { store } = this.deps;
+    let saved = false;
     const source = createSallaTokenSource(
       { clientId: this.deps.clientId, clientSecret: this.deps.clientSecret, refreshToken },
       {
@@ -98,15 +104,16 @@ export class SallaTokenRefresher {
         now: this.now,
         persistKey: `salla-tenant:${merchantId}`,
         persist: (config) => {
-          store.saveRotatedTokens(merchantId, {
+          saved = store.saveRotatedTokens(merchantId, {
             accessToken: config.accessToken, refreshToken: config.refreshToken, expiresAtMs: Number(config.accessTokenExpiresAt),
-          }, this.now());
+          }, generation, this.now());
         },
       },
     );
     source.invalidate();
     try {
-      return await source.token();
+      const token = await source.token();
+      return saved ? token : this.currentAuthorizationToken(merchantId);
     } catch (error) {
       if (error instanceof SallaRefreshRefusedError) {
         store.setSubscription(merchantId, 'reauth_required', undefined, this.now());
@@ -114,5 +121,11 @@ export class SallaTokenRefresher {
       }
       throw error;
     }
+  }
+
+  private currentAuthorizationToken(merchantId: string): string {
+    const current = this.deps.store.readTokens(merchantId);
+    if (current.state !== 'ok') throw new SallaTenantUnavailableError(current.state);
+    return current.tokens.accessToken;
   }
 }
