@@ -134,6 +134,7 @@
 | FL-128 | [Every Webhook Order Lost the Number the Customer Knows](128-webhook-order-lost-its-customer-visible-number.md) | Data Loss in Transit / Identity | Confirmed root cause | Test | `src/sales/store-webhooks.ts`
 | FL-129 | [Overlapping Join-Policy Runs Took a Group Past Its Hourly Cap](129-overlapping-join-policy-runs-broke-the-hourly-cap.md) | Concurrency / Budget Enforcement | Confirmed root cause | Structure | `src/agent/group-admin-join.ts`
 | FL-130 | [A Dry Run That Printed "Nothing Was Written" and Wrote the Registry](130-dry-run-that-created-the-registry.md) | Read Path Side Effect / Operator Safety | Confirmed root cause | Structure | `src/accounts/account-binding.ts`
+| FL-131 | [Random Fixture Ids That Tripped the Credential Screen Now and Then](131-random-fixture-ids-tripping-the-credential-screen.md) | False Positive / Fixture Safety | Confirmed root cause | Check | `src/evaluation-lab/evaluation-fixtures.ts`
 
 ---
 
@@ -273,4 +274,5 @@
 125. **Faithful Staging Invariant (FL-128)**: A staging step between an input and its writer keeps every field the writer needs, and the test asserts the field after the hop rather than at the source.
 126. **Serialised Cap Invariant (FL-129)**: A rate cap is enforced where concurrent runs for the same subject are serialised, or the in-flight work is counted; a read at the start of a run is not enforcement.
 127. **Dry Run Invariant (FL-130)**: A dry run opens read-only views and cannot create, migrate or chmod anything, and the message it prints is a statement about what the code path actually did.
+128. **Screened Content Invariant (FL-131)**: A content screen is applied to content, and identifiers whose shape the code generates are exempt; the test asserts both that the screen fires on a secret and that it does not fire on a known-shape id.
 
