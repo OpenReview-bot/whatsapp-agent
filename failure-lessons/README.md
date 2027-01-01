@@ -118,3 +118,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [108-rating-question-invisible-behind-a-ten-row-limit.md](108-rating-question-invisible-behind-a-ten-row-limit.md) - An Older Rating Question Hidden Behind a Ten-Row Limit.
 - [109-deliverable-stuck-waiting-after-draft-dropped.md](109-deliverable-stuck-waiting-after-draft-dropped.md) - A Deliverable Left "Waiting on the Client" With Nothing Sent.
 - [110-rejecting-a-sent-draft-rewrote-history.md](110-rejecting-a-sent-draft-rewrote-history.md) - Rejecting a Sent Draft Made a Sent Request Read as Never Sent.
+- [111-formal-arabic-tens-read-as-single-digits.md](111-formal-arabic-tens-read-as-single-digits.md) - "Twenty-Five" Read as Five, "Eleven" as Ten.
