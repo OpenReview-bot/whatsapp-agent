@@ -109,6 +109,7 @@
 | FL-103 | [A Feature That Is Simply Not Turned On Shown as a Red API Error](103-agenda-404-shown-as-a-red-api-error.md) | Error Presentation / Setup State | Confirmed root cause | Check | `ui/src/components/AgendaPage.tsx`
 | FL-104 | [Every Webhook Item Price Saved 100 Times Too High](104-camelcase-cents-read-as-major-units.md) | Unit Mismatch / Money | Confirmed root cause | Test | `src/sales/store-webhooks.ts`
 | FL-105 | [A Global Heading Rule Left the Access Gate Headline at 3.1:1 Contrast](105-access-gate-headline-unreadable-on-brand-panel.md) | Visual Accessibility / Token Discipline | Confirmed root cause | Test | `ui/src/components/owner-access.css`
+| FL-106 | [A Reply Delay That Restarted Every Time the Customer Wrote Again](106-reply-delay-clock-reset-by-every-new-message.md) | Timing / Fairness to the Customer | Confirmed root cause | Structure | `src/domain/reply-delay-origin.ts`
 
 ---
 
@@ -223,4 +224,5 @@
 100. **Setup State Invariant (FL-103)**: A feature route that can be absent by configuration treats a 404 on first load as a setup state with its own calm copy, and every other status stays an error.
 101. **Money Unit Invariant (FL-104)**: A parser that infers units from a field name is called with the spelling its rule recognises, and every path that writes money asserts the stored number against a known input.
 102. **Surface Colour Invariant (FL-105)**: A heading inside a coloured surface sets its own colour from that surface's on-colour token, and a token test asserts it, because a global heading rule reaches whatever a component leaves unset.
+103. **Conversation Timer Invariant (FL-106)**: A delay belongs to the conversation's oldest unanswered message, not to the bubble in flight; withdrawing a superseded reply must not withdraw the time already spent.
 
