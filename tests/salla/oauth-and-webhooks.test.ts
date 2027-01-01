@@ -156,7 +156,8 @@ describe('Easy Mode authorize (spec 02 §4.2, §6 case 2)', () => {
     await post(harness, authorizePayload(998877, { access: secret('a'), refresh: secret('r') }));
     expect(harness.calls).toEqual([]);
     await harness.plane.worker.runOnce();
-    expect(harness.calls.map((call) => call.url)).toEqual(['https://api.salla.dev/admin/v2/store/info']);
+    // The profile comes first; the catalog pull it queues follows in the same pass.
+    expect(harness.calls[0]?.url).toBe('https://api.salla.dev/admin/v2/store/info');
     expect(harness.plane.store.getTenant('998877')).toMatchObject({ storeName: 'متجر العود', storeDomain: 'https://oud.example' });
   });
 
@@ -175,7 +176,7 @@ describe('idempotent ingest (spec 02 §6 case 3)', () => {
     expect(second).toEqual({ status: 200, json: { ok: true, duplicate: true } });
     await harness.plane.worker.runOnce();
     expect(harness.calls.filter((call) => call.url.endsWith('/store/info'))).toHaveLength(1);
-    expect(rawReceipts(harness.dir)).toHaveLength(1);
+    expect(rawReceipts(harness.dir).filter((raw) => raw.includes('app.store.authorize'))).toHaveLength(1);
   });
 });
 

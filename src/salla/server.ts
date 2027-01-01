@@ -24,8 +24,8 @@ const server = Bun.serve({
   fetch: plane.app.fetch,
 });
 lifecycle.registerHttpServer(server);
-lifecycle.register('salla_webhook_worker', 'drain_queues', () => plane.worker.stop());
-lifecycle.register('salla_control_store', 'close_datastores', () => plane.store.close());
+// Stops the timers, lets the worker finish what it holds, then closes every store the host opened.
+lifecycle.register('salla_control_plane', 'drain_queues', () => plane.stop());
 lifecycle.attachSignalHandlers();
 plane.start();
 logEvent('info', 'salla_host_started', { port: server.port });

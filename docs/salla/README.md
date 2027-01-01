@@ -43,8 +43,14 @@ documentation (docs.salla.dev, read on 2027-01-01) where the two differ:
 | Subscription payload fields | Not documented field by field | The plan is read from `plan_name`, `plan_type` or `plan.name` when one names a known tier (`trial`, `starter`, `growth`, `enterprise`); any other plan keeps the tenant's current tier |
 | Store profile from `GET /store/info` | Not checked field by field; read as `name`, `domain` and `currency` under `data` | A field Salla leaves out keeps its current value |
 
-Rows for specs 03 and 04 describe behaviour that lands with those PRs. Values still to check before the PR that uses them: the products `per_page` ceiling and the
-`X-RateLimit-*` header names (spec 03), Meta template categories (spec 04).
+| Products `per_page=60` is Salla's maximum | The List Products reference names `page`, `per_page` and the `pagination` object (`currentPage`, `totalPages`) but states no maximum | Pages of 60 are read in order; the walk stops at `totalPages` or at the first empty page |
+| Rate limit headers | `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` and `Retry-After` are listed; limits are 120 to 720 calls a minute by plan | The merchant is throttled at 2 calls left; a 429 waits for `Retry-After` (2 s when absent) plus jitter |
+| COD tag `POST /orders/{order_id}/tags` | Documented, body `tag_name` | Used as documented, once per answered order, retried until it lands |
+| Re-check the cart with `GET /carts/abandoned/{id}` before sending | Not checked | Not used: the local order ledger decides, and `order.created` cancels a scheduled reminder in the same transaction that would send it |
+| Cart template CTA button with the checkout URL | The send ledger's template payload carries header and body parameters only | The checkout URL is the template's third body parameter |
+| Send through `SendLedger` | Sending needs the merchant's own Meta Cloud number and contact directory, which live in the merchant's account process | Cart and COD messages are queued in the control plane's outbox under deterministic mutation ids; the merchant's account sends them (wired with the Meta onboarding in spec 04) |
+
+Rows for spec 04 describe behaviour that lands with that PR. Meta template categories are still to check before it.
 
 The draft chat artifacts (follow-up questions and "Use code with caution" lines) were removed from
 the spec text; nothing else was changed.
