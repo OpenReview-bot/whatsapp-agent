@@ -144,3 +144,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [134-chatwoot-staging-failure-dropped-catalog-events.md](134-chatwoot-staging-failure-dropped-catalog-events.md) - A Mirror Staging Failure That Swallowed the Catalog Events.
 - [135-job-payload-decoder-refused-half-the-message-types.md](135-job-payload-decoder-refused-half-the-message-types.md) - Location Pins, Contact Cards and Stickers Never Stored.
 - [136-draft-lost-its-voice-note-and-buttons-in-sqlite.md](136-draft-lost-its-voice-note-and-buttons-in-sqlite.md) - The Owner Approved a Voice Note and the Customer Got Text.
+- [137-install-level-drills-that-nobody-ran.md](137-install-level-drills-that-nobody-ran.md) - A Second-Owner Refusal Nobody Had Proven at Install Level.
