@@ -24,6 +24,8 @@ interface Harness {
   calls: { url: string; body: string }[];
   clock: { now: number };
   tokenResponses: Response[];
+  /** Runs while a token call is in flight, before its response is returned. */
+  hooks: { onTokenCall?: () => void };
 }
 
 function makeHarness(): Harness {
@@ -35,10 +37,12 @@ function makeHarness(): Harness {
   const calls: Harness['calls'] = [];
   const tokenResponses: Response[] = [];
   const clock = { now: T0 };
+  const hooks: Harness['hooks'] = {};
   const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     calls.push({ url, body: typeof init?.body === 'string' ? init.body : '' });
     if (url === SALLA_TOKEN_URL) {
+      hooks.onTokenCall?.();
       const queued = tokenResponses.shift();
       if (queued) return queued;
       return Response.json({ access_token: secret('access-new'), refresh_token: secret('refresh-new'), expires_in: 1_209_600 });
@@ -47,7 +51,7 @@ function makeHarness(): Harness {
     return new Response('not found', { status: 404 });
   };
   const plane = createSallaControlPlane(config, { dataDir: dir, fetch: fetcher, now: () => clock.now });
-  return { plane, config, dir, calls, clock, tokenResponses };
+  return { plane, config, dir, calls, clock, tokenResponses, hooks };
 }
 
 function sign(body: string, key: string): string {
@@ -210,6 +214,21 @@ describe('token refresh (spec 02 §4.3, §6 case 4)', () => {
     expect(await rejection(harness.plane.refresher.getValidAccessToken('780'))).toBeInstanceOf(SallaTenantUnavailableError);
     expect(harness.plane.store.getTenant('780')?.subscriptionStatus).toBe('reauth_required');
     expect(tenantRuntimeGate(harness.plane.store.getTenant('780'))).toEqual({ aiAllowed: false, outboundAllowed: false, chatMode: 'human' });
+  });
+
+  it('drops a pair minted for an authorization that was replaced mid-flight', async () => {
+    await install(782, Math.floor(T0 / 1000) - 60);
+    const tenant = harness.plane.store.getTenant('782');
+    const reauthorized = { accessToken: secret('access-reauth'), refreshToken: secret('refresh-reauth'), expiresAtMs: T0 + 3_600_000 };
+    harness.hooks.onTokenCall = () => {
+      harness.plane.store.upsertTenant({
+        merchantId: '782', fableAccountId: tenant?.fableAccountId ?? 'missing', fableBrandId: tenant?.fableBrandId ?? 'missing',
+        storeName: 'متجر العود', scopes: 'offline_access', tokens: reauthorized,
+      }, T0);
+    };
+    expect(await harness.plane.refresher.getValidAccessToken('782')).toBe(reauthorized.accessToken);
+    const read = harness.plane.store.readTokens('782');
+    expect(read.state === 'ok' ? read.tokens.refreshToken : undefined).toBe(reauthorized.refreshToken);
   });
 
   it('stays out while another process holds the refresh lease', async () => {

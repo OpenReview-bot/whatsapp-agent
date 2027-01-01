@@ -51,6 +51,7 @@ export const SALLA_CONTROL_MIGRATIONS: readonly SqliteMigration[] = [{
       access_token_enc TEXT NOT NULL,
       refresh_token_enc TEXT NOT NULL,
       token_expires_at_ms INTEGER NOT NULL,
+      auth_generation INTEGER NOT NULL DEFAULT 1,
       scopes TEXT NOT NULL,
       catalog_sync_state TEXT NOT NULL DEFAULT 'pending' CHECK (catalog_sync_state IN (${inList(CATALOG_SYNC_STATES)})),
       last_catalog_sync_ms INTEGER,

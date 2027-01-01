@@ -50,9 +50,9 @@ describe('Salla control-plane store (spec 01 §4)', () => {
     const tenant = store.upsertTenant(tenantInput('111', first), 1000);
     expect(JSON.stringify(tenant)).not.toContain(first.accessToken);
     expect(JSON.stringify(tenant)).not.toContain(first.refreshToken);
-    store.saveRotatedTokens('111', pair, 2000);
+    store.saveRotatedTokens('111', pair, 1, 2000);
     const read = store.readTokens('111');
-    expect(read).toEqual({ state: 'ok', tokens: pair });
+    expect(read).toEqual({ state: 'ok', tokens: pair, generation: 1 });
     const db = new Database(sallaControlDbPath(dir), { readonly: true });
     const raw = db.query<{ a: string; r: string }, []>('SELECT access_token_enc AS a, refresh_token_enc AS r FROM salla_tenants').get();
     db.close();
@@ -79,8 +79,22 @@ describe('Salla control-plane store (spec 01 §4)', () => {
     const tenant = store.getTenant('333');
     expect(tenant?.tokensRevoked).toBe(true);
     expect(tenant?.subscriptionStatus).toBe('uninstalled');
-    expect(store.saveRotatedTokens('333', tokens(), 3000)).toBe(false);
+    expect(store.saveRotatedTokens('333', tokens(), 1, 3000)).toBe(false);
     expect(REVOKED_TOKEN).toBe('REVOKED');
+  });
+
+  it('refuses a rotation that began before an uninstall and a re-authorization', () => {
+    const { store } = openStore();
+    store.upsertTenant(tenantInput('888'), 1000);
+    const before = store.readTokens('888');
+    if (before.state !== 'ok') throw new Error('expected tokens');
+    store.revokeTokens('888', 'uninstalled', 2000);
+    const fresh = tokens();
+    store.upsertTenant(tenantInput('888', fresh), 3000);
+    expect(store.saveRotatedTokens('888', tokens(), before.generation, 4000)).toBe(false);
+    const after = store.readTokens('888');
+    expect(after.state === 'ok' ? after.tokens : undefined).toEqual(fresh);
+    expect(after.state === 'ok' ? after.generation : 0).toBe(before.generation + 2);
   });
 
   it('reactivates a tenant on re-authorization and keeps its plan', () => {
@@ -95,7 +109,7 @@ describe('Salla control-plane store (spec 01 §4)', () => {
 
   it('refuses malformed merchant ids before any query', () => {
     const { store } = openStore();
-    expect(() => store.upsertTenant(tenantInput('../555'), 1000)).toThrow('Invalid Salla merchant id');
+    expect(() => store.upsertTenant({ ...tenantInput('555'), merchantId: '../555' }, 1000)).toThrow('Invalid Salla merchant id');
     expect(store.getTenant('../555')).toBeUndefined();
     expect(store.readTokens('1/2')).toEqual({ state: 'unknown_tenant' });
   });
