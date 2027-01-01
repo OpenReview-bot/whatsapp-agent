@@ -298,7 +298,28 @@ export function classifyPrType(title: string, labels: readonly string[] = []): P
 /**
  * Detects whether the pull request addresses a bugfix, regression, or incident.
  */
-export function isBugFixOrIncidentPR(title: string, body: string, labels: readonly string[] = []): boolean {
+/**
+ * Noise PRs never require a lesson: release-please bumps, dependency-only
+ * bumps, and the automation's own lesson PRs (which would loop forever).
+ */
+export function isExcludedFromLessonRequirement(
+  title: string,
+  labels: readonly string[] = [],
+  headRef = ''
+): boolean {
+  if (headRef.startsWith('release-please--') || headRef.startsWith('chore/failure-lesson-')) return true;
+  if (/^chore\(main\): release\b/i.test(title)) return true;
+  if (/^(fix|chore|build)\(deps(-dev)?\):/i.test(title)) return true;
+  return labels.some((l) => /^dependencies$/i.test(l.trim()));
+}
+
+export function isBugFixOrIncidentPR(
+  title: string,
+  body: string,
+  labels: readonly string[] = [],
+  headRef = ''
+): boolean {
+  if (isExcludedFromLessonRequirement(title, labels, headRef)) return false;
   const type = classifyPrType(title, labels);
   if (type === 'fix' || type === 'security') return true;
 
@@ -396,7 +417,11 @@ export function auditFailureLessons(
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 50);
-  const suggestedSlug = `${String(nextNum).padStart(3, '0')}-${cleanTitleSlug || 'unnamed-incident'}.md`;
+  let suggestedSlug = `${String(nextNum).padStart(3, '0')}-${cleanTitleSlug || 'unnamed-incident'}.md`;
+  // A slug collision must never overwrite an existing lesson.
+  for (let suffix = 2; existingFiles.includes(suggestedSlug); suffix++) {
+    suggestedSlug = `${String(nextNum).padStart(3, '0')}-${cleanTitleSlug || 'unnamed-incident'}-${suffix}.md`;
+  }
 
   // Search if any existing lesson references this PR number
   let foundLessonId: string | null = null;
@@ -459,50 +484,51 @@ export function auditFailureLessons(
       `Affected files: ${pr.changedFiles.slice(0, 5).map((f) => `\`${f}\``).join(', ')}.`,
       '',
       '## What happened',
-      pr.body ? pr.body.slice(0, 300).trim() : 'Unexpected runtime regression or invariant discrepancy detected during operation.',
+      pr.body ? pr.body.slice(0, 1000).trim() : 'TODO(maintainer): describe the failure from the PR diff and review comments.',
       '',
       '## Observable symptom',
-      '- Failure during execution or automated regression testing.',
-      '- Potential exception or unhandled state transition under specific input combinations.',
+      'TODO(maintainer): the exact observable symptom, grounded in the PR evidence.',
       '',
       '## Impact',
-      '- User-visible disruption, degraded quality gate, or transport disconnect.',
+      'TODO(maintainer): user/operator impact actually evidenced, not speculated.',
       '',
       '## Incorrect assumption',
-      '1. Assumed previous behavior was sufficient across all boundary conditions.',
+      'TODO(maintainer): the assumption the old code made that turned out false.',
       '',
       '## Root cause',
-      '- **Confirmed**: Root cause identified and resolved in merge commit.',
+      'TODO(maintainer): confirmed root cause with real file paths/symbols from the diff.',
       '',
       '## Why the architecture allowed it',
-      'Lack of explicit fail-closed contract verification or missing automated regression guard.',
+      'TODO(maintainer): which guard, contract, or test was missing.',
       '',
       '## Fix',
-      `1. Applied root-cause remediation across affected modules: ${pr.changedFiles.slice(0, 3).map((f) => `\`${f}\``).join(', ')}.`,
-      '2. Added automated regression assertions.',
+      `PR #${pr.number} changed: ${pr.changedFiles.slice(0, 5).map((f) => `\`${f}\``).join(', ') || 'no files recorded'}.`,
+      'TODO(maintainer): what the change does to fix/prevent the failure.',
       '',
       '## Verification',
-      `- Verified with automated tests: \`bun test\`.`,
+      ...pr.changedFiles.filter((f) => f.includes('test')).map((f) => `- \`${f}\``),
+      ...(pr.changedFiles.filter((f) => f.includes('test')).length === 0
+        ? ['TODO(maintainer): name the regression test added, or why none exists.'] : []),
       '',
       '## Prevention rule',
-      `When modifying ${primaryFile}, always enforce deterministic behavior and fail closed upon invalid boundaries.`,
+      'TODO(maintainer): one concrete rule a future change must obey.',
       '',
       '## Reusable lesson',
-      'Never allow unvalidated edge cases to bypass architectural invariants without an explicit regression guard.',
+      'TODO(maintainer): the transferable invariant, in one or two sentences.',
       '',
       '## Related code',
       ...pr.changedFiles.slice(0, 5).map((f) => `- \`${f}\``),
       '',
       '## Related tests',
       ...pr.changedFiles.filter((f) => f.includes('test')).map((f) => `- \`${f}\``),
-      ...(pr.changedFiles.filter((f) => f.includes('test')).length === 0 ? ['- `tests/...`'] : []),
+      ...(pr.changedFiles.filter((f) => f.includes('test')).length === 0 ? ['- TODO(maintainer): link the regression test.'] : []),
       '',
       '## Status',
-      'Resolved',
+      'Draft — scaffolded automatically on merge; root-cause sections await maintainer review.',
       '',
     ].join('\n');
 
-    indexEntrySnippet = `| ${suggestedNextId} | [${cleanTitle}](${suggestedSlug}) | ${classification.sensitiveDomainsTouched[0]?.label ?? 'General'} | Confirmed root cause | Structure | \`${primaryFile}\` |`;
+    indexEntrySnippet = `| ${suggestedNextId} | [${cleanTitle}](${suggestedSlug}) | ${classification.sensitiveDomainsTouched[0]?.label ?? 'General'} | Draft — needs review | Check | \`${primaryFile}\` |`;
     agentsRuleSnippet = `- **${cleanTitle} (${suggestedNextId})**: When modifying ${primaryFile}, always enforce deterministic behavior and fail closed.`;
   }
 
@@ -858,6 +884,7 @@ export function resolveMergedPullRequest(options: PostMergeOptions = {}): Merged
 export interface LessonPublishPlan {
   readonly branch: string;
   readonly file: string;
+  readonly files: readonly string[];
   readonly title: string;
   readonly body: string;
   readonly commitMessage: string;
@@ -869,6 +896,7 @@ export function planLessonPublish(pr: MergedPullRequest, lessonFile: string): Le
   return {
     branch,
     file: lessonFile,
+    files: [lessonFile, 'failure-lessons/README.md', 'failure-lessons/lessons-index.md'],
     title: `docs(failure-lessons): add lesson for PR #${pr.number}`,
     commitMessage: `docs(failure-lessons): add lesson for PR #${pr.number}`,
     body: [
@@ -888,9 +916,18 @@ async function createPullRequest(
   input: { repo: string; token: string; title: string; body: string; head: string; base: string },
   fetchImpl?: ApiPullRequestOptions['fetchImpl'],
 ): Promise<string> {
-  const doFetch = fetchImpl ?? ((url: string, init: { headers: Record<string, string> }) => fetch(url, init));
+  const doFetch = fetchImpl ?? ((url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => fetch(url, init));
+  // Creating a pull request is a POST with a JSON body; a bare GET on this
+  // endpoint lists pull requests and creates nothing.
   const response = await doFetch(`${GITHUB_API}/repos/${input.repo}/pulls`, {
-    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${input.token}`, 'user-agent': 'whatsapp-agent-post-merge' },
+    method: 'POST',
+    headers: {
+      accept: 'application/vnd.github+json',
+      authorization: `Bearer ${input.token}`,
+      'content-type': 'application/json',
+      'user-agent': 'whatsapp-agent-post-merge',
+    },
+    body: JSON.stringify({ title: input.title, body: input.body, head: input.head, base: input.base }),
   });
   if (!response.ok) {
     throw new Error(`post-merge: GitHub returned ${response.status} opening the lesson pull request`);
@@ -917,7 +954,7 @@ export async function publishScaffoldedLesson(
   options: { repo: string; token: string; base?: string },
 ): Promise<string> {
   deps.run('git', ['checkout', '-b', plan.branch]);
-  deps.run('git', ['add', plan.file]);
+  deps.run('git', ['add', ...plan.files]);
   deps.run('git', ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', plan.commitMessage]);
   deps.run('git', ['push', 'origin', `HEAD:refs/heads/${plan.branch}`]);
   return deps.openPullRequest({
@@ -947,7 +984,7 @@ export interface ApiPullRequestOptions {
   readonly repo?: string;
   /** Defaults to GITHUB_TOKEN, then GH_TOKEN. */
   readonly token?: string;
-  readonly fetchImpl?: (url: string, init: { headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+  readonly fetchImpl?: (url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 }
 
 const GITHUB_API = 'https://api.github.com';
@@ -973,7 +1010,7 @@ export async function resolvePullRequestFromApi(options: ApiPullRequestOptions):
   if (!token) {
     throw new Error('post-merge: --pr needs GITHUB_TOKEN; refusing to audit whatever commit is checked out instead');
   }
-  const doFetch = options.fetchImpl ?? ((url: string, init: { headers: Record<string, string> }) => fetch(url, init));
+  const doFetch = options.fetchImpl ?? ((url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => fetch(url, init));
   const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'whatsapp-agent-post-merge' };
 
   const pullResponse = await doFetch(`${GITHUB_API}/repos/${repo}/pulls/${options.number}`, { headers });
@@ -1055,7 +1092,7 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
 
   // 1. Classification
   const type = classifyPrType(pr.title, pr.labels);
-  const isBugFixOrIncident = isBugFixOrIncidentPR(pr.title, pr.body, pr.labels);
+  const isBugFixOrIncident = isBugFixOrIncidentPR(pr.title, pr.body, pr.labels, pr.headRef);
   const sensitiveDomainsTouched = matchSensitiveDomains(pr.changedFiles);
   const riskLevel = calculateRiskLevel(type, sensitiveDomainsTouched, pr.changedFiles);
 
@@ -1074,8 +1111,22 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
   // the job.
   if (options.scaffold && !options.dryRun && failureLessonAudit.scaffoldMarkdown && !failureLessonAudit.found) {
     const lessonFile = `failure-lessons/${failureLessonAudit.suggestedSlug}`;
-    writeFileSync(join(root, lessonFile), failureLessonAudit.scaffoldMarkdown, 'utf8');
+    writeFileSync(join(root, lessonFile), failureLessonAudit.scaffoldMarkdown, { encoding: 'utf8', flag: 'wx' });
     console.log(`[post-merge] ✍️ Wrote failure lesson draft: ${lessonFile}`);
+    const cleanTitle = pr.title.replace(/^(fix|hotfix|feat|chore|refactor)(\([^)]+\))?:\s*/i, '').trim();
+    const readmePath = join(root, 'failure-lessons', 'README.md');
+    try { if (!readFileSync(readmePath, 'utf8').includes(failureLessonAudit.suggestedSlug)) appendFileSync(readmePath, `- [${failureLessonAudit.suggestedSlug}](${failureLessonAudit.suggestedSlug}) - ${cleanTitle}.\n`, 'utf8'); } catch (err: unknown) { if (errorCode(err) !== 'ENOENT') throw err; }
+    const indexPath = join(root, 'failure-lessons', 'lessons-index.md');
+    if (failureLessonAudit.indexEntrySnippet) {
+      try {
+        const indexContent = readFileSync(indexPath, 'utf8');
+        if (!indexContent.includes(failureLessonAudit.suggestedSlug)) {
+          const lines = indexContent.split('\n');
+          let lastRow = -1; lines.forEach((line, i) => { if (/^\| FL-\d{3} \|/.test(line)) lastRow = i; });
+          if (lastRow >= 0) { lines.splice(lastRow + 1, 0, failureLessonAudit.indexEntrySnippet); writeFileSync(indexPath, lines.join('\n'), 'utf8'); }
+        }
+      } catch (err: unknown) { if (errorCode(err) !== 'ENOENT') throw err; }
+    }
     if (options.openPr !== false) {
       const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? '';
       const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? '';
@@ -1149,7 +1200,7 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
       );
       console.log(`[post-merge] 💬 Successfully posted report comment to PR #${pr.number} via gh CLI.`);
     } catch (err) {
-      console.warn(`[post-merge] Warning: failed posting PR comment via gh CLI: ${String(err)}`);
+      throw new Error(`[post-merge] failed posting PR comment to #${pr.number}`, { cause: err });
     }
   }
 
@@ -1163,53 +1214,79 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
   };
 }
 
+export interface CliArgs extends PostMergeOptions {
+  readonly backfill: readonly number[];
+}
+
+const CLI_USAGE =
+  'Usage: bun run scripts/post-merge.ts [--pr <number>] [--backfill <n,n,...>] [--scaffold] [--no-pr] [--dry-run] [--strict] [--post-comment] [--event-path <path>]';
+
+/** Parses CLI args; unknown flags or bad numbers are a hard error, never ignored. */
+export function parseCliArgs(args: readonly string[]): CliArgs {
+  const parsed: { -readonly [K in keyof CliArgs]: CliArgs[K] } = { backfill: [] };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    switch (arg) {
+      case '--dry-run': parsed.dryRun = true; break;
+      case '--scaffold': parsed.scaffold = true; break;
+      case '--strict': parsed.strict = true; break;
+      case '--post-comment': parsed.postComment = true; break;
+      case '--no-pr': parsed.openPr = false; break;
+      case '--pr': {
+        const raw = args[++i];
+        const n = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+        if (!Number.isInteger(n) || n <= 0 || String(n) !== raw) {
+          throw new Error(`[post-merge] invalid --pr value: ${String(raw)}\n${CLI_USAGE}`);
+        }
+        parsed.prNumber = n;
+        break;
+      }
+      case '--backfill': {
+        const raw = args[++i];
+        const numbers = (raw ?? '').split(',').map((part) => Number.parseInt(part.trim(), 10));
+        if (!raw || numbers.some((n) => !Number.isInteger(n) || n <= 0)) {
+          throw new Error(`[post-merge] invalid --backfill value: ${String(raw)}\n${CLI_USAGE}`);
+        }
+        parsed.backfill = numbers;
+        break;
+      }
+      case '--event-path': {
+        const raw = args[++i];
+        if (!raw) throw new Error(`[post-merge] --event-path needs a value\n${CLI_USAGE}`);
+        parsed.eventPath = raw;
+        break;
+      }
+      default:
+        throw new Error(`[post-merge] unknown argument: ${String(arg)}\n${CLI_USAGE}`);
+    }
+  }
+  return parsed;
+}
+
 /**
  * CLI Entry point
  */
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const scaffold = args.includes('--scaffold');
-  const strict = args.includes('--strict');
-  const postComment = args.includes('--post-comment');
-  const openPr = !args.includes('--no-pr');
-
-  let prNumber: number | undefined;
-  const prIndex = args.indexOf('--pr');
-  if (prIndex !== -1) {
-    const rawPr = args[prIndex + 1];
-    if (rawPr) {
-      prNumber = Number.parseInt(rawPr, 10);
-    }
-  }
-
-  let eventPath: string | undefined;
-  const eventIndex = args.indexOf('--event-path');
-  if (eventIndex !== -1) {
-    const rawPath = args[eventIndex + 1];
-    if (rawPath) {
-      eventPath = rawPath;
-    }
-  }
-
   async function main(): Promise<void> {
-    const report = await runPostMerge({
-      prNumber,
-      eventPath,
-      dryRun,
-      scaffold,
-      strict,
-      postComment,
-      openPr,
-      // Naming a pull request means auditing that pull request; the resolver throws rather than
-      // falling back to the checked-out commit.
-      ...(prNumber !== undefined ? { resolveFromApi: true } : {}),
-    });
-    console.log(report.summaryMarkdown);
-    if (strict && report.overallStatus === 'FAILED') {
-      console.error('[post-merge] ❌ Strict mode enabled: repository hygiene invariants violated.');
-      process.exit(1);
+    const { backfill, ...options } = parseCliArgs(process.argv.slice(2));
+    const targets = backfill.length > 0 ? backfill : [options.prNumber];
+    let exitCode = 0;
+    for (const prNumber of targets) {
+      const report = await runPostMerge({
+        ...options,
+        prNumber,
+        scaffold: options.scaffold || backfill.length > 0,
+        // Naming a pull request means auditing that pull request; the resolver
+        // throws rather than falling back to the checked-out commit.
+        ...(prNumber !== undefined ? { resolveFromApi: true } : {}),
+      });
+      console.log(report.summaryMarkdown);
+      if (options.strict && report.overallStatus !== 'SUCCESS') {
+        console.error(`[post-merge] ❌ Strict mode: PR #${report.pr.number} status ${report.overallStatus}.`);
+        exitCode = 1;
+      }
     }
+    if (exitCode !== 0) process.exit(exitCode);
   }
 
   main().catch((err: unknown) => {
