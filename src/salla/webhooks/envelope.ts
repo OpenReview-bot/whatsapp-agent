@@ -11,13 +11,13 @@
 import { createHash } from 'node:crypto';
 import { isRecord } from '../../mcp/records';
 import { parseMerchantId } from '../tenant-id';
+import { normalizeSallaPhone } from '../sync/phone';
 
 export const AUTHORIZE_EVENTS: ReadonlySet<string> = new Set(['app.store.authorize', 'app.store.authorized']);
 export const TOKEN_MARKER = '[REDACTED_AT_INGEST]';
 
 const EVENT_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){1,4}$/;
 const CREATED_AT = /^[0-9TZ:.+ -]{1,40}$/;
-const PHONE_DIGITS = /^\d{6,15}$/;
 
 export interface SallaEnvelope {
   event: string;
@@ -59,14 +59,10 @@ function readGrant(data: Record<string, unknown>): SallaAuthorizeGrant | undefin
   return { accessToken, refreshToken, expiresAtMs, scope };
 }
 
-/** The customer's phone as `+<country><number>` digits when the event names a customer. */
+/** The customer's phone in E.164 when the event names a customer. */
 export function customerPhoneOf(data: Record<string, unknown>): string | null {
   const customer = isRecord(data.customer) ? data.customer : undefined;
-  if (!customer) return null;
-  const mobile = typeof customer.mobile === 'string' || typeof customer.mobile === 'number' ? String(customer.mobile).replace(/\D/g, '') : '';
-  const code = typeof customer.mobile_code === 'string' || typeof customer.mobile_code === 'number' ? String(customer.mobile_code).replace(/\D/g, '') : '';
-  const digits = code && !mobile.startsWith(code) ? `${code}${mobile.replace(/^0+/, '')}` : mobile;
-  return PHONE_DIGITS.test(digits) ? `+${digits}` : null;
+  return customer ? normalizeSallaPhone(customer.mobile, customer.mobile_code) : null;
 }
 
 export function parseSallaEnvelope(parsed: unknown): EnvelopeResult {
