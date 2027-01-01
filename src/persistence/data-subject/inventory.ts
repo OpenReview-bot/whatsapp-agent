@@ -422,6 +422,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // receipts, whose payloads can carry a customer's order details; found by the customer's phone.
   salla_tenants: none('Salla merchants: store name and domain, plan, sync state and sealed OAuth tokens; no customer fields'),
   salla_webhook_receipts: { kind: 'contact', columns: [phone('customer_phone')] },
+  salla_refresh_leases: none('which process holds a Salla merchant token refresh, with expiry; no customer fields'),
   account_instances: none('registered WhatsApp account instances: label, transport, the business number served and its directories; no contact fields'),
   account_audit: none('append-only audit of account lifecycle changes, with no contact fields'),
   account_alias_history: none('retired account aliases, so an old alias never resolves to another account; no contact fields'),
