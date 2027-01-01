@@ -150,3 +150,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [140-blind-retry-after-an-uncertain-send.md](140-blind-retry-after-an-uncertain-send.md) - The Only Way Out of an Uncertain Send Was to Send It Again.
 - [141-budget-policies-listed-with-no-standing.md](141-budget-policies-listed-with-no-standing.md) - Budget Policies With No Answer to "Where Does This Budget Stand".
 - [142-paging-benchmark-over-a-simulated-cursor.md](142-paging-benchmark-over-a-simulated-cursor.md) - A Paging Benchmark That Measured a Cursor Nobody Used.
+- [143-mode-rollback-that-was-only-a-flip-and-a-restart.md](143-mode-rollback-that-was-only-a-flip-and-a-restart.md) - Rolling Back the Runtime Mode Was a Flip Nobody Had Proved.

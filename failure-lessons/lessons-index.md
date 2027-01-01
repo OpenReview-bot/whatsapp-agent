@@ -146,6 +146,7 @@
 | FL-140 | [The Only Way Out of an Uncertain Send Was to Send It Again](140-blind-retry-after-an-uncertain-send.md) | Idempotency / Evidence Before Retry | Confirmed root cause | Structure | `src/domain/send-intent-service.ts`
 | FL-141 | [Budget Policies With No Answer to "Where Does This Budget Stand"](141-budget-policies-listed-with-no-standing.md) | Observability Gap / Incomplete Answer | Confirmed root cause | Structure | `src/ai/budget-policy-store.ts`
 | FL-142 | [A Paging Benchmark That Measured a Cursor Nobody Used](142-paging-benchmark-over-a-simulated-cursor.md) | Measurement Fidelity / Test Harness | Confirmed root cause | Test | `scripts/discovery-baseline.ts`
+| FL-143 | [Rolling Back the Runtime Mode Was a Flip Nobody Had Proved](143-mode-rollback-that-was-only-a-flip-and-a-restart.md) | Untested Recovery / Install Safety | Confirmed root cause | Test | `src/persistence/mode-drill.ts`
 
 ---
 
@@ -297,4 +298,5 @@
 137. **Evidence Before Retry Invariant (FL-140)**: An uncertain send is resolved by looking for the message in the chat before anything is resent, and only an unproven verdict may retry.
 138. **Standing Invariant (FL-141)**: A limit the owner can set is shown with its current standing: spend in the window, what remains, whether it is exhausted and when it resets, computed from the durable ledger rather than a process-local copy.
 139. **Measured Contract Invariant (FL-142)**: A benchmark measures the contract the server actually implements, over the wire, and a default it depends on is recorded with the measurement.
+140. **Proven Rollback Invariant (FL-143)**: A documented recovery path is proven by a drill that performs it, including a kill in the middle of every write that would force a re-pair if it were torn.
 
