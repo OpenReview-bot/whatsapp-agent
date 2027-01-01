@@ -139,6 +139,7 @@
 | FL-133 | [A Watchdog That Opened "Action Required" for an Up-to-Date Dependency](133-watchdog-issue-opened-on-every-run.md) | Alerting / False Positive | Confirmed root cause | Check | `scripts/baileys-watchdog.ts`
 | FL-134 | [A Mirror Staging Failure That Swallowed the Catalog Events](134-chatwoot-staging-failure-dropped-catalog-events.md) | Side Effect Ordering / Partial Failure | Confirmed root cause | Structure | `src/agent/inbound-message-handler.ts`
 | FL-135 | [Location Pins, Contact Cards and Stickers Never Stored](135-job-payload-decoder-refused-half-the-message-types.md) | Closed Enum / Silent Rejection | Confirmed root cause | Test | `src/domain/inbound-job-ledger.ts`
+| FL-136 | [The Owner Approved a Voice Note and the Customer Got Text](136-draft-lost-its-voice-note-and-buttons-in-sqlite.md) | Persistence Gap / Silent Downgrade | Confirmed root cause | Test | `src/domain/draft-store.ts`
 
 ---
 
@@ -283,4 +284,5 @@
 130. **Actionable Alert Invariant (FL-133)**: An alert fires on the condition the owner would act on, checked against the source that decides it, and a scheduled alert re-derives that condition every run rather than from a proxy that is almost always true.
 131. **Ordered Best-Effort Invariant (FL-134)**: Steps that are best effort are caught individually, and they never sit between a durable write and the notification that depends on it.
 132. **Shared Type Set Invariant (FL-135)**: A decoder and the producer that feeds it share one definition of the type set, and a type the producer can emit is never rejected on read-back.
+133. **Persisted Field Invariant (FL-136)**: Every field on a persisted model has a column and a decoder, and a round-trip test covers the fields that change how a message is delivered rather than how it reads.
 
