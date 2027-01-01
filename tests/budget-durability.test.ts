@@ -200,3 +200,31 @@ describe('incidents older than the cached window (#890)', () => {
     expect(reopened.listIncidents('shop', 'open')).toEqual([]);
   });
 });
+
+const admitTenant = (budgets: BudgetPolicyStore, spent: number, at: number) => budgets.admit({
+  workspaceId: 'salla_1', accountId: 'salla_1', spendSince: () => spent, estimatedCostMicroUsd: 0, isModelPriced: true,
+}, at);
+
+describe('policies written by another process (docs/salla/04 §5)', () => {
+  it('applies a ceiling another connection writes once the refresh window passes', () => {
+    const path = dbPath();
+    const running = new Database(path);
+    const other = new Database(path);
+    try {
+      const budgets = new BudgetPolicyStore({ db: running });
+      expect(admitTenant(budgets, 5_000, NOW).allowed).toBe(true);
+      new BudgetPolicyStore({ db: other }).upsertPolicy({
+        workspaceId: 'salla_1', scopeType: 'workspace', scopeId: 'salla_1', windowKind: 'monthly', limitMicroUsd: 1_000,
+      }, NOW);
+      expect(admitTenant(budgets, 5_000, NOW + 1_000).allowed).toBe(true);
+      expect(admitTenant(budgets, 5_000, NOW + 6_000)).toMatchObject({ allowed: false, reason: 'budget_exhausted' });
+      new BudgetPolicyStore({ db: other }).upsertPolicy({
+        workspaceId: 'salla_1', scopeType: 'workspace', scopeId: 'salla_1', windowKind: 'monthly', limitMicroUsd: 10_000,
+      }, NOW + 7_000);
+      expect(admitTenant(budgets, 5_000, NOW + 12_000).allowed).toBe(true);
+    } finally {
+      running.close();
+      other.close();
+    }
+  });
+});
