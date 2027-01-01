@@ -99,6 +99,7 @@
 | FL-093 | [Media Bytes Without a Descriptor Lifecycle](093-media-bytes-without-descriptor-lifecycle.md) | Media / Lazy Retrieval & Descriptor Lifecycle | Confirmed root cause | Check | `src/agent/media-retrieval.ts` |
 | FL-094 | [Exports Written Into the Data Directory, and Reads With No Whole-Text Mode](094-export-path-inside-data-dir-and-unbounded-reads.md) | Data Handling / Boundary Discipline | Confirmed root cause | Check | `src/cli-contact-command.ts` |
 | FL-095 | [A History Sync Transcribing Voice Notes Before Any Admission Rule](095-history-sync-transcription-spend.md) | Cost / Admission Before Spend | Confirmed root cause | Check | `src/transport/baileys-inbound-parser.ts` |
+| FL-096 | [An In-Chat Order Lost on a Crash and Recorded Twice on a Retry](096-chat-order-recorded-twice-after-crash.md) | State Transition / Idempotency | Confirmed root cause | Structure | `src/sales/chat-order-lane.ts` |
 
 ---
 
@@ -203,3 +204,5 @@
 90. **Media Descriptor Invariant (FL-093)**: Media bytes are fetched lazily through durable descriptors and one bounded, integrity-checked service; surfaces receive scoped expiring references, never paths, and retrieval material never reaches logs, exports or agent results.
 91. **Customer Data Path Invariant (FL-094)**: A CLI write of customer data is refused when its resolved path lands in the data directory, directly, below it or through a symlinked parent; a read that truncates offers an explicit whole-value mode whose warning goes to stderr so machine output stays one object.
 92. **Admission Before Spend Invariant (FL-095)**: An ingest step that spends money asks first whether the message is live or came from history; a historical message is stored, not downloaded or transcribed, and a test counts the calls rather than trusting the branch.
+93. **Capture Idempotency Invariant (FL-096)**: A capture that ends in a durable record derives that record's identity from the capture, writes the record before clearing the capture, and makes every side effect conditional on the record being new.
+
