@@ -1,0 +1,23 @@
+@import "tailwindcss";
+@import "@fontsource/noto-sans-arabic/400.css";
+@import "@fontsource/noto-sans-arabic/600.css";
+
+/* The merchant cockpit's own type: Noto Sans Arabic with the system sans stack behind it. */
+:root {
+  --merchant-font: "Noto Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  font-family: var(--merchant-font);
+  background: #f6f7f9;
+  color: #1f2430;
+}
+
+/* Prices, phone numbers, counts and times read left to right with even digits, inside Arabic text too. */
+.merchant-num {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+}

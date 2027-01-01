@@ -23,6 +23,11 @@ export default defineConfig({
   },
   build: {
     rolldownOptions: {
+      // The merchant cockpit (ui/merchant.html) is served by the Salla host, not the owner dashboard.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        merchant: fileURLToPath(new URL('./merchant.html', import.meta.url)),
+      },
       output: {
         codeSplitting: {
           groups: [
