@@ -119,6 +119,7 @@
 | FL-113 | ["Cancel My Order 7" Recorded Against the Chat's Latest Order](113-cancel-lane-recording-the-wrong-order.md) | Input Parsing / Wrong Record | Confirmed root cause | Test | `src/sales/order-cancellation.ts`
 | FL-114 | [A Pre-Upgrade Snapshot That Vanished With the Container](114-upgrade-snapshot-lost-on-managed-deployments.md) | Deployment Parity / Data Safety | Confirmed root cause | Check | `deploy/coolify/docker-compose.yml`
 | FL-115 | [A Dangling Main Link Passed the Check and Skipped the Snapshot](115-dangling-main-link-skipped-the-upgrade-snapshot.md) | File Safety Check / Data Safety | Confirmed root cause | Check | `src/persistence/upgrade-snapshot.ts`
+| FL-116 | [Settings Declared With No Way to Read Them, Bound Them or Lock Them](116-settings-with-no-registry-and-no-lock.md) | Configuration / Unbounded Values | Confirmed root cause | Structure | `src/server/settings-registry-routes.ts`
 
 ---
 
@@ -243,4 +244,5 @@
 110. **No Guessed Reference Invariant (FL-113)**: A fallback to the most recent record is taken only when the request named nothing at all, and any input the parser cannot read produces no answer rather than the destructive default.
 111. **Deployment Parity Invariant (FL-114)**: A data-safety feature is only enabled when every deployment template and every deployment guide carries it, and its files live on a volume, never in the container's own filesystem.
 112. **Validated Safety Inputs Invariant (FL-115)**: A safety check that decides whether to snapshot validates every file it depends on, and its test asserts the data survived, not that the schema version moved.
+113. **Governed Setting Invariant (FL-116)**: Every declared setting has one read surface reporting its value and source, one write surface enforcing its bounds, and a lock that decides who may change it.
 
