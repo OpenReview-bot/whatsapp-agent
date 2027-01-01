@@ -5,6 +5,7 @@
  * tenant's chat database. It maps each Salla merchant to its Fable account and brand, holds the
  * merchant's OAuth tokens sealed by the token vault, and keeps the idempotent webhook receipt
  * ledger. Schema versions are tracked in `schema_migrations` under the store name `salla.control`.
+ * Merchant ids are checked in the repository before any query (`src/salla/tenant-id.ts`).
  */
 import type { Database } from 'bun:sqlite';
 import { runMigrations, type SqliteMigration } from '../../persistence/sqlite/migrations';
@@ -33,7 +34,7 @@ export const SALLA_CONTROL_MIGRATIONS: readonly SqliteMigration[] = [{
   name: 'baseline',
   up: (db) => {
     db.run(`CREATE TABLE IF NOT EXISTS salla_tenants (
-      merchant_id TEXT PRIMARY KEY CHECK (merchant_id GLOB '[1-9]*' AND merchant_id NOT GLOB '*[^0-9]*' AND length(merchant_id) <= 20),
+      merchant_id TEXT PRIMARY KEY,
       fable_account_id TEXT NOT NULL UNIQUE,
       fable_brand_id TEXT NOT NULL UNIQUE,
       store_name TEXT NOT NULL,
