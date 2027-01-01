@@ -113,6 +113,7 @@
 | FL-107 | [A Planned Typing Wait With No Typing, Then a Flash of It](107-typing-presence-that-lied-about-the-wait.md) | Presence / Honest Signalling | Confirmed root cause | Structure | `src/agent/reply-text-preparation.ts`
 | FL-108 | [An Older Rating Question Hidden Behind a Ten-Row Limit](108-rating-question-invisible-behind-a-ten-row-limit.md) | Query Bound / Invariant Enforcement | Confirmed root cause | Test | `src/domain/approval-rounds-store.ts`
 | FL-109 | [A Deliverable Left "Waiting on the Client" With Nothing Sent](109-deliverable-stuck-waiting-after-draft-dropped.md) | State Machine / Dead End | Confirmed root cause | Check | `src/crm/approval-rounds-routes.ts`
+| FL-110 | [Rejecting a Sent Draft Made a Sent Request Read as Never Sent](110-rejecting-a-sent-draft-rewrote-history.md) | State Machine / Terminal States | Confirmed root cause | Check | `src/server/draft-routes.ts`
 
 ---
 
@@ -231,4 +232,5 @@
 104. **Presence Honesty Invariant (FL-107)**: Presence accompanies the wait it describes: typing shows for the time actually spent preparing the reply, and never for a period in which nothing is being written.
 105. **Untruncated Guard Invariant (FL-108)**: A list that feeds an invariant is never truncated; bounds belong to the display, and a guard reads the whole set it is guarding.
 106. **Derived Waiting Invariant (FL-109)**: A waiting state is derived from whether the thing being waited on exists, never from a status written when the wait began, and every state the UI can enter has an exit the UI offers.
+107. **Terminal State Invariant (FL-110)**: A status that records something which already happened is terminal and guarded on the write, and a two-write transition either repairs itself on retry or is made atomic.
 

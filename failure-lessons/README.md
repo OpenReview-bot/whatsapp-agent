@@ -117,3 +117,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [107-typing-presence-that-lied-about-the-wait.md](107-typing-presence-that-lied-about-the-wait.md) - A Planned Typing Wait With No Typing, Then a Flash of It.
 - [108-rating-question-invisible-behind-a-ten-row-limit.md](108-rating-question-invisible-behind-a-ten-row-limit.md) - An Older Rating Question Hidden Behind a Ten-Row Limit.
 - [109-deliverable-stuck-waiting-after-draft-dropped.md](109-deliverable-stuck-waiting-after-draft-dropped.md) - A Deliverable Left "Waiting on the Client" With Nothing Sent.
+- [110-rejecting-a-sent-draft-rewrote-history.md](110-rejecting-a-sent-draft-rewrote-history.md) - Rejecting a Sent Draft Made a Sent Request Read as Never Sent.
