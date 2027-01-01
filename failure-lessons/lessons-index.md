@@ -109,6 +109,7 @@
 | FL-103 | [A Feature That Is Simply Not Turned On Shown as a Red API Error](103-agenda-404-shown-as-a-red-api-error.md) | Error Presentation / Setup State | Confirmed root cause | Check | `ui/src/components/AgendaPage.tsx`
 | FL-104 | [Every Webhook Item Price Saved 100 Times Too High](104-camelcase-cents-read-as-major-units.md) | Unit Mismatch / Money | Confirmed root cause | Test | `src/sales/store-webhooks.ts`
 | FL-105 | [A Global Heading Rule Left the Access Gate Headline at 3.1:1 Contrast](105-access-gate-headline-unreadable-on-brand-panel.md) | Visual Accessibility / Token Discipline | Confirmed root cause | Test | `ui/src/components/owner-access.css`
+| FL-106 | [Phone Numbers Embedded in CLI Chat IDs Defeated the No-Numbers Claim](106-phone-numbers-embedded-in-cli-chat-ids.md) | AppSec / Privacy & Identifier Leakage | Confirmed root cause | Check | `src/cli-phone-mask.ts`, `src/cli-read-commands.ts` |
 
 ---
 
@@ -223,4 +224,4 @@
 100. **Setup State Invariant (FL-103)**: A feature route that can be absent by configuration treats a 404 on first load as a setup state with its own calm copy, and every other status stays an error.
 101. **Money Unit Invariant (FL-104)**: A parser that infers units from a field name is called with the spelling its rule recognises, and every path that writes money asserts the stored number against a known input.
 102. **Surface Colour Invariant (FL-105)**: A heading inside a coloured surface sets its own colour from that surface's on-colour token, and a token test asserts it, because a global heading rule reaches whatever a component leaves unset.
-
+103. **Masked Identifier Invariant (FL-106)**: CLI projections mask phone numbers embedded in chat ids and number-only display names (last four digits kept) in text and JSON output; full numbers appear only behind the explicit `--show-phones` opt-in, and number-free ids (groups, `@lid`) pass unchanged.
