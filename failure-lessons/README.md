@@ -108,3 +108,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [098-cli-reads-against-the-live-database.md](098-cli-reads-against-the-live-database.md) - Operator Reads Opening the Live Database and Upgrading It.
 - [099-credential-scrubber-refusing-workflow-uuids.md](099-credential-scrubber-refusing-workflow-uuids.md) - A Credential Scrubber That Refused One Workflow ID in a Few Hundred.
 - [100-demo-seed-without-an-isolated-world.md](100-demo-seed-without-an-isolated-world.md) - A Demo World That Could Reach a Real Customer or Change Between Runs.
+- [101-shopify-pinned-retired-admin-api-version.md](101-shopify-pinned-retired-admin-api-version.md) - A Connector Pinned to a Shopify Admin API Version That Was About to Retire.
