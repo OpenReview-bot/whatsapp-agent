@@ -13,6 +13,8 @@ pre-commit:
       run: bun scripts/quality-guard.mjs staged
     staged-quality:
       run: bun scripts/quality-staged.mjs
+    modular-code-guard:
+      run: bun scripts/modular-code-guard.ts --staged
 post-commit:
   commands:
     changelog-preview:
@@ -23,7 +25,7 @@ pre-push:
     legacy-pre-push:
       run: if [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then hook="$(git rev-parse --git-path hooks)/pre-push.old"; if [ -x "$hook" ]; then "$hook"; fi; fi
     quality:
-      run: bun run lint:ts && bun run typecheck
+      run: bun run lint:ts && bun run check:file-size && bun run typecheck
     tests:
       run: bun test --timeout=20000 --parallel && (cd ui && bun test:ui && bun run build) && bun run cli doctor --preflight --strict
     changelog-gate:
