@@ -34,12 +34,12 @@ function readJsonRecord(path: string): Record<string, unknown> {
   return isRecord(parsed) ? parsed : {};
 }
 
-describe('Baileys 7.3 version compatibility (#400)', () => {
-  it('pins ^7.3.1 and installs a 7.3.x build', () => {
+describe('Baileys 7.4 version compatibility (#400, #1155)', () => {
+  it('pins ^7.4.0 and installs a 7.4.x build', () => {
     const pkg = readJsonRecord(join(repoRoot, 'package.json'));
-    expect(stringRecord(pkg['dependencies'])['@whiskeysockets/baileys']).toBe('^7.3.1');
+    expect(stringRecord(pkg['dependencies'])['@whiskeysockets/baileys']).toBe('^7.4.0');
     const installed = readJsonRecord(join(baileysDir, 'package.json'));
-    expect(String(installed['version'])).toMatch(/^7\.3\.\d+$/);
+    expect(String(installed['version'])).toMatch(/^7\.4\.\d+$/);
   });
 
   it('no longer ships music-metadata (removed upstream in 7.2.1) and the repo never imports it', () => {
