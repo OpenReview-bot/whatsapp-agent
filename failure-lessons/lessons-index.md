@@ -135,6 +135,7 @@
 | FL-129 | [Overlapping Join-Policy Runs Took a Group Past Its Hourly Cap](129-overlapping-join-policy-runs-broke-the-hourly-cap.md) | Concurrency / Budget Enforcement | Confirmed root cause | Structure | `src/agent/group-admin-join.ts`
 | FL-130 | [A Dry Run That Printed "Nothing Was Written" and Wrote the Registry](130-dry-run-that-created-the-registry.md) | Read Path Side Effect / Operator Safety | Confirmed root cause | Structure | `src/accounts/account-binding.ts`
 | FL-131 | [Random Fixture Ids That Tripped the Credential Screen Now and Then](131-random-fixture-ids-tripping-the-credential-screen.md) | False Positive / Fixture Safety | Confirmed root cause | Check | `src/evaluation-lab/evaluation-fixtures.ts`
+| FL-132 | [A Cancel Tap That Reported Releasing a Hold That Had Already Ended](132-booking-tap-replied-success-it-did-not-have.md) | Truthful Reply / Reversible Action | Confirmed root cause | Check | `src/ai/moderator-booking-turns.ts`
 
 ---
 
@@ -275,4 +276,5 @@
 126. **Serialised Cap Invariant (FL-129)**: A rate cap is enforced where concurrent runs for the same subject are serialised, or the in-flight work is counted; a read at the start of a run is not enforcement.
 127. **Dry Run Invariant (FL-130)**: A dry run opens read-only views and cannot create, migrate or chmod anything, and the message it prints is a statement about what the code path actually did.
 128. **Screened Content Invariant (FL-131)**: A content screen is applied to content, and identifiers whose shape the code generates are exempt; the test asserts both that the screen fires on a secret and that it does not fire on a known-shape id.
+129. **Truthful Reply Invariant (FL-132)**: A reply states what the system's own answer says happened, and when a reply becomes a draft, the change it describes is held with it rather than committed before it.
 

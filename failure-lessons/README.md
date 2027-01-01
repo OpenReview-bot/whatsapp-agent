@@ -139,3 +139,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [129-overlapping-join-policy-runs-broke-the-hourly-cap.md](129-overlapping-join-policy-runs-broke-the-hourly-cap.md) - Overlapping Join-Policy Runs Took a Group Past Its Hourly Cap.
 - [130-dry-run-that-created-the-registry.md](130-dry-run-that-created-the-registry.md) - A Dry Run That Printed "Nothing Was Written" and Wrote the Registry.
 - [131-random-fixture-ids-tripping-the-credential-screen.md](131-random-fixture-ids-tripping-the-credential-screen.md) - Random Fixture Ids That Tripped the Credential Screen Now and Then.
+- [132-booking-tap-replied-success-it-did-not-have.md](132-booking-tap-replied-success-it-did-not-have.md) - A Cancel Tap That Reported Releasing a Hold That Had Already Ended.
