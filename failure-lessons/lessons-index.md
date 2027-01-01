@@ -143,6 +143,7 @@
 | FL-137 | [A Second-Owner Refusal Nobody Had Proven at Install Level](137-install-level-drills-that-nobody-ran.md) | Untested Invariant / Install Safety | Confirmed root cause | Test | `src/persistence/install-drills.ts`
 | FL-138 | [A Pilot Checklist Nothing Ran and Nobody Signed](138-pilot-checklist-that-was-only-prose.md) | Process Evidence / Unenforced Checklist | Confirmed root cause | Test | `src/accounts/pilot-gate.ts`
 | FL-139 | [Moving a Live Install Into an Account With No Interruption Contract](139-account-migration-with-no-interruption-contract.md) | Migration Safety / Interruption | Confirmed root cause | Structure | `src/accounts/account-migration.ts`
+| FL-140 | [The Only Way Out of an Uncertain Send Was to Send It Again](140-blind-retry-after-an-uncertain-send.md) | Idempotency / Evidence Before Retry | Confirmed root cause | Structure | `src/domain/send-intent-service.ts`
 
 ---
 
@@ -291,4 +292,5 @@
 134. **Drilled Invariant (FL-137)**: Every safety invariant has an executable drill that reaches it the way it would actually be reached, and the supported artifacts are written down as a matrix rather than implied.
 135. **Executable Checklist Invariant (FL-138)**: A checklist that authorises a launch is a command that runs the checks, writes the evidence and records who signed, and the document links to it.
 136. **Journaled Migration Invariant (FL-139)**: A migration that can be interrupted carries a journal, verifies the source fingerprint on resume, and ships with a dry run that writes nothing and a cutover document.
+137. **Evidence Before Retry Invariant (FL-140)**: An uncertain send is resolved by looking for the message in the chat before anything is resent, and only an unproven verdict may retry.
 

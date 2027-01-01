@@ -147,3 +147,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [137-install-level-drills-that-nobody-ran.md](137-install-level-drills-that-nobody-ran.md) - A Second-Owner Refusal Nobody Had Proven at Install Level.
 - [138-pilot-checklist-that-was-only-prose.md](138-pilot-checklist-that-was-only-prose.md) - A Pilot Checklist Nothing Ran and Nobody Signed.
 - [139-account-migration-with-no-interruption-contract.md](139-account-migration-with-no-interruption-contract.md) - Moving a Live Install Into an Account With No Interruption Contract.
+- [140-blind-retry-after-an-uncertain-send.md](140-blind-retry-after-an-uncertain-send.md) - The Only Way Out of an Uncertain Send Was to Send It Again.
