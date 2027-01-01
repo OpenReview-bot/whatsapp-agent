@@ -124,6 +124,7 @@
 | FL-118 | [The Snapshot Decision Compared a Data Directory Against the Wrong Store List](118-snapshot-decision-compared-against-the-wrong-store-list.md) | Comparison Basis / Data Safety | Confirmed root cause | Check | `src/persistence/upgrade-snapshot.ts`
 | FL-119 | [An Empty List Printed as "No Budget Policies Are Set"](119-empty-budget-list-asserted-a-configuration-nobody-read.md) | Absent vs Empty / Honest API | Confirmed root cause | Check | `src/server/owner-limits-routes.ts`
 | FL-120 | [A Migration Guard Keyed to Version 44, Which Was No Longer the Notice Migration](120-migration-guard-keyed-to-a-hardcoded-version-number.md) | Schema Migration / Version Drift | Confirmed root cause | Structure | `src/persistence/postgres/migrations/048_operator_notices.sql`
+| FL-121 | [The Import Test Deleted the Three Tables That Made the Import Fail](121-import-test-fixtures-dropped-the-tables-that-failed.md) | Test Fidelity / Hidden Failure | Confirmed root cause | Test | `src/persistence/postgres/sqlite-import-tables.ts`
 
 ---
 
@@ -253,4 +254,5 @@
 115. **Same-Object Comparison Invariant (FL-118)**: A comparison about a data directory uses what the directory records, never a list borrowed from the runtime that happens to be nearby.
 116. **Absent Is Not Empty Invariant (FL-119)**: An unavailable source is null in the contract, an empty result is an empty collection, and the UI says which one it is showing.
 117. **Migration Identity Invariant (FL-120)**: A migration is identified by its own entry in the migration stream; a feature never guards itself with a hardcoded version number that another feature may take first.
+118. **Fixture Fidelity Invariant (FL-121)**: A test fixture is built from what the product actually produces, never pruned to what the code currently supports; a table the import does not know is a test failure, not something to delete.
 
