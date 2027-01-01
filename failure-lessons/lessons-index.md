@@ -102,6 +102,7 @@
 | FL-096 | [An In-Chat Order Lost on a Crash and Recorded Twice on a Retry](096-chat-order-recorded-twice-after-crash.md) | State Transition / Idempotency | Confirmed root cause | Structure | `src/sales/chat-order-lane.ts` |
 | FL-097 | [Confirming an In-Chat Order Above the Stock on Hand](097-chat-order-above-stock-on-hand.md) | Inventory / Invariant Enforcement | Confirmed root cause | Structure | `src/sales/chat-order-capture.ts` |
 | FL-098 | [Operator Reads Opening the Live Database and Upgrading It](098-cli-reads-against-the-live-database.md) | Operational Safety / Read Isolation | Confirmed root cause | Structure | `src/persistence/inspection-snapshot.ts` |
+| FL-099 | [A Credential Scrubber That Refused One Workflow ID in a Few Hundred](099-credential-scrubber-refusing-workflow-uuids.md) | False Positive / Identity Validation | Confirmed root cause | Check | `src/persistence/postgres/action-journal.ts` |
 
 ---
 
@@ -209,4 +210,5 @@
 93. **Capture Idempotency Invariant (FL-096)**: A capture that ends in a durable record derives that record's identity from the capture, writes the record before clearing the capture, and makes every side effect conditional on the record being new.
 94. **Order Quantity Invariant (FL-097)**: A quantity-bearing flow caps at the stock on hand at every step that can change the quantity and again on the fresh row read immediately before the write; a request above the cap keeps the flow alive and states the exact count available.
 95. **Inspection Isolation Invariant (FL-098)**: A command that inspects a database it does not own opens a private copy over a read-only connection and refuses rather than migrates when the copy is older than the code.
+96. **Known-Shape Identity Invariant (FL-099)**: A heuristic built for free text is applied only to free text; a value with a fully known shape is validated by that shape and never sent through the credential scrubber.
 
