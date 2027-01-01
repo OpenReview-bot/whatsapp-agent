@@ -34,7 +34,7 @@ describe('Salla control-plane store (spec 01 §4)', () => {
     const db = new Database(sallaControlDbPath(dir), { readonly: true });
     const version = db.query<{ version: number }, [string]>('SELECT MAX(version) AS version FROM schema_migrations WHERE store = ?').get(SALLA_CONTROL_STORE);
     db.close();
-    expect(version?.version).toBe(3);
+    expect(version?.version).toBe(4);
   });
 
   it('opens the same file again without re-running or failing migrations', () => {

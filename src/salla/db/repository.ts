@@ -20,6 +20,7 @@ import {
 import { mapTenantRow, type SallaTenantRecord, type TenantRow } from './tenant-row';
 import { SallaReceiptQueue, SallaRefreshLeases } from './receipt-queue';
 import { SallaCommerceStore } from './commerce-repository';
+import { SallaMerchantStore } from './merchant-repository';
 import { sqliteTransaction } from '../../domain/sqlite-values';
 
 export type { SallaTenantRecord } from './tenant-row';
@@ -94,6 +95,7 @@ export class SallaControlStore {
   readonly receipts: SallaReceiptQueue;
   readonly refreshLeases: SallaRefreshLeases;
   readonly commerce: SallaCommerceStore;
+  readonly merchants: SallaMerchantStore;
 
   constructor(private readonly options: { dbPath: string; tokenKeyHex: string }) {
     if (options.dbPath !== ':memory:') mkdirSync(dirname(options.dbPath), { recursive: true });
@@ -107,6 +109,7 @@ export class SallaControlStore {
     this.receipts = new SallaReceiptQueue(this.db);
     this.refreshLeases = new SallaRefreshLeases(this.db);
     this.commerce = new SallaCommerceStore(this.db);
+    this.merchants = new SallaMerchantStore(this.db);
   }
 
   /** Runs `work` in one immediate transaction: every write in it lands, or none does. */
