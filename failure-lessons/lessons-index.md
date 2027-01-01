@@ -130,6 +130,7 @@
 | FL-124 | [One Workflow on macos-latest While Eleven Others Used ubuntu-latest](124-sonarqube-job-on-a-starved-macos-runner.md) | CI Reliability / Runner Starvation | Confirmed root cause | Structure | `.github/workflows/build.yml`
 | FL-125 | [Auto-Assignment That Must Respect Availability, and a Pick-Next Queue That Must Stay Blind](125-auto-assignment-without-availability-or-blind-queue.md) | Assignment Correctness / Information Leak | Confirmed root cause | Structure | `src/domain/assignment-strategy.ts`
 | FL-126 | [A Repeat Breach Opened a Second Incident Because the First Was Older Than the Cache](126-budget-incident-dedupe-limited-to-the-cached-window.md) | Cache as Truth / Duplicate Record | Confirmed root cause | Check | `src/ai/budget-policy-store.ts`
+| FL-127 | [A Retired Socket Still Delivering History Messages](127-retired-socket-still-delivering-history-messages.md) | Concurrency / Stale Generation | Confirmed root cause | Check | `src/transport/whatsapp-socket-events.ts`
 
 ---
 
@@ -265,4 +266,5 @@
 121. **Runner Parity Invariant (FL-124)**: A workflow uses the runner image the rest of the repository uses unless a step genuinely requires another platform, and that requirement is stated where the label is set.
 122. **Assignable Now Invariant (FL-125)**: Automated assignment filters candidates by availability at the moment of assignment, in their own timezone, and a pick-next queue exposes only the one item being handed out.
 123. **Cache Never Answers for the Store Invariant (FL-126)**: A cache never answers a question about the whole store; any lookup that can miss falls back to the durable source, and the bound is documented where the reader can see it.
+124. **Post-Await Generation Invariant (FL-127)**: A generation or ownership check is repeated after every await in a handler that can outlive its socket, and paths that share a concern share the check.
 
