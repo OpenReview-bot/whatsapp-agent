@@ -119,3 +119,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [109-deliverable-stuck-waiting-after-draft-dropped.md](109-deliverable-stuck-waiting-after-draft-dropped.md) - A Deliverable Left "Waiting on the Client" With Nothing Sent.
 - [110-rejecting-a-sent-draft-rewrote-history.md](110-rejecting-a-sent-draft-rewrote-history.md) - Rejecting a Sent Draft Made a Sent Request Read as Never Sent.
 - [111-formal-arabic-tens-read-as-single-digits.md](111-formal-arabic-tens-read-as-single-digits.md) - "Twenty-Five" Read as Five, "Eleven" as Ten.
+- [112-cancel-request-whose-owner-notice-never-went-out.md](112-cancel-request-whose-owner-notice-never-went-out.md) - A Cancel Request the Owner Was Never Told About.
