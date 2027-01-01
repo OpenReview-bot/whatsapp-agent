@@ -1,4 +1,5 @@
 {
+  "_oauthNote": "OAuth 2.1 MCP connections (such as presetId 'salla-partners') require a stored connection ID and cannot be enabled from this static file. Create the connection via the Dashboard MCP Connections panel or POST /api/mcp/external/servers (with presetId: 'salla-partners'), then start OAuth via POST /api/mcp/external/servers/:id/oauth/start (callback: /api/mcp/external/oauth/callback).",
   "servers": [
     {
       "name": "zapier",
@@ -29,69 +30,6 @@
         "GMAIL_SEND_EMAIL": {
           "risk": "mutating",
           "requiresHumanApproval": true
-        }
-      }
-    },
-    {
-      "name": "salla-partners",
-      "presetId": "salla-partners",
-      "enabled": false,
-      "transport": "streamable-http",
-      "authMode": "oauth2",
-      "url": "https://partners.mcp.salla.dev",
-      "approvalPolicy": "write_only",
-      "defaultRisk": "mutating",
-      "timeoutMs": 20000,
-      "tools": {
-        "salla_reference": {
-          "risk": "readOnly",
-          "requiresHumanApproval": false,
-          "customerLaneScope": "excluded"
-        },
-        "salla_apps": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_events": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_snippets": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_settings": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_shipping": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_scopes": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_onboarding_steps": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_embedded_pages": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
-        },
-        "salla_upload": {
-          "risk": "mutating",
-          "requiresHumanApproval": true,
-          "customerLaneScope": "excluded"
         }
       }
     },
