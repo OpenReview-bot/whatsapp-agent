@@ -484,50 +484,51 @@ export function auditFailureLessons(
       `Affected files: ${pr.changedFiles.slice(0, 5).map((f) => `\`${f}\``).join(', ')}.`,
       '',
       '## What happened',
-      pr.body ? pr.body.slice(0, 300).trim() : 'Unexpected runtime regression or invariant discrepancy detected during operation.',
+      pr.body ? pr.body.slice(0, 1000).trim() : 'TODO(maintainer): describe the failure from the PR diff and review comments.',
       '',
       '## Observable symptom',
-      '- Failure during execution or automated regression testing.',
-      '- Potential exception or unhandled state transition under specific input combinations.',
+      'TODO(maintainer): the exact observable symptom, grounded in the PR evidence.',
       '',
       '## Impact',
-      '- User-visible disruption, degraded quality gate, or transport disconnect.',
+      'TODO(maintainer): user/operator impact actually evidenced, not speculated.',
       '',
       '## Incorrect assumption',
-      '1. Assumed previous behavior was sufficient across all boundary conditions.',
+      'TODO(maintainer): the assumption the old code made that turned out false.',
       '',
       '## Root cause',
-      '- **Confirmed**: Root cause identified and resolved in merge commit.',
+      'TODO(maintainer): confirmed root cause with real file paths/symbols from the diff.',
       '',
       '## Why the architecture allowed it',
-      'Lack of explicit fail-closed contract verification or missing automated regression guard.',
+      'TODO(maintainer): which guard, contract, or test was missing.',
       '',
       '## Fix',
-      `1. Applied root-cause remediation across affected modules: ${pr.changedFiles.slice(0, 3).map((f) => `\`${f}\``).join(', ')}.`,
-      '2. Added automated regression assertions.',
+      `PR #${pr.number} changed: ${pr.changedFiles.slice(0, 5).map((f) => `\`${f}\``).join(', ') || 'no files recorded'}.`,
+      'TODO(maintainer): what the change does to fix/prevent the failure.',
       '',
       '## Verification',
-      `- Verified with automated tests: \`bun test\`.`,
+      ...pr.changedFiles.filter((f) => f.includes('test')).map((f) => `- \`${f}\``),
+      ...(pr.changedFiles.filter((f) => f.includes('test')).length === 0
+        ? ['TODO(maintainer): name the regression test added, or why none exists.'] : []),
       '',
       '## Prevention rule',
-      `When modifying ${primaryFile}, always enforce deterministic behavior and fail closed upon invalid boundaries.`,
+      'TODO(maintainer): one concrete rule a future change must obey.',
       '',
       '## Reusable lesson',
-      'Never allow unvalidated edge cases to bypass architectural invariants without an explicit regression guard.',
+      'TODO(maintainer): the transferable invariant, in one or two sentences.',
       '',
       '## Related code',
       ...pr.changedFiles.slice(0, 5).map((f) => `- \`${f}\``),
       '',
       '## Related tests',
       ...pr.changedFiles.filter((f) => f.includes('test')).map((f) => `- \`${f}\``),
-      ...(pr.changedFiles.filter((f) => f.includes('test')).length === 0 ? ['- `tests/...`'] : []),
+      ...(pr.changedFiles.filter((f) => f.includes('test')).length === 0 ? ['- TODO(maintainer): link the regression test.'] : []),
       '',
       '## Status',
-      'Resolved',
+      'Draft — scaffolded automatically on merge; root-cause sections await maintainer review.',
       '',
     ].join('\n');
 
-    indexEntrySnippet = `| ${suggestedNextId} | [${cleanTitle}](${suggestedSlug}) | ${classification.sensitiveDomainsTouched[0]?.label ?? 'General'} | Confirmed root cause | Structure | \`${primaryFile}\` |`;
+    indexEntrySnippet = `| ${suggestedNextId} | [${cleanTitle}](${suggestedSlug}) | ${classification.sensitiveDomainsTouched[0]?.label ?? 'General'} | Draft — needs review | Check | \`${primaryFile}\` |`;
     agentsRuleSnippet = `- **${cleanTitle} (${suggestedNextId})**: When modifying ${primaryFile}, always enforce deterministic behavior and fail closed.`;
   }
 
@@ -883,6 +884,7 @@ export function resolveMergedPullRequest(options: PostMergeOptions = {}): Merged
 export interface LessonPublishPlan {
   readonly branch: string;
   readonly file: string;
+  readonly files: readonly string[];
   readonly title: string;
   readonly body: string;
   readonly commitMessage: string;
@@ -894,6 +896,7 @@ export function planLessonPublish(pr: MergedPullRequest, lessonFile: string): Le
   return {
     branch,
     file: lessonFile,
+    files: [lessonFile, 'failure-lessons/README.md', 'failure-lessons/lessons-index.md'],
     title: `docs(failure-lessons): add lesson for PR #${pr.number}`,
     commitMessage: `docs(failure-lessons): add lesson for PR #${pr.number}`,
     body: [
@@ -942,7 +945,7 @@ export async function publishScaffoldedLesson(
   options: { repo: string; token: string; base?: string },
 ): Promise<string> {
   deps.run('git', ['checkout', '-b', plan.branch]);
-  deps.run('git', ['add', plan.file]);
+  deps.run('git', ['add', ...plan.files]);
   deps.run('git', ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', plan.commitMessage]);
   deps.run('git', ['push', 'origin', `HEAD:refs/heads/${plan.branch}`]);
   return deps.openPullRequest({
@@ -1101,6 +1104,24 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
     const lessonFile = `failure-lessons/${failureLessonAudit.suggestedSlug}`;
     writeFileSync(join(root, lessonFile), failureLessonAudit.scaffoldMarkdown, { encoding: 'utf8', flag: 'wx' });
     console.log(`[post-merge] ✍️ Wrote failure lesson draft: ${lessonFile}`);
+    const cleanTitle = pr.title.replace(/^(fix|hotfix|feat|chore|refactor)(\([^)]+\))?:\s*/i, '').trim();
+    const readmePath = join(root, 'failure-lessons', 'README.md');
+    if (existsSync(readmePath) && !readFileSync(readmePath, 'utf8').includes(failureLessonAudit.suggestedSlug)) {
+      appendFileSync(readmePath, `- [${failureLessonAudit.suggestedSlug}](${failureLessonAudit.suggestedSlug}) - ${cleanTitle}.\n`, 'utf8');
+    }
+    const indexPath = join(root, 'failure-lessons', 'lessons-index.md');
+    if (existsSync(indexPath) && failureLessonAudit.indexEntrySnippet) {
+      const indexContent = readFileSync(indexPath, 'utf8');
+      if (!indexContent.includes(failureLessonAudit.suggestedSlug)) {
+        const lines = indexContent.split('\n');
+        let lastRow = -1;
+        lines.forEach((line, i) => { if (/^\| FL-\d{3} \|/.test(line)) lastRow = i; });
+        if (lastRow >= 0) {
+          lines.splice(lastRow + 1, 0, failureLessonAudit.indexEntrySnippet);
+          writeFileSync(indexPath, lines.join('\n'), 'utf8');
+        }
+      }
+    }
     if (options.openPr !== false) {
       const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? '';
       const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? '';
