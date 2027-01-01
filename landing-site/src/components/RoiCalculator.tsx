@@ -148,16 +148,16 @@ export function RoiCalculator({
         <div className="max-w-2xl">
           <div className="inline-flex items-center gap-2 rounded-full bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#065F46] border border-[#A7F3D0]">
             <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
-            {isAr ? "احسب فاتورتك الحقيقية لسنة كاملة" : "Your real 12-month bill"}
+            {isAr ? "تعالى نحسبها" : "Your real 12-month bill"}
           </div>
           <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-[#18181B] sm:text-3xl">
             {isAr
-              ? "لو شغلك على Wati أو Respond.io أو Rasayel، ده اللي بتدفعه فعلاً في سنة"
+              ? "بتدفع كام في السنة عشان الواتساب يبيعلك؟"
               : "If you run on Wati, Respond.io or Rasayel, this is what you really pay in a year"}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[#52525B]">
             {isAr
-              ? "حرّك الأرقام على حجم شغلك: كام موظف، وكام عميل بيكلمك في الشهر، وكام رد بالـ AI. هتشوف اشتراك المنصة، وسعر الموظف الزيادة، وغرامة العملاء الزيادة، جنب تكلفة Fable بالسيرفر وAPI جوجل. الأرقام تقديرات مبنية على أسعار المنصات المعلنة."
+              ? "خلينا نحسبها على البيزنس بتاعك إنت.. حرّك التلات أرقام دول وشوف اشتراك كل منصة وإضافاتها جنب تكلفة Fable والسيرفر والـ AI. دي تقديرات، والفاتورة الحقيقية على حسب عرض السعر واستهلاكك."
               : "Move the sliders to match your business: how many agents, how many customers write to you each month, how many AI replies. You'll see the platform subscription, the extra-seat price and the contact-overage penalty, next to Fable's cost including the server and Google's API. These are estimates based on the platforms' published pricing."}
           </p>
         </div>
@@ -169,7 +169,7 @@ export function RoiCalculator({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4DF] bg-[#F8F8F6] px-3 py-2 text-xs font-semibold text-[#3F3F46] hover:bg-[#EFEFE8] focus-visible:outline-2 focus-visible:outline-[#047857]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isAr ? "إعادة للافتراضي" : "Reset defaults"}</span>
+            <span>{isAr ? "رجّع الأرقام زي ما كانت" : "Reset defaults"}</span>
           </button>
         ) : null}
       </div>
@@ -179,10 +179,10 @@ export function RoiCalculator({
         <div className="space-y-4 lg:col-span-5">
           <SliderControl
             id="roi-team-size"
-            label={isAr ? "حجم الفريق (الموظفون / المقاعد)" : "Team Size (Agents / Seats)"}
+            label={isAr ? "عندك كام موظف بيرد على العملاء؟" : "Team Size (Agents / Seats)"}
             helper={
               isAr
-                ? "Fable: مقاعد غير محدودة ($0/مقعد)"
+                ? "مع Fable مش هتدفع اشتراك زيادة على كل موظف"
                 : "Fable: Unlimited seats ($0/agent)"
             }
             value={inputs.teamSize}
@@ -191,20 +191,20 @@ export function RoiCalculator({
             step={CALCULATOR_BOUNDS.teamSize.step}
             unitLabel={isAr ? "موظف" : "seats"}
             onChange={(teamSize) => onChange({ ...inputs, teamSize })}
-            decreaseLabel={isAr ? "تقليل عدد الموظفين" : "Decrease team size"}
-            increaseLabel={isAr ? "زيادة عدد الموظفين" : "Increase team size"}
+            decreaseLabel={isAr ? "قلّل عدد الموظفين" : "Decrease team size"}
+            increaseLabel={isAr ? "زوّد عدد الموظفين" : "Increase team size"}
           />
 
           <SliderControl
             id="roi-mac"
             label={
               isAr
-                ? "جهات الاتصال النشطة شهرياً (MAC)"
+                ? "بتكلم كام عميل في الشهر؟ (MAC)"
                 : "Monthly Active Contacts (MAC)"
             }
             helper={
               isAr
-                ? "المنصات تفرض رسوم تجاوز عند زيادة العملاء"
+                ? "في باقات بتزود الفاتورة لما عدد عملائك يعدي الحد"
                 : "SaaS platforms charge per-100 contact overages"
             }
             value={inputs.monthlyActiveContacts}
@@ -213,16 +213,16 @@ export function RoiCalculator({
             step={CALCULATOR_BOUNDS.monthlyActiveContacts.step}
             unitLabel={isAr ? "عميل" : "MAC"}
             onChange={(monthlyActiveContacts) => onChange({ ...inputs, monthlyActiveContacts })}
-            decreaseLabel={isAr ? "تقليل جهات الاتصال" : "Decrease monthly active contacts"}
-            increaseLabel={isAr ? "زيادة جهات الاتصال" : "Increase monthly active contacts"}
+            decreaseLabel={isAr ? "قلّل عدد العملاء" : "Decrease monthly active contacts"}
+            increaseLabel={isAr ? "زوّد عدد العملاء" : "Increase monthly active contacts"}
           />
 
           <SliderControl
             id="roi-ai-replies"
-            label={isAr ? "ردود الذكاء الاصطناعي شهرياً" : "Monthly AI Replies"}
+            label={isAr ? "الـ AI بيرد كام مرة في الشهر؟" : "Monthly AI Replies"}
             helper={
               isAr
-                ? "Fable يمرر تكلفة Gemini API مباشرة بدون هامش ربح"
+                ? "بتدفع استهلاك Gemini مباشرة لجوجل من غير زيادة مننا"
                 : "Fable passes through direct Gemini API cost with 0% markup"
             }
             value={inputs.monthlyAiReplies}
@@ -231,14 +231,14 @@ export function RoiCalculator({
             step={CALCULATOR_BOUNDS.monthlyAiReplies.step}
             unitLabel={isAr ? "رد" : "replies"}
             onChange={(monthlyAiReplies) => onChange({ ...inputs, monthlyAiReplies })}
-            decreaseLabel={isAr ? "تقليل الردود الشهرية" : "Decrease monthly AI replies"}
-            increaseLabel={isAr ? "زيادة الردود الشهرية" : "Increase monthly AI replies"}
+            decreaseLabel={isAr ? "قلّل عدد الردود" : "Decrease monthly AI replies"}
+            increaseLabel={isAr ? "زوّد عدد الردود" : "Increase monthly AI replies"}
           />
 
           <p className="text-xs leading-relaxed text-[#71717A]">
             {isAr ? (
               <>
-                الافتراضي:{" "}
+                بدأنا الحسبة بـ{" "}
                 <span dir="ltr" className="tabular-nums">
                   {DEFAULT_CALCULATOR_INPUTS.teamSize}
                 </span>{" "}
@@ -250,7 +250,7 @@ export function RoiCalculator({
                 <span dir="ltr" className="tabular-nums">
                   {formatCount(DEFAULT_CALCULATOR_INPUTS.monthlyAiReplies)}
                 </span>{" "}
-                رد شهرياً. التقدير بالدولار محوّل بسعر{" "}
+                رد في الشهر. حسبنا الدولار على{" "}
                 <span dir="ltr" className="tabular-nums">
                   1 USD = {result.market.usdToLocalRate} {result.market.code}
                 </span>
@@ -281,7 +281,7 @@ export function RoiCalculator({
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#A7F3D0]">
                     <TrendingDown className="h-4 w-4" aria-hidden="true" />
                     <span>
-                      {isAr ? "التوفير السنوي المقدر" : "Estimated Annual Savings"}
+                      {isAr ? "ممكن توفر كام في سنة؟" : "Estimated Annual Savings"}
                     </span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-baseline gap-3">
@@ -304,15 +304,15 @@ export function RoiCalculator({
                 <p className="mt-2 text-xs leading-relaxed text-[#CBE4D8]">
                   {isAr ? (
                     <>
-                      مقارنة بمتوسط إنفاق منصات SaaS السنوي (
+                      مقارنة بمتوسط اللي هتدفعه في سنة (
                       <span dir="ltr" className="tabular-nums font-semibold text-white">
                         {formatCurrency(result.averageSaasAnnualLocal, result.market, locale)}
                       </span>
-                      )، ويصل التوفير حتى{" "}
+                      )، وممكن توفر لحد{" "}
                       <span dir="ltr" className="tabular-nums font-semibold text-white">
                         {formatCurrency(result.maxAnnualSavings, result.market, locale)}
                       </span>{" "}
-                      مقابل {result.highestSaas.name} — بالإضافة إلى امتلاكك الدائم للرخصة بعد السنة الأولى.
+                      مقابل {result.highestSaas.name} — وكمان بعد إتمام السنة الترخيص التجاري الدائم لنسختك يبقى معاك.
                     </>
                   ) : (
                     <>
@@ -336,9 +336,9 @@ export function RoiCalculator({
           <div className="space-y-4">
             <div className="flex items-center justify-between text-xs font-semibold text-[#52525B]">
               <span>
-                {isAr ? "مقارنة إجمالي إنفاق 12 شهراً" : "12-Month Total Spend Comparison"}
+                {isAr ? "كل اللي ممكن تدفعه في 12 شهر" : "12-Month Total Spend Comparison"}
               </span>
-              <span>{isAr ? "التكلفة السنوية المقدرة" : "Estimated Annual Spend"}</span>
+              <span>{isAr ? "تقدير السنة كلها" : "Estimated Annual Spend"}</span>
             </div>
 
             {result.items.map((item) => {
@@ -369,10 +369,10 @@ export function RoiCalculator({
                         <span className="rounded-md bg-[#047857] px-2 py-0.5 text-[11px] font-bold text-white">
                           {item.annualLocal <= result.cheapestSaas.annualLocal
                             ? isAr
-                              ? "الأقل تكلفة + تملك"
+                              ? "الأقل في الحسبة دي"
                               : "Lowest TCO + Own"
                             : isAr
-                              ? "ملكية كاملة"
+                              ? "ترخيص ليك بعد السنة"
                               : "Own Your Stack"}
                         </span>
                       ) : null}
@@ -429,7 +429,7 @@ export function RoiCalculator({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4E4DF] pt-4">
             <p className="text-xs text-[#52525B]">
               {isAr
-                ? "هل تريد تفصيلاً مخصصاً لخادمك وحجم محادثاتك الفعلي؟"
+                ? "عايز نحسبها على فاتورتك وحجم شغلك الحقيقي؟"
                 : "Want a tailored infrastructure sizing sheet for your exact volume?"}
             </p>
             <a
@@ -439,7 +439,7 @@ export function RoiCalculator({
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
             >
               <span>
-                {isAr ? "أرسل هذه الأرقام لفريقنا عبر واتساب" : "Send These Numbers via WhatsApp"}
+                {isAr ? "ابعتلنا الأرقام دي على واتساب" : "Send These Numbers via WhatsApp"}
               </span>
               <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
             </a>

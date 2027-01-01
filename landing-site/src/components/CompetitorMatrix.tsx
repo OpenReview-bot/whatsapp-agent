@@ -36,7 +36,7 @@ export function CompetitorMatrix({ locale }: CompetitorMatrixProps) {
                   scope="col"
                   className="sticky top-0 z-10 w-[18%] bg-[#F8F8F6] px-4 py-4 text-start"
                 >
-                  {isAr ? "المحور" : "Dimension"}
+                  {isAr ? "إيه اللي يهمك؟" : "Dimension"}
                 </th>
                 <th
                   scope="col"

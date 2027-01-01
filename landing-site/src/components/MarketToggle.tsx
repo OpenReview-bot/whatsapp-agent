@@ -22,7 +22,7 @@ export function MarketToggle({
     <div className="inline-flex flex-col items-start gap-1.5">
       <div
         role="group"
-        aria-label={locale === "ar" ? "اختر السوق والعملة" : "Select regional market and currency"}
+        aria-label={locale === "ar" ? "إنت هتشغّله فين؟" : "Select regional market and currency"}
         className={`inline-flex items-center rounded-xl border border-[#E4E4DF] bg-white p-1 ${
           compact ? "text-xs" : "text-sm"
         }`}

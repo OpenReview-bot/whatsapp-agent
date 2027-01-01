@@ -1,3 +1,5 @@
+import {FounderPage} from "./components/Founder";
+import "./founder.css";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, Cpu, Languages, Lock, MessageSquare, ShieldCheck } from "lucide-react";
 import { CommercialFaq } from "./components/CommercialFaq";
@@ -57,7 +59,7 @@ export function App() {
         { href: "#pricing", label: "الباقات" },
         { href: "#calculator", label: "احسب فاتورتك" },
         { href: "#comparison", label: "قارن بينا وبين غيرنا" },
-        { href: "#faq", label: "أسئلة لازم تسألها" },
+        { href: "#faq", label: "أسئلتك" },
       ]
     : [
         { href: "#pricing", label: "Pricing" },
@@ -94,7 +96,7 @@ export function App() {
           </a>
 
           <nav
-            aria-label={isAr ? "التنقل الرئيسي" : "Primary navigation"}
+            aria-label={isAr ? "روح للجزء اللي يهمك" : "Primary navigation"}
             className="hidden items-center gap-6 md:flex"
           >
             {navItems.map((item) => (
@@ -130,6 +132,7 @@ export function App() {
       </header>
 
       <main id="top">
+        {isAr ? <FounderPage props={{marketId,onMarketChange:setMarketId,calculatorInputs,calculatorAdjusted:isCalculatorAdjusted,estimatedAnnualSavings:roiResult.estimatedAnnualSavings}} calculator={<section id="calculator"><RoiCalculator marketId={marketId} locale={locale} inputs={calculatorInputs} onChange={setCalculatorInputs} onReset={()=>setCalculatorInputs(DEFAULT_CALCULATOR_INPUTS)} isAdjusted={isCalculatorAdjusted} result={roiResult}/></section>} comparison={<section id="comparison"><CompetitorMatrix locale={locale}/></section>}/> : <>
         {/* Hero Section */}
         <section className="border-b border-[#E4E4DF] bg-white">
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
@@ -292,6 +295,7 @@ export function App() {
             </a>
           </div>
         </section>
+      </>}
       </main>
 
       <footer className="border-t border-[#E4E4DF] bg-[#F8F8F6] py-6 text-xs text-[#52525B]">
@@ -301,7 +305,7 @@ export function App() {
           </span>
           <span>
             {isAr
-              ? "رخصة MPL-2.0 مفتوحة المصدر + ترخيص تجاري مزدوج (Dual Licensing)"
+              ? "الكود متاح برخصة MPL-2.0 والترخيص التجاري الخاص حسب العقد"
               : "MPL-2.0 Open Source + Private Commercial Dual Licensing"}
           </span>
         </div>

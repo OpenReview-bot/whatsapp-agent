@@ -168,8 +168,8 @@ export const MARKETS: Record<MarketId, MarketConfig> = {
         en: "Up to $300 (~15,000 EGP) in Google Vertex AI credits for eligible usage for up to 90 days while credit remains valid — separate from subscription fees.",
       },
       roiBadge: {
-        ar: "يشمل إعداد وتفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~15,000 ج.م) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح.",
-        en: "Includes guided setup for $300 (~15,000 EGP) Vertex AI credits (eligible usage, while credit remains valid, up to 90 days).",
+        ar: "بنجهزلك حساب Vertex AI ونحسب تكلفة الاستخدام معاك؛ أي رصيد متاح على حسب شروط Google",
+        en: "Includes Vertex AI setup and an estimate of usage costs; any offer is subject to Google eligibility",
       },
       legalFootnote: {
         ar: "خاضع لشروط Google Cloud للحسابات الجديدة؛ الرصيد غير المستهلك لا يمثل وفراً نقدياً.",
@@ -194,7 +194,7 @@ export const MARKETS: Record<MarketId, MarketConfig> = {
     },
     usdToLocalRate: 3.75,
     aedParityNote: {
-      ar: "مكافئ تقريباً بالدرهم الإماراتي (1 ر.س ≈ 0.98 د.إ)",
+      ar: "لو بتحسبها بالدرهم الإماراتي (1 ر.س ≈ 0.98 د.إ)",
       en: "Near 1:1 equivalent in UAE Dirhams (1 SAR ≈ 0.98 AED)",
     },
     partnership: {
@@ -229,8 +229,8 @@ export const MARKETS: Record<MarketId, MarketConfig> = {
         en: "Up to $300 (~1,125 SAR) in Google Vertex AI credits for eligible usage for up to 90 days while credit remains valid — separate from subscription fees.",
       },
       roiBadge: {
-        ar: "يشمل إعداد وتفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~1,125 ر.س) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح.",
-        en: "Includes guided setup for $300 (~1,125 SAR) Vertex AI credits (eligible usage, while credit remains valid, up to 90 days).",
+        ar: "بنجهزلك حساب Vertex AI ونحسب تكلفة الاستخدام معاك؛ أي رصيد متاح على حسب شروط Google",
+        en: "Includes Vertex AI setup and an estimate of usage costs; any offer is subject to Google eligibility",
       },
       legalFootnote: {
         ar: "خاضع لشروط Google Cloud للحسابات الجديدة؛ الرصيد غير المستهلك لا يمثل وفراً نقدياً.",
@@ -353,7 +353,7 @@ export function calculateRoi(inputs: CalculatorInputs, marketId: MarketId): RoiC
       monthlyLocal: Math.round(watiAnnualLocal / 12),
       annualUsd: Math.round(watiAnnualUsd),
       breakdownNote: {
-        ar: `الباقة الأساسية + ${watiExtraSeats > 0 ? `${watiExtraSeats} مقاعد إضافية + ` : ""}رصيد AI + هامش ميتا التقديري`,
+        ar: `الاشتراك الأساسي + ${watiExtraSeats > 0 ? `${watiExtraSeats} موظف زيادة + ` : ""}استهلاك AI + تقدير الزيادة على سعر Meta`,
         en: `Base tier + ${watiExtraSeats > 0 ? `${watiExtraSeats} extra seats + ` : ""}AI credits + est. Meta markup`,
       },
     },
@@ -365,7 +365,7 @@ export function calculateRoi(inputs: CalculatorInputs, marketId: MarketId): RoiC
       monthlyLocal: Math.round(respondAnnualLocal / 12),
       annualUsd: Math.round(respondAnnualUsd),
       breakdownNote: {
-        ar: `باقة ${respondIsAdvanced ? "Advanced" : "Growth"} + تجاوز جهات الاتصال النشطة (MAC) + حزم AI`,
+        ar: `باقة ${respondIsAdvanced ? "Advanced" : "Growth"} + العملاء الزيادة (MAC) + AI Credits`,
         en: `${respondIsAdvanced ? "Advanced" : "Growth"} tier + MAC overages + AI credit packs`,
       },
     },
@@ -377,7 +377,7 @@ export function calculateRoi(inputs: CalculatorInputs, marketId: MarketId): RoiC
       monthlyLocal: Math.round(rasayelAnnualLocal / 12),
       annualUsd: Math.round(rasayelAnnualUsd),
       breakdownNote: {
-        ar: `${rasayelBillableSeats} مقاعد × $30/شهر + إضافات الأتمتة والذكاء الاصطناعي`,
+        ar: `${rasayelBillableSeats} موظف × $30/شهر + إضافات الـ Automation والـ AI`,
         en: `${rasayelBillableSeats} seats × $30/mo + AI automation volume add-ons`,
       },
     },
@@ -391,7 +391,7 @@ export function calculateRoi(inputs: CalculatorInputs, marketId: MarketId): RoiC
     monthlyLocal: Math.round(fableAnnualLocal / 12),
     annualUsd: fableAnnualUsd,
     breakdownNote: {
-      ar: `باقة الشراكة (تملك بعد 12 شهراً) + ~$${Math.round(fableInfraMonthlyUsd)}/شهر VPS و Gemini API مباشرة`,
+      ar: `باقة الشراكة (ترخيص دائم بعد ما تكمل 12 شهر) + ~$${Math.round(fableInfraMonthlyUsd)}/شهر VPS و Gemini API مباشرة`,
       en: `Partnership Plan (own after 12 mo) + ~$${Math.round(fableInfraMonthlyUsd)}/mo direct VPS & Gemini API`,
     },
   };
@@ -428,46 +428,46 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
   {
     id: "data-privacy",
     dimension: {
-      ar: "البيانات والخصوصية",
+      ar: "بياناتك عند مين؟",
       en: "Data & Privacy",
     },
     fable: {
-      ar: "التطبيق وقاعدة البيانات مستضافين عندك (SQLite WAL / PostgreSQL)؛ معالجة الـ AI وتفريغ الصوت تتم عبر Google Gemini API",
+      ar: "التطبيق والداتا على جهازك أو سيرفرك، والـ AI Provider بيستقبل اللي محتاجه عشان يرد",
       en: "Customer-hosted app & DB (SQLite WAL / PostgreSQL); AI turns & voice transcription processed externally via Google Gemini API",
     },
     fableHighlight: {
-      ar: "ملكية كاملة على خادمك",
+      ar: "ترخيص ليك بعد السنة على خادمك",
       en: "Full ownership on your server",
     },
     wati: {
-      ar: "سحابة المورد (تقييد بيانات)",
+      ar: "على سيرفرات الخدمة",
       en: "Vendor Cloud Lock-in",
     },
     respondio: {
-      ar: "سحابة المورد (تقييد بيانات)",
+      ar: "على سيرفرات الخدمة",
       en: "Vendor Cloud Lock-in",
     },
     rasayel: {
-      ar: "سحابة المورد (تقييد بيانات)",
+      ar: "على سيرفرات الخدمة",
       en: "Vendor Cloud Lock-in",
     },
     localBots: {
-      ar: "سحابة مشتركة",
+      ar: "راجع استضافة البوت",
       en: "Shared Cloud",
     },
   },
   {
     id: "per-seat-fees",
     dimension: {
-      ar: "رسوم المقاعد (الموظفين)",
+      ar: "هتدفع كام على كل موظف؟",
       en: "Per-Seat Fees",
     },
     fable: {
-      ar: "غير محدود ($0 لكل موظف)",
+      ar: "مفيش رسوم زيادة مننا على عدد الموظفين ($0)",
       en: "Unlimited ($0/seat)",
     },
     fableHighlight: {
-      ar: "صفر ضريبة توسّع الفريق",
+      ar: "كبّر التيم براحتك حسب قدرة جهازك",
       en: "Zero team-growth tax",
     },
     wati: {
@@ -475,7 +475,7 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       en: "$39 – $89 per extra agent",
     },
     respondio: {
-      ar: "محدود بالباقة + رسوم إضافية",
+      ar: "على حسب الباقة وفيه رسوم زيادة",
       en: "Tier-gated + extra seat fees",
     },
     rasayel: {
@@ -483,14 +483,14 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       en: "$30/seat (5-seat min)",
     },
     localBots: {
-      ar: "عدد مقاعد محدود",
+      ar: "على حسب العرض",
       en: "Limited seats",
     },
   },
   {
     id: "contact-limits",
     dimension: {
-      ar: "حدود جهات الاتصال النشطة (MAC)",
+      ar: "في حد لعدد العملاء اللي بتكلمهم؟",
       en: "Contact Limits (MAC)",
     },
     fable: {
@@ -498,11 +498,11 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       en: "Unlimited",
     },
     fableHighlight: {
-      ar: "لا غرامات على نمو العملاء",
+      ar: "مفيش رسوم زيادة مننا على العدد",
       en: "No overage penalties",
     },
     wati: {
-      ar: "شرائح صارمة + رسوم تجاوز",
+      ar: "راجع حدود الباقة وسعر الزيادة",
       en: "Strict tiers + overage fees",
     },
     respondio: {
@@ -510,166 +510,166 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       en: "$12–$15 per 100 extra MAC",
     },
     rasayel: {
-      ar: "مقيّد حسب الباقة",
+      ar: "على حسب الباقة",
       en: "Plan-capped limits",
     },
     localBots: {
-      ar: "سقف شهري ثابت",
+      ar: "على حسب العرض",
       en: "Capped",
     },
   },
   {
     id: "meta-markup",
     dimension: {
-      ar: "هامش ربح على Meta API",
+      ar: "فيه عمولة فوق سعر Meta؟",
       en: "Meta API Markup",
     },
     fable: {
-      ar: "0% (اتصال مباشر)",
+      ar: "0% مننا (لو الربط مباشر)",
       en: "0% (Direct)",
     },
     fableHighlight: {
-      ar: "فاتورة ميتا مباشرة بدون وسيط",
+      ar: "بتحاسب Meta مباشرة",
       en: "Direct Meta billing, zero BSP tax",
     },
     wati: {
-      ar: "حتى 20% – 60% هامش إضافي",
+      ar: "راجع سعر الرسايل في عرضك",
       en: "Up to 20%–60% markup",
     },
     respondio: {
-      ar: "رسوم منصة + باقات رسائل",
+      ar: "اشتراك المنصة ورسوم الرسايل",
       en: "Platform tier + channel fees",
     },
     rasayel: {
-      ar: "هامش متغير على الحملات",
+      ar: "راجع عقدك",
       en: "Variable campaign markup",
     },
     localBots: {
-      ar: "متغير / غير شفاف",
+      ar: "على حسب العرض",
       en: "Variable",
     },
   },
   {
     id: "voice-dialects",
     dimension: {
-      ar: "الرسائل الصوتية (PTT) واللهجات",
+      ar: "لو العميل بعت فويس؟",
       en: "Voice Notes (PTT) & Dialects",
     },
     fable: {
-      ar: "تفريغ صوتي وارد + توليد ردود صوتية PTT (مصري، خليجي، شامي، فصحى)",
+      ar: "بيفهم الفويس وممكن يرد بفويس حسب الإعداد (مصري، خليجي، شامي، فصحى)",
       en: "Native inbound transcription + outbound PTT voice synthesis (Egyptian, Gulf, Levantine, MSA)",
     },
     fableHighlight: {
-      ar: "دعم أصيل للهجات العربية",
+      ar: "جرّبه باللهجة اللي عميلك بيستخدمها",
       en: "Native Arabic dialect engine",
     },
     wati: {
-      ar: "أساسي أو غير مدعوم",
+      ar: "جرّبه على رقمك",
       en: "Basic or unsupported",
     },
     respondio: {
-      ar: "أساسي أو عبر إضافات خارجية",
+      ar: "جرّبه وشوف لازم إضافة ولا لأ",
       en: "Basic / third-party only",
     },
     rasayel: {
-      ar: "أساسي أو غير مدعوم",
+      ar: "جرّبه على رقمك",
       en: "Basic or unsupported",
     },
     localBots: {
-      ar: "نصي فقط",
+      ar: "على حسب البوت",
       en: "Text-only",
     },
   },
   {
     id: "human-oversight",
     dimension: {
-      ar: "الإشراف البشري والرقابة",
+      ar: "ينفع تراجع الرد قبل ما يتبعت؟",
       en: "Human Oversight",
     },
     fable: {
-      ar: "وضع Copilot (مسودات AI + درجة ثقة + أثر الاستنتاج + اعتماد بنقرة)",
+      ar: "Copilot بيجهز الرد ويقولك ثقته والسبب، وإنت تعدّل وتوافق",
       en: "Copilot Mode (AI drafts + confidence score + reasoning trace + 1-click approve)",
     },
     fableHighlight: {
-      ar: "رقابة كاملة قبل الإرسال",
+      ar: "القرار في إيد التيم",
       en: "Full pre-send auditability",
     },
     wati: {
-      ar: "تحويل أساسي للموظف",
+      ar: "تحويل لموظف",
       en: "Basic handoff",
     },
     respondio: {
-      ar: "تحويل أساسي للموظف",
+      ar: "تحويل لموظف",
       en: "Basic handoff",
     },
     rasayel: {
-      ar: "تحويل أساسي للموظف",
+      ar: "تحويل لموظف",
       en: "Basic handoff",
     },
     localBots: {
-      ar: "تدخل يدوي كامل",
+      ar: "الموظف بيرد بنفسه",
       en: "Manual takeover",
     },
   },
   {
     id: "extensibility",
     dimension: {
-      ar: "القابلية للتوسع والتكامل",
+      ar: "ينفع تربطه بالـ Tools اللي عندك؟",
       en: "Extensibility",
     },
     fable: {
-      ar: "139 أداة MCP، ويب هوك، Google Sheets، وسيناريوهات مخصصة",
+      ar: "أكتر من 140 أداة MCP، Webhooks وGoogle Sheets",
       en: "139 MCP Tools, Webhooks, Google Sheets, Custom Playbooks",
     },
     fableHighlight: {
-      ar: "معمارية مفتوحة للأتمتة",
+      ar: "الربط حسب احتياج شغلك",
       en: "Open agentic architecture",
     },
     wati: {
-      ar: "منظومة مغلقة",
+      ar: "راجع الـ API والباقات",
       en: "Closed ecosystem",
     },
     respondio: {
-      ar: "تكاملات مقيدة بالباقات العليا",
+      ar: "حسب الباقة اللي هتختارها",
       en: "Closed / enterprise-gated",
     },
     rasayel: {
-      ar: "منظومة مغلقة",
+      ar: "راجع الـ API والباقات",
       en: "Closed ecosystem",
     },
     localBots: {
-      ar: "بدون API أو محدود جداً",
+      ar: "راجع العرض",
       en: "No API / Limited",
     },
   },
   {
     id: "footprint",
     dimension: {
-      ar: "استهلاك الموارد والخادم",
+      ar: "هيحتاج سيرفر إمكانياته إيه؟",
       en: "Resource Footprint",
     },
     fable: {
-      ar: "~96 MiB رام في الخمول (Baileys بدون متصفح / Meta Cloud)",
+      ar: "حوالي 96 MiB رام في اختبار خمول قبل ربط الرقم",
       en: "~96 MiB idle RAM (Browserless Baileys / Meta Cloud)",
     },
     fableHighlight: {
-      ar: "يعمل على VPS بـ $5–$10/شهر",
+      ar: "احسب مواصفات السيرفر حسب الضغط",
       en: "Runs on a $5–$10/mo VPS",
     },
     wati: {
-      ar: "غير متاح (SaaS)",
+      ar: "مستضاف عندهم",
       en: "N/A (SaaS)",
     },
     respondio: {
-      ar: "غير متاح (SaaS)",
+      ar: "مستضاف عندهم",
       en: "N/A (SaaS)",
     },
     rasayel: {
-      ar: "غير متاح (SaaS)",
+      ar: "مستضاف عندهم",
       en: "N/A (SaaS)",
     },
     localBots: {
-      ar: "بوتات متصفح ثقيلة (RAM عالية)",
+      ar: "على حسب التنفيذ",
       en: "Heavy browser bots",
     },
   },
@@ -753,27 +753,27 @@ export function buildWhatsAppHref(params: WhatsAppCtaParams): string {
   const lines: string[] = [];
 
   if (params.locale === "ar") {
-    lines.push("مرحباً فريق Fable، أرغب في مناقشة تشغيل نظام Fable Agentic WhatsApp:");
+    lines.push("أهلاً بفريق Fable، حابب أعرف تفاصيل التشغيل عندنا");
     lines.push(`• السوق والعملة: ${market.label.ar} (${market.id})`);
     lines.push(
-      `• الباقة المختارة: ${params.tierName}${
+      `• الباقة اللي عايز أجرّبها: ${params.tierName}${
         params.buyoutMode
           ? ` (${params.buyoutMode === "agency" ? "رخصة وكالات White-Label" : "رخصة شركة واحدة"})`
           : ""
       }`,
     );
     if (params.calculatorAdjusted && params.calculatorInputs) {
-      lines.push("• معطيات حاسبة التكلفة:");
-      lines.push(`  - حجم الفريق: ${params.calculatorInputs.teamSize} موظفين`);
+      lines.push("• دي أرقام شغلي:");
+      lines.push(`  - عدد الموظفين: ${params.calculatorInputs.teamSize} موظفين`);
       lines.push(
-        `  - جهات الاتصال النشطة شهرياً: ${formatCount(params.calculatorInputs.monthlyActiveContacts)}`,
+        `  - العملاء النشطين في الشهر: ${formatCount(params.calculatorInputs.monthlyActiveContacts)}`,
       );
       lines.push(
-        `  - ردود الذكاء الاصطناعي شهرياً: ${formatCount(params.calculatorInputs.monthlyAiReplies)}`,
+        `  - الـ AI بيرد كام مرة في الشهر؟: ${formatCount(params.calculatorInputs.monthlyAiReplies)}`,
       );
       if (params.estimatedAnnualSavings && params.estimatedAnnualSavings > 0) {
         lines.push(
-          `  - التوفير السنوي المقدر: ${formatCurrency(params.estimatedAnnualSavings, market, "ar")}`,
+          `  - ممكن توفر كام في سنة؟: ${formatCurrency(params.estimatedAnnualSavings, market, "ar")}`,
         );
       }
     }

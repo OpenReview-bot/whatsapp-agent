@@ -21,3 +21,9 @@ Opening `index.html` directly from disk no longer loads this React app; use `bun
 ## Retired generator
 
 The previous static Python generator (`build/build.py`, `build/content.py`, `build/base.css`) is retired and must not be run, as it would overwrite the React shell in `index.html`.
+
+## Founder-led Arabic page
+
+`src/copy/founder.md` holds the founder's supplied wording. Section comments are layout markers and `[MEME_SLOT]` is a replaceable responsive placeholder. The Egypt/Gulf toggle changes the highlighted pricing figures without hiding the author's original two-currency copy. The English layout remains the existing separate version.
+
+This is a content review build. Check the visible notes about Google Cloud eligibility, runtime capabilities, privacy, pricing estimates and partner terms before publishing. The partner CTA prepares a WhatsApp contact request; it does not issue a referral code. The bundled `dist/index.html` is also a standalone preview.
