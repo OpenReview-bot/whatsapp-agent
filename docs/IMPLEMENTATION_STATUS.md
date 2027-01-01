@@ -1,7 +1,7 @@
 <<<<<<< HEAD
-# Implementation status at main d1970136 (refreshed 2027-01-01)
+# Implementation status at main 843b9d1c (refreshed 2027-01-01)
 
-This is a source-code inventory for `main` at commit `d1970136`. It replaces the 2026-11-22 baseline (`9e93c1f`), which predated the HTTP MCP endpoint and read-only MCP clients (#234), the configurable Gemini credential provider (#241), the per-chat send cap (#245), Fable Patch (#238) and the inventory of the Executive Assistant. Counts on this page come from `bun scripts/status-facts.ts` and the commands under [Evidence and release gates](#evidence-and-release-gates). It is **not** a release sign-off or evidence of a connected WhatsApp account, successful delivery, live model accuracy, or production database cutover.
+This is a source-code inventory for `main` at commit `843b9d1c`. It replaces the 2026-11-22 baseline (`9e93c1f`), which predated the HTTP MCP endpoint and read-only MCP clients (#234), the configurable Gemini credential provider (#241), the per-chat send cap (#245), Fable Patch (#238) and the inventory of the Executive Assistant. Counts on this page come from `bun scripts/status-facts.ts` and the commands under [Evidence and release gates](#evidence-and-release-gates). It is **not** a release sign-off or evidence of a connected WhatsApp account, successful delivery, live model accuracy, or production database cutover.
 =======
 # Implementation status at main ca6c0799 (refreshed 2027-01-01)
 
@@ -12,7 +12,7 @@ This is a source-code inventory for `main` at commit `ca6c0799`. It replaces the
 ```json
 {
   "testFiles": {
-    "backend": 761,
+    "backend": 762,
     "ui": 116
   },
   "mcpTools": {

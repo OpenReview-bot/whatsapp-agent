@@ -124,7 +124,7 @@ export const AUDIT_ALLOWLISTS: Readonly<Record<AuditResourceType, ReadonlySet<st
     'flywheelMaxJudgeCallsPerRun', 'flywheelMaxJudgeCallsPerDay',
     'whatsappVerificationEnabled', 'whatsappVerificationPositiveTtlDays',
     'whatsappVerificationNegativeTtlDays', 'replyDelayMinSeconds',
-    'replyDelayMaxSeconds', 'presenceAwareTurnTaking', 'presenceMode',
+    'replyDelayMaxSeconds', 'replyDelayShaping', 'presenceAwareTurnTaking', 'presenceMode',
     'outboundGateEnabled', 'outboundWarmupEnabled', 'outboundAllowColdOutreach',
     'outboundAutoPauseEnabled', 'outboundPerMinute', 'outboundPerHour',
     'outboundPerDay', 'outboundWarmupDays', 'outboundWarmupStartPercent',

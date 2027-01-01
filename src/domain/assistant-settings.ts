@@ -6,6 +6,7 @@ import { isConstitution } from './constitution';
 import { isCatalogLink } from './catalog-link';
 import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
 import { isBusinessHoursConfig } from './business-hours';
+import { isValidReplyDelayShaping } from './reply-delay-shaping';
 import { isGroupAntiForwardConfig } from './group-anti-forward';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 import { isCalibratedGateIntents, isCalibratedGateTargetErrorRate } from './calibrated-gate';
@@ -97,6 +98,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'maxReplyLatencyMs': return numeric(v,0,120000);
       case 'readReceipts': return typeof v === 'boolean';
       case 'readReceiptsTiming': return v === 'on_arrival' || v === 'at_reply';
+      case 'replyDelayShaping': return isValidReplyDelayShaping(v);
       case 'constitution': return isConstitution(v);
       case 'cancelOnNewMessage': return v === 'remaining_bubbles' || v === 'never';
       case 'temperature': return numeric(v,0,2);

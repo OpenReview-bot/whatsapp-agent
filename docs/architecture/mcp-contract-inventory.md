@@ -19,17 +19,17 @@ The SDK client and server communicate via an in-memory transport. The harness us
 
 | Synthetic mode | Advertised tools | Discovery JSON bytes |
 | --- | ---: | ---: |
-| Standalone managed | 262 | 166,135 |
+| Standalone managed | 262 | 166,269 |
 | Standalone none | 126 | 65,938 |
 | G04 scoped reader | 8 | 10,275 |
-| Full Baileys | 263 | 166,939 |
-| Full Meta Cloud | 263 | 166,939 |
-| Core Minimal Baileys | 262 | 166,135 |
-| Core Minimal Meta Cloud | 262 | 166,135 |
+| Full Baileys | 263 | 167,073 |
+| Full Meta Cloud | 263 | 167,073 |
+| Core Minimal Baileys | 262 | 166,269 |
+| Core Minimal Meta Cloud | 262 | 166,269 |
 
 | `MCP_TOOL_PROFILE` on a standalone runner | Advertised tools | Discovery JSON bytes |
 | --- | ---: | ---: |
-| `full` | 262 | 166,135 |
+| `full` | 262 | 166,269 |
 | `core` | 20 | 12,690 |
 | `support` | 37 | 19,552 |
 | `sales` | 44 | 24,181 |

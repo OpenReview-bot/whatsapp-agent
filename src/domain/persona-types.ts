@@ -1,4 +1,5 @@
 import type { BusinessHoursConfig } from './business-hours';
+import type { ReplyDelayShapingConfig } from './reply-delay-shaping';
 import type { GroupAntiForwardConfig } from './group-anti-forward';
 import type { BusinessLocationSource, ShareableContactCardSource } from './shareable-sources';
 import type { AcknowledgementPreference } from './types';
@@ -191,6 +192,8 @@ export interface ModeratorPersona {
   readReceipts?: boolean;
   /** #1040: when to send the read receipt: immediately on admission (default) or right before replying. */
   readReceiptsTiming?: 'on_arrival' | 'at_reply';
+  /** #1040: optional length-based and IANA night-hour reply delay shaping (default off). */
+  replyDelayShaping?: ReplyDelayShapingConfig;
   /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
   constitution?: string[];
   /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
