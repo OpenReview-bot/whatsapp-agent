@@ -1,4 +1,5 @@
 import type { BusinessHoursConfig } from './business-hours';
+import type { ReplyDelayShapingConfig } from './reply-delay-shaping';
 import type { GroupAntiForwardConfig } from './group-anti-forward';
 import type { BusinessLocationSource, ShareableContactCardSource } from './shareable-sources';
 import type { AcknowledgementPreference } from './types';
@@ -160,6 +161,8 @@ export interface ModeratorPersona {
   voiceProfiles?: VoiceProfile[];
   /** #1040: 'mirror' answers a customer's voice note with a voice note; 'when_asked' (default) only when the model chooses voice. */
   voiceReplyMode?: 'when_asked' | 'mirror';
+  /** #1040 item 12: optional length cap (100-2000 chars); longer voice replies speak a summary + send full text. */
+  voiceSummaryMaxChars?: number;
   /** WA-AUDIT-10 (#251): owner-chosen self-introduction; the never-claim-human guardrail is fixed. */
   disclosure?: DisclosurePolicy;
   /** #329: the owner can turn emoji reactions off entirely; on by default. */
@@ -189,6 +192,10 @@ export interface ModeratorPersona {
   maxReplyLatencyMs?: number;
   /** #331: mark the customer's message read before the agent types. */
   readReceipts?: boolean;
+  /** #1040: when to send the read receipt: immediately on admission (default) or right before replying. */
+  readReceiptsTiming?: 'on_arrival' | 'at_reply';
+  /** #1040: optional length-based and IANA night-hour reply delay shaping (default off). */
+  replyDelayShaping?: ReplyDelayShapingConfig;
   /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
   constitution?: string[];
   /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */

@@ -12,6 +12,8 @@ export interface PacingSettings {
   maxReplyLatencyMs: number;
   /** Mark the inbound message read before the first indicator, when the owner wants receipts. */
   readReceipts: boolean;
+  /** #1040: mark on arrival (default) or defer until right before replying. */
+  readReceiptsTiming?: 'on_arrival' | 'at_reply';
   /** Off skips the think and typing waits but keeps the read receipt. */
   simulateTypingDelay: boolean;
 }
@@ -104,6 +106,7 @@ export function planPacing(input: PacingInput): PacingPlan {
     charsPerSecond: input.settings?.charsPerSecond ?? DEFAULT_PACING.charsPerSecond,
     maxReplyLatencyMs: input.settings?.maxReplyLatencyMs ?? DEFAULT_PACING.maxReplyLatencyMs,
     readReceipts: input.settings?.readReceipts ?? DEFAULT_PACING.readReceipts,
+    readReceiptsTiming: input.settings?.readReceiptsTiming ?? 'on_arrival',
     simulateTypingDelay: input.settings?.simulateTypingDelay ?? DEFAULT_PACING.simulateTypingDelay
   };
   const readAtMs = settings.readReceipts ? 0 : -1;

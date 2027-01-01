@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   auditFailureLessons,
   isBugFixOrIncidentPR,
+  isExcludedFromLessonRequirement,
+  parseCliArgs,
   planLessonPublish,
   publishScaffoldedLesson,
   resolvePullRequestFromApi,
@@ -208,6 +210,54 @@ describe('post-merge automation (#385 follow-up)', () => {
         if (previousToken !== undefined) process.env.GITHUB_TOKEN = previousToken;
         rmSync(root, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('remainder: exclusions, honest scaffold, CLI', () => {
+    it('excludes release-please, deps bumps, and lesson PRs from the queue', () => {
+      expect(isExcludedFromLessonRequirement('chore(main): release 1.13.0', [], 'release-please--branches--main')).toBe(true);
+      expect(isBugFixOrIncidentPR('fix(deps): upgrade baileys', 'crash fix', [])).toBe(false);
+      expect(isBugFixOrIncidentPR('fix(cli): refuse exports', '', [], 'chore/failure-lesson-pr-1145')).toBe(false);
+    });
+
+    it('scaffolds an honest TODO draft and updates README/index', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'post-merge-remainder-'));
+      try {
+        mkdirSync(join(root, 'failure-lessons'), { recursive: true });
+        writeFileSync(join(root, 'failure-lessons', 'README.md'), '# Lessons\n', 'utf8');
+        writeFileSync(join(root, 'failure-lessons', 'lessons-index.md'),
+          '# Index\n\n| FL-001 | [Old](001-old.md) | X | Y | Check | `a.ts` |\n', 'utf8');
+        writeFileSync(join(root, 'failure-lessons', '001-old.md'), lesson('- **Origin PR:** #1'), 'utf8');
+        writeFileSync(join(root, 'AGENTS.md'), '# agents\n', 'utf8');
+        const eventPath = join(root, 'event.json');
+        writeFileSync(eventPath, JSON.stringify({
+          pull_request: {
+            number: 1157, title: 'fix(domain): record each in-chat order once', body: 'Real evidence.',
+            merged: true, merged_at: '2026-12-31T00:00:00Z', merge_commit_sha: 'abc1234',
+            head: { ref: 'fix/orders', sha: 'abc1234' }, base: { ref: 'main' },
+            labels: [], html_url: 'https://github.com/x/y/pull/1157', user: { login: 'x' },
+          },
+        }), 'utf8');
+        const report = await runPostMerge({ projectRoot: root, scaffold: true, openPr: false, eventPath });
+        const slug = report.failureLessonAudit.suggestedSlug;
+        const draft = readFileSync(join(root, 'failure-lessons', slug), 'utf8');
+        expect(draft).toContain('- **Origin PR:** #1157');
+        expect(draft).toContain('TODO(maintainer): confirmed root cause');
+        expect(draft).not.toContain('Confirmed**: Root cause identified');
+        expect(readFileSync(join(root, 'failure-lessons', 'README.md'), 'utf8')).toContain(slug);
+        expect(readFileSync(join(root, 'failure-lessons', 'lessons-index.md'), 'utf8')).toContain('Draft — needs review');
+        expect(existsSync(join(root, 'failure-lessons', slug))).toBe(true);
+        expect(planLessonPublish(pr(), `failure-lessons/${slug}`).files).toContain('failure-lessons/lessons-index.md');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('parses --backfill and rejects unknown or invalid args loudly', () => {
+      expect(parseCliArgs(['--backfill', '1123,1126', '--no-pr']).backfill).toEqual([1123, 1126]);
+      expect(parseCliArgs(['--pr', '1123']).prNumber).toBe(1123);
+      expect(() => parseCliArgs(['--pr', 'abc'])).toThrow('invalid --pr');
+      expect(() => parseCliArgs(['--nope'])).toThrow('unknown argument');
     });
   });
 });

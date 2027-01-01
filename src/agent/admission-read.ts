@@ -9,9 +9,15 @@ import { describeError, logEvent } from '../observability/safe-log';
  * stay unmarked (the owner has not seen them), and the job ledger makes the mark idempotent across
  * recovery re-drives. Failures never block the turn.
  */
+export interface AdmissionReadStore {
+  getChat(chatId: string): Pick<NonNullable<ReturnType<MemoryStore['getChat']>>, 'agentMode'> | undefined;
+  getInboundJobLedger(): Pick<InboundJobLedger, 'readMarkedAt' | 'markReadMarked'>;
+}
+
 export interface AdmissionReadDeps {
   readonly readReceipts: boolean;
-  readonly memoryStore: Pick<MemoryStore, 'getChat' | 'getInboundJobLedger'>;
+  readonly readReceiptsTiming?: 'on_arrival' | 'at_reply';
+  readonly memoryStore: AdmissionReadStore;
   readonly metaClient: { markRead(messageId: string): Promise<boolean> } | undefined;
   readonly whatsappClient: { markRead(chatId: string, messageId: string): Promise<boolean> } | undefined;
 }
@@ -19,7 +25,7 @@ export interface AdmissionReadDeps {
 /** When the burst's newest message was marked read, if it was. */
 export async function markAdmissionRead(deps: AdmissionReadDeps, message: Pick<ChatMessage, 'chatId' | 'id'>): Promise<number | undefined> {
   const mode = deps.memoryStore.getChat(message.chatId)?.agentMode;
-  if (!deps.readReceipts || (mode !== 'autopilot' && mode !== 'copilot')) return undefined;
+  if (!deps.readReceipts || deps.readReceiptsTiming === 'at_reply' || (mode !== 'autopilot' && mode !== 'copilot')) return undefined;
   const jobs = deps.memoryStore.getInboundJobLedger();
   const jobId = InboundJobLedger.jobIdFor(message.chatId, message.id);
   const already = jobs.readMarkedAt(jobId);
