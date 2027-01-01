@@ -128,6 +128,7 @@
 | FL-122 | [A Required Test Job That Failed Because a Mirror Was Slow](122-required-ci-job-timing-out-on-a-slow-mirror.md) | CI Reliability / Flaky Gate | Confirmed root cause | Structure | `.github/workflows/ci.yml`
 | FL-123 | [A CI Step That Could Hang, With No Timeout Above It](123-ci-steps-that-could-hang-forever.md) | CI Reliability / Unbounded Wait | Confirmed root cause | Structure | `.github/workflows/ci.yml`
 | FL-124 | [One Workflow on macos-latest While Eleven Others Used ubuntu-latest](124-sonarqube-job-on-a-starved-macos-runner.md) | CI Reliability / Runner Starvation | Confirmed root cause | Structure | `.github/workflows/build.yml`
+| FL-125 | [Auto-Assignment That Must Respect Availability, and a Pick-Next Queue That Must Stay Blind](125-auto-assignment-without-availability-or-blind-queue.md) | Assignment Correctness / Information Leak | Confirmed root cause | Structure | `src/domain/assignment-strategy.ts`
 
 ---
 
@@ -261,4 +262,5 @@
 119. **Cacheable Gate Invariant (FL-122)**: A required job never depends on a fresh network download it could have cached, and its timeout covers the slow case rather than the typical one.
 120. **Bounded Network Step Invariant (FL-123)**: Every CI step that touches the network has its own timeout and retry bound, every job has an explicit timeout, and every workflow cancels superseded runs through a concurrency group.
 121. **Runner Parity Invariant (FL-124)**: A workflow uses the runner image the rest of the repository uses unless a step genuinely requires another platform, and that requirement is stated where the label is set.
+122. **Assignable Now Invariant (FL-125)**: Automated assignment filters candidates by availability at the moment of assignment, in their own timezone, and a pick-next queue exposes only the one item being handed out.
 
