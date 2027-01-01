@@ -97,7 +97,7 @@ await test('the client calls only the merchant API, same origin, and never names
   try {
     globalThis.fetch = async (url, init) => {
       requests.push({ url, init });
-      return Response.json({ settings: {}, profile: {}, ok: true });
+      return Response.json({ settings: {}, profile: {}, filter: 'human', drafts: [], chats: [] });
     };
     await merchantApi.saveAutomations({ cartRecoveryEnabled: true });
     await merchantApi.savePersona({ dialect: 'gulf' });
@@ -108,6 +108,8 @@ await test('the client calls only the merchant API, same origin, and never names
       assert.doesNotMatch(`${url} ${init.body ?? ''}`, /merchantId|brandId|accountId|salla_\d/);
     }
     assert.equal(new Headers(requests[0].init.headers).get('content-type'), 'application/json');
+    globalThis.fetch = async () => Response.json({ unexpected: true });
+    await assert.rejects(merchantApi.overview(), /invalid_response/);
   } finally {
     globalThis.fetch = original;
   }
