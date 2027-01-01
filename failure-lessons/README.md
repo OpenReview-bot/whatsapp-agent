@@ -143,3 +143,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [133-watchdog-issue-opened-on-every-run.md](133-watchdog-issue-opened-on-every-run.md) - A Watchdog That Opened "Action Required" for an Up-to-Date Dependency.
 - [134-chatwoot-staging-failure-dropped-catalog-events.md](134-chatwoot-staging-failure-dropped-catalog-events.md) - A Mirror Staging Failure That Swallowed the Catalog Events.
 - [135-job-payload-decoder-refused-half-the-message-types.md](135-job-payload-decoder-refused-half-the-message-types.md) - Location Pins, Contact Cards and Stickers Never Stored.
+- [136-draft-lost-its-voice-note-and-buttons-in-sqlite.md](136-draft-lost-its-voice-note-and-buttons-in-sqlite.md) - The Owner Approved a Voice Note and the Customer Got Text.
