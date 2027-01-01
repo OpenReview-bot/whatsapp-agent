@@ -135,3 +135,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [125-auto-assignment-without-availability-or-blind-queue.md](125-auto-assignment-without-availability-or-blind-queue.md) - Auto-Assignment That Must Respect Availability, and a Pick-Next Queue That Must Stay Blind.
 - [126-budget-incident-dedupe-limited-to-the-cached-window.md](126-budget-incident-dedupe-limited-to-the-cached-window.md) - A Repeat Breach Opened a Second Incident Because the First Was Older Than the Cache.
 - [127-retired-socket-still-delivering-history-messages.md](127-retired-socket-still-delivering-history-messages.md) - A Retired Socket Still Delivering History Messages.
+- [128-webhook-order-lost-its-customer-visible-number.md](128-webhook-order-lost-its-customer-visible-number.md) - Every Webhook Order Lost the Number the Customer Knows.
