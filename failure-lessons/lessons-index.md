@@ -136,6 +136,7 @@
 | FL-130 | [A Dry Run That Printed "Nothing Was Written" and Wrote the Registry](130-dry-run-that-created-the-registry.md) | Read Path Side Effect / Operator Safety | Confirmed root cause | Structure | `src/accounts/account-binding.ts`
 | FL-131 | [Random Fixture Ids That Tripped the Credential Screen Now and Then](131-random-fixture-ids-tripping-the-credential-screen.md) | False Positive / Fixture Safety | Confirmed root cause | Check | `src/evaluation-lab/evaluation-fixtures.ts`
 | FL-132 | [A Cancel Tap That Reported Releasing a Hold That Had Already Ended](132-booking-tap-replied-success-it-did-not-have.md) | Truthful Reply / Reversible Action | Confirmed root cause | Check | `src/ai/moderator-booking-turns.ts`
+| FL-133 | [A Watchdog That Opened "Action Required" for an Up-to-Date Dependency](133-watchdog-issue-opened-on-every-run.md) | Alerting / False Positive | Confirmed root cause | Check | `scripts/baileys-watchdog.ts`
 
 ---
 
@@ -277,4 +278,5 @@
 127. **Dry Run Invariant (FL-130)**: A dry run opens read-only views and cannot create, migrate or chmod anything, and the message it prints is a statement about what the code path actually did.
 128. **Screened Content Invariant (FL-131)**: A content screen is applied to content, and identifiers whose shape the code generates are exempt; the test asserts both that the screen fires on a secret and that it does not fire on a known-shape id.
 129. **Truthful Reply Invariant (FL-132)**: A reply states what the system's own answer says happened, and when a reply becomes a draft, the change it describes is held with it rather than committed before it.
+130. **Actionable Alert Invariant (FL-133)**: An alert fires on the condition the owner would act on, checked against the source that decides it, and a scheduled alert re-derives that condition every run rather than from a proxy that is almost always true.
 
