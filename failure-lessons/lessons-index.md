@@ -138,6 +138,7 @@
 | FL-132 | [A Cancel Tap That Reported Releasing a Hold That Had Already Ended](132-booking-tap-replied-success-it-did-not-have.md) | Truthful Reply / Reversible Action | Confirmed root cause | Check | `src/ai/moderator-booking-turns.ts`
 | FL-133 | [A Watchdog That Opened "Action Required" for an Up-to-Date Dependency](133-watchdog-issue-opened-on-every-run.md) | Alerting / False Positive | Confirmed root cause | Check | `scripts/baileys-watchdog.ts`
 | FL-134 | [A Mirror Staging Failure That Swallowed the Catalog Events](134-chatwoot-staging-failure-dropped-catalog-events.md) | Side Effect Ordering / Partial Failure | Confirmed root cause | Structure | `src/agent/inbound-message-handler.ts`
+| FL-135 | [Location Pins, Contact Cards and Stickers Never Stored](135-job-payload-decoder-refused-half-the-message-types.md) | Closed Enum / Silent Rejection | Confirmed root cause | Test | `src/domain/inbound-job-ledger.ts`
 
 ---
 
@@ -281,4 +282,5 @@
 129. **Truthful Reply Invariant (FL-132)**: A reply states what the system's own answer says happened, and when a reply becomes a draft, the change it describes is held with it rather than committed before it.
 130. **Actionable Alert Invariant (FL-133)**: An alert fires on the condition the owner would act on, checked against the source that decides it, and a scheduled alert re-derives that condition every run rather than from a proxy that is almost always true.
 131. **Ordered Best-Effort Invariant (FL-134)**: Steps that are best effort are caught individually, and they never sit between a durable write and the notification that depends on it.
+132. **Shared Type Set Invariant (FL-135)**: A decoder and the producer that feeds it share one definition of the type set, and a type the producer can emit is never rejected on read-back.
 
