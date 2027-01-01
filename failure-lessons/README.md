@@ -137,3 +137,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [127-retired-socket-still-delivering-history-messages.md](127-retired-socket-still-delivering-history-messages.md) - A Retired Socket Still Delivering History Messages.
 - [128-webhook-order-lost-its-customer-visible-number.md](128-webhook-order-lost-its-customer-visible-number.md) - Every Webhook Order Lost the Number the Customer Knows.
 - [129-overlapping-join-policy-runs-broke-the-hourly-cap.md](129-overlapping-join-policy-runs-broke-the-hourly-cap.md) - Overlapping Join-Policy Runs Took a Group Past Its Hourly Cap.
+- [130-dry-run-that-created-the-registry.md](130-dry-run-that-created-the-registry.md) - A Dry Run That Printed "Nothing Was Written" and Wrote the Registry.
