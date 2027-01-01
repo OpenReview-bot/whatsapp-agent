@@ -103,3 +103,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [093-media-bytes-without-descriptor-lifecycle.md](093-media-bytes-without-descriptor-lifecycle.md) - Media Bytes Without a Descriptor Lifecycle.
 - [094-export-path-inside-data-dir-and-unbounded-reads.md](094-export-path-inside-data-dir-and-unbounded-reads.md) - Exports Written Into the Data Directory, and Reads With No Whole-Text Mode.
 - [095-history-sync-transcription-spend.md](095-history-sync-transcription-spend.md) - A History Sync Transcribing Voice Notes Before Any Admission Rule.
+- [096-chat-order-recorded-twice-after-crash.md](096-chat-order-recorded-twice-after-crash.md) - An In-Chat Order Lost on a Crash and Recorded Twice on a Retry.
