@@ -185,6 +185,8 @@ export interface FailureLessonAudit {
   readonly found: boolean;
   readonly lessonId: string | null;
   readonly lessonFilePath: string | null;
+  /** How the lesson was matched: the structured Origin PR field, or a legacy "PR #N" mention. */
+  readonly foundDedupe?: 'origin' | 'legacy';
   readonly suggestedNextId: string;
   readonly suggestedSlug: string;
   readonly scaffoldMarkdown?: string;
@@ -243,6 +245,13 @@ export interface PostMergeOptions {
   readonly strict?: boolean;
   readonly postComment?: boolean;
   readonly projectRoot?: string;
+  /** Read the named pull request from the API instead of auditing the checked-out commit. */
+  readonly resolveFromApi?: boolean;
+  readonly repo?: string;
+  readonly token?: string;
+  readonly fetchImpl?: ApiPullRequestOptions['fetchImpl'];
+  /** Publish a scaffolded lesson as a pull request. Default true; `--no-pr` writes it only. */
+  readonly openPr?: boolean;
 }
 
 /**
@@ -293,11 +302,15 @@ export function isBugFixOrIncidentPR(title: string, body: string, labels: readon
   const type = classifyPrType(title, labels);
   if (type === 'fix' || type === 'security') return true;
 
-  const text = `${title}\n${body}`.toLowerCase();
-  const hasKeywords = /\b(fixes|closes|resolves|repaired|regressed|regression|bug|incident|crash|deadlock|flaky|failure-lesson)\b/i.test(text);
-  const hasLabels = labels.some((l) => /bug|fix|incident|regression/i.test(l));
+  // A label is the owner saying this is a bug or an incident; it outranks the title.
+  if (labels.some((l) => /bug|fix|incident|regression|hotfix/i.test(l))) return true;
 
-  return hasKeywords || hasLabels;
+  // "Closes #123" / "Fixes #123" is the standard issue-closing line every pull request carries, so
+  // it is not evidence of an incident. Removing it first is what keeps a feature out of the queue:
+  // before this, 79 of 143 queued pull requests were `feat:` with no incident in them.
+  const stripped = `${title}\n${body}`.toLowerCase()
+    .replace(/\b(fixes|closes|resolves|fixed|closed|resolved)\s+#\d+/g, ' ');
+  return /\b(regression|regressed|incident|outage|deadlock|crash|crash(ed|es)|flaky|data loss|silent failure|root cause|broke|broken)\b/.test(stripped);
 }
 
 /**
@@ -388,22 +401,38 @@ export function auditFailureLessons(
   // Search if any existing lesson references this PR number
   let foundLessonId: string | null = null;
   let foundFilePath: string | null = null;
+  let foundDedupe: 'origin' | 'legacy' | undefined;
 
   if (pr.number > 0) {
-    const prReferenceRegex = new RegExp(`(?:PR\\s*#?|#)${pr.number}\\b`, 'i');
+    // #385 follow-up: the origin PR is a structured field now. The old check matched any `#N` in a
+    // lesson's prose, which cannot tell an issue number from a pull request number, so a lesson that
+    // merely mentions "closes #1157" was read as covering PR 1157. The bare-number form is gone; a
+    // legacy lesson that names the pull request as "PR #1157" still counts.
+    const legacyRegex = new RegExp(`\\bPR\\s*#${pr.number}\\b`, 'i');
+    let legacyMatch: { id: string; path: string } | undefined;
 
     for (const file of existingFiles) {
       try {
         const content = readFileSync(join(lessonsDir, file), 'utf8');
-        if (prReferenceRegex.test(content)) {
-          const match = /^#\s*(FL-\d{3})/m.exec(content);
-          foundLessonId = match?.[1] ?? `FL-${file.slice(0, 3)}`;
+        const id = /^#\s*(FL-\d{3})/m.exec(content)?.[1] ?? `FL-${file.slice(0, 3)}`;
+        const origin = /^-\s*\*\*Origin PR:\*\*\s*#(\d+)\s*$/m.exec(content);
+        if (origin && Number(origin[1]) === pr.number) {
+          foundLessonId = id;
           foundFilePath = `failure-lessons/${file}`;
+          foundDedupe = 'origin';
           break;
+        }
+        if (!legacyMatch && legacyRegex.test(content)) {
+          legacyMatch = { id, path: `failure-lessons/${file}` };
         }
       } catch {
         // Continue searching
       }
+    }
+    if (!foundLessonId && legacyMatch) {
+      foundLessonId = legacyMatch.id;
+      foundFilePath = legacyMatch.path;
+      foundDedupe = 'legacy';
     }
   }
 
@@ -421,6 +450,9 @@ export function auditFailureLessons(
 
     scaffoldMarkdown = [
       `# ${suggestedNextId}: ${cleanTitle}`,
+      '',
+      `- **Origin PR:** #${pr.number}`,
+      `- **Merged commit:** \`${pr.mergedCommitSha || 'unknown'}\``,
       '',
       '## Context',
       `Identified in PR #${pr.number} (${pr.htmlUrl || 'local'}). Primary domain: ${domainSummary}.`,
@@ -479,6 +511,7 @@ export function auditFailureLessons(
     found,
     lessonId: foundLessonId,
     lessonFilePath: foundFilePath,
+    ...(foundDedupe ? { foundDedupe } : {}),
     suggestedNextId,
     suggestedSlug,
     scaffoldMarkdown,
@@ -822,6 +855,159 @@ export function resolveMergedPullRequest(options: PostMergeOptions = {}): Merged
   }
 }
 
+export interface LessonPublishPlan {
+  readonly branch: string;
+  readonly file: string;
+  readonly title: string;
+  readonly body: string;
+  readonly commitMessage: string;
+}
+
+/** The branch, commit and pull request body for one scaffolded lesson. Pure, so it can be asserted. */
+export function planLessonPublish(pr: MergedPullRequest, lessonFile: string): LessonPublishPlan {
+  const branch = `chore/failure-lesson-pr-${pr.number}`;
+  return {
+    branch,
+    file: lessonFile,
+    title: `docs(failure-lessons): add lesson for PR #${pr.number}`,
+    commitMessage: `docs(failure-lessons): add lesson for PR #${pr.number}`,
+    body: [
+      `Adds the failure lesson drafted by the Post-Merge Guardian for PR #${pr.number}.`,
+      '',
+      `- Origin PR: #${pr.number}`,
+      `- Merge commit: \`${pr.mergedCommitSha || 'unknown'}\``,
+      `- File: \`${lessonFile}\``,
+      '',
+      'The draft is a scaffold: the root cause, the fix and the verification still need a human or a',
+      'follow-up backfill pass before this is merged. Nothing here was pushed to `main`.',
+    ].join('\n'),
+  };
+}
+
+async function createPullRequest(
+  input: { repo: string; token: string; title: string; body: string; head: string; base: string },
+  fetchImpl?: ApiPullRequestOptions['fetchImpl'],
+): Promise<string> {
+  const doFetch = fetchImpl ?? ((url: string, init: { headers: Record<string, string> }) => fetch(url, init));
+  const response = await doFetch(`${GITHUB_API}/repos/${input.repo}/pulls`, {
+    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${input.token}`, 'user-agent': 'whatsapp-agent-post-merge' },
+  });
+  if (!response.ok) {
+    throw new Error(`post-merge: GitHub returned ${response.status} opening the lesson pull request`);
+  }
+  return textOf(recordOf(await response.json()).html_url);
+}
+
+export interface PublishDeps {
+  readonly run: (command: string, args: readonly string[]) => void;
+  readonly openPullRequest: (input: { repo: string; token: string; title: string; body: string; head: string; base: string }) => Promise<string>;
+}
+
+/**
+ * #385 follow-up: the scaffold is a real artifact now.
+ *
+ * The old path wrote the draft into the runner's checkout and threw it away when the job ended, so
+ * 601 runs produced zero lessons. This commits it to a branch and opens a pull request from it. It
+ * never pushes to `main`; a failure at any step throws, so the job goes red instead of quietly
+ * discarding the draft.
+ */
+export async function publishScaffoldedLesson(
+  plan: LessonPublishPlan,
+  deps: PublishDeps,
+  options: { repo: string; token: string; base?: string },
+): Promise<string> {
+  deps.run('git', ['checkout', '-b', plan.branch]);
+  deps.run('git', ['add', plan.file]);
+  deps.run('git', ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', plan.commitMessage]);
+  deps.run('git', ['push', 'origin', `HEAD:refs/heads/${plan.branch}`]);
+  return deps.openPullRequest({
+    repo: options.repo,
+    token: options.token,
+    title: plan.title,
+    body: plan.body,
+    head: plan.branch,
+    base: options.base ?? 'main',
+  });
+}
+
+/** Copies an unknown object into a plain record without an `any` assertion. */
+function recordOf(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) out[key] = entry;
+  return out;
+}
+
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+export interface ApiPullRequestOptions {
+  readonly number: number;
+  /** `owner/name`; defaults to GITHUB_REPOSITORY. */
+  readonly repo?: string;
+  /** Defaults to GITHUB_TOKEN, then GH_TOKEN. */
+  readonly token?: string;
+  readonly fetchImpl?: (url: string, init: { headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+}
+
+const GITHUB_API = 'https://api.github.com';
+const FILES_PAGE_SIZE = 100;
+const FILES_MAX_PAGES = 3;
+
+/**
+ * #385 follow-up: the pull request a run names, read from the API.
+ *
+ * The dispatch path used to keep the number and then audit `HEAD~1..HEAD`, so `--pr 1157` reported
+ * whatever the checked-out commit happened to be. This resolves the real title, body, labels,
+ * merge commit and changed files, and it fails loudly rather than guessing when it cannot.
+ */
+export async function resolvePullRequestFromApi(options: ApiPullRequestOptions): Promise<MergedPullRequest> {
+  if (!Number.isInteger(options.number) || options.number <= 0) {
+    throw new Error('post-merge: --pr needs a positive pull request number');
+  }
+  const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? '';
+  if (!repo.includes('/')) {
+    throw new Error('post-merge: --pr needs GITHUB_REPOSITORY (owner/name) to read the pull request');
+  }
+  const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? '';
+  if (!token) {
+    throw new Error('post-merge: --pr needs GITHUB_TOKEN; refusing to audit whatever commit is checked out instead');
+  }
+  const doFetch = options.fetchImpl ?? ((url: string, init: { headers: Record<string, string> }) => fetch(url, init));
+  const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'whatsapp-agent-post-merge' };
+
+  const pullResponse = await doFetch(`${GITHUB_API}/repos/${repo}/pulls/${options.number}`, { headers });
+  if (!pullResponse.ok) {
+    throw new Error(`post-merge: GitHub returned ${pullResponse.status} reading ${repo}#${options.number}`);
+  }
+  const pull = recordOf(await pullResponse.json());
+
+  const changedFiles: string[] = [];
+  for (let page = 1; page <= FILES_MAX_PAGES; page += 1) {
+    const filesResponse = await doFetch(`${GITHUB_API}/repos/${repo}/pulls/${options.number}/files?per_page=${FILES_PAGE_SIZE}&page=${page}`, { headers });
+    if (!filesResponse.ok) {
+      throw new Error(`post-merge: GitHub returned ${filesResponse.status} listing the files of ${repo}#${options.number}`);
+    }
+    const batch = listOf(await filesResponse.json()).map((entry) => textOf(recordOf(entry).filename)).filter(Boolean);
+    changedFiles.push(...batch);
+    if (batch.length < FILES_PAGE_SIZE) break;
+  }
+
+  return {
+    number: Number(pull.number) || options.number,
+    title: textOf(pull.title),
+    body: textOf(pull.body),
+    author: textOf(recordOf(pull.user).login) || 'unknown',
+    mergedAt: textOf(pull.merged_at),
+    mergedCommitSha: textOf(pull.merge_commit_sha),
+    headRef: textOf(recordOf(pull.head).ref),
+    baseRef: textOf(recordOf(pull.base).ref) || 'main',
+    labels: listOf(pull.labels).map((label) => textOf(recordOf(label).name)).filter(Boolean),
+    htmlUrl: textOf(pull.html_url),
+    changedFiles,
+  };
+}
+
 /**
  * Resolves list of changed files between base and head or from last commit.
  */
@@ -856,7 +1042,16 @@ export function resolveChangedFiles(root: string, base?: string, head?: string):
  */
 export async function runPostMerge(options: PostMergeOptions = {}): Promise<PostMergeReport> {
   const root = getProjectRoot(options.projectRoot);
-  const pr = resolveMergedPullRequest(options);
+  // A run that names a pull request audits that pull request, or fails. It never falls back to the
+  // checked-out commit, which is what made `--pr 1157` report an unrelated diff.
+  const pr = options.resolveFromApi && options.prNumber
+    ? await resolvePullRequestFromApi({
+        number: options.prNumber,
+        ...(options.repo ? { repo: options.repo } : {}),
+        ...(options.token ? { token: options.token } : {}),
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      })
+    : resolveMergedPullRequest(options);
 
   // 1. Classification
   const type = classifyPrType(pr.title, pr.labels);
@@ -874,14 +1069,24 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
   // 2. Failure Lesson Audit
   const failureLessonAudit = auditFailureLessons(pr, classification, root);
 
-  // Scaffold if requested and required
+  // Scaffold if requested and required. The draft is written, then published on a branch as a pull
+  // request; a run that cannot publish fails loudly instead of writing into a checkout that dies with
+  // the job.
   if (options.scaffold && !options.dryRun && failureLessonAudit.scaffoldMarkdown && !failureLessonAudit.found) {
-    const targetFile = join(root, 'failure-lessons', failureLessonAudit.suggestedSlug);
-    try {
-      writeFileSync(targetFile, failureLessonAudit.scaffoldMarkdown, 'utf8');
-      console.log(`[post-merge] ✍️ Auto-scaffolded failure lesson draft: ${targetFile}`);
-    } catch (err) {
-      console.warn(`[post-merge] Failed writing scaffolded failure lesson: ${String(err)}`);
+    const lessonFile = `failure-lessons/${failureLessonAudit.suggestedSlug}`;
+    writeFileSync(join(root, lessonFile), failureLessonAudit.scaffoldMarkdown, 'utf8');
+    console.log(`[post-merge] ✍️ Wrote failure lesson draft: ${lessonFile}`);
+    if (options.openPr !== false) {
+      const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? '';
+      const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? '';
+      if (!repo.includes('/') || !token) {
+        throw new Error('post-merge: --scaffold needs GITHUB_REPOSITORY and GITHUB_TOKEN to open the lesson pull request; the draft was written and nothing was pushed');
+      }
+      const url = await publishScaffoldedLesson(planLessonPublish(pr, lessonFile), {
+        run: (command, args) => { execFileSync(command, [...args], { cwd: root, stdio: 'pipe' }); },
+        openPullRequest: (input) => createPullRequest(input, options.fetchImpl),
+      }, { repo, token });
+      console.log(`[post-merge] 🔗 Opened the lesson pull request: ${url}`);
     }
   }
 
@@ -967,6 +1172,7 @@ if (import.meta.main) {
   const scaffold = args.includes('--scaffold');
   const strict = args.includes('--strict');
   const postComment = args.includes('--post-comment');
+  const openPr = !args.includes('--no-pr');
 
   let prNumber: number | undefined;
   const prIndex = args.indexOf('--pr');
@@ -994,6 +1200,10 @@ if (import.meta.main) {
       scaffold,
       strict,
       postComment,
+      openPr,
+      // Naming a pull request means auditing that pull request; the resolver throws rather than
+      // falling back to the checked-out commit.
+      ...(prNumber !== undefined ? { resolveFromApi: true } : {}),
     });
     console.log(report.summaryMarkdown);
     if (strict && report.overallStatus === 'FAILED') {

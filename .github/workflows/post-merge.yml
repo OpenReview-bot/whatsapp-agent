@@ -76,7 +76,8 @@ jobs:
               ARGS+=("--post-comment")
             fi
           else
-            # Default PR merge execution: post PR comment with report
-            ARGS+=("--post-comment")
+            # Default PR merge execution: post the report, and draft the missing failure lesson as a
+            # pull request from a branch. Nothing is ever pushed to main.
+            ARGS+=("--post-comment" "--scaffold")
           fi
           bun run scripts/post-merge.ts "${ARGS[@]}"
