@@ -1,6 +1,6 @@
 /**
  * The durable side of the Salla webhook ledger (docs/salla/02 §5.3): claim due receipts under a
- * lease, finish them, or schedule a retry on the backoff ladder until they are dead-lettered.
+ * lease in arrival order, finish them, or schedule a retry on the backoff ladder until they are dead-lettered.
  *
  * A receipt is claimed when it is queued and due, or when a worker's lease on it expired (the
  * process stopped mid-work). Claiming bumps `attempts`, so a receipt that keeps crashing its
@@ -57,7 +57,7 @@ export class SallaReceiptQueue {
       const rows = this.db.query<ReceiptRow, [number, number, number]>(`SELECT delivery_key, merchant_id, event_name, raw_payload, attempts
         FROM salla_webhook_receipts
         WHERE (status = 'queued' AND next_attempt_at_ms <= ?) OR (status = 'processing' AND lease_until_ms < ?)
-        ORDER BY received_at_ms ASC, delivery_key ASC LIMIT ?`).all(now, now, size);
+        ORDER BY received_at_ms ASC, rowid ASC LIMIT ?`).all(now, now, size);
       const claim = this.db.query(`UPDATE salla_webhook_receipts SET status = 'processing', attempts = attempts + 1, lease_until_ms = ?
         WHERE delivery_key = ?`);
       return rows.map((row) => {
