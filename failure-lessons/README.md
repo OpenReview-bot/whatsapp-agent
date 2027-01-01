@@ -111,3 +111,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [101-shopify-pinned-retired-admin-api-version.md](101-shopify-pinned-retired-admin-api-version.md) - A Connector Pinned to a Shopify Admin API Version That Was About to Retire.
 - [102-store-event-failed-on-a-passing-api-outage.md](102-store-event-failed-on-a-passing-api-outage.md) - A Store Event Marked Failed by an Outage That Would Have Passed.
 - [103-agenda-404-shown-as-a-red-api-error.md](103-agenda-404-shown-as-a-red-api-error.md) - A Feature That Is Simply Not Turned On Shown as a Red API Error.
+- [104-camelcase-cents-read-as-major-units.md](104-camelcase-cents-read-as-major-units.md) - Every Webhook Item Price Saved 100 Times Too High.
