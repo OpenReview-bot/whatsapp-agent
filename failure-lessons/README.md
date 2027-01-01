@@ -133,3 +133,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [123-ci-steps-that-could-hang-forever.md](123-ci-steps-that-could-hang-forever.md) - A CI Step That Could Hang, With No Timeout Above It.
 - [124-sonarqube-job-on-a-starved-macos-runner.md](124-sonarqube-job-on-a-starved-macos-runner.md) - One Workflow on macos-latest While Eleven Others Used ubuntu-latest.
 - [125-auto-assignment-without-availability-or-blind-queue.md](125-auto-assignment-without-availability-or-blind-queue.md) - Auto-Assignment That Must Respect Availability, and a Pick-Next Queue That Must Stay Blind.
+- [126-budget-incident-dedupe-limited-to-the-cached-window.md](126-budget-incident-dedupe-limited-to-the-cached-window.md) - A Repeat Breach Opened a Second Incident Because the First Was Older Than the Cache.
