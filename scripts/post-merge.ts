@@ -22,7 +22,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 function errorCode(error: unknown): unknown {
@@ -1115,21 +1115,17 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
     console.log(`[post-merge] ✍️ Wrote failure lesson draft: ${lessonFile}`);
     const cleanTitle = pr.title.replace(/^(fix|hotfix|feat|chore|refactor)(\([^)]+\))?:\s*/i, '').trim();
     const readmePath = join(root, 'failure-lessons', 'README.md');
-    if (existsSync(readmePath) && !readFileSync(readmePath, 'utf8').includes(failureLessonAudit.suggestedSlug)) {
-      appendFileSync(readmePath, `- [${failureLessonAudit.suggestedSlug}](${failureLessonAudit.suggestedSlug}) - ${cleanTitle}.\n`, 'utf8');
-    }
+    try { if (!readFileSync(readmePath, 'utf8').includes(failureLessonAudit.suggestedSlug)) appendFileSync(readmePath, `- [${failureLessonAudit.suggestedSlug}](${failureLessonAudit.suggestedSlug}) - ${cleanTitle}.\n`, 'utf8'); } catch (err: unknown) { if (errorCode(err) !== 'ENOENT') throw err; }
     const indexPath = join(root, 'failure-lessons', 'lessons-index.md');
-    if (existsSync(indexPath) && failureLessonAudit.indexEntrySnippet) {
-      const indexContent = readFileSync(indexPath, 'utf8');
-      if (!indexContent.includes(failureLessonAudit.suggestedSlug)) {
-        const lines = indexContent.split('\n');
-        let lastRow = -1;
-        lines.forEach((line, i) => { if (/^\| FL-\d{3} \|/.test(line)) lastRow = i; });
-        if (lastRow >= 0) {
-          lines.splice(lastRow + 1, 0, failureLessonAudit.indexEntrySnippet);
-          writeFileSync(indexPath, lines.join('\n'), 'utf8');
+    if (failureLessonAudit.indexEntrySnippet) {
+      try {
+        const indexContent = readFileSync(indexPath, 'utf8');
+        if (!indexContent.includes(failureLessonAudit.suggestedSlug)) {
+          const lines = indexContent.split('\n');
+          let lastRow = -1; lines.forEach((line, i) => { if (/^\| FL-\d{3} \|/.test(line)) lastRow = i; });
+          if (lastRow >= 0) { lines.splice(lastRow + 1, 0, failureLessonAudit.indexEntrySnippet); writeFileSync(indexPath, lines.join('\n'), 'utf8'); }
         }
-      }
+      } catch (err: unknown) { if (errorCode(err) !== 'ENOENT') throw err; }
     }
     if (options.openPr !== false) {
       const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? '';
