@@ -131,6 +131,7 @@
 | FL-125 | [Auto-Assignment That Must Respect Availability, and a Pick-Next Queue That Must Stay Blind](125-auto-assignment-without-availability-or-blind-queue.md) | Assignment Correctness / Information Leak | Confirmed root cause | Structure | `src/domain/assignment-strategy.ts`
 | FL-126 | [A Repeat Breach Opened a Second Incident Because the First Was Older Than the Cache](126-budget-incident-dedupe-limited-to-the-cached-window.md) | Cache as Truth / Duplicate Record | Confirmed root cause | Check | `src/ai/budget-policy-store.ts`
 | FL-127 | [A Retired Socket Still Delivering History Messages](127-retired-socket-still-delivering-history-messages.md) | Concurrency / Stale Generation | Confirmed root cause | Check | `src/transport/whatsapp-socket-events.ts`
+| FL-128 | [Every Webhook Order Lost the Number the Customer Knows](128-webhook-order-lost-its-customer-visible-number.md) | Data Loss in Transit / Identity | Confirmed root cause | Test | `src/sales/store-webhooks.ts`
 
 ---
 
@@ -267,4 +268,5 @@
 122. **Assignable Now Invariant (FL-125)**: Automated assignment filters candidates by availability at the moment of assignment, in their own timezone, and a pick-next queue exposes only the one item being handed out.
 123. **Cache Never Answers for the Store Invariant (FL-126)**: A cache never answers a question about the whole store; any lookup that can miss falls back to the durable source, and the bound is documented where the reader can see it.
 124. **Post-Await Generation Invariant (FL-127)**: A generation or ownership check is repeated after every await in a handler that can outlive its socket, and paths that share a concern share the check.
+125. **Faithful Staging Invariant (FL-128)**: A staging step between an input and its writer keeps every field the writer needs, and the test asserts the field after the hop rather than at the source.
 
