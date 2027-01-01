@@ -101,6 +101,7 @@
 | FL-095 | [A History Sync Transcribing Voice Notes Before Any Admission Rule](095-history-sync-transcription-spend.md) | Cost / Admission Before Spend | Confirmed root cause | Check | `src/transport/baileys-inbound-parser.ts` |
 | FL-096 | [An In-Chat Order Lost on a Crash and Recorded Twice on a Retry](096-chat-order-recorded-twice-after-crash.md) | State Transition / Idempotency | Confirmed root cause | Structure | `src/sales/chat-order-lane.ts` |
 | FL-097 | [Confirming an In-Chat Order Above the Stock on Hand](097-chat-order-above-stock-on-hand.md) | Inventory / Invariant Enforcement | Confirmed root cause | Structure | `src/sales/chat-order-capture.ts` |
+| FL-098 | [Operator Reads Opening the Live Database and Upgrading It](098-cli-reads-against-the-live-database.md) | Operational Safety / Read Isolation | Confirmed root cause | Structure | `src/persistence/inspection-snapshot.ts` |
 
 ---
 
@@ -207,4 +208,5 @@
 92. **Admission Before Spend Invariant (FL-095)**: An ingest step that spends money asks first whether the message is live or came from history; a historical message is stored, not downloaded or transcribed, and a test counts the calls rather than trusting the branch.
 93. **Capture Idempotency Invariant (FL-096)**: A capture that ends in a durable record derives that record's identity from the capture, writes the record before clearing the capture, and makes every side effect conditional on the record being new.
 94. **Order Quantity Invariant (FL-097)**: A quantity-bearing flow caps at the stock on hand at every step that can change the quantity and again on the fresh row read immediately before the write; a request above the cap keeps the flow alive and states the exact count available.
+95. **Inspection Isolation Invariant (FL-098)**: A command that inspects a database it does not own opens a private copy over a read-only connection and refuses rather than migrates when the copy is older than the code.
 

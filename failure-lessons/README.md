@@ -105,3 +105,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [095-history-sync-transcription-spend.md](095-history-sync-transcription-spend.md) - A History Sync Transcribing Voice Notes Before Any Admission Rule.
 - [096-chat-order-recorded-twice-after-crash.md](096-chat-order-recorded-twice-after-crash.md) - An In-Chat Order Lost on a Crash and Recorded Twice on a Retry.
 - [097-chat-order-above-stock-on-hand.md](097-chat-order-above-stock-on-hand.md) - Confirming an In-Chat Order Above the Stock on Hand.
+- [098-cli-reads-against-the-live-database.md](098-cli-reads-against-the-live-database.md) - Operator Reads Opening the Live Database and Upgrading It.
