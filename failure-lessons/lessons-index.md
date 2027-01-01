@@ -105,6 +105,7 @@
 | FL-099 | [A Credential Scrubber That Refused One Workflow ID in a Few Hundred](099-credential-scrubber-refusing-workflow-uuids.md) | False Positive / Identity Validation | Confirmed root cause | Check | `src/persistence/postgres/action-journal.ts` |
 | FL-100 | [A Demo World That Could Reach a Real Customer or Change Between Runs](100-demo-seed-without-an-isolated-world.md) | Test Data / Boundary Discipline | Confirmed root cause | Structure | `src/demo/seed.ts` |
 | FL-101 | [A Connector Pinned to a Shopify Admin API Version That Was About to Retire](101-shopify-pinned-retired-admin-api-version.md) | External Dependency / Version Drift | Confirmed root cause | Check | `src/mcp/commerce/shopify.ts` |
+| FL-102 | [A Store Event Marked Failed by an Outage That Would Have Passed](102-store-event-failed-on-a-passing-api-outage.md) | Retry / Transient Failure Handling | Confirmed root cause | Structure | `src/sales/store-webhooks.ts`
 
 ---
 
@@ -215,4 +216,5 @@
 96. **Known-Shape Identity Invariant (FL-099)**: A heuristic built for free text is applied only to free text; a value with a fully known shape is validated by that shape and never sent through the credential scrubber.
 97. **Fixture Isolation Invariant (FL-100)**: Demo and fixture data is written into an isolated directory, uses only reserved fictional contact ranges, and is deterministic, because the store cannot tell a fixture from production data afterwards.
 98. **Calendar-Versioned API Invariant (FL-101)**: A vendor API versioned on a calendar is configuration with a supported default, validated against the vendor's format, never a literal in the request builder.
+99. **Retryable Failure Invariant (FL-102)**: A fetch from a third party that can be unavailable distinguishes retryable from terminal failures, records when the next attempt is due, and reuses the existing drain instead of waiting for a human to retry.
 
