@@ -196,6 +196,8 @@ export interface ModeratorPersona {
   readReceiptsTiming?: 'on_arrival' | 'at_reply';
   /** #1040: optional length-based and IANA night-hour reply delay shaping (default off). */
   replyDelayShaping?: ReplyDelayShapingConfig;
+  /** #1040 item 8: run a bounded fail-open self-review pass when replyDelay has headroom (default false). */
+  presendSelfReviewEnabled?: boolean;
   /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
   constitution?: string[];
   /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */

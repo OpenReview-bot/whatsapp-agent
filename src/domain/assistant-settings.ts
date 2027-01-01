@@ -100,6 +100,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'readReceipts': return typeof v === 'boolean';
       case 'readReceiptsTiming': return v === 'on_arrival' || v === 'at_reply';
       case 'replyDelayShaping': return isValidReplyDelayShaping(v);
+      case 'presendSelfReviewEnabled': return typeof v === 'boolean';
       case 'constitution': return isConstitution(v);
       case 'cancelOnNewMessage': return v === 'remaining_bubbles' || v === 'never';
       case 'temperature': return numeric(v,0,2);
