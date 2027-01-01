@@ -118,7 +118,7 @@ export const AUDIT_ALLOWLISTS: Readonly<Record<AuditResourceType, ReadonlySet<st
     'simulateTypingDelay', 'minTypingDelayMs', 'maxTypingDelayMs', 'voiceName', 'voiceReplyMode',
     'disclosure', 'reactions', 'acknowledgements', 'knowledgeMode',
     'consultBeforeReply', 'claimGate', 'registerCheck', 'charsPerSecond',
-    'maxReplyLatencyMs', 'readReceipts', 'cancelOnNewMessage',
+    'maxReplyLatencyMs', 'readReceipts', 'readReceiptsTiming', 'cancelOnNewMessage',
     'callAutoReject', 'callFallbackText', 'callFallbackCooldownMinutes', 'callFallbackMode', 'callFallbackVoiceText', 'catalogLink',
     'linkPreviews', 'flywheelEnabled', 'flywheelSamplingRate',
     'flywheelMaxJudgeCallsPerRun', 'flywheelMaxJudgeCallsPerDay',
