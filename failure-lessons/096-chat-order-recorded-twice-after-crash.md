@@ -38,7 +38,7 @@ The capture store and the orders store are separate, and the lane treated "the c
 `tests/chat-order-once.test.ts` (new, 81 lines) finishes one capture twice and asserts one order, one address and one notice, and covers the crash between the write and the clear.
 
 ## Prevention rule
-When a multi-step capture ends in a durable record, derive the record's identity from the capture, write the record before clearing the capture, and make every side effect (address, notice) conditional on the record being new.
+When a multi-step capture ends in a durable record, derive the record's identity from the capture and write the record before clearing the capture. Prefer an atomic transaction or independently idempotent side effects (e.g., address persistence) rather than conditioning every side effect solely on record creation, so a crash after the insert cannot permanently skip incomplete side effects on retry.
 
 ## Reusable lesson
 A retry is not an error path, it is a normal path, and it arrives exactly when the previous attempt is least certain. Any handler that both writes a record and clears the state that produced it must be idempotent in the write and ordered write-first.

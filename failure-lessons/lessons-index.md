@@ -149,6 +149,7 @@
 | FL-143 | [Rolling Back the Runtime Mode Was a Flip Nobody Had Proved](143-mode-rollback-that-was-only-a-flip-and-a-restart.md) | Untested Recovery / Install Safety | Confirmed root cause | Test | `src/persistence/mode-drill.ts`
 | FL-144 | [The Session Lock and Send Ledger Proven Only at Their Seams](144-session-lock-and-send-ledger-proven-only-at-unit-level.md) | Untested Recovery / Process Lifetime | Confirmed root cause | Test | `src/persistence/crash-drill.ts`
 | FL-145 | [A Nullish Lane Rejection Lost Its Automatic Retry](145-nullish-lane-rejection-fell-off-the-retry-ladder.md) | Null Handling / Retry Classification | Confirmed root cause | Check | `src/transport/meta-cloud-api.ts`
+| FL-146 | [Phone Numbers Embedded in CLI Chat IDs Defeated the No-Numbers Claim](146-phone-numbers-embedded-in-cli-chat-ids.md) | AppSec / Privacy & Identifier Leakage | Confirmed root cause | Check | `src/cli-phone-mask.ts` |
 
 ---
 
@@ -253,7 +254,7 @@
 90. **Media Descriptor Invariant (FL-093)**: Media bytes are fetched lazily through durable descriptors and one bounded, integrity-checked service; surfaces receive scoped expiring references, never paths, and retrieval material never reaches logs, exports or agent results.
 91. **Customer Data Path Invariant (FL-094)**: A CLI write of customer data is refused when its resolved path lands in the data directory, directly, below it or through a symlinked parent; a read that truncates offers an explicit whole-value mode whose warning goes to stderr so machine output stays one object.
 92. **Admission Before Spend Invariant (FL-095)**: An ingest step that spends money asks first whether the message is live or came from history; a historical message is stored, not downloaded or transcribed, and a test counts the calls rather than trusting the branch.
-93. **Capture Idempotency Invariant (FL-096)**: A capture that ends in a durable record derives that record's identity from the capture, writes the record before clearing the capture, and makes every side effect conditional on the record being new.
+93. **Capture Idempotency Invariant (FL-096)**: A capture that ends in a durable record derives that record's identity from the capture and writes the record before clearing the capture. Use an atomic transaction or independently idempotent recovery for durable side effects (like address writes) rather than skipping them solely because the record already exists.
 94. **Order Quantity Invariant (FL-097)**: A quantity-bearing flow caps at the stock on hand at every step that can change the quantity and again on the fresh row read immediately before the write; a request above the cap keeps the flow alive and states the exact count available.
 95. **Inspection Isolation Invariant (FL-098)**: A command that inspects a database it does not own opens a private copy over a read-only connection and refuses rather than migrates when the copy is older than the code.
 96. **Known-Shape Identity Invariant (FL-099)**: A heuristic built for free text is applied only to free text; a value with a fully known shape is validated by that shape and never sent through the credential scrubber.
@@ -303,4 +304,5 @@
 140. **Proven Rollback Invariant (FL-143)**: A documented recovery path is proven by a drill that performs it, including a kill in the middle of every write that would force a re-pair if it were torn.
 141. **Process-Level Proof Invariant (FL-144)**: An invariant that depends on process lifetime is proven by killing a real process, and the recovery procedure it implies is written in the runbook next to the drill.
 142. **Outcome Before Reason Invariant (FL-145)**: Classification reads the outcome before the reason, an absent reason never defaults to the permanent class, and a test asserts the empty value, not only the missing one.
+143. **Identifier Masking Invariant (FL-146)**: Mask phone numbers embedded inside JIDs and unnamed chat titles on every operator read path (text and `--json`), not only explicit phone fields.
 
