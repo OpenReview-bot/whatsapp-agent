@@ -130,3 +130,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [120-migration-guard-keyed-to-a-hardcoded-version-number.md](120-migration-guard-keyed-to-a-hardcoded-version-number.md) - A Migration Guard Keyed to Version 44, Which Was No Longer the Notice Migration.
 - [121-import-test-fixtures-dropped-the-tables-that-failed.md](121-import-test-fixtures-dropped-the-tables-that-failed.md) - The Import Test Deleted the Three Tables That Made the Import Fail.
 - [122-required-ci-job-timing-out-on-a-slow-mirror.md](122-required-ci-job-timing-out-on-a-slow-mirror.md) - A Required Test Job That Failed Because a Mirror Was Slow.
+- [123-ci-steps-that-could-hang-forever.md](123-ci-steps-that-could-hang-forever.md) - A CI Step That Could Hang, With No Timeout Above It.
