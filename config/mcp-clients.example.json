@@ -33,6 +33,69 @@
       }
     },
     {
+      "name": "salla-partners",
+      "presetId": "salla-partners",
+      "enabled": false,
+      "transport": "streamable-http",
+      "authMode": "oauth2",
+      "url": "https://partners.mcp.salla.dev",
+      "approvalPolicy": "write_only",
+      "defaultRisk": "mutating",
+      "timeoutMs": 20000,
+      "tools": {
+        "salla_reference": {
+          "risk": "readOnly",
+          "requiresHumanApproval": false,
+          "customerLaneScope": "excluded"
+        },
+        "salla_apps": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_events": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_snippets": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_settings": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_shipping": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_scopes": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_onboarding_steps": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_embedded_pages": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        },
+        "salla_upload": {
+          "risk": "mutating",
+          "requiresHumanApproval": true,
+          "customerLaneScope": "excluded"
+        }
+      }
+    },
+    {
       "name": "filesystem",
       "enabled": false,
       "transport": "stdio",
