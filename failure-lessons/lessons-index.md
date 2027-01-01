@@ -121,6 +121,7 @@
 | FL-115 | [A Dangling Main Link Passed the Check and Skipped the Snapshot](115-dangling-main-link-skipped-the-upgrade-snapshot.md) | File Safety Check / Data Safety | Confirmed root cause | Check | `src/persistence/upgrade-snapshot.ts`
 | FL-116 | [Settings Declared With No Way to Read Them, Bound Them or Lock Them](116-settings-with-no-registry-and-no-lock.md) | Configuration / Unbounded Values | Confirmed root cause | Structure | `src/server/settings-registry-routes.ts`
 | FL-117 | [Audit Rows Anyone Could Edit, With No Way to Notice](117-audit-rows-that-could-be-edited-or-deleted.md) | Audit Integrity / Tamper Evidence | Confirmed root cause | Structure | `src/security/audit-chain.ts`
+| FL-118 | [The Snapshot Decision Compared a Data Directory Against the Wrong Store List](118-snapshot-decision-compared-against-the-wrong-store-list.md) | Comparison Basis / Data Safety | Confirmed root cause | Check | `src/persistence/upgrade-snapshot.ts`
 
 ---
 
@@ -247,4 +248,5 @@
 112. **Validated Safety Inputs Invariant (FL-115)**: A safety check that decides whether to snapshot validates every file it depends on, and its test asserts the data survived, not that the schema version moved.
 113. **Governed Setting Invariant (FL-116)**: Every declared setting has one read surface reporting its value and source, one write surface enforcing its bounds, and a lock that decides who may change it.
 114. **Tamper Evidence Invariant (FL-117)**: An audit trail is append-only by structure: each row links to the one before it, the connection refuses mutation, and a verify command names the first row that no longer fits.
+115. **Same-Object Comparison Invariant (FL-118)**: A comparison about a data directory uses what the directory records, never a list borrowed from the runtime that happens to be nearby.
 

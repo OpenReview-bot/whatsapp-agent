@@ -125,3 +125,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [115-dangling-main-link-skipped-the-upgrade-snapshot.md](115-dangling-main-link-skipped-the-upgrade-snapshot.md) - A Dangling Main Link Passed the Check and Skipped the Snapshot.
 - [116-settings-with-no-registry-and-no-lock.md](116-settings-with-no-registry-and-no-lock.md) - Settings Declared With No Way to Read Them, Bound Them or Lock Them.
 - [117-audit-rows-that-could-be-edited-or-deleted.md](117-audit-rows-that-could-be-edited-or-deleted.md) - Audit Rows Anyone Could Edit, With No Way to Notice.
+- [118-snapshot-decision-compared-against-the-wrong-store-list.md](118-snapshot-decision-compared-against-the-wrong-store-list.md) - The Snapshot Decision Compared a Data Directory Against the Wrong Store List.
