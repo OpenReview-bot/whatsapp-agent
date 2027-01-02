@@ -18,6 +18,8 @@ import {
   type SallaCatalogSyncState, type SallaPlanTier, type SallaSubscriptionStatus,
 } from './schema';
 import { mapTenantRow, type SallaTenantRecord, type TenantRow } from './tenant-row';
+import { SallaReceiptQueue, SallaRefreshLeases } from './receipt-queue';
+import { sqliteTransaction } from '../../domain/sqlite-values';
 
 export type { SallaTenantRecord } from './tenant-row';
 
@@ -80,8 +82,16 @@ function requireExpiry(expiresAtMs: number): number {
   return expiresAtMs;
 }
 
+export interface SallaStoreProfile {
+  storeName: string;
+  storeDomain: string | null;
+  currency: string;
+}
+
 export class SallaControlStore {
   private readonly db: Database;
+  readonly receipts: SallaReceiptQueue;
+  readonly refreshLeases: SallaRefreshLeases;
 
   constructor(private readonly options: { dbPath: string; tokenKeyHex: string }) {
     if (options.dbPath !== ':memory:') mkdirSync(dirname(options.dbPath), { recursive: true });
@@ -92,6 +102,13 @@ export class SallaControlStore {
       this.db.close();
       throw error;
     }
+    this.receipts = new SallaReceiptQueue(this.db);
+    this.refreshLeases = new SallaRefreshLeases(this.db);
+  }
+
+  /** Runs `work` in one immediate transaction: every write in it lands, or none does. */
+  transaction<T>(work: () => T): T {
+    return sqliteTransaction(this.db, 'immediate', work);
   }
 
   close(): void {
@@ -202,6 +219,16 @@ export class SallaControlStore {
     const result = this.db.query(`UPDATE salla_tenants SET catalog_sync_state = ?,
         last_catalog_sync_ms = CASE WHEN ? = 'ready' THEN ? ELSE last_catalog_sync_ms END, updated_at_ms = ?
       WHERE merchant_id = ?`).run(state, state, now, now, merchantId);
+    return result.changes === 1;
+  }
+
+  /** The store name, domain and currency read from Salla's store profile. */
+  updateStoreProfile(merchantId: string, profile: SallaStoreProfile, now: number): boolean {
+    requireMerchant(merchantId);
+    const currency = profile.currency.trim().toUpperCase();
+    if (!CURRENCY.test(currency)) throw new Error('Invalid Salla tenant currency');
+    const result = this.db.query('UPDATE salla_tenants SET store_name = ?, store_domain = ?, currency = ?, updated_at_ms = ? WHERE merchant_id = ?')
+      .run(boundedText(profile.storeName, 'store name'), profile.storeDomain ? boundedText(profile.storeDomain, 'store domain') : null, currency, now, merchantId);
     return result.changes === 1;
   }
 

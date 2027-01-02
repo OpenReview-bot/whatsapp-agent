@@ -561,6 +561,7 @@ POST /api/public/booking/manage/:token/reschedule  src/agenda/public-booking-rou
 POST /api/public/booking/waitlist/:token/claim  src/agenda/public-booking-routes.ts
 POST /api/public/booking/waitlist/:token/leave  src/agenda/public-booking-routes.ts
 POST /api/sales/attribution/:brandId/conversions/retry  src/attribution/owner-report.ts
+POST /api/salla/webhooks  src/salla/webhooks/router.ts
 POST /api/security/secret-proposals/:id/resolve  src/server/control-plane-routes.ts
 POST /api/send-intents/:intentId/cancel  src/server/operation-routes.ts
 POST /api/send-intents/:intentId/reconcile  src/server/operation-routes.ts

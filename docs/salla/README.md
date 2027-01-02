@@ -11,6 +11,21 @@ core. Everything lives under `src/salla/` and `ui/src/merchant/`, and stays off 
 | [03](./03-salla-catalog-orders-carts.md) | Catalog sync, abandoned carts, COD confirmation | `src/salla/sync/` |
 | [04](./04-salla-merchant-cockpit-and-billing.md) | Merchant cockpit, Meta Embedded Signup, plan quotas | `src/salla/ui-merchant/`, `src/salla/billing/`, `ui/src/merchant/` |
 
+## Running the control plane
+
+The Salla app runs as its own host process, apart from the single-tenant runtime:
+
+```bash
+SALLA_ENABLED=1 bun run salla
+```
+
+It listens on `PORT` and `HOST`, serves `POST /api/salla/webhooks`, and keeps three things in its
+data directory: the control-plane database, one account per merchant in `tenant-registry/`, and
+each merchant's own data directory under `tenants/salla_<merchantId>/`. The repository isolates
+accounts by process (#505), so the host holds only what all merchants share (tenant routing,
+sealed tokens, the webhook ledger) and never a merchant's chats. On SIGINT or SIGTERM it stops
+taking requests, lets the webhook worker finish the receipts it holds, then closes the database.
+
 ## Errata: values checked against Salla's developer docs
 
 The specs were drafted before the endpoints were checked. The code follows Salla's developer
@@ -28,8 +43,10 @@ documentation (docs.salla.dev, read on 2027-01-01) where the two differ:
 | Read the raw body with `c.req.text()` | Not a Salla matter | The body is read with `readRequestBodyTextWithCap` (256 KB, 413 on overflow) before the signature check (FL-072) |
 | Authorize tokens scrubbed at ingest, then encrypted by the queued handler | Not a Salla matter | The route seals the tokens into `salla_tenants` in the same transaction as the scrubbed receipt, before answering 200; the queued handler only reads the store profile |
 | Webhook ACK within 1500 ms | Salla waits about 30 seconds and retries about three times, five minutes apart | The route still acknowledges before any API or model call, and repeats are deduplicated |
+| Subscription payload fields | Not documented field by field | The plan is read from `plan_name`, `plan_type` or `plan.name` when one names a known tier (`trial`, `starter`, `growth`, `enterprise`); any other plan keeps the tenant's current tier |
+| Store profile from `GET /store/info` | Not checked field by field; read as `name`, `domain` and `currency` under `data` | A field Salla leaves out keeps its current value |
 
-Rows for specs 02 to 04 describe behaviour that lands with those PRs. Values still to check before the PR that uses them: the products `per_page` ceiling and the
+Rows for specs 03 and 04 describe behaviour that lands with those PRs. Values still to check before the PR that uses them: the products `per_page` ceiling and the
 `X-RateLimit-*` header names (spec 03), Meta template categories (spec 04).
 
 The draft chat artifacts (follow-up questions and "Use code with caution" lines) were removed from

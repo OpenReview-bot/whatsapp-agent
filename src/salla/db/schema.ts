@@ -72,6 +72,18 @@ export const SALLA_CONTROL_MIGRATIONS: readonly SqliteMigration[] = [{
     // A privacy erasure finds a customer's receipts by phone; payloads hold their order details.
     db.run('CREATE INDEX IF NOT EXISTS idx_salla_receipts_phone ON salla_webhook_receipts(customer_phone) WHERE customer_phone IS NOT NULL');
   },
+}, {
+  version: 2,
+  name: 'refresh-leases',
+  up: (db) => {
+    // Salla revokes every token of a store when one refresh token is used twice, even in parallel,
+    // so only one process may refresh a merchant at a time (docs/salla/README.md errata).
+    db.run(`CREATE TABLE IF NOT EXISTS salla_refresh_leases (
+      merchant_id TEXT PRIMARY KEY,
+      holder TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL
+    )`);
+  },
 }];
 
 /** Brings the control-plane tables up to date; throws (and stops startup) on a failed step. */

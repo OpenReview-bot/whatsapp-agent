@@ -508,7 +508,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
   {
     id: 'salla-control-plane',
     category: 'credential',
-    ownerPaths: ['src/salla/db/repository.ts', 'src/salla/db/schema.ts', 'src/salla/db/tenant-row.ts', 'src/salla/security/token-vault.ts'],
+    ownerPaths: ['src/salla/db/repository.ts', 'src/salla/db/schema.ts', 'src/salla/db/tenant-row.ts', 'src/salla/db/receipt-queue.ts', 'src/salla/security/token-vault.ts', 'src/salla/webhooks/worker.ts'],
     scopeKey: 'One row per Salla merchant id mapped to one Fable account and brand; each sealed token is bound to its merchant id through AES-GCM additional data.',
     migrationRisk: 'medium',
     migrationNote: 'Token isolation is proven; webhook receipts and merchant routes still need the cross-tenant proof that lands with the merchant cockpit (docs/salla/04).',

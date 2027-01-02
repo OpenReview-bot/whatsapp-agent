@@ -378,7 +378,7 @@ whose denial is exercised by a test.
 
 ### salla-control-plane
 
-- Owner: `src/salla/db/repository.ts`, `src/salla/db/schema.ts`, `src/salla/db/tenant-row.ts`, `src/salla/security/token-vault.ts`
+- Owner: `src/salla/db/repository.ts`, `src/salla/db/schema.ts`, `src/salla/db/tenant-row.ts`, `src/salla/db/receipt-queue.ts`, `src/salla/security/token-vault.ts`, `src/salla/webhooks/worker.ts`
 - Scope key today: One row per Salla merchant id mapped to one Fable account and brand; each sealed token is bound to its merchant id through AES-GCM additional data.
 - Migration risk: medium — Token isolation is proven; webhook receipts and merchant routes still need the cross-tenant proof that lands with the merchant cockpit (docs/salla/04).
 - Proof: partial — no negative test yet; blocks multiplexing
