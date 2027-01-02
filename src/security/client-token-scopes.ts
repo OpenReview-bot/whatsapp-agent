@@ -40,6 +40,8 @@ const SEGMENTS: Readonly<Record<string, SegmentPolicy>> = {
   integrations: 'admin', mcp: 'admin', 'mcp-servers': 'admin', ops: 'admin', security: 'admin',
   'shareable-sources': 'admin', webhooks: 'admin',
   attribution: 'never', auth: 'never', 'client-tokens': 'never', owner: 'never', public: 'never', v1: 'never',
+  // Salla SaaS host (docs/salla): Salla webhooks by signature, merchants by their own session; never a client token.
+  salla: 'never',
 };
 
 /** Changes to a conversation that put something in front of a customer. */

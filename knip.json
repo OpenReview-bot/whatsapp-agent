@@ -8,6 +8,8 @@
         "src/mcp/cli.ts",
         "src/persistence/postgres/cli.ts",
         "src/evaluation-lab/cli.ts",
+        "src/salla/server.ts",
+        "src/salla/launch-link.ts",
         "scripts/perf-benchmark.ts",
         "scripts/security-audit.ts",
         "scripts/quality-guard.mjs",

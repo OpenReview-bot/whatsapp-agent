@@ -42,7 +42,7 @@ import type { LabelSyncService } from './crm/label-sync-service';
 import type { StatusService } from './agent/status-service';
 import { resolveRuntimeProfile, capabilityMatrix } from './runtime-profile';
 import { DataDirectoryUse } from './persistence/data-directory-use';
-import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
+import { checkStartupConfig } from './startup/startup-config';
 import { isAbsolute, join } from 'node:path';
 import { describeError, logEvent } from './observability/safe-log';
 import { formatPreUpgradeSnapshot, preUpgradeSnapshot } from './persistence/upgrade-snapshot';
@@ -86,8 +86,8 @@ function buildMcpClientManager(brandId: string, memoryStore: MemoryStore, sse: S
 }
 
 export async function createFableWhatsAppAgent(options: FableWhatsAppAgentOptions = {}) {
-  // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
-  resolveRuntimeDatastore();
+  // Fail before constructing a store on a partial PostgreSQL cutover or a broken Salla config.
+  checkStartupConfig();
   const port = options.port ?? Number(process.env.PORT || 3000);
   const dataDir = resolveDataDir(options.dataDir);
   const transportMode = options.transport ?? process.env.WHATSAPP_TRANSPORT ?? 'baileys';

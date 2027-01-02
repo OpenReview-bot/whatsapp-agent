@@ -505,4 +505,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'salla-control-plane',
+    category: 'credential',
+    ownerPaths: ['src/salla/db/repository.ts', 'src/salla/db/schema.ts', 'src/salla/db/tenant-row.ts', 'src/salla/db/receipt-queue.ts', 'src/salla/security/token-vault.ts', 'src/salla/webhooks/worker.ts', 'src/salla/db/commerce-repository.ts', 'src/salla/tenant-stores.ts', 'src/salla/db/merchant-repository.ts', 'src/salla/ui-merchant/session.ts', 'src/salla/ui-merchant/merchant-api.ts'],
+    scopeKey: 'One row per Salla merchant id mapped to one Fable account and brand; each sealed token is bound to its merchant id through AES-GCM additional data, and every merchant route takes the tenant only from the signed session cookie.',
+    migrationRisk: 'medium',
+    migrationNote: 'Each merchant\'s chats stay in that merchant\'s own account directory and process (#505); the shared host holds only routing, sealed tokens and the revenue-loop rows, each keyed by merchant id.',
+    proof: 'proven',
+    negativeTest: "tests/salla/e2e-merchant-flow.test.ts :: 2. a merchant can never read another merchant's draft or store",
+  },
 ];

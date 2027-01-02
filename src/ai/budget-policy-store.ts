@@ -55,6 +55,8 @@ export interface BudgetReservationOutcome {
 }
 
 const MAX_INCIDENTS = 1_000;
+/** How often admission re-reads policy rows another process may have changed. */
+const POLICY_REFRESH_MS = 5_000;
 
 /**
  * #215: the start of the budget window containing `now`, in UTC. A daily policy counts spend since
@@ -133,6 +135,7 @@ export class BudgetPolicyStore {
   private readonly incidents: BudgetIncident[] = [];
   private readonly activeReservations = new Map<string, { policyId: string; amountMicroUsd: number }>();
   private readonly db?: Database;
+  private policiesReadAt?: number;
 
   /**
    * #215: with a database, policies and incidents persist and reload on restart. Reservations stay
@@ -182,15 +185,35 @@ export class BudgetPolicyStore {
         db.run('CREATE INDEX IF NOT EXISTS idx_budget_incidents_open ON budget_incidents(status, policy_id, threshold_type)');
       } },
     ]);
-    for (const row of db.query('SELECT * FROM budget_policies').all()) {
-      const policy = policyFromRow(row);
-      if (policy) this.policies.set(this.policyKey(policy.workspaceId, policy.scopeType, policy.scopeId, policy.windowKind), policy);
-    }
+    this.loadPolicies();
     const recent = db.query('SELECT * FROM budget_incidents ORDER BY created_at DESC, rowid DESC LIMIT ?').all(MAX_INCIDENTS);
     for (const row of recent.toReversed()) {
       const incident = incidentFromRow(row);
       if (incident) this.incidents.push(incident);
     }
+  }
+
+  /** Reads every policy row into the cache, keeping the reservations this process holds. */
+  private loadPolicies(): void {
+    for (const row of this.db?.query('SELECT * FROM budget_policies').all() ?? []) {
+      const policy = policyFromRow(row);
+      if (!policy) continue;
+      const key = this.policyKey(policy.workspaceId, policy.scopeType, policy.scopeId, policy.windowKind);
+      const cached = this.policies.get(key);
+      this.policies.set(key, cached ? { ...policy, reservedMicroUsd: cached.reservedMicroUsd } : policy);
+    }
+  }
+
+  /**
+   * Another process may change a policy row: the Salla host writes a tenant's plan ceiling into that
+   * tenant's database (docs/salla/04 §5). Admission re-reads the rows at most every few seconds, so a
+   * new ceiling applies to a running process without a restart.
+   */
+  private refreshPolicies(now: number): void {
+    const readAt = this.policiesReadAt;
+    if (!this.db || (readAt !== undefined && now >= readAt && now - readAt < POLICY_REFRESH_MS)) return;
+    this.policiesReadAt = now;
+    this.loadPolicies();
   }
 
   private persistPolicy(policy: BudgetPolicy): void {
@@ -381,6 +404,7 @@ export class BudgetPolicyStore {
     },
     now = Date.now(),
   ): { allowed: boolean; reason?: BudgetReservationOutcome['reason']; incident?: BudgetIncident; reservationIds: string[] } {
+    this.refreshPolicies(now);
     const workspaceId = input.workspaceId ?? 'default';
     const scopes: Array<{ scopeType: BudgetScopeType; scopeId: string }> = [
       { scopeType: 'workspace', scopeId: workspaceId },

@@ -5,6 +5,16 @@
 
 This directory preserves battle-tested engineering lessons, root cause analyses, and architectural invariants derived from real session incidents, user corrections, and failure discoveries in `whatsapp-agent`.
 
+## When to Add a Lesson (Signal Bar)
+
+Lessons are reserved for high-signal failures that a future developer or agent could plausibly hit again:
+- Real production bugs, silent data loss, or state-machine dead ends.
+- Security flaws, trust-boundary leaks, SSRF, injection, or credential exposure.
+- Architectural traps, concurrency/idempotency hazards, or subtle contract drift.
+- Non-obvious CI, build, database, or runtime gotchas with a verified root cause.
+
+Do **not** add a lesson for routine feature PRs, copy tweaks, mechanical refactors, or chores. Whenever you add a lesson, register it in both the chronological table and the relevant row of the [Lookup by Subsystem / Path](lessons-index.md#lookup-by-subsystem--path) table.
+
 ## Index of Lessons
 - [lessons-index.md](lessons-index.md) - Full catalog of failure records, truth states, and enforced rules.
 - [testing-and-verification.md](testing-and-verification.md) - Regression test mappings, oracle proofs, and falsification protocols.
@@ -154,3 +164,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [144-session-lock-and-send-ledger-proven-only-at-unit-level.md](144-session-lock-and-send-ledger-proven-only-at-unit-level.md) - The Session Lock and Send Ledger Proven Only at Their Seams.
 - [145-nullish-lane-rejection-fell-off-the-retry-ladder.md](145-nullish-lane-rejection-fell-off-the-retry-ladder.md) - A Nullish Lane Rejection Lost Its Automatic Retry.
 - [146-phone-numbers-embedded-in-cli-chat-ids.md](146-phone-numbers-embedded-in-cli-chat-ids.md) - Phone Numbers Embedded in CLI Chat IDs Defeated the No-Numbers Claim.
+- [147-give-the-cockpit-image-build-the-server-sources-it.md](147-give-the-cockpit-image-build-the-server-sources-it.md) - give the cockpit image build the server sources it imports.

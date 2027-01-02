@@ -1,6 +1,6 @@
 {
   "name": "fable-agentic-whatsapp",
-  "version": "1.12.0",
+  "version": "1.13.1",
   "description": "Fully agentic WhatsApp client and AI supervisor powered by Gemini, Baileys browserless transport, and Model Context Protocol",
   "type": "module",
   "scripts": {
@@ -10,6 +10,8 @@
     "mcp": "bun run src/mcp/cli.ts",
     "cli": "bun run src/cli.ts",
     "demo": "bun run scripts/demo.ts",
+    "salla": "bun run src/salla/server.ts",
+    "salla:launch-link": "bun run src/salla/launch-link.ts",
     "drills": "bun run src/cli.ts drills",
     "test": "bun test --timeout=20000 --parallel",
     "test:parallel": "bun run scripts/test-parallel.ts",

@@ -19,6 +19,14 @@ const MINT_TIMEOUT_MS = 10_000;
 const EXPIRY_MARGIN_MS = 10 * 60_000;
 const DEFAULT_LIFETIME_S = 14 * 24 * 3_600;
 
+/** Salla refused the refresh token or the app credentials (HTTP 400/401): only a reconnect helps. */
+export class SallaRefreshRefusedError extends Error {
+  constructor(readonly status: number) {
+    super(`Salla refused the refresh token or app credentials (HTTP ${status}). Reconnect Salla in Connections.`);
+    this.name = 'SallaRefreshRefusedError';
+  }
+}
+
 export interface SallaOAuthCredentials {
   clientId: string;
   clientSecret: string;
@@ -110,9 +118,8 @@ async function mint(lineage: Lineage, fetcher: typeof fetch, now: () => number):
   }
   const parsed: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(response.status === 400 || response.status === 401
-      ? `Salla refused the refresh token or app credentials (HTTP ${response.status}). Reconnect Salla in Connections.`
-      : `Salla login service answered HTTP ${response.status}. Try again shortly.`);
+    if (response.status === 400 || response.status === 401) throw new SallaRefreshRefusedError(response.status);
+    throw new Error(`Salla login service answered HTTP ${response.status}. Try again shortly.`);
   }
   const record = isRecord(parsed) ? parsed : {};
   const token = typeof record.access_token === 'string' ? record.access_token : '';

@@ -418,6 +418,18 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #930: ids that name a person are kept only as a salted hash, and diffs are redacted.
   audit_chain: none('hash-chained audit of changes and sensitive reads: actors, actions, hashed ids and redacted diffs; no contact fields'),
   // #217: the account registry file sits outside every data directory and names business accounts only.
+  // Salla SaaS control plane (docs/salla): merchants and their sealed tokens, and the webhook
+  // receipts, whose payloads can carry a customer's order details; found by the customer's phone.
+  salla_tenants: none('Salla merchants: store name and domain, plan, sync state and sealed OAuth tokens; no customer fields'),
+  salla_webhook_receipts: { kind: 'contact', columns: [phone('customer_phone')] },
+  salla_abandoned_carts: { kind: 'contact', columns: [phone('customer_phone_e164')] },
+  salla_cod_confirmations: { kind: 'contact', columns: [phone('customer_phone_e164')] },
+  salla_outbox: { kind: 'contact', columns: [phone('customer_phone_e164')] },
+  salla_contact_optouts: { kind: 'suppression', columns: [phone('customer_phone_e164')], reason: 'a Salla customer who asked for no cart reminders stays opted out after an erasure' },
+  salla_automation_settings: none('each Salla merchant\'s cart and COD automation switches; no customer fields'),
+  salla_launch_tokens: none('hashes of single-use Salla merchant cockpit links, with expiry; no customer fields'),
+  salla_merchant_profiles: none('each Salla merchant\'s cockpit settings: reply mode, tone and store policy text; no customer fields'),
+  salla_refresh_leases: none('which process holds a Salla merchant token refresh, with expiry; no customer fields'),
   account_instances: none('registered WhatsApp account instances: label, transport, the business number served and its directories; no contact fields'),
   account_audit: none('append-only audit of account lifecycle changes, with no contact fields'),
   account_alias_history: none('retired account aliases, so an old alias never resolves to another account; no contact fields'),

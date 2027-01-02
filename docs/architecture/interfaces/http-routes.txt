@@ -1,6 +1,7 @@
 # HTTP routes
 # Generated from route registrations under src/. Do not edit; run `bun run interfaces:write`.
 
+ALL /api/*  src/salla/ui-merchant/cockpit-pages.ts
 ALL /api/*  src/startup/api-app.ts
 ALL /mcp  src/mcp/http-endpoint.ts
 DELETE /api/agenda/calendar  src/agenda/owner-agenda-routes.ts
@@ -307,11 +308,21 @@ GET /api/webhooks/endpoints  src/server/inbound-webhook-routes.ts
 GET /api/webhooks/endpoints/queue  src/server/inbound-webhook-routes.ts
 GET /api/webhooks/meta/lead-ads  src/server/lead-ads-routes.ts
 GET /api/workspace/stats  src/server/workspace-routes.ts
+GET /automations  src/salla/ui-merchant/merchant-api.ts
 GET /health  src/server/runtime-health-routes.ts
 GET /healthz  src/server/runtime-health-routes.ts
+GET /inbox  src/salla/ui-merchant/merchant-inbox.ts
+GET /inbox/drafts/:draftId  src/salla/ui-merchant/merchant-inbox.ts
+GET /launch  src/salla/ui-merchant/merchant-api.ts
+GET /merchant  src/salla/ui-merchant/cockpit-pages.ts
+GET /merchant/*  src/salla/ui-merchant/cockpit-pages.ts
+GET /overview  src/salla/ui-merchant/merchant-api.ts
+GET /persona  src/salla/ui-merchant/merchant-api.ts
 GET /readyz  src/server/runtime-health-routes.ts
+GET /stats  src/salla/ui-merchant/merchant-api.ts
 GET /unsubscribe/:token  src/agenda/owner-agenda-routes.ts
 GET /webhooks/meta  src/server/meta-cloud-routes.ts
+GET /whatsapp  src/salla/ui-merchant/meta-onboarding.ts
 PATCH /api/broadcasts/:id/recipients/:recipientId  src/server/broadcast-routes.ts
 PATCH /api/chats/:chatId/mcp-tools  src/server/external-mcp-routes.ts
 PATCH /api/chats/:chatId/notes/:noteId  src/server/conversation-notes-routes.ts
@@ -561,6 +572,7 @@ POST /api/public/booking/manage/:token/reschedule  src/agenda/public-booking-rou
 POST /api/public/booking/waitlist/:token/claim  src/agenda/public-booking-routes.ts
 POST /api/public/booking/waitlist/:token/leave  src/agenda/public-booking-routes.ts
 POST /api/sales/attribution/:brandId/conversions/retry  src/attribution/owner-report.ts
+POST /api/salla/webhooks  src/salla/webhooks/router.ts
 POST /api/security/secret-proposals/:id/resolve  src/server/control-plane-routes.ts
 POST /api/send-intents/:intentId/cancel  src/server/operation-routes.ts
 POST /api/send-intents/:intentId/reconcile  src/server/operation-routes.ts
@@ -620,9 +632,15 @@ POST /api/webhooks/sms-inbound  src/agenda/owner-agenda-routes.ts
 POST /api/webhooks/store/:brandId/:provider  src/sales/sales-feed-routes.ts
 POST /api/workspace/clean  src/server/workspace-routes.ts
 POST /api/workspace/reset  src/server/workspace-routes.ts
+POST /catalog/refresh  src/salla/ui-merchant/merchant-api.ts
+POST /logout  src/salla/ui-merchant/merchant-api.ts
 POST /unsubscribe/:token  src/agenda/owner-agenda-routes.ts
 POST /unsubscribe/:token/resubscribe  src/agenda/owner-agenda-routes.ts
 POST /webhooks/meta  src/server/meta-cloud-routes.ts
+POST /whatsapp/connect  src/salla/ui-merchant/meta-onboarding.ts
+POST /whatsapp/register  src/salla/ui-merchant/meta-onboarding.ts
+POST /whatsapp/templates  src/salla/ui-merchant/meta-onboarding.ts
+POST /whatsapp/templates/sync  src/salla/ui-merchant/meta-onboarding.ts
 PUT /api/agenda/calendar  src/agenda/owner-agenda-routes.ts
 PUT /api/agenda/message-settings  src/agenda/owner-agenda-routes.ts
 PUT /api/agenda/payments/config  src/agenda/owner-agenda-routes.ts
@@ -664,3 +682,5 @@ PUT /api/team-coordinator/v1/executive/preferences/learning  src/server/team-coo
 PUT /api/team-coordinator/v1/executive/priorities  src/server/team-coordinator-executive-routes.ts
 PUT /api/team-coordinator/v1/executive/roster  src/server/team-coordinator-executive-routes.ts
 PUT /api/team-coordinator/v1/projects/:projectId/runtime-controls/opt-ins/:memberId  src/server/team-coordinator-runtime-controls-routes.ts
+PUT /automations  src/salla/ui-merchant/merchant-api.ts
+PUT /persona  src/salla/ui-merchant/merchant-api.ts
