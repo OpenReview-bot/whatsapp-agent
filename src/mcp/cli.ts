@@ -1,6 +1,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { resolveMcpChannel } from '../runtime-mode';
+import { startParentWatchdog } from './parent-watchdog';
 
 /** The standalone runtime's share of its data directory, held until the process exits. */
 let dataDirectoryUse: { release(): void } | undefined;
@@ -83,6 +84,14 @@ async function createStandaloneRuntime(channel: 'managed' | 'none', toolProfile:
 }
 
 async function main() {
+  // #1199: record the client parent before anything slow opens, so a client that dies during
+  // startup (wrapper holding stdin open, no EOF ever) cannot leak this process. Until the
+  // runtime exists there is nothing to drain, so parent death exits directly; afterwards it
+  // takes the same shutdown path as SIGTERM. Stdin EOF stays soft via onclose below.
+  const shutdown: { stop?: () => void } = {};
+  const parentWatchdog = startParentWatchdog({
+    onParentDeath: () => { if (shutdown.stop) shutdown.stop(); else process.exit(0); },
+  });
   // #202: owner mode never starts a fallback socket; legacy mode is the explicit opt-in.
   const { channel, note } = resolveMcpChannel(process.env);
   if (note) console.error(`[MCP channel] ${note}`);
@@ -104,8 +113,10 @@ async function main() {
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    parentWatchdog?.stop();
     void runtime.shutdown().then(() => process.exit(0), () => process.exit(1));
   };
+  shutdown.stop = stop;
   Object.assign(runtime.server, { onclose: stop });
   console.error('[Fable Agentic WhatsApp] MCP Server listening on stdio');
   process.once('SIGINT', stop);
