@@ -412,6 +412,10 @@ A session sees only the tools its scope allows (#206). Calling a tool outside th
 
 A standalone runner can serve a named bundle in place of the whole catalog: `MCP_TOOL_PROFILE=core` (20 chat, draft and status tools), `support`, `sales` or `readonly`; unset or `full` keeps every tool. The profile is applied after the principal gate, so it only removes tools: a read-only runner with a profile still hides writes, and every tool the profile keeps runs through the same approvals and send ledger. A tool outside the profile is listed nowhere and is refused exactly like a name that does not exist. Profiles are built from the tool categories and tiers (`src/mcp/tool-profiles.ts`); `core` holds no exfil-tier tool and no whole-account search or archive tool. An unknown profile name stops the runner at start, and an attached session refuses any profile other than `full` because its attach grant decides its tools.
 
+### Stdio parent watchdog (#1199)
+
+The stdio runner records its parent pid at start and polls it (`WA_MCP_PARENT_WATCHDOG_S`, default 30 seconds, minimum 1, `0` disables). If the MCP client parent dies while an intermediate wrapper keeps stdin open — so no EOF ever arrives — the reparented server logs one line and shuts down instead of leaking. Stdin EOF itself stays soft: in-flight handlers finish through the transport close path, and the hard shutdown is reserved for parent death and signals. The watchdog is POSIX-only (Windows has no reparenting to observe, so it is a no-op there), a runner already parented to init is left alone, and HTTP/SSE transports never start it. Set `WA_MCP_PARENT_WATCHDOG_S=0` where a process manager legitimately reparents the runner.
+
 ### Untrusted framing on reads
 
 One serializer frames every JSON tool result before it leaves the server. Customer-originated text is wrapped with the canonical #444 breakout-proof tags and carries structured provenance (`origin: customer|owner|agent|system`, `chatId`, `messageId`):
