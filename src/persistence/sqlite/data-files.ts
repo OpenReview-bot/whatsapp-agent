@@ -122,6 +122,11 @@ export const DATA_FILES = {
     owner: 'src/agent/proactive-intelligence-store.ts',
     holds: 'commitments, proactive opportunities, playbook modes, knowledge gaps, and learning stats',
   },
+  sallaControl: {
+    file: 'salla_control.sqlite',
+    owner: 'src/salla/db/repository.ts',
+    holds: 'Salla SaaS tenants with their sealed OAuth tokens, and the masked Salla webhook receipt ledger (only when SALLA_ENABLED=1)',
+  },
   auditChain: {
     file: 'audit-chain.sqlite',
     owner: 'src/security/audit-chain.ts',
