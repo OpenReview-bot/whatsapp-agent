@@ -36,13 +36,60 @@ function makeJsonSender(capture: Array<{ url: string; headers: Record<string, st
 describe('OAuth 2.1 provider & built-in commerce connectors', () => {
   test('catalog includes zapier, n8n, make, notion, salla, zid, shopify, woocommerce, and amazon', () => {
     const ids = new Set(MCP_CONNECTOR_PRESETS.map((p) => p.id));
-    for (const required of ['zapier', 'n8n', 'make', 'notion', 'salla', 'zid', 'shopify', 'woocommerce', 'amazon', 'composio', 'linear', 'github', 'custom-http', 'custom-stdio']) {
+    for (const required of ['zapier', 'n8n', 'make', 'notion', 'salla', 'salla-partners', 'zid', 'shopify', 'woocommerce', 'amazon', 'composio', 'linear', 'github', 'custom-http', 'custom-stdio']) {
       expect(ids.has(required)).toBe(true);
     }
     const zapier = findConnectorPreset('zapier');
     expect(zapier?.defaultUrl).toBe('https://mcp.zapier.com/api/v1/connect');
     expect(zapier?.defaultAuthMode).toBe('oauth2');
     expect(zapier?.supportsOAuth).toBe(true);
+  });
+
+  test('salla-partners preset uses Streamable HTTP, OAuth 2.1 PKCE, and strict excluded policies without altering built-in salla', () => {
+    const partners = findConnectorPreset('salla-partners');
+    expect(partners).toBeDefined();
+    expect(partners?.defaultTransport).toBe('streamable-http');
+    expect(partners?.supportedTransports).toContain('streamable-http');
+    expect(partners?.defaultAuthMode).toBe('oauth2');
+    expect(partners?.supportedAuthModes).toEqual(['oauth2']);
+    expect(partners?.supportsOAuth).toBe(true);
+    expect(partners?.defaultUrl).toBe('https://partners.mcp.salla.dev');
+    expect(partners?.docsUrl).toBe('https://docs.salla.dev/ai-agent-kit/mcp');
+
+    const policies = partners?.defaultToolPolicies ?? {};
+    expect(Object.keys(policies).length).toBeGreaterThanOrEqual(10);
+    for (const policy of Object.values(policies)) {
+      expect(policy.customerLaneScope).toBe('excluded');
+    }
+
+    expect(policies.salla_reference).toEqual({
+      risk: 'readOnly',
+      requiresHumanApproval: false,
+      customerLaneScope: 'excluded',
+    });
+
+    for (const mutatingTool of [
+      'salla_apps',
+      'salla_events',
+      'salla_snippets',
+      'salla_settings',
+      'salla_shipping',
+      'salla_scopes',
+      'salla_onboarding_steps',
+      'salla_embedded_pages',
+      'salla_upload',
+    ]) {
+      expect(policies[mutatingTool]).toEqual({
+        risk: 'mutating',
+        requiresHumanApproval: true,
+        customerLaneScope: 'excluded',
+      });
+    }
+
+    // Built-in Salla Merchant store connector stays intact.
+    const store = findConnectorPreset('salla');
+    expect(store?.defaultTransport).toBe('builtin');
+    expect(store?.defaultAuthMode).toBe('bearer');
   });
 
   test('parses Claude Desktop mcpServers JSON for HTTP and stdio servers and rejects invalid JSON', () => {

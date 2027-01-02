@@ -20,12 +20,13 @@ export function QuickStartGrid({ onOpen }: { onOpen: (presetId?: string, mode?: 
   const cards: Array<{ id: string; title: string; subtitle: string; presetId?: string; mode?: 'form' | 'json' }> = [
     { id: 'zapier', title: 'Zapier MCP', subtitle: tr('سلة، زد، Shopify، Notion، +10,000 تطبيق', 'Salla, Zid, Shopify, Notion, 10,000+ apps'), presetId: 'zapier' },
     { id: 'composio', title: 'Composio', subtitle: tr('Gmail وCalendar وSlack وNotion وLinear عبر MCP', 'Gmail, Calendar, Slack, Notion, Linear over MCP'), presetId: 'composio' },
+    { id: 'salla-partners', title: tr('Salla Partners MCP (OAuth 2.1)', 'Salla Partners MCP (OAuth 2.1)'), subtitle: tr('بوابة شركاء سلة (غير متجر Merchant API)', 'Partners Portal (distinct from Salla Store API)'), presetId: 'salla-partners' },
     { id: 'n8n', title: 'n8n MCP', subtitle: tr('Trigger مستضاف ذاتيًا + Header Auth', 'Self-hosted trigger + Header Auth'), presetId: 'n8n' },
     { id: 'make', title: 'Make MCP', subtitle: tr('سيناريوهات Make.com المباشرة', 'Make.com scenarios over HTTP'), presetId: 'make' },
     { id: 'json', title: tr('استيراد JSON مخصص', 'Custom / JSON'), subtitle: tr('صيغة mcpServers (HTTP / SSE / stdio)', 'mcpServers format (HTTP / SSE / stdio)'), mode: 'json' },
   ];
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
       {cards.map((card) => (
         <button key={card.id} type="button" onClick={() => onOpen(card.presetId, card.mode)} className="flex flex-col items-start rounded-lg border border-[var(--border)] px-3 py-2 text-start text-xs hover:bg-black/5">
           <span className="font-semibold">{card.title}</span>
@@ -196,7 +197,7 @@ export function McpConnectionsPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
         <div>
           <h2 id="mcp-connections-heading" className="text-base font-semibold">{tr('اتصالات MCP والأدوات الخارجية', 'MCP & External Tool Connections')}</h2>
-          <p className="text-xs opacity-75">{tr('اربط Zapier MCP أو n8n MCP أو Make أو Notion و سلة و زد و Shopify و WooCommerce و Amazon أو الصق JSON.', 'Connect Zapier MCP, n8n MCP, Make, Notion, Salla, Zid, Shopify, WooCommerce, Amazon, or paste Claude Desktop JSON.')}</p>
+          <p className="text-xs opacity-75">{tr('اربط Zapier MCP أو Salla Partners MCP (OAuth 2.1) أو n8n MCP أو Make أو Notion، أو موصّلات المتاجر المدمجة (متجر سلة Merchant API، زد، Shopify، WooCommerce، Amazon)، أو الصق JSON.', 'Connect Zapier MCP, Salla Partners MCP (OAuth 2.1), n8n MCP, Make, Notion, built-in store connectors (Salla Store Merchant API, Zid, Shopify, WooCommerce, Amazon), or paste Claude Desktop JSON.')}</p>
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={reload} className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] px-3 py-1.5 text-xs font-medium hover:bg-black/5"><RefreshCw size={14} aria-hidden="true" />{tr('تحديث', 'Refresh')}</button>
