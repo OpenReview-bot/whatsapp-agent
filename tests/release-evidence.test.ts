@@ -41,6 +41,17 @@ describe('release evidence generator (#229 AC-34)', () => {
     expect(renderEvidenceMarkdown(bundle)).toContain('No live claims: this bundle is synthetic evidence only.');
   });
 
+  it('escapes HTML and pipes that an issue title carries into the markdown table', () => {
+    const bundle = buildEvidence(input({
+      openItems: [{ number: 270, kind: 'issue', title: 'Never render a fake +<lid> | raw & <b>bold</b>' }],
+      classification: { 270: { bucket: 'deferred', reason: 'P3 <later>.' } },
+    }));
+    const markdown = renderEvidenceMarkdown(bundle);
+    expect(markdown).toContain('Never render a fake +&lt;lid&gt; \\| raw &amp; &lt;b&gt;bold&lt;/b&gt;');
+    expect(markdown).toContain('P3 &lt;later&gt;.');
+    expect(markdown).not.toContain('<lid>');
+  });
+
   it('an open item with no bucket fails the bundle', () => {
     const bundle = buildEvidence(input({ openItems: [...input().openItems, { number: 900, kind: 'issue', title: 'New risk' }] }));
     expect(bundle.problems).toContain('#900 (issue) is open and unclassified');

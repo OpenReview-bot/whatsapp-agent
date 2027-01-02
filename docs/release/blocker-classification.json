@@ -9,61 +9,29 @@
       "bucket": "release-blocking",
       "reason": "The parent outcome closes only on the owner's sign-off of a release-evidence bundle."
     },
-    "592": {
+    "1168": {
       "bucket": "deferred",
-      "reason": "The 1.13.0 release pull request is on hold by the owner's word."
+      "reason": "The evidence pull request itself; merging it records the owner sign-off for G34."
     },
-    "718": {
-      "bucket": "release-note-risk",
-      "reason": "Provider-side rename and WhatsApp disclosure metadata closed as platform limits; Gemini LLM and TTS api_key passed live; Vertex Voices billing and OpenAI-compatible/Claude live checks remain."
-    },
-    "898": {
+    "1184": {
       "bucket": "deferred",
-      "reason": "Daily inspiration ledger; post-1.13.0 backlog."
+      "reason": "Inspiration backlog item (privacy settings and blocklist tools) opened after 1.13.0 was cut; planned for a later release."
     },
-    "899": {
+    "1185": {
       "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
+      "reason": "Inspiration backlog item (chat-state management) opened after 1.13.0 was cut; planned for a later release."
     },
-    "900": {
+    "1186": {
       "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
+      "reason": "Inspiration backlog item (contact and event cards) opened after 1.13.0 was cut; planned for a later release."
     },
-    "901": {
+    "1187": {
       "bucket": "deferred",
-      "reason": "Inspiration backlog item awaiting maintainer decision; post-1.13.0."
+      "reason": "Inspiration backlog item (name-resolution provenance) opened after 1.13.0 was cut; planned for a later release."
     },
-    "902": {
+    "1188": {
       "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
-    },
-    "903": {
-      "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
-    },
-    "904": {
-      "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
-    },
-    "905": {
-      "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
-    },
-    "906": {
-      "bucket": "deferred",
-      "reason": "Inspiration backlog item for a future release."
-    },
-    "907": {
-      "bucket": "deferred",
-      "reason": "Daily inspiration ledger; post-1.13.0 backlog."
-    },
-    "908": {
-      "bucket": "deferred",
-      "reason": "Operator environment doc-coverage follow-up; post-1.13.0."
-    },
-    "909": {
-      "bucket": "deferred",
-      "reason": "Open PR for #908; post-1.13.0."
+      "reason": "Inspiration backlog item (group-metadata cache) opened after 1.13.0 was cut; planned for a later release."
     }
   }
 }
