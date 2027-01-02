@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.13.1](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.13.0...v1.13.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **release:** give the cockpit image build the server sources it imports ([6d6b297](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/6d6b29749b7cae90b337befe7e2e3647ad77e560))
+* **release:** give the cockpit image build the server sources it imports ([c524d39](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/c524d39626dff9878dd06495bba74e77ca914fd8))
+
+
+### Documentation
+
+* **failure-lessons:** add lesson for PR [#1189](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/1189) ([cd28dbc](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/cd28dbc5f962c8c85fbcbaf8473770d13a3a895a))
+* **failure-lessons:** add lesson for PR [#1189](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/1189) ([223df8f](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/223df8fcc95ed562330df704f0b47eb586127886))
+* **failure-lessons:** fill FL-147 with the verified root cause ([474f5cf](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/474f5cfd77d8506dfc86d4950885dfbc60fa51c6))
+* refresh the implementation status facts ([0441527](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/0441527b28b0826c767f05e5a3d4e9b4cb859542))
+* refresh the implementation status facts ([d987a6b](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d987a6b6122fa4b1e3e3903f7932ce1ba82460f6))
+* refresh the implementation status facts ([ecba4c0](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/ecba4c01eec2b56073936344bad03594911e1bd4))
+
 ## [1.13.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.12.0...v1.13.0) (2027-01-02)
 
 
