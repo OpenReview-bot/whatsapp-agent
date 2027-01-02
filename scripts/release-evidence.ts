@@ -122,8 +122,9 @@ export function buildEvidence(input: EvidenceInput): EvidenceBundle {
   };
 }
 
+// Titles and reasons come from GitHub: escape what markdown would read as table syntax or HTML.
 function cell(text: string): string {
-  return text.replaceAll('|', '\\|').replaceAll('\n', ' ');
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '\\|').replaceAll('\n', ' ');
 }
 
 export function renderEvidenceMarkdown(bundle: EvidenceBundle): string {
