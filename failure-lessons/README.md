@@ -164,3 +164,4 @@ Do **not** add a lesson for routine feature PRs, copy tweaks, mechanical refacto
 - [144-session-lock-and-send-ledger-proven-only-at-unit-level.md](144-session-lock-and-send-ledger-proven-only-at-unit-level.md) - The Session Lock and Send Ledger Proven Only at Their Seams.
 - [145-nullish-lane-rejection-fell-off-the-retry-ladder.md](145-nullish-lane-rejection-fell-off-the-retry-ladder.md) - A Nullish Lane Rejection Lost Its Automatic Retry.
 - [146-phone-numbers-embedded-in-cli-chat-ids.md](146-phone-numbers-embedded-in-cli-chat-ids.md) - Phone Numbers Embedded in CLI Chat IDs Defeated the No-Numbers Claim.
+- [147-give-the-cockpit-image-build-the-server-sources-it.md](147-give-the-cockpit-image-build-the-server-sources-it.md) - give the cockpit image build the server sources it imports.
