@@ -1,6 +1,6 @@
 {
-  "sha": "e79d7698ebe1adb6c713d323c055a318d94e81f0",
-  "generatedAt": "2027-01-01T08:07:48.165Z",
+  "sha": "74ced6fd5765fb5e9668b3f1c06d59f7aecef797",
+  "generatedAt": "2027-01-02T06:53:00.910Z",
   "items": [
     {
       "number": 194,
@@ -10,52 +10,52 @@
       "reason": "The parent outcome closes only on the owner's sign-off of a release-evidence bundle."
     },
     {
-      "number": 592,
-      "kind": "pr",
-      "title": "chore(main): release 1.13.0",
-      "bucket": "deferred",
-      "reason": "The 1.13.0 release pull request is on hold by the owner's word."
-    },
-    {
       "number": 1168,
       "kind": "pr",
       "title": "chore(release): add G34 exact-commit release evidence bundle (Draft)",
-      "bucket": "unclassified",
-      "reason": ""
+      "bucket": "deferred",
+      "reason": "The evidence pull request itself; merging it records the owner sign-off for G34."
     },
     {
-      "number": 1178,
-      "kind": "pr",
-      "title": "feat(mcp): add direct Salla Partners MCP preset (Streamable HTTP + OAuth 2.1 PKCE)",
-      "bucket": "unclassified",
-      "reason": ""
+      "number": 1184,
+      "kind": "issue",
+      "title": "Account hygiene tools: WhatsApp privacy settings and blocklist (owner-only)",
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item (privacy settings and blocklist tools) opened after 1.13.0 was cut; planned for a later release."
     },
     {
-      "number": 1179,
-      "kind": "pr",
-      "title": "feat(persistence): Salla SaaS control plane, config and token vault (Salla 1/4)",
-      "bucket": "unclassified",
-      "reason": ""
+      "number": 1185,
+      "kind": "issue",
+      "title": "Chat-state management via chatModify: archive, mute, pin, star, mark-unread, per-chat disappearing",
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item (chat-state management) opened after 1.13.0 was cut; planned for a later release."
     },
     {
-      "number": 1180,
-      "kind": "pr",
-      "title": "feat(server): Salla Easy Mode OAuth, token refresh and durable webhooks (Salla 2/4)",
-      "bucket": "unclassified",
-      "reason": ""
+      "number": 1186,
+      "kind": "issue",
+      "title": "Send contact cards (vCard) and event cards through SendLedger",
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item (contact and event cards) opened after 1.13.0 was cut; planned for a later release."
     },
     {
-      "number": 1181,
-      "kind": "pr",
-      "title": "feat(server): Salla catalog sync, abandoned carts and COD confirmation (Salla 3/4)",
-      "bucket": "unclassified",
-      "reason": ""
+      "number": 1187,
+      "kind": "issue",
+      "title": "Name-resolution provenance: return name plus its source, never render a fake +<lid>",
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item (name-resolution provenance) opened after 1.13.0 was cut; planned for a later release."
+    },
+    {
+      "number": 1188,
+      "kind": "issue",
+      "title": "Group-metadata cache: audit send path, then one shared RAM-only TTL cache",
+      "bucket": "deferred",
+      "reason": "Inspiration backlog item (group-metadata cache) opened after 1.13.0 was cut; planned for a later release."
     }
   ],
   "checks": [
     {
       "name": "Run Unit, Integration & UI Quality Gates",
-      "conclusion": "pending"
+      "conclusion": "success"
     },
     {
       "name": "Typecheck and Lint (blocking)",
@@ -71,7 +71,7 @@
     },
     {
       "name": "TypeScript, Oxlint & UI Gate",
-      "conclusion": "pending"
+      "conclusion": "success"
     },
     {
       "name": "Repository Dependency Security Audit",
@@ -79,7 +79,7 @@
     },
     {
       "name": "Analyze javascript-typescript",
-      "conclusion": "pending"
+      "conclusion": "success"
     },
     {
       "name": "Analyze python",
@@ -87,7 +87,7 @@
     },
     {
       "name": "Verify Documentation Integrity",
-      "conclusion": "missing"
+      "conclusion": "success"
     }
   ],
   "statusFacts": {
@@ -130,32 +130,8 @@
     "scope": "Synthetic evidence only. A live pilot is a follow-up gate: it starts only after bun run cli pilot-check passes and the owner signs off, and live claims wait for its evidence."
   },
   "liveClaims": [],
-  "staleClassifications": [
-    718,
-    898,
-    899,
-    900,
-    901,
-    902,
-    903,
-    904,
-    905,
-    906,
-    907,
-    908,
-    909
-  ],
-  "problems": [
-    "#1168 (pr) is open and unclassified",
-    "#1178 (pr) is open and unclassified",
-    "#1179 (pr) is open and unclassified",
-    "#1180 (pr) is open and unclassified",
-    "#1181 (pr) is open and unclassified",
-    "required check \"Run Unit, Integration & UI Quality Gates\" is pending on e79d7698ebe1adb6c713d323c055a318d94e81f0",
-    "required check \"TypeScript, Oxlint & UI Gate\" is pending on e79d7698ebe1adb6c713d323c055a318d94e81f0",
-    "required check \"Analyze javascript-typescript\" is pending on e79d7698ebe1adb6c713d323c055a318d94e81f0",
-    "required check \"Verify Documentation Integrity\" is missing on e79d7698ebe1adb6c713d323c055a318d94e81f0"
-  ],
+  "staleClassifications": [],
+  "problems": [],
   "releasable": false,
   "signoff": "Pending: the owner signs off by approving and merging the pull request that carries this bundle. This generator never signs off and never releases."
 }
