@@ -165,6 +165,7 @@ Use this table before editing a directory so you only load the failure invariant
 | FL-144 | [The Session Lock and Send Ledger Proven Only at Their Seams](144-session-lock-and-send-ledger-proven-only-at-unit-level.md) | Untested Recovery / Process Lifetime | Confirmed root cause | Test | `src/persistence/crash-drill.ts`
 | FL-145 | [A Nullish Lane Rejection Lost Its Automatic Retry](145-nullish-lane-rejection-fell-off-the-retry-ladder.md) | Null Handling / Retry Classification | Confirmed root cause | Check | `src/transport/meta-cloud-api.ts`
 | FL-146 | [Phone Numbers Embedded in CLI Chat IDs Defeated the No-Numbers Claim](146-phone-numbers-embedded-in-cli-chat-ids.md) | AppSec / Privacy & Identifier Leakage | Confirmed root cause | Check | `src/cli-phone-mask.ts` |
+| FL-147 | [give the cockpit image build the server sources it imports](147-give-the-cockpit-image-build-the-server-sources-it.md) | General | Draft — needs review | Check | `Dockerfile` |
 
 ---
 
