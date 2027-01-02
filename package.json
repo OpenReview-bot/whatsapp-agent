@@ -11,6 +11,7 @@
     "cli": "bun run src/cli.ts",
     "demo": "bun run scripts/demo.ts",
     "salla": "bun run src/salla/server.ts",
+    "salla:launch-link": "bun run src/salla/launch-link.ts",
     "drills": "bun run src/cli.ts drills",
     "test": "bun test --timeout=20000 --parallel",
     "test:parallel": "bun run scripts/test-parallel.ts",

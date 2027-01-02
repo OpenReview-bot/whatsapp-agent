@@ -41,6 +41,8 @@ export interface SallaTenantRecord {
   tokenExpiresAtMs: number;
   /** True once the token columns hold the revocation tombstone. */
   tokensRevoked: boolean;
+  /** Bumped by every authorization and revocation; a merchant session is good only for the one it was issued under. */
+  authGeneration: number;
   scopes: string[];
   catalogSyncState: SallaCatalogSyncState;
   lastCatalogSyncMs: number | null;
@@ -61,6 +63,7 @@ export function mapTenantRow(row: TenantRow): SallaTenantRecord {
     subscriptionStatus: readChoice(row.subscription_status, SUBSCRIPTION_STATUSES, 'Salla subscription status'),
     tokenExpiresAtMs: row.token_expires_at_ms,
     tokensRevoked: row.access_token_enc === REVOKED_TOKEN || row.refresh_token_enc === REVOKED_TOKEN,
+    authGeneration: row.auth_generation,
     // Salla sends scopes space separated; older payloads used commas.
     scopes: row.scopes.split(/[\s,]+/).filter(Boolean),
     catalogSyncState: readChoice(row.catalog_sync_state, CATALOG_SYNC_STATES, 'Salla catalog sync state'),

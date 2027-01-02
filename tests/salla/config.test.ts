@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import {
-  DEFAULT_PLAN_BUDGET_MICRO_USD, DEFAULT_SALLA_API_BASE_URL, SALLA_ENV, SallaConfigError, loadSallaConfig,
+  DEFAULT_PLAN_BUDGETS_MICRO_USD, DEFAULT_SALLA_API_BASE_URL, SALLA_ENV, SallaConfigError, loadSallaConfig,
 } from '../../src/salla/config';
 import { checkStartupConfig } from '../../src/startup/startup-config';
 import { brandIdForMerchant, parseMerchantId, tenantDirName } from '../../src/salla/tenant-id';
@@ -52,7 +52,8 @@ describe('Salla config (spec 01 §6, §8)', () => {
     const config = loadSallaConfig(env);
     if (!config.enabled) throw new Error('expected enabled config');
     expect(config.apiBaseUrl).toBe(DEFAULT_SALLA_API_BASE_URL);
-    expect(config.defaultPlanBudgetMicroUsd).toBe(DEFAULT_PLAN_BUDGET_MICRO_USD);
+    expect(config.planBudgetsMicroUsd).toEqual(DEFAULT_PLAN_BUDGETS_MICRO_USD);
+    expect(config.publicBaseUrl).toBeUndefined();
     expect(config.tokenKeyHex).toBe(String(env[SALLA_ENV.tokenKey]).toLowerCase());
     expect(config.sessionSecret).toBeUndefined();
   });
@@ -81,12 +82,20 @@ describe('Salla config (spec 01 §6, §8)', () => {
     expect(config.enabled && config.apiBaseUrl).toBe('https://api.salla.dev/admin/v2');
   });
 
-  it('reads the plan budget as a positive integer only', () => {
-    for (const bad of ['0', '-5', '1.5', 'lots']) {
-      expectConfigError(enabledEnv({ [SALLA_ENV.defaultPlanBudget]: bad }), 'malformed', SALLA_ENV.defaultPlanBudget);
+  it('overrides plan budgets only with known plans and positive whole micro-USD', () => {
+    for (const bad of ['{"starter":0}', '{"starter":1.5}', '{"gold":100}', '[1]', 'lots', '{"growth":"10"}']) {
+      expectConfigError(enabledEnv({ [SALLA_ENV.planBudgets]: bad }), 'malformed', SALLA_ENV.planBudgets);
     }
-    const config = loadSallaConfig(enabledEnv({ [SALLA_ENV.defaultPlanBudget]: '750000' }));
-    expect(config.enabled && config.defaultPlanBudgetMicroUsd).toBe(750_000);
+    const config = loadSallaConfig(enabledEnv({ [SALLA_ENV.planBudgets]: '{"starter":4000000}' }));
+    expect(config.enabled && config.planBudgetsMicroUsd).toEqual({ ...DEFAULT_PLAN_BUDGETS_MICRO_USD, starter: 4_000_000 });
+  });
+
+  it('accepts only an https public origin for launch links', () => {
+    for (const bad of ['http://merchant.example', 'https://merchant.example/?a=1', 'not a url']) {
+      expectConfigError(enabledEnv({ [SALLA_ENV.publicBaseUrl]: bad }), 'malformed', SALLA_ENV.publicBaseUrl);
+    }
+    const config = loadSallaConfig(enabledEnv({ [SALLA_ENV.publicBaseUrl]: 'https://merchant.example/' }));
+    expect(config.enabled && config.publicBaseUrl).toBe('https://merchant.example');
   });
 });
 

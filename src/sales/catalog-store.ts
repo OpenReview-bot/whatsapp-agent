@@ -380,6 +380,11 @@ export class SalesCatalogStore {
     return res.changes === 1;
   }
 
+  /** How many active items the brand's catalog holds. */
+  countActiveItems(brandId: string): number {
+    return this.db.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM sales_catalog WHERE brand_id=? AND active=1').get(brandId)?.n ?? 0;
+  }
+
   listItems(brandId: string, limit = 100): CatalogItem[] {
     const bounded = Math.max(1, Math.min(limit, 500));
     const rows = this.db

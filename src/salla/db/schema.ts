@@ -30,6 +30,12 @@ export type SallaCartStatus = typeof CART_STATUSES[number];
 export const COD_STATES = ['pending_send', 'awaiting_reply', 'confirmed', 'cancelled_by_customer', 'expired'] as const;
 export type SallaCodState = typeof COD_STATES[number];
 
+export const REPLY_MODES = ['copilot', 'autopilot'] as const;
+export type SallaReplyMode = typeof REPLY_MODES[number];
+
+export const DIALECTS = ['saudi', 'fusha', 'gulf'] as const;
+export type SallaDialect = typeof DIALECTS[number];
+
 /** The value a revoked token column holds; it never opens as a token. */
 export const REVOKED_TOKEN = 'REVOKED';
 
@@ -162,6 +168,33 @@ export const SALLA_CONTROL_MIGRATIONS: readonly SqliteMigration[] = [{
       updated_at_ms INTEGER NOT NULL
     )`);
     db.run('CREATE INDEX IF NOT EXISTS idx_salla_outbox_queue ON salla_outbox(merchant_id, status, created_at_ms)');
+  },
+}, {
+  version: 4,
+  name: 'merchant_cockpit',
+  up: (db) => {
+    // One row per launch link: only its SHA-256 is kept, and it opens a session once.
+    db.run(`CREATE TABLE IF NOT EXISTS salla_launch_tokens (
+      token_hash TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL,
+      used_at_ms INTEGER,
+      created_at_ms INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_salla_launch_tokens_merchant ON salla_launch_tokens(merchant_id, expires_at_ms)');
+    // What the merchant set in the cockpit: reply mode, tone and the store policies the assistant answers from.
+    db.run(`CREATE TABLE IF NOT EXISTS salla_merchant_profiles (
+      merchant_id TEXT PRIMARY KEY,
+      reply_mode TEXT NOT NULL DEFAULT 'copilot' CHECK (reply_mode IN (${inList(REPLY_MODES)})),
+      dialect TEXT NOT NULL DEFAULT 'saudi' CHECK (dialect IN (${inList(DIALECTS)})),
+      voice_replies INTEGER NOT NULL DEFAULT 0 CHECK (voice_replies IN (0, 1)),
+      policy_returns TEXT NOT NULL DEFAULT '',
+      policy_shipping TEXT NOT NULL DEFAULT '',
+      policy_branches TEXT NOT NULL DEFAULT '',
+      last_manual_sync_ms INTEGER,
+      templates_json TEXT NOT NULL DEFAULT '[]',
+      updated_at_ms INTEGER NOT NULL
+    )`);
   },
 }];
 
