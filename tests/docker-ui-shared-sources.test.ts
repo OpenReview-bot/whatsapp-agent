@@ -32,8 +32,9 @@ describe('Docker ui-builder stage carries the server sources the cockpit imports
     const copied = copiedSources(uiBuilderStage(dockerfile));
     const imported = new Set<string>();
     for (const file of sourceFiles(join(root, 'ui', 'src'))) {
-      for (const match of readFileSync(file, 'utf8').matchAll(/from '((?:\.\.\/)+src\/[^']+)'/g)) {
-        const target = relative(root, join(file, '..', match[1] ?? ''));
+      // Any quote style, and `import(...)` as well as `from`, so formatting cannot hide an import.
+      for (const match of readFileSync(file, 'utf8').matchAll(/(?:from|import)\s*\(?\s*(['"`])((?:\.\.\/)+src\/[^'"`]+)\1/g)) {
+        const target = relative(root, join(file, '..', match[2] ?? ''));
         if (target.startsWith('src/')) imported.add(target);
       }
     }
