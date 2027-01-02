@@ -1,5 +1,6 @@
 import { defaultArabicNormalizer } from '../domain/arabic-normalizer';
 import { resolveSender } from '../domain/sender-resolution';
+import { LID_JID } from '../identity/contact-directory-types';
 import type { MemoryStore } from '../domain/memory-store';
 import type {
   ChatMessage,
@@ -48,7 +49,11 @@ export interface ContactRetrievalDeps {
 export type ContactMatchReason =
   | 'phone' | 'jid' | 'lid' | 'name_exact' | 'name_prefix' | 'name_partial' | 'sender_name';
 
-export type ContactNameSource = 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
+/**
+ * #1187: where a displayed name came from, so a reader can judge it. An unresolved
+ * LID is its own source: the raw LID is shown, never a phone-shaped rendering.
+ */
+export type ContactNameSource = 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid' | 'lid-unmapped';
 
 export interface ContactCandidate {
   chatId: string;
@@ -86,6 +91,7 @@ export interface ContactChatLastMessage {
 export interface ContactChatEntry {
   chatId: string;
   name: string;
+  nameSource: ContactNameSource;
   isGroup: boolean;
   unreadCount: number;
   conversationStatus?: ConversationStatus;
@@ -173,6 +179,12 @@ function displayName(identity: Identity): { name: string; nameSource: ContactNam
   // sender names. The phone-bearing alias stands in as the sender so the
   // chain's phone level sees every alias, not just the identity key.
   const sender = identity.aliases.find((alias) => canonicalPhone(alias)) ?? identity.key;
+  const chatName = identity.directChats.find((c) => c.name.trim() && c.name !== c.id)?.name;
+  // #1187: a chat name that is really a sender push name is reported as such, so the
+  // reader is not told a contact saved a name they never saved. The display name is
+  // unchanged; only its provenance is corrected, in the conservative direction.
+  const chatNameIsPush = chatName !== undefined
+    && identity.senderNames.some((name) => name.trim() === chatName.trim());
   const resolved = resolveSender(
     {
       id: '',
@@ -186,10 +198,13 @@ function displayName(identity: Identity): { name: string; nameSource: ContactNam
     },
     {
       dossierName: () => identity.dossier?.name,
-      chatName: () => identity.directChats.find((c) => c.name.trim() && c.name !== c.id)?.name,
+      chatName: () => (chatNameIsPush ? undefined : chatName),
     },
   );
   if (resolved.nameSource === 'jid') {
+    // #1187: an unresolved LID keeps its raw id. Stripping it to bare digits would read
+    // as a phone number to anyone looking at it, which is the confusion this guards.
+    if (LID_JID.test(identity.key)) return { name: identity.key, nameSource: 'lid-unmapped' };
     return { name: identity.key.split('@')[0] ?? identity.key, nameSource: 'jid' };
   }
   // 'owner' cannot occur: the synthetic message is never from-me.
@@ -458,6 +473,7 @@ export function createContactRetrieval(deps: ContactRetrievalDeps) {
       entries.set(chat.id, {
         chatId: chat.id,
         name: chat.name,
+        nameSource: 'chat',
         isGroup: false,
         unreadCount: chat.unreadCount,
         conversationStatus: chat.conversationStatus ?? 'open',
@@ -470,9 +486,16 @@ export function createContactRetrieval(deps: ContactRetrievalDeps) {
     for (const act of activity) {
       if (entries.has(act.chatId)) continue;
       const chat = deps.getChat(act.chatId);
+      const storedName = chat?.name?.trim();
+      // #1187: a chat with no stored name and a LID id shows the raw LID and says so,
+      // rather than a bare-digit string that looks like a phone number.
+      const fallback = LID_JID.test(act.chatId)
+        ? { name: act.chatId, nameSource: 'lid-unmapped' as const }
+        : { name: act.chatId.split('@')[0] ?? act.chatId, nameSource: 'jid' as const };
       entries.set(act.chatId, {
         chatId: act.chatId,
-        name: chat?.name ?? act.chatId.split('@')[0] ?? act.chatId,
+        name: storedName && storedName !== act.chatId ? storedName : fallback.name,
+        nameSource: storedName && storedName !== act.chatId ? 'chat' : fallback.nameSource,
         isGroup: isGroupJid(act.chatId),
         unreadCount: chat?.unreadCount ?? 0,
         conversationStatus: chat?.conversationStatus ?? 'open',

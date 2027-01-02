@@ -171,9 +171,15 @@ export abstract class SqliteStoreMessages extends SqliteStoreChats {
     const formattedPhone = phoneFromChatId(msg.chatId);
     const existing = this.getChat(msg.chatId);
 
-    const chatName = (!msg.isFromMe && msg.senderName)
-      ? msg.senderName
-      : (existing?.name || formattedPhone || msg.chatId);
+    // #1187: a real chat name (dossier, synced subject, a name captured earlier) is not
+    // replaced by a later push name, and a participant's push name never names a group.
+    // A push name may only fill a name that is still a fallback (the id or the phone).
+    const storedName = existing?.name?.trim();
+    const storedNameIsFallback = !storedName || storedName === msg.chatId || storedName === formattedPhone;
+    const pushName = !msg.chatId.endsWith('@g.us') && !msg.isFromMe ? msg.senderName?.trim() : undefined;
+    const chatName = storedNameIsFallback
+      ? (pushName || storedName || formattedPhone || msg.chatId)
+      : storedName;
 
     const unread = (!msg.isFromMe ? (existing?.unreadCount ?? 0) + 1 : 0);
     const storedText = correction?.message.text ?? msg.text;
