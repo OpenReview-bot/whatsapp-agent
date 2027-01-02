@@ -3,6 +3,18 @@
 ## [1.13.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.12.0...v1.13.0) (2027-01-02)
 
 
+### Highlights
+
+This release adds the Salla Cloud integration, a guided Meta Cloud setup, more natural reply timing and tighter operator tooling. Every new integration ships off by default; nothing changes for an existing install until its owner turns it on.
+
+* **Salla Cloud integration (off by default, `SALLA_ENABLED=1`):** one host serves many Salla merchants, each mapped to its own account with OAuth tokens sealed per merchant, signed and durable webhooks, catalog sync, abandoned cart recovery, COD confirmation, per-plan AI ceilings and an Arabic merchant cockpit. See `docs/salla/`.
+* **Meta Cloud Embedded Signup (off until the Meta app is set):** the owner connects a WhatsApp Business number from Settings through Meta's popup; the runtime, `doctor` and `templates sync` start from the saved number when no token is set in the environment.
+* **More natural replies:** an optional reply delay shaped by message length and night hours, typing that shows right before a reply when a delay is set, an optional pre-send self-review, a read-receipts timing option, a repetition guard, and a voice-note fallback for missed calls.
+* **Owner tools:** scoped dashboard client tokens stored as hashes, device notifications and an installable cockpit, prepaid transfer claims that only the owner can mark as paid, and a deterministic demo mode.
+* **Operators and agents:** a `--json` contract with semantic exit codes across the CLI, redacted `chats` and `messages` reads with phone masking, `inspect dossier` and `inspect status` from a private database copy, named MCP tool profiles, the Salla Partners MCP preset, and generated CLI, HTTP and MCP interface listings with a breaking-change report.
+
+Upgrade notes: database changes apply on their own at startup, with no manual step. New settings are listed in `.env.example` and `docs/ENDPOINTS_AND_ENVIRONMENT.md`; the December changes are summed up in `docs/features/2026-12-operator-and-connection-updates.md`.
+
 ### Features
 
 * **agent:** add bounded fail-open pre-send self-review during replyDelay wait ([#1165](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/1165)) ([4b45a66](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/4b45a662c55035349d80026e51a1a70f51d108ef))
