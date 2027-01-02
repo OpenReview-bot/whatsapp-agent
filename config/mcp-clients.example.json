@@ -1,5 +1,5 @@
 {
-  "_oauthNote": "OAuth 2.1 MCP connections (such as presetId 'salla-partners') require a stored connection ID and cannot be enabled from this static file. Create the connection via the Dashboard MCP Connections panel or POST /api/mcp/external/servers (with presetId: 'salla-partners'), then start OAuth via POST /api/mcp/external/servers/:id/oauth/start (callback: /api/mcp/external/oauth/callback).",
+  "_oauthNote": "OAuth 2.1 MCP connections (such as presetId 'salla-partners') need a stored connection ID and cannot be enabled from this static file. Create the connection in the Dashboard MCP Connections panel, or with POST /api/mcp/external/servers and the body {\"name\": \"Salla Partners\", \"transport\": \"streamable-http\", \"url\": \"https://partners.mcp.salla.dev\", \"authMode\": \"oauth2\", \"presetId\": \"salla-partners\"}; a new connection with a presetId and no toolPolicies gets the preset's tool policies, which keep every portal tool out of customer turns. Then start OAuth with POST /api/mcp/external/servers/:id/oauth/start (callback: /api/mcp/external/oauth/callback).",
   "servers": [
     {
       "name": "zapier",
