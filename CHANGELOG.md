@@ -3,6 +3,8 @@
 ## [1.13.1](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.13.0...v1.13.1) (2027-01-02)
 
 
+This patch publishes the Docker image for the 1.13.0 features: the v1.13.0 image build failed before publishing. Apart from that build fix, the code is the same as 1.13.0. Pull `ghcr.io/immamdouhaboammar/whatsapp-agent:1.13.1` (or `1.13`, `latest`).
+
 ### Bug Fixes
 
 * **release:** give the cockpit image build the server sources it imports ([6d6b297](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/6d6b29749b7cae90b337befe7e2e3647ad77e560))
