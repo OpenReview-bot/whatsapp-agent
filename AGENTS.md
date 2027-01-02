@@ -1,7 +1,8 @@
 # AGENTS.md
 
 ## Repository Overview & Philosophy
-Autonomous engineering agent constitution for `whatsapp-agent`: a production WhatsApp conversational AI copilot with SSE streaming, Supabase PostgreSQL persistence (with local SQLite cache), multi-model fallback, and a React + Tailwind/Radix cockpit. Keep `AGENTS.md` strictly `< 24 KB` ([FL-054](./failure-lessons/054-agents-md-rule-truncation-and-scoped-splitting.md))—use 1-sentence briefs here and full post-mortems in [`failure-lessons/`](./failure-lessons/README.md).
+Autonomous agent constitution for `whatsapp-agent` (WhatsApp AI copilot: SSE, Supabase Postgres + SQLite, React cockpit). Keep `AGENTS.md` `< 24 KB` ([FL-054](./failure-lessons/054-agents-md-rule-truncation-and-scoped-splitting.md))—1-sentence briefs here; full post-mortems in [`failure-lessons/`](./failure-lessons/README.md).
+Before editing code, consult the **Lookup by Subsystem / Path** table in [`failure-lessons/lessons-index.md`](./failure-lessons/lessons-index.md#lookup-by-subsystem--path) for the directory you are modifying and follow its invariants.
 
 ## Engineering Mandates
 
@@ -18,7 +19,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 
 ### 3. Harness & Tooling Governance
 
-- **Agent harness inventory**: Required for code changes: the vendored preflight, native Git hooks, and repository tests; for UI runtime faults, inspect the React error boundary and consider React Doctor when available. For large migrations or refactors, consider repository graph review and a duplication scan using configured tools; skip these for narrow documentation edits. Verify versions, trust, and permissions before installation.
+- **Harness inventory**: Code edits require vendored preflight, Git hooks, and tests (UI faults: error boundary/React Doctor; large refactors: graph/duplication scan; skip for narrow docs). Verify versions/trust/permissions before installing.
 - Only install required skills; prioritize `unslop-preflight` for UI work and `test-guard`, `clean-code-guard` for quality.
 - **Vendored Skills Priority**: Invoke locally vendored skills in `.agents/plugins/gate0-preflight/` and `.agents/skills/` directly rather than speculative `npx skills use` network downloads ([FL-045](./failure-lessons/045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md)).
 
