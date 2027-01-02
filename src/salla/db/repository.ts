@@ -19,6 +19,7 @@ import {
 } from './schema';
 import { mapTenantRow, type SallaTenantRecord, type TenantRow } from './tenant-row';
 import { SallaReceiptQueue, SallaRefreshLeases } from './receipt-queue';
+import { SallaCommerceStore } from './commerce-repository';
 import { sqliteTransaction } from '../../domain/sqlite-values';
 
 export type { SallaTenantRecord } from './tenant-row';
@@ -92,6 +93,7 @@ export class SallaControlStore {
   private readonly db: Database;
   readonly receipts: SallaReceiptQueue;
   readonly refreshLeases: SallaRefreshLeases;
+  readonly commerce: SallaCommerceStore;
 
   constructor(private readonly options: { dbPath: string; tokenKeyHex: string }) {
     if (options.dbPath !== ':memory:') mkdirSync(dirname(options.dbPath), { recursive: true });
@@ -104,6 +106,7 @@ export class SallaControlStore {
     }
     this.receipts = new SallaReceiptQueue(this.db);
     this.refreshLeases = new SallaRefreshLeases(this.db);
+    this.commerce = new SallaCommerceStore(this.db);
   }
 
   /** Runs `work` in one immediate transaction: every write in it lands, or none does. */
@@ -166,6 +169,14 @@ export class SallaControlStore {
   getTenantByBrand(brandId: string): SallaTenantRecord | undefined {
     const row = this.db.query<TenantRow, [string]>('SELECT * FROM salla_tenants WHERE fable_brand_id = ?').get(brandId);
     return row ? mapTenantRow(row) : undefined;
+  }
+
+  /** Active tenants whose catalog last synced before `before` (or never), for the nightly sweep. */
+  tenantsDueForCatalogSync(before: number, limit = 100): string[] {
+    return this.db.query<{ merchant_id: string }, [number, number]>(`SELECT merchant_id FROM salla_tenants
+      WHERE subscription_status = 'active' AND access_token_enc <> 'REVOKED' AND catalog_sync_state <> 'syncing'
+      AND (last_catalog_sync_ms IS NULL OR last_catalog_sync_ms < ?) ORDER BY last_catalog_sync_ms ASC LIMIT ?`)
+      .all(before, limit).map((row) => row.merchant_id);
   }
 
   /** Opens the merchant's tokens; a tampered or foreign ciphertext throws `SallaCryptoError`. */

@@ -24,6 +24,12 @@ export type SallaCatalogSyncState = typeof CATALOG_SYNC_STATES[number];
 export const RECEIPT_STATUSES = ['queued', 'processing', 'completed', 'dead'] as const;
 export type SallaReceiptStatus = typeof RECEIPT_STATUSES[number];
 
+export const CART_STATUSES = ['scheduled', 'sent', 'converted', 'cancelled', 'suppressed', 'failed'] as const;
+export type SallaCartStatus = typeof CART_STATUSES[number];
+
+export const COD_STATES = ['pending_send', 'awaiting_reply', 'confirmed', 'cancelled_by_customer', 'expired'] as const;
+export type SallaCodState = typeof COD_STATES[number];
+
 /** The value a revoked token column holds; it never opens as a token. */
 export const REVOKED_TOKEN = 'REVOKED';
 
@@ -83,6 +89,79 @@ export const SALLA_CONTROL_MIGRATIONS: readonly SqliteMigration[] = [{
       holder TEXT NOT NULL,
       expires_at_ms INTEGER NOT NULL
     )`);
+  },
+}, {
+  version: 3,
+  name: 'carts-cod-outbox',
+  up: (db) => {
+    db.run(`CREATE TABLE IF NOT EXISTS salla_abandoned_carts (
+      id TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      cart_id TEXT NOT NULL,
+      customer_phone_e164 TEXT NOT NULL,
+      customer_name TEXT,
+      checkout_url TEXT NOT NULL,
+      total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+      currency TEXT NOT NULL DEFAULT 'SAR',
+      items_summary TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN (${inList(CART_STATUSES)})),
+      status_reason TEXT,
+      send_after_ms INTEGER NOT NULL,
+      fable_send_intent_id TEXT,
+      recovered_order_id TEXT,
+      sent_at_ms INTEGER,
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_salla_carts_due ON salla_abandoned_carts(status, send_after_ms)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_salla_carts_phone ON salla_abandoned_carts(merchant_id, customer_phone_e164, status)');
+    db.run(`CREATE TABLE IF NOT EXISTS salla_cod_confirmations (
+      id TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      order_id TEXT NOT NULL,
+      reference_id TEXT NOT NULL,
+      customer_phone_e164 TEXT NOT NULL,
+      total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+      currency TEXT NOT NULL DEFAULT 'SAR',
+      state TEXT NOT NULL DEFAULT 'pending_send' CHECK (state IN (${inList(COD_STATES)})),
+      prompt_intent_id TEXT,
+      tag_status TEXT NOT NULL DEFAULT 'none' CHECK (tag_status IN ('none', 'pending', 'done')),
+      created_at_ms INTEGER NOT NULL,
+      decided_at_ms INTEGER
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_salla_cod_phone ON salla_cod_confirmations(merchant_id, customer_phone_e164, state)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_salla_cod_tags ON salla_cod_confirmations(tag_status)');
+    db.run(`CREATE TABLE IF NOT EXISTS salla_automation_settings (
+      merchant_id TEXT PRIMARY KEY,
+      cart_recovery_enabled INTEGER NOT NULL DEFAULT 0 CHECK (cart_recovery_enabled IN (0, 1)),
+      -- The 5 to 1440 minute range is checked in the repository, the one writer.
+      cart_delay_minutes INTEGER NOT NULL DEFAULT 45,
+      cart_min_total_cents INTEGER NOT NULL DEFAULT 0 CHECK (cart_min_total_cents >= 0),
+      cod_confirmation_enabled INTEGER NOT NULL DEFAULT 0 CHECK (cod_confirmation_enabled IN (0, 1)),
+      updated_at_ms INTEGER NOT NULL
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS salla_contact_optouts (
+      merchant_id TEXT NOT NULL,
+      customer_phone_e164 TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (merchant_id, customer_phone_e164)
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS salla_outbox (
+      mutation_id TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      customer_phone_e164 TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('template', 'text')),
+      template_name TEXT,
+      language_code TEXT,
+      params_json TEXT NOT NULL DEFAULT '[]',
+      text TEXT,
+      consent_ref TEXT NOT NULL,
+      workflow_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'handed_off', 'failed')),
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_salla_outbox_queue ON salla_outbox(merchant_id, status, created_at_ms)');
   },
 }];
 
