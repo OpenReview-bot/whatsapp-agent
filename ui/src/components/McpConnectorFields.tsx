@@ -155,6 +155,24 @@ function PresetFieldInput({
   );
 }
 
+function PresetOperatorNotice({ preset }: { preset?: McpConnectorPreset }) {
+  const { tr } = useLocale();
+  if (!preset) return null;
+  return (
+    <>
+      <p className="text-xs opacity-80">{tr(preset.descriptionAr, preset.descriptionEn)}</p>
+      {preset.id === 'salla-partners' && (
+        <p className="rounded-md border border-[var(--border)] bg-black/5 px-3 py-2 text-xs leading-relaxed">
+          {tr(
+            'ملاحظة: Salla Partners MCP (OAuth 2.1) يربطك ببوابة شركاء سلة لإدارة التطبيقات والأحداث والـ Snippets والصلاحيات والشحن والإعدادات، وهو يكمّل موصّل متجر سلة (Merchant API) المدمج. تأكد من ضبط PUBLIC_BASE_URL لاستقبال OAuth callback في السحابة، مع إعادة مصادقة الجلسة تقريبًا كل 14 يومًا.',
+            'Note: Salla Partners MCP (OAuth 2.1) connects to the Salla Partners Portal (apps, events, snippets, scopes, shipping, and settings), complementing the built-in Salla Store (Merchant API) connector. Ensure PUBLIC_BASE_URL is configured for cloud OAuth callbacks; sessions refresh/re-auth roughly every 14 days.',
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function ConnectorCredentialFields(props: {
   preset?: McpConnectorPreset;
   editing?: SafeMcpConnectionSummary | null;
@@ -190,7 +208,7 @@ export function ConnectorCredentialFields(props: {
     : visibleFields;
   return (
     <div className="flex flex-col gap-3">
-      {preset && <p className="text-xs opacity-80">{tr(preset.descriptionAr, preset.descriptionEn)}</p>}
+      <PresetOperatorNotice preset={preset} />
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-xs">
           <span className="font-medium">{tr('اسم الاتصال (فريد)', 'Connection name (unique)')}</span>
@@ -209,7 +227,7 @@ export function ConnectorCredentialFields(props: {
             <span className="font-medium">{tr('طريقة المصادقة', 'Authentication mode')}</span>
             <select value={authMode} onChange={(e) => { const n = asMcpAuthMode(e.target.value); if (n) props.setAuthMode(n); }} className="rounded-md border border-[var(--border)] bg-transparent px-2.5 py-1.5 text-sm">
               {(preset?.supportedAuthModes ?? ['none', 'bearer', 'headers', 'oauth2']).map((m) => (
-                <option key={m} value={m}>{m === 'oauth2' ? 'OAuth 2.0 (PKCE)' : m === 'bearer' ? 'Bearer Token' : m === 'headers' ? 'API Key / Headers' : tr('بدون مصادقة', 'None')}</option>
+                <option key={m} value={m}>{m === 'oauth2' ? (preset?.id === 'salla-partners' ? 'OAuth 2.1 (PKCE)' : 'OAuth 2.0 (PKCE)') : m === 'bearer' ? 'Bearer Token' : m === 'headers' ? 'API Key / Headers' : tr('بدون مصادقة', 'None')}</option>
               ))}
             </select>
           </label>

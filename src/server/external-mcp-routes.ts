@@ -18,6 +18,7 @@ import {
   parseChatToolUpdate,
   parseUpsertInput,
   readBoundedJson,
+  withPresetToolDefaults,
 } from './external-mcp-parsers';
 
 export interface ExternalMcpRouteContext {
@@ -56,7 +57,7 @@ export function registerExternalMcpRoutes(
       }
       const input = parseUpsertInput(body.data);
       if ('error' in input) return c.json({ error: input.error }, 400);
-      const saved = await manager.upsertServer(input);
+      const saved = await manager.upsertServer(withPresetToolDefaults(input));
       deps.sse.broadcast('mcp_updated', { serverId: saved.summary.id, name: saved.summary.name, status: saved.health.status });
       return c.json(saved, 201);
     } catch (err) {
