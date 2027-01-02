@@ -13,6 +13,7 @@ import {
   type McpTransportType,
 } from '../mcp/mcp-client-types';
 import type { McpConnectionSecrets, StoredMcpConnection, UpsertMcpConnectionInput } from '../mcp/mcp-connection-store';
+import { findConnectorPreset } from '../mcp/connector-catalog';
 import { mergeConnectionSecrets } from '../mcp/mcp-store-helpers';
 import { isRecord, isStringRecord } from '../mcp/records';
 
@@ -90,6 +91,18 @@ export function parseUpsertInput(data: unknown, forcedId?: string): UpsertMcpCon
   else if (typeof data.id === 'string' && data.id.trim()) input.id = data.id.trim();
   if (Object.keys(toolPolicies).length > 0) input.toolPolicies = toolPolicies;
   return input;
+}
+
+/**
+ * A new connection created from a preset starts with that preset's tool policies, as the Dashboard
+ * dialog does, so a connection made through the API keeps the preset's customer-lane exclusions.
+ * An explicit `toolPolicies` map, or an `id` that updates a saved connection, is left as sent.
+ */
+export function withPresetToolDefaults(input: UpsertMcpConnectionInput): UpsertMcpConnectionInput {
+  if (input.id || input.toolPolicies) return input;
+  const defaults = findConnectorPreset(input.presetId)?.defaultToolPolicies;
+  if (!defaults) return input;
+  return { ...input, toolPolicies: structuredClone(defaults) };
 }
 
 export function mergePatchInput(existing: StoredMcpConnection, patch: unknown): UpsertMcpConnectionInput | { error: string } {

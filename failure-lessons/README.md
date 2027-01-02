@@ -5,6 +5,16 @@
 
 This directory preserves battle-tested engineering lessons, root cause analyses, and architectural invariants derived from real session incidents, user corrections, and failure discoveries in `whatsapp-agent`.
 
+## When to Add a Lesson (Signal Bar)
+
+Lessons are reserved for high-signal failures that a future developer or agent could plausibly hit again:
+- Real production bugs, silent data loss, or state-machine dead ends.
+- Security flaws, trust-boundary leaks, SSRF, injection, or credential exposure.
+- Architectural traps, concurrency/idempotency hazards, or subtle contract drift.
+- Non-obvious CI, build, database, or runtime gotchas with a verified root cause.
+
+Do **not** add a lesson for routine feature PRs, copy tweaks, mechanical refactors, or chores. Whenever you add a lesson, register it in both the chronological table and the relevant row of the [Lookup by Subsystem / Path](lessons-index.md#lookup-by-subsystem--path) table.
+
 ## Index of Lessons
 - [lessons-index.md](lessons-index.md) - Full catalog of failure records, truth states, and enforced rules.
 - [testing-and-verification.md](testing-and-verification.md) - Regression test mappings, oracle proofs, and falsification protocols.

@@ -122,9 +122,85 @@ await test('QuickStartGrid surfaces Composio preset card in EN and AR', () => {
   const en = render(connectionsMod.QuickStartGrid, { onOpen: () => {} }, 'en');
   assert.match(en, /Composio/);
   assert.match(en, /Gmail, Calendar, Slack, Notion, Linear over MCP/);
-  assert.match(en, /sm:grid-cols-5/);
+  assert.match(en, /lg:grid-cols-6/);
 
   const ar = render(connectionsMod.QuickStartGrid, { onOpen: () => {} }, 'ar');
   assert.match(ar, /Composio/);
   assert.match(ar, /Gmail وCalendar وSlack وNotion وLinear عبر MCP/);
+});
+
+await test('Salla Partners MCP preset renders clearly in EN and AR with OAuth 2.1 and PUBLIC_BASE_URL reminders', () => {
+  const presets = [
+    {
+      id: 'salla-partners',
+      nameAr: 'Salla Partners MCP (بوابة شركاء سلة — OAuth 2.1)',
+      nameEn: 'Salla Partners MCP (OAuth 2.1)',
+      descriptionAr: 'اربط بوابة شركاء سلة عبر OAuth 2.1 PKCE.',
+      descriptionEn: 'Connect to the Salla Partners Portal via OAuth 2.1 PKCE.',
+      category: 'developer',
+      defaultTransport: 'streamable-http',
+      supportedTransports: ['streamable-http', 'sse'],
+      defaultAuthMode: 'oauth2',
+      supportedAuthModes: ['oauth2'],
+      defaultUrl: 'https://partners.mcp.salla.dev',
+      supportsOAuth: true,
+      fields: [
+        {
+          key: 'url',
+          labelAr: 'رابط Salla Partners MCP (Streamable HTTP)',
+          labelEn: 'Salla Partners MCP Server URL (Streamable HTTP)',
+          placeholder: 'https://partners.mcp.salla.dev',
+          kind: 'url',
+          required: true,
+          target: 'url',
+        },
+      ],
+    },
+    {
+      id: 'salla',
+      nameAr: 'سلة (Salla KSA)',
+      nameEn: 'Salla KSA',
+      descriptionAr: 'متجر سلة (Merchant API)',
+      descriptionEn: 'Salla store (Merchant API)',
+      category: 'ecommerce',
+      defaultTransport: 'builtin',
+      supportedTransports: ['builtin'],
+      defaultAuthMode: 'bearer',
+      supportedAuthModes: ['bearer'],
+      supportsOAuth: false,
+      fields: [],
+    },
+  ];
+
+  const dialogEn = render(dialogMod.McpConnectorDialog, {
+    presets,
+    initialPresetId: 'salla-partners',
+    onClose: () => {},
+    onSaved: () => {},
+  }, 'en');
+  assert.match(dialogEn, /Salla Partners MCP \(OAuth 2\.1\)/);
+  assert.match(dialogEn, /Salla Store \(Merchant API\)/);
+  assert.match(dialogEn, /OAuth 2\.1 \(PKCE\)/);
+  assert.match(dialogEn, /PUBLIC_BASE_URL/);
+  assert.match(dialogEn, /14 days/);
+  assert.match(dialogEn, /https:\/\/partners\.mcp\.salla\.dev/);
+
+  const dialogAr = render(dialogMod.McpConnectorDialog, {
+    presets,
+    initialPresetId: 'salla-partners',
+    onClose: () => {},
+    onSaved: () => {},
+  }, 'ar');
+  assert.match(dialogAr, /بوابة شركاء سلة/);
+  assert.match(dialogAr, /متجر سلة \(Merchant API\)/);
+  assert.match(dialogAr, /PUBLIC_BASE_URL/);
+  assert.match(dialogAr, /14 يوم/);
+
+  const panelEn = render(connectionsMod.McpConnectionsPanel, {}, 'en');
+  assert.match(panelEn, /Salla Partners MCP \(OAuth 2\.1\)/);
+  assert.match(panelEn, /Salla Store Merchant API/);
+
+  const panelAr = render(connectionsMod.McpConnectionsPanel, {}, 'ar');
+  assert.match(panelAr, /بوابة شركاء سلة/);
+  assert.match(panelAr, /متجر سلة Merchant API/);
 });
