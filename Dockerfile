@@ -11,7 +11,9 @@ COPY ui/package.json ui/bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY ui/ ./
-COPY src/domain/interactive-message.ts ../src/domain/interactive-message.ts
+# The cockpit type-checks shared message shapes from ../src (polls, flows, locations and their
+# helpers), so the whole server source sits beside it; only what ui/src imports is compiled.
+COPY src/ ../src/
 RUN bun run build
 
 # --- Stage 2: Production Runtime ---
