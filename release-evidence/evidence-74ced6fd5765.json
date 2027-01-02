@@ -1,6 +1,6 @@
 {
   "sha": "74ced6fd5765fb5e9668b3f1c06d59f7aecef797",
-  "generatedAt": "2027-01-02T06:53:00.910Z",
+  "generatedAt": "2027-01-02T07:04:08.844Z",
   "items": [
     {
       "number": 194,
@@ -12,7 +12,7 @@
     {
       "number": 1168,
       "kind": "pr",
-      "title": "chore(release): add G34 exact-commit release evidence bundle (Draft)",
+      "title": "chore(release): G34 exact-commit release evidence for v1.13.1",
       "bucket": "deferred",
       "reason": "The evidence pull request itself; merging it records the owner sign-off for G34."
     },
